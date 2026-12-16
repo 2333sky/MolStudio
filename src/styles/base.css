@@ -4,10 +4,21 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  height: 100%;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
 body,
 #root {
   height: 100%;
+}
+
+.ms-app {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 body {
@@ -20,7 +31,14 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Inner scrollers never chain their overscroll to the shell. */
+* {
+  overscroll-behavior: contain;
 }
 
 h1,
@@ -44,6 +62,8 @@ button {
   border: 0;
   padding: 0;
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
 }
 
 button:disabled {
@@ -65,12 +85,12 @@ textarea {
 }
 
 ::selection {
-  background: rgba(62, 197, 240, 0.28);
+  background: color-mix(in srgb, var(--ms-accent) 24%, transparent);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.26) transparent;
+  scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -83,16 +103,21 @@ textarea {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.22);
   border: 2px solid transparent;
   background-clip: padding-box;
   border-radius: var(--ms-radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(15, 23, 42, 0.36);
   border: 2px solid transparent;
   background-clip: padding-box;
+}
+
+.lucide {
+  flex: none;
+  stroke-width: 1.5;
 }
 
 .ms-sr-only {
@@ -117,8 +142,8 @@ textarea {
   align-items: center;
   justify-content: center;
   min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  height: 20px;
+  padding: 0 4px;
   border: 1px solid var(--ms-border-2);
   border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
@@ -127,4 +152,134 @@ textarea {
   font-size: var(--ms-fs-2xs);
   line-height: 1;
   white-space: nowrap;
+}
+
+/* ---------- Press feedback: scale(.97) 160ms on every pressable ---------- */
+button:not(:disabled):active,
+[role='button']:not([aria-disabled='true']):active,
+.ms-menu__item:active:not(:disabled),
+.ms-palette__opt:active:not(:disabled),
+.ms-swatch:active,
+.ms-lighting-option:active,
+.ms-bg-btn:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Keep colour/opacity feedback, remove movement and looping animation. */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-property: opacity, color, background-color, border-color,
+      outline-color !important;
+    scroll-behavior: auto !important;
+  }
+
+  button:not(:disabled):active,
+  [role='button']:not([aria-disabled='true']):active,
+  .ms-menu__item:active:not(:disabled),
+  .ms-palette__opt:active:not(:disabled),
+  .ms-swatch:active,
+  .ms-lighting-option:active,
+  .ms-bg-btn:active {
+    transform: none;
+  }
+}
+
+/* ---------- Narrow / touch ergonomics (390px target) ---------- */
+@media (max-width: 640px), (pointer: coarse) {
+  :root {
+    --ms-drawer-collapsed-h: 40px;
+  }
+
+  .ms-btn {
+    min-height: 40px;
+  }
+
+  .ms-btn--sm {
+    min-height: 36px;
+  }
+
+  .ms-icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .ms-app .ms-input,
+  .ms-app .ms-select,
+  .ms-app .ms-palette__input,
+  .ms-app .ms-cmd__input {
+    min-height: 40px;
+    font-size: 16px;
+  }
+
+  .ms-menu__item {
+    min-height: 40px;
+  }
+
+  .ms-switchrow {
+    min-height: 40px;
+  }
+
+  .ms-app .ms-header__btn,
+  .ms-app .ms-header__search,
+  .ms-app .ms-vp-btn,
+  .ms-app .ms-hud__btn,
+  .ms-app .ms-cmd__btn,
+  .ms-app .ms-cmd__field {
+    min-height: 40px;
+  }
+
+  .ms-app .ms-header__btn,
+  .ms-app .ms-header__search,
+  .ms-app .ms-vp-btn,
+  .ms-app .ms-hud__btn,
+  .ms-app .ms-cmd__btn {
+    min-width: 40px;
+  }
+
+  .ms-app .ms-header__search {
+    flex: 0 0 40px;
+    width: 40px;
+  }
+
+  .ms-rail__btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .ms-outliner__eye {
+    width: 40px;
+    height: 40px;
+  }
+
+  .ms-outliner__row,
+  .ms-palette__opt {
+    min-height: 40px;
+  }
+
+  .ms-drawer__tab {
+    min-height: 40px;
+  }
+
+  .ms-chip__remove {
+    min-width: 28px;
+    min-height: 28px;
+  }
+}
+
+
+/* Keep scrollbar width reserved so lists and panels do not shift. */
+.ms-right__body,
+.ms-drawer__content,
+.ms-tool-panel__body,
+.ms-more-list,
+.ms-palette__list,
+.ms-cmd__pop,
+.ms-popover,
+.ms-modal__body {
+  scrollbar-gutter: stable;
 }

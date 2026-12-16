@@ -18,7 +18,10 @@ export const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 export function normalizeBackground(value: string): string {
   const trimmed = value.trim();
-  if (/^(white|dark|transparent)$/i.test(trimmed)) return trimmed.toLowerCase();
+  const lower = trimmed.toLowerCase();
+  // Light theme only: legacy 'dark' values are treated as white.
+  if (lower === 'dark') return 'white';
+  if (lower === 'white' || lower === 'transparent') return lower;
   return trimmed;
 }
 

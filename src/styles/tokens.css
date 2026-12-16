@@ -1,63 +1,67 @@
 /*
- * MolStudio design tokens.
+ * MolStudio design tokens — single light theme.
+ *
+ * Direction (unslop): a carefully ruled lab notebook — white paper, graphite
+ * grey, calm and exact. One neutral ramp, three text roles, one accent; the
+ * only saturated colours are the molecule and quantitative data.
  *
  * Sources:
- * - docs/plan-v0.4.md §3.1 layout spec: 48px left rail, 340–380px right panel
- *   (draggable + collapsible), 36–44px persistent PyMOL bar, ~240px inspector
- *   drawer, 1440×900 baseline viewport.
- * - docs/plan-v0.4.md §16.1 responsive rules: panels overlay the viewport rather
- *   than resizing the canvas; narrow screens collapse the right panel first.
- * - docs/plan-v0.4.md §16.6: colour cues for HUD / overlays / selection states.
+ * - docs/plan-v0.4.md §3.1 layout spec and §16.1 responsive rules.
+ * - docs/ui-light-redesign-plan.md §4 light token specification.
+ * - Motion rules adapted from emilkowalski/skills (MIT) and heydamir/unslop
+ *   (CC BY 4.0).
  *
  * All component styles consume these semantic variables only; no ad-hoc colours
  * or spacing numbers should be introduced inside component CSS files.
  */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
   /* ---- Surfaces (elevation ladder) ---- */
-  --ms-bg-app: #080b10;
-  --ms-bg-1: #0d1219;
-  --ms-bg-2: #111823;
-  --ms-bg-3: #16202c;
-  --ms-bg-4: #1d2937;
-  --ms-bg-viewport: #05080c;
-  --ms-bg-input: #0a0f15;
-  --ms-bg-hover: rgba(148, 163, 184, 0.08);
-  --ms-bg-pressed: rgba(148, 163, 184, 0.14);
-  --ms-bg-accent-soft: rgba(62, 197, 240, 0.12);
-  --ms-bg-accent-softer: rgba(62, 197, 240, 0.06);
-  --ms-bg-danger-soft: rgba(248, 113, 113, 0.13);
-  --ms-bg-warning-soft: rgba(251, 191, 36, 0.12);
-  --ms-bg-success-soft: rgba(52, 211, 153, 0.12);
-  --ms-bg-backdrop: rgba(3, 6, 10, 0.66);
+  --ms-bg-app: #f5f7fa;
+  --ms-bg-1: #ffffff;
+  --ms-bg-2: #ffffff;
+  --ms-bg-3: #f1f4f8;
+  --ms-bg-4: #e9edf2;
+  --ms-bg-viewport: #ffffff;
+  --ms-bg-input: #f8fafc;
+  --ms-surface-float: rgba(255, 255, 255, 0.95);
+  --ms-bg-hover: rgba(15, 23, 42, 0.045);
+  --ms-bg-pressed: rgba(15, 23, 42, 0.085);
+  --ms-bg-accent-soft: rgba(3, 105, 161, 0.1);
+  --ms-bg-accent-softer: rgba(3, 105, 161, 0.055);
+  --ms-bg-danger-soft: rgba(185, 28, 28, 0.08);
+  --ms-bg-warning-soft: rgba(180, 83, 9, 0.09);
+  --ms-bg-success-soft: rgba(21, 128, 61, 0.09);
+  --ms-bg-backdrop: rgba(226, 232, 240, 0.78);
 
-  /* ---- Text ---- */
-  --ms-text-1: #e6edf5;
-  --ms-text-2: #a9b7c7;
-  --ms-text-3: #748495;
-  --ms-text-4: #586777;
-  --ms-text-inverse: #04151d;
+  /* ---- Text (three roles + meta) ---- */
+  --ms-text-1: #0f172a;
+  --ms-text-2: #334155;
+  --ms-text-3: #526174;
+  --ms-text-4: #5d6b7d;
+  --ms-text-inverse: #ffffff;
 
   /* ---- Lines / borders (single hairline tone, no heavy boxes) ---- */
-  --ms-border-1: rgba(148, 163, 184, 0.11);
-  --ms-border-2: rgba(148, 163, 184, 0.19);
-  --ms-border-3: rgba(148, 163, 184, 0.32);
+  --ms-border-1: rgba(15, 23, 42, 0.08);
+  --ms-border-2: rgba(15, 23, 42, 0.14);
+  --ms-border-3: rgba(15, 23, 42, 0.24);
 
   /* ---- Accent & semantic hues ---- */
-  --ms-accent: #3ec5f0;
-  --ms-accent-strong: #7bd8f7;
-  --ms-accent-ink: #04202b;
-  --ms-success: #34d399;
-  --ms-warning: #fbbf24;
-  --ms-danger: #f87171;
-  --ms-danger-strong: #fca5a5;
-  --ms-ligand: #facc15;
-  --ms-pocket: #22d3ee;
-  --ms-interactions: #f472b6;
-  --ms-measure: #a78bfa;
-  --ms-selection: #60a5fa;
-  --ms-superpose: #fb923c;
+  --ms-accent: #0369a1;
+  --ms-accent-strong: #075985;
+  --ms-accent-ink: #ffffff;
+  --ms-success: #166534;
+  --ms-warning: #b45309;
+  --ms-warning-strong: #92400e;
+  --ms-danger: #b91c1c;
+  --ms-danger-strong: #991b1b;
+  --ms-ligand: #a16207;
+  --ms-pocket: #0f766e;
+  --ms-interactions: #be185d;
+  --ms-measure: #6d28d9;
+  --ms-selection: #1d4ed8;
+  --ms-superpose: #c2410c;
 
   /* ---- Compatibility badges ---- */
   --ms-compat-exact: var(--ms-success);
@@ -72,11 +76,11 @@
   --ms-font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace,
     Menlo, Consolas, "Liberation Mono", monospace;
 
-  --ms-fs-2xs: 10px;
-  --ms-fs-xs: 11px;
-  --ms-fs-sm: 12px;
-  --ms-fs-md: 13px;
-  --ms-fs-lg: 15px;
+  --ms-fs-2xs: 11px;
+  --ms-fs-xs: 12px;
+  --ms-fs-sm: 13px;
+  --ms-fs-md: 14px;
+  --ms-fs-lg: 16px;
   --ms-fs-xl: 18px;
   --ms-fs-2xl: 22px;
 
@@ -88,8 +92,6 @@
   --ms-fw-medium: 500;
   --ms-fw-semibold: 600;
 
-  --ms-tracking-wide: 0.06em;
-
   /* ---- Spacing (4px base) ---- */
   --ms-space-0: 0px;
   --ms-space-1: 4px;
@@ -100,17 +102,19 @@
   --ms-space-6: 24px;
   --ms-space-8: 32px;
 
-  /* ---- Radii ---- */
+  /* ---- Radii (xs 4 / sm 6 / md 8 / lg 12; pill only for dots + knobs) ---- */
   --ms-radius-xs: 4px;
   --ms-radius-sm: 6px;
   --ms-radius-md: 8px;
   --ms-radius-lg: 12px;
   --ms-radius-pill: 999px;
 
-  /* ---- Shadows ---- */
-  --ms-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--ms-border-2);
-  --ms-shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px var(--ms-border-2);
-  --ms-shadow-panel: -10px 0 30px rgba(0, 0, 0, 0.45);
+  /* ---- Shadows (neutral only, no coloured glow) ---- */
+  --ms-shadow-pop: 0 8px 24px rgba(15, 23, 42, 0.1), 0 0 0 1px var(--ms-border-2);
+  --ms-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--ms-border-2);
+  --ms-shadow-panel: 0 -8px 24px rgba(15, 23, 42, 0.07);
+  --ms-shadow-float: 0 4px 16px rgba(15, 23, 42, 0.1), inset 0 0 0 1px var(--ms-border-2);
+  --ms-shadow-raise: 0 2px 8px rgba(15, 23, 42, 0.08);
 
   /* ---- Layout dimensions (plan §3.1) ---- */
   --ms-header-h: 48px;
@@ -118,15 +122,18 @@
   --ms-right-w: 360px;
   --ms-right-min: 320px;
   --ms-right-max: 480px;
-  --ms-right-collapsed-w: 38px;
+  --ms-right-collapsed-w: 40px;
   --ms-drawer-h: 240px;
-  --ms-drawer-collapsed-h: 34px;
+  --ms-drawer-collapsed-h: 36px;
   --ms-drawer-handle-h: 5px;
-  --ms-command-h: 42px;
+  --ms-command-h: 44px;
   --ms-sequence-h: 48px;
   --ms-panel-w: 340px;
   --ms-hud-bottom: 12px;
-  --ms-hud-height: 38px;
+  --ms-hud-height: 40px;
+
+  /* ---- Signature: 2px ruler tick ---- */
+  --ms-tick: 2px;
 
   /* ---- Z-index ladder ---- */
   --ms-z-base: 0;
@@ -139,20 +146,14 @@
   --ms-z-toast: 90;
   --ms-z-tooltip: 95;
 
-  /* ---- Motion ---- */
-  --ms-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --ms-dur-fast: 110ms;
+  /* ---- Motion (one ease-out curve; named properties only) ---- */
+  --ms-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ms-dur-fast: 120ms;
   --ms-dur: 160ms;
   --ms-dur-slow: 220ms;
+  --ms-dur-toast: 180ms;
+  --ms-dur-modal: 200ms;
 
   /* ---- Focus ---- */
-  --ms-focus-ring: 0 0 0 2px var(--ms-bg-app), 0 0 0 4px var(--ms-accent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --ms-dur-fast: 0ms;
-    --ms-dur: 0ms;
-    --ms-dur-slow: 0ms;
-  }
+  --ms-focus-ring: 0 0 0 2px var(--ms-bg-1), 0 0 0 4px var(--ms-accent);
 }

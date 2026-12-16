@@ -43,11 +43,10 @@ function pngTopLeftPixel(png: Buffer): [number, number, number] {
   return [raw[1], raw[2], raw[3]];
 }
 
-function expectDarkPixel(pixel: [number, number, number]): void {
-  const expected = [31, 41, 55]; // default dark background #1f2937
+function expectWhitePixel(pixel: [number, number, number]): void {
+  const expected = [255, 255, 255];
   pixel.forEach((channel, index) => {
     expect(channel, `channel ${index}`).toBeGreaterThanOrEqual(expected[index]! - 12);
-    expect(channel, `channel ${index}`).toBeLessThanOrEqual(expected[index]! + 12);
   });
 }
 
@@ -320,8 +319,11 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   expect(String(state.lighting.background)).toMatch(/^(white|#ffffff)$/i);
   expect(state.scriptLines).toEqual([]);
 
-  // Capture PNG downloads a real 2× PNG with a dark background override from the
-  // live viewport (software WebGL is slow, so allow a large timeout).
+  // Capture PNG downloads a real 2× PNG with a white background override from the
+  // live viewport. Set a custom light hex first so the override is observable
+  // (software WebGL is slow, so allow a large timeout).
+  await runCommand(page, 'bg_color "#e2e8f0"');
+  await expect.poll(async () => (await getState(page)).lighting.background).toBe('#e2e8f0');
   const canvasSize = await page
     .locator('#molstudio-viewport canvas')
     .first()
@@ -334,7 +336,7 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   await expect(captureModal).toBeVisible();
   await page.locator('#ms-capture-name').fill('integrated-capture-2x');
   await page.locator('#ms-capture-scale').selectOption('2');
-  await page.locator('#ms-capture-background').selectOption('dark');
+  await page.locator('#ms-capture-background').selectOption('white');
   const capturePromise = page.waitForEvent('download', { timeout: 240_000 });
   await captureModal.getByRole('button', { name: 'Capture PNG' }).click();
   const captureDownload = await capturePromise;
@@ -344,10 +346,12 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   expect(png.length).toBeGreaterThan(10_000);
   expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   expect(pngDimensions(png)).toEqual({ width: canvasSize.width * 2, height: canvasSize.height * 2 });
-  expectDarkPixel(pngTopLeftPixel(png));
+  expectWhitePixel(pngTopLeftPixel(png));
   await expect(page.getByRole('dialog', { name: 'Capture PNG' })).toHaveCount(0);
   state = await getState(page);
-  expect(String(state.lighting.background)).toMatch(/^(white|#ffffff)$/i);
+  expect(state.lighting.background).toBe('#e2e8f0');
+  await runCommand(page, 'bg_color white');
+  await expect.poll(async () => (await getState(page)).lighting.background).toBe('white');
 
   expect(pageErrors).toEqual([]);
 });

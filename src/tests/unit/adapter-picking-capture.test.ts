@@ -227,7 +227,7 @@ describe('MolstarAdapter capturePng options', () => {
     const initialValues = helper.current;
     const initialBackground = JSON.parse(JSON.stringify(canvas3d.props.postprocessing.background));
 
-    await adapter.capturePng({ scale: 2, background: 'dark', filename: 'scaled.png' });
+    await adapter.capturePng({ scale: 2, background: '#e2e8f0', filename: 'scaled.png' });
 
     expect(helper.applied).toHaveLength(2);
     expect(helper.applied[0]).toMatchObject({
@@ -238,8 +238,8 @@ describe('MolstarAdapter capturePng options', () => {
     const draw = helper.drawSnapshots[0]!;
     expect(draw.values.resolution).toEqual({ name: 'custom', params: { width: 1440, height: 900 } });
     expect(draw.background.variant.params).toMatchObject({
-      topColor: 0x1f2937,
-      bottomColor: 0x1f2937,
+      topColor: 0xe2e8f0,
+      bottomColor: 0xe2e8f0,
     });
 
     // Restored after the capture finished.
@@ -287,6 +287,31 @@ describe('MolstarAdapter capturePng options', () => {
       bottomColor: 0xffffff,
     });
     expect(download.anchors[0]?.download).toBe('molstudio.png');
+  });
+
+  it('maps legacy dark capture background options to white', async () => {
+    download = stubDownload();
+    const { adapter, helper } = captureAdapter();
+
+    await adapter.capturePng({ background: 'dark' });
+
+    expect(helper.drawSnapshots[0]?.background.variant.params).toMatchObject({
+      topColor: 0xffffff,
+      bottomColor: 0xffffff,
+    });
+    expect(download.anchors).toHaveLength(1);
+  });
+
+  it('normalizes legacy dark projection backgrounds and keeps custom hex', () => {
+    const { adapter } = captureAdapter();
+    (adapter as any).background = 'dark';
+    expect((adapter as any).backgroundHex()).toBe('#ffffff');
+    (adapter as any).background = 'white';
+    expect((adapter as any).backgroundHex()).toBe('#ffffff');
+    (adapter as any).background = '#abc';
+    expect((adapter as any).backgroundHex()).toBe('#aabbcc');
+    (adapter as any).background = '#E2E8F0';
+    expect((adapter as any).backgroundHex()).toBe('#e2e8f0');
   });
 
   it('restores scale and background when drawing fails', async () => {

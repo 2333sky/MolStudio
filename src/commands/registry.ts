@@ -167,8 +167,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'bg_color',
-    usage: 'bg_color <white|dark|color>',
-    summary: 'Set the viewport background to white, dark, or a palette/hex color.',
+    usage: 'bg_color <white|color>',
+    summary: 'Set the viewport background to white or a palette/hex color.',
     compatibility: 'exact',
     phase: 'p0',
     handler: bgColorHandler,
@@ -291,7 +291,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'style',
     usage: 'style <lighting|background>, <value>',
-    summary: 'Set the lighting preset (classic, flat, outline, soft-shadows, publication) or background.',
+    summary: 'Set the lighting preset (classic, flat, outline, soft-shadows, publication) or background (white, palette or #rrggbb).',
     compatibility: 'extension',
     phase: 'extension',
     handler: styleHandler,

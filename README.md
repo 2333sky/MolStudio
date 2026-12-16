@@ -1,6 +1,6 @@
 # MolStudio
 
-MolStudio 是一个基于 [Mol* 5.0.0](https://molstar.org/) 的浏览器分子可视化工作台，面向结构生物学用户提供现代 GUI 交互，同时保留可复现的 PyMOL 风格单行命令、Script 会话与 Recipes。方案与验收基线见 `docs/plan-v0.4.md`，本次集成的验证记录见 [`docs/verification.md`](docs/verification.md)。
+MolStudio 是一个基于 [Mol* 5.0.0](https://molstar.org/) 的浏览器分子可视化工作台，面向结构生物学用户提供现代 GUI 交互，同时保留可复现的 PyMOL 风格单行命令、Script 会话与 Recipes。界面采用单一浅色主题（`color-scheme: light`），默认白色背景，不提供暗色主题选项。方案与验收基线见 `docs/plan-v0.4.md`，本次集成的验证记录见 [`docs/verification.md`](docs/verification.md)。
 
 ## 启动方法
 
@@ -29,7 +29,7 @@ E2E 测试说明：
   - `1hsg.pdb` SHA-256 `d430675c358060808ef614002cfdcfcfa824714d89f1240adf5749d2ba60fed2`（168,075 bytes）
   - `1hsg.cif` SHA-256 `d2ba73b5c4be05c45275571bbb4dd042347927f91c6c05038c0df5d1ce23c268`（212,124 bytes）
 - 若本机 Playwright 自带浏览器版本缺失，会回退到 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 中最新的 Chromium；也可用 `E2E_CHROMIUM_PATH` 显式指定。
-- 无 GPU 环境使用 SwiftShader 软件 WebGL，真实 Mol* 渲染很慢：完整 E2E（8 条）约需 8–10 分钟；PNG 截图 1× 约 20–25 秒，2× 约 1–2 分钟。建议单进程（`workers: 1`）运行，并给 Capture 用例留足超时。
+- 无 GPU 环境使用 SwiftShader 软件 WebGL，真实 Mol* 渲染很慢：完整 E2E（10 条）在本机实测约 9.8 分钟；PNG 截图 1× 约 20–25 秒，2× 约 1–2 分钟。建议单进程（`workers: 1`）运行，并给 Capture 用例留足超时。
 
 ## 操作示例（§13.1 / 1HSG）
 
@@ -61,16 +61,16 @@ bg_color white
 | 表示与颜色（cartoon/sticks/spheres/surface/lines） | ✅ | `show`/`hide`/`show_as`/`as`/`color`/`set_color`；Surface 以局部补丁投影，不产生子集气泡 |
 | Selection HUD 与右栏 ASHLC / Rep Chips | ✅ | 非空选区自动出现；右侧逐行/逐表示控制独立于当前选区 |
 | 双鼠标预设（Modern / PyMOL Classic） | ✅ / ◐ | 预设契约与双击聚焦/选择回滚由单元测试覆盖；浏览器 E2E 只断言默认预设 `modern`，预设切换与双击未做浏览器端验证 |
-| 磁吸 Measure 与类型切换 | ✅ / ◐ | 工具条提供 Distance / Angle / Dihedral 分段（原生 radio、支持键盘切换、切换清空已有 picks），悬停 Cartoon 优先磁吸 `CA`；真实浏览器探针验证类型切换后的状态与 1440/390/480/320 布局；8 条 E2E 覆盖默认 Distance 磁吸与隐藏原子不可磁吸，**未覆盖 Angle/Dihedral 切换或独立坐标公式对照** |
-| 无表示提示与 390 窄屏空态 | ✅ / ◐ | 载入对象但无可见表示时，视口居中显示 `Nothing shown yet` 卡片，`Show cartoon` 按钮经 `executeCommand('show cartoon, polymer')` 执行；工具面板打开时提示右移避让（`<900px` 暂时隐藏，关闭后恢复）。390px 空态标题自动换行完整显示，Measure 条在 480/320px 不溢出。以上由真实浏览器探针与改前/改后实拍验证，**未加入 8 条 E2E 断言** |
+| 磁吸 Measure 与类型切换 | ✅ / ◐ | 工具条提供 Distance / Angle / Dihedral 分段（原生 radio、支持键盘切换、切换清空已有 picks），悬停 Cartoon 优先磁吸 `CA`；真实浏览器探针验证类型切换后的状态与 1440/390/480/320 布局；全套 E2E 中交互用例覆盖默认 Distance 磁吸与隐藏原子不可磁吸，**未覆盖 Angle/Dihedral 切换或独立坐标公式对照** |
+| 无表示提示与 390 窄屏空态 | ✅ / ◐ | 载入对象但无可见表示时，视口居中显示 `Nothing shown yet` 卡片，`Show cartoon` 按钮经 `executeCommand('show cartoon, polymer')` 执行；工具面板打开时提示右移避让（`<900px` 暂时隐藏，关闭后恢复）。390px 空态标题自动换行完整显示，Measure 条在 480/320px 不溢出。以上由真实浏览器探针与改前/改后实拍验证，**未加入 E2E 断言** |
 | 3D 右键菜单 | ✅ | 配体/残基/链/口袋等上下文动作，直接拉起 Pocket/Interactions 且不污染 `(sele)` |
 | 底部 Results 抽屉与 Active Overlays | ✅ | 宽表 Results、CSV 导出、overlay 独立显隐、Focus/Sele/删除动作；展开时右栏 ASHLC 可并行操作 |
 | Pocket / Interactions | ✅ | 口袋按配体 5 Å heavy-atom/byres 几何启发式；Interactions 为 heavy-atom 几何启发式（无氢原子时给出警告），结果含参数与单位 |
 | Recipes 与 GUI 幽灵回显 | ✅ | 内置 `ligand-pocket-view`、`publication-cartoon`、`ligand-interactions`、`plddt-confidence`（无 pLDDT 数据时明确禁用并说明原因）；Recipe 为单步可撤销事务 |
 | CLI 补全、历史、错误与 Script 面板 | ✅ | 单行 `PyMOL>`、参数级补全、历史、键盘导航、错误不提交、Script 面板输出完整命令序列 |
 | 保存 / 重载项目与基础 Undo/Redo | ✅ | 项目 JSON 保存对象、选择、结果、overlay、光照、profile 与相机；重载恢复状态；Script 历史不随项目持久化 |
-| PNG 截图 | ✅ / ⚠️ | 输出真实视口 PNG（需已加载结构并挂载 Viewer），支持 1×/2×/4× 与当前/白/深背景并在出图后恢复场景；E2E 实测 2× 深背景，软件 WebGL 下较慢（1× 约 20–25 秒，2× 约 1–2 分钟） |
-| 光照预设与背景 | ✅ | Classic/Flat/Outline/Soft shadows/Publication 预设与背景色切换 |
+| PNG 截图 | ✅ / ⚠️ | 输出真实视口 PNG（需已加载结构并挂载 Viewer），支持 1×/2×/4× 与当前场景/白色背景并在出图后恢复场景；E2E 实测 2× + White 覆盖（先设自定义浅色 `#e2e8f0`，出图后恢复），软件 WebGL 下较慢（1× 约 20–25 秒，2× 约 1–2 分钟） |
+| 光照预设与背景 | ✅ | 单一浅色主题；Classic/Flat/Outline/Soft shadows/Publication 预设与背景切换，默认白色，Lighting 仅提供 White 与自定义 hex（无 Dark 选项）；旧项目/旧脚本中的 `dark` 自动映射为 `white`，自定义 `#hex` 保留用于科研出图 |
 | Superpose / Clipping / Scenes、PML 导入导出 | ❌（P1 未包含） | 本次执行范围为计划中选定的 P0 与部分 P1（双鼠标预设、HUD、3D 右键、磁吸 Measure、Results 抽屉、Recipes、幽灵回显、Pocket/Interactions）；上述 P1 能力未实现或仅保留占位 |
 | SASA、密度、轨迹、校验、突变等 P2/P3 | ❌ | 明确不在本次范围 |
 
@@ -83,7 +83,7 @@ bg_color white
 - **测量值**来自当前坐标的欧氏距离/角度/二面角；坐标或拓扑变化后是否更新取决于所选结果的 revision 语义（见验证记录）。
 - **性能未做通用承诺**：本次验证环境为 2 核 CPU、无 GPU 的 SwiftShader 软件渲染，仅记录了端到端耗时与截图耗时，不代表桌面 GPU 下的性能指标。
 - **项目持久化**：保存对象、选择、结果、overlay、光照、鼠标预设与相机；Script 行为会话记录，不写入项目文件，重载后为空。
-- **交互式 Measure 的验证边界**：距离/角度/二面角的类型切换控件与键盘操作已实现并经真实浏览器探针验证，但 8 条集成 E2E 只覆盖默认 Distance 路径；Angle/Dihedral 仍缺浏览器 E2E 与独立坐标公式对照。
+- **交互式 Measure 的验证边界**：距离/角度/二面角的类型切换控件与键盘操作已实现并经真实浏览器探针验证，但集成 E2E 中只有交互用例覆盖默认 Distance 路径；Angle/Dihedral 仍缺浏览器 E2E 与独立坐标公式对照。
 
 ## 第三方许可说明
 
@@ -107,7 +107,32 @@ bg_color white
 
 ## 验证记录与集成截图
 
-完整的命令、SHA、测试结果、T01–T27 对照、资源与耗时数据以及未验证项记录在 [`docs/verification.md`](docs/verification.md)。本次集成实拍截图位于 `docs/screenshots/integrated-*.png`（真实 Chromium + 真实 Mol*，1440×900，DPR 1）：
+完整的命令、SHA、测试结果、T01–T27 对照、资源与耗时数据以及未验证项记录在 [`docs/verification.md`](docs/verification.md)。
+
+### 当前主题：Light UI（最终代码 `16a66a7`）
+
+14 张终版实拍位于 `docs/screenshots/light-*.png`（真实 Chromium 1248 + 真实 Mol*，无 demo/无 mock，1440×900 或 390×844，DPR 1；采集于 `16a66a71a945ddd48e681690cac38a2770f4ae41`，改前基线为 `21e619f`）：
+
+- `light-01-empty-1440x900.png` — 空状态与引导卡片
+- `light-02-loaded-no-reps-1440x900.png` — 载入 1HSG、无表示提示
+- `light-03-section-13-1-1440x900.png` — §13.1 脚本结果与选区 HUD
+- `light-04-context-menu-1440x900.png` — 3D 配体右键菜单
+- `light-05-command-palette-1440x900.png` — 命令面板
+- `light-06-lighting-panel-1440x900.png` — Lighting 面板（White/自定义 hex 与 Reset）
+- `light-07-capture-dialog-1440x900.png` — Capture PNG 对话框（Current scene / White）
+- `light-08-results-pocket-1440x900.png` — Pocket 工具与 Results 抽屉
+- `light-09-results-interactions-1440x900.png` — Ligand interactions 结果与单行 Results 头部
+- `light-10-recipes-panel-1440x900.png` — Recipes 面板
+- `light-11-measure-1440x900.png` — 磁吸 CA 距离测量与 overlay
+- `light-12-console-drawer-1440x900.png` — Console 抽屉
+- `light-13-empty-390x844.png` — 390×844 空状态
+- `light-14-loaded-390x844.png` — 390×844 载入状态
+
+逐场景说明与量测见 [`docs/screenshots/README.md`](docs/screenshots/README.md)；最新完整验证（MOL-22，`16a66a7`）的 typecheck、45 条单测、build 与 10 条 E2E（10 passed，9.8m，端口 5200，日志 `/tmp/mol22/e2e.log`）记录在 [`docs/verification.md`](docs/verification.md) 的 Light UI 章节。
+
+### v0.4 历史记录（旧主题集成期）
+
+以下 `integrated-*.png`、`mol04b-*.png`、`mol07-*.png` / `mol07b-*.png` 均为 v0.4 集成期的历史记录，不再代表当前浅色主题：
 
 - `integrated-13-1.png` — §13.1 1HSG 脚本结果
 - `integrated-surface.png` — 口袋局部 Surface 补丁

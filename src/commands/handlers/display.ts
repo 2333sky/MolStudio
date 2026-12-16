@@ -380,16 +380,17 @@ export const resetHandler: CommandHandler = async (ctx, args) => {
 function parseBackground(raw: string, custom: Map<string, string>): string {
   const text = raw.trim().toLowerCase();
   if (!text) throw new Error('bg_color: missing background color.');
-  if (text === 'white' || text === 'dark') return text;
+  // Light theme only: legacy 'dark' scripts map silently to white.
+  if (text === 'white' || text === 'dark') return 'white';
   const hex = resolveColorHex(raw.trim(), custom);
   if (!hex) {
-    throw new Error(`Unknown background color '${raw}'. Use white, dark, a palette name or #rrggbb.`);
+    throw new Error(`Unknown background color '${raw}'. Use white, a palette name or #rrggbb.`);
   }
   return hex;
 }
 
 export const bgColorHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 1, 1, 'bg_color <white|dark|color>');
+  guardArgs(args, 1, 1, 'bg_color <white|color>');
   const state = ctx.state;
   const value = parseBackground(argText(args[0]), state.customColors);
   if (state.lighting.background === value) {

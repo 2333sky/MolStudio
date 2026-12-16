@@ -112,7 +112,7 @@ export function LeftToolRail() {
                 onFocus={(event) => showTooltip(tool, event.currentTarget)}
                 onBlur={hideTooltip}
               >
-                <Icon size={18} strokeWidth={1.75} />
+                <Icon size={18} strokeWidth={1.5} />
                 {hasOverlay ? <span className="ms-rail__dot" aria-hidden="true" /> : null}
                 {active ? <span className="ms-sr-only">Active</span> : null}
               </button>

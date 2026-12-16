@@ -18,17 +18,17 @@
   align-items: flex-start;
   gap: 8px;
   max-width: 100%;
-  padding: 9px 6px 9px 11px;
+  padding: 8px 8px 8px 12px;
   border: 1px solid var(--ms-border-2);
   border-left: 3px solid var(--ms-accent);
   border-radius: var(--ms-radius-md);
   background: var(--ms-bg-3);
-  box-shadow: var(--ms-shadow-pop, 0 12px 32px rgba(0, 0, 0, 0.45));
+  box-shadow: var(--ms-shadow-float);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   line-height: 1.45;
   pointer-events: auto;
-  animation: ms-toast-in var(--ms-dur) var(--ms-ease);
+  animation: ms-toast-in var(--ms-dur-toast) var(--ms-ease);
 }
 
 .ms-toast__icon {

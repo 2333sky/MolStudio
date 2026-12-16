@@ -118,73 +118,76 @@ function ResultsTab({
   return (
     <div className='ms-results' data-testid='results-panel'>
       <div className='ms-results__header'>
-        {results.length > 1 && (
-          <div className='ms-results__tabs' role='tablist' aria-label='Analysis results'>
-            {results.map((result) => (
-              <button
-                key={result.id}
-                type='button'
-                role='tab'
-                aria-selected={result.id === active.id}
-                className={classNames('ms-results__tab', result.id === active.id && 'is-active')}
-                title={result.title}
-                onClick={() => studioApi.setActiveResult(result.id)}
-              >
-                {result.title}
-              </button>
-            ))}
+        <div className='ms-results__lead'>
+          {results.length > 1 && (
+            <div className='ms-results__tabs' role='tablist' aria-label='Analysis results'>
+              {results.map((result) => (
+                <button
+                  key={result.id}
+                  type='button'
+                  role='tab'
+                  aria-selected={result.id === active.id}
+                  className={classNames('ms-results__tab', result.id === active.id && 'is-active')}
+                  title={result.title}
+                  onClick={() => studioApi.setActiveResult(result.id)}
+                >
+                  {result.title}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className='ms-results__titles'>
+            <span className='ms-results__title'>{active.title}</span>
+            {active.subtitle && <span className='ms-results__subtitle'>{active.subtitle}</span>}
           </div>
-        )}
-        <div className='ms-results__titles'>
-          <span className='ms-results__title'>{active.title}</span>
-          {active.subtitle && <span className='ms-results__subtitle'>{active.subtitle}</span>}
+          <span className={statusBadgeClass(active.status)} title='Result freshness'>
+            {status.label}
+          </span>
         </div>
-        <span className={statusBadgeClass(active.status)} title='Result freshness'>
-          {status.label}
-        </span>
-        <span className='ms-results__spacer' />
-        <button
-          type='button'
-          className='ms-btn ms-btn--ghost ms-btn--sm'
-          disabled={!active.canExportCsv || active.rows.length === 0}
-          title={active.canExportCsv ? 'Download CSV of this table' : 'CSV export is unavailable for this result'}
-          onClick={() => studioApi.exportResultCsv(active.id)}
-        >
-          <Download size={13} />
-          CSV
-        </button>
-        <button
-          type='button'
-          className='ms-btn ms-btn--ghost ms-btn--sm'
-          disabled={!active.canSaveSelection}
-          title='Save this result as a named selection'
-          onClick={() => void safeCall(() => studioApi.saveResultSelection(active.id))}
-        >
-          Save as selection
-        </button>
-        <button
-          type='button'
-          className='ms-btn ms-btn--ghost ms-btn--sm'
-          disabled={!active.canShowSticks}
-          title='Show sticks for the result target'
-          onClick={() => void safeCall(() => studioApi.showResultSticks(active.id))}
-        >
-          Show sticks
-        </button>
-        <button
-          type='button'
-          className='ms-btn ms-btn--ghost ms-btn--sm'
-          title='Delete this result (its overlay is kept unless removed separately)'
-          onClick={() => void safeCall(() => studioApi.deleteResult(active.id))}
-        >
-          <Trash2 size={13} />
-          Delete
-        </button>
+        <div className='ms-results__actions'>
+          <button
+            type='button'
+            className='ms-btn ms-btn--ghost ms-btn--sm'
+            disabled={!active.canExportCsv || active.rows.length === 0}
+            title={active.canExportCsv ? 'Download CSV of this table' : 'CSV export is unavailable for this result'}
+            onClick={() => studioApi.exportResultCsv(active.id)}
+          >
+            <Download size={16} />
+            CSV
+          </button>
+          <button
+            type='button'
+            className='ms-btn ms-btn--ghost ms-btn--sm'
+            disabled={!active.canSaveSelection}
+            title='Save this result as a named selection'
+            onClick={() => void safeCall(() => studioApi.saveResultSelection(active.id))}
+          >
+            Save as selection
+          </button>
+          <button
+            type='button'
+            className='ms-btn ms-btn--ghost ms-btn--sm'
+            disabled={!active.canShowSticks}
+            title='Show sticks for the result target'
+            onClick={() => void safeCall(() => studioApi.showResultSticks(active.id))}
+          >
+            Show sticks
+          </button>
+          <button
+            type='button'
+            className='ms-btn ms-btn--ghost ms-btn--sm'
+            title='Delete this result (its overlay is kept unless removed separately)'
+            onClick={() => void safeCall(() => studioApi.deleteResult(active.id))}
+          >
+            <Trash2 size={16} />
+            Delete
+          </button>
+        </div>
       </div>
 
       {active.status === 'stale' && (
         <p className='ms-results__banner'>
-          <TriangleAlert size={13} />
+          <TriangleAlert size={16} />
           Structure or selection changed after this analysis ran. Re-run the tool to refresh.
         </p>
       )}
@@ -192,7 +195,7 @@ function ResultsTab({
         <ul className='ms-results__warnings'>
           {active.warnings.map((warning, index) => (
             <li key={index}>
-              <TriangleAlert size={12} />
+              <TriangleAlert size={16} />
               {warning}
             </li>
           ))}
@@ -252,7 +255,7 @@ function ResultsTab({
                           void safeCall(() => studioApi.focusResultRow(active.id, row.id));
                         }}
                       >
-                        <Crosshair size={12} />
+                        <Crosshair size={16} />
                         Focus
                       </button>
                       <button
@@ -264,7 +267,7 @@ function ResultsTab({
                           void safeCall(() => studioApi.addResultRowToSelection(active.id, row.id));
                         }}
                       >
-                        <Plus size={12} />
+                        <Plus size={16} />
                         Sele
                       </button>
                     </div>
@@ -303,7 +306,7 @@ function ScriptTab({ lines }: { lines: string[] }) {
           title='Copy all script lines'
           onClick={() => void onCopy()}
         >
-          <Copy size={13} />
+          <Copy size={16} />
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
@@ -408,7 +411,7 @@ export function BottomDrawer() {
                 data-testid={`drawer-tab-${tab.id}`}
                 onClick={() => studioApi.setDrawer(true, tab.id)}
               >
-                <Icon size={13} />
+                <Icon size={16} />
                 <span>{tabLabel(tab)}</span>
               </button>
             );
@@ -426,7 +429,7 @@ export function BottomDrawer() {
           title={drawer.open ? 'Collapse drawer' : 'Expand drawer'}
           onClick={() => studioApi.setDrawer(!drawer.open, drawer.tab)}
         >
-          {drawer.open ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+          {drawer.open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
         </button>
       </div>
 

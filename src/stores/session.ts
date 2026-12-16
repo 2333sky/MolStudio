@@ -1715,7 +1715,6 @@ export class StudioSession implements StudioApi {
         { id: 'fit-all', label: 'Fit all' },
         { id: 'sep1', label: '', divider: true },
         { id: 'bg-white', label: 'White background' },
-        { id: 'bg-dark', label: 'Dark background' },
         { id: 'sep2', label: '', divider: true },
         { id: 'capture-png', label: 'Capture PNG' },
       ];
@@ -1810,9 +1809,6 @@ export class StudioSession implements StudioApi {
           return;
         case 'bg-white':
           await this.runGuiCommand('bg_color white');
-          return;
-        case 'bg-dark':
-          await this.runGuiCommand('bg_color dark');
           return;
         case 'capture-png':
           await this.capturePng({});

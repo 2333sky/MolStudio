@@ -179,7 +179,7 @@ export interface InteractionProfile {
 
 export interface LightingSettings {
   preset: LightingPreset;
-  background: string; // 'white' | 'dark' | '#hex'
+  background: string; // light theme: 'white' | '#rgb' | '#rrggbb'; legacy 'dark' normalizes to 'white'
 }
 
 export interface RecipeInfo {
