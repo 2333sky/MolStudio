@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vite/
+test-results/
+playwright-report/
+blob-report/
+*.local
+.DS_Store
+.pnpm-store/
+coverage/
