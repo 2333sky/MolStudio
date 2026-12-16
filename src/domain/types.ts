@@ -13,6 +13,7 @@ export type MousePreset = 'modern' | 'pymol';
 export type DrawerTab = 'console' | 'results' | 'script';
 export type MeasurementKind = 'distance' | 'angle' | 'dihedral';
 export type SelectMode = 'replace' | 'add' | 'subtract' | 'toggle';
+export type PickGranularity = 'atom' | 'residue' | 'chain' | 'object';
 export type LightingPreset = 'classic' | 'flat' | 'outline' | 'soft-shadows' | 'publication';
 
 export type ToolId =
@@ -217,6 +218,10 @@ export interface StudioViewState {
 
   activeTool: ToolId | null;
   toolPanel: ToolId | null;
+  /** Granularity applied to 3D pointer picks (Pick panel syncs via StudioApi). */
+  pickGranularity: PickGranularity;
+  /** Set operation applied when a pointer pick updates the current selection. */
+  pickMode: SelectMode;
   measureKind: MeasurementKind;
   measurePicks: string[];
   snap: SnapInfo | null;
@@ -283,6 +288,8 @@ export interface StudioApi {
   // Tools & layout
   setActiveTool(tool: ToolId | null): void;
   openToolPanel(tool: ToolId | null): void;
+  setPickGranularity(granularity: PickGranularity): void;
+  setPickMode(mode: SelectMode): void;
   setMeasureKind(kind: MeasurementKind): void;
   cancelMeasure(): void;
 

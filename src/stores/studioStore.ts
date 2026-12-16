@@ -118,6 +118,8 @@ const initialState: StudioViewState = {
   ghostEcho: null,
   activeTool: null,
   toolPanel: null,
+  pickGranularity: 'residue',
+  pickMode: 'replace',
   measureKind: 'distance',
   measurePicks: [],
   snap: null,
@@ -233,6 +235,12 @@ const mockApi: StudioApi = {
   },
   openToolPanel(tool) {
     setState({ toolPanel: tool });
+  },
+  setPickGranularity(granularity) {
+    setState({ pickGranularity: granularity });
+  },
+  setPickMode(mode) {
+    setState({ pickMode: mode });
   },
   setMeasureKind(kind) {
     setState({ measureKind: kind });
