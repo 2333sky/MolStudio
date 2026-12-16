@@ -61,7 +61,8 @@ bg_color white
 | 表示与颜色（cartoon/sticks/spheres/surface/lines） | ✅ | `show`/`hide`/`show_as`/`as`/`color`/`set_color`；Surface 以局部补丁投影，不产生子集气泡 |
 | Selection HUD 与右栏 ASHLC / Rep Chips | ✅ | 非空选区自动出现；右侧逐行/逐表示控制独立于当前选区 |
 | 双鼠标预设（Modern / PyMOL Classic） | ✅ / ◐ | 预设契约与双击聚焦/选择回滚由单元测试覆盖；浏览器 E2E 只断言默认预设 `modern`，预设切换与双击未做浏览器端验证 |
-| 磁吸 Measure | ✅ / ⚠️ | 交互工具当前默认 Distance（2 次拾取），悬停 Cartoon 优先磁吸 `CA`；Angle（3 拾取）与 Dihedral（4 拾取）已有引擎/StudioApi 与 CLI 命令 `angle`/`dihedral` 并实测可用，但测量工具条尚无类型切换控件（集成缺口，见验证记录） |
+| 磁吸 Measure 与类型切换 | ✅ / ◐ | 工具条提供 Distance / Angle / Dihedral 分段（原生 radio、支持键盘切换、切换清空已有 picks），悬停 Cartoon 优先磁吸 `CA`；真实浏览器探针验证类型切换后的状态与 1440/390/480/320 布局；8 条 E2E 覆盖默认 Distance 磁吸与隐藏原子不可磁吸，**未覆盖 Angle/Dihedral 切换或独立坐标公式对照** |
+| 无表示提示与 390 窄屏空态 | ✅ / ◐ | 载入对象但无可见表示时，视口居中显示 `Nothing shown yet` 卡片，`Show cartoon` 按钮经 `executeCommand('show cartoon, polymer')` 执行；工具面板打开时提示右移避让（`<900px` 暂时隐藏，关闭后恢复）。390px 空态标题自动换行完整显示，Measure 条在 480/320px 不溢出。以上由真实浏览器探针与改前/改后实拍验证，**未加入 8 条 E2E 断言** |
 | 3D 右键菜单 | ✅ | 配体/残基/链/口袋等上下文动作，直接拉起 Pocket/Interactions 且不污染 `(sele)` |
 | 底部 Results 抽屉与 Active Overlays | ✅ | 宽表 Results、CSV 导出、overlay 独立显隐、Focus/Sele/删除动作；展开时右栏 ASHLC 可并行操作 |
 | Pocket / Interactions | ✅ | 口袋按配体 5 Å heavy-atom/byres 几何启发式；Interactions 为 heavy-atom 几何启发式（无氢原子时给出警告），结果含参数与单位 |
@@ -82,7 +83,7 @@ bg_color white
 - **测量值**来自当前坐标的欧氏距离/角度/二面角；坐标或拓扑变化后是否更新取决于所选结果的 revision 语义（见验证记录）。
 - **性能未做通用承诺**：本次验证环境为 2 核 CPU、无 GPU 的 SwiftShader 软件渲染，仅记录了端到端耗时与截图耗时，不代表桌面 GPU 下的性能指标。
 - **项目持久化**：保存对象、选择、结果、overlay、光照、鼠标预设与相机；Script 行为会话记录，不写入项目文件，重载后为空。
-- **交互式 Measure UI 缺口**：Angle/Dihedral 目前只能通过 CLI 或 `StudioApi.setMeasureKind` 进入（CLI 已实测可用），测量工具条没有类型切换控件；因此 T13 的交互式 2/3/4 拾取仅部分通过 GUI 验证。
+- **交互式 Measure 的验证边界**：距离/角度/二面角的类型切换控件与键盘操作已实现并经真实浏览器探针验证，但 8 条集成 E2E 只覆盖默认 Distance 路径；Angle/Dihedral 仍缺浏览器 E2E 与独立坐标公式对照。
 
 ## 第三方许可说明
 
@@ -117,3 +118,5 @@ bg_color white
 - `integrated-reopened.png` — 项目保存后重新载入
 
 MOL-04b 的 5 项视觉修复与 demo 路径删除的改前/改后实拍（1440×900、DPR 1）位于 `docs/screenshots/mol04b-*.png`，逐条属性对照见 [`docs/screenshots/README.md`](docs/screenshots/README.md)。
+
+MOL-07 的 3D overlay 标签避让改前/改后实拍（1440×900、DPR 1，同一 1HSG 场景）位于 `docs/screenshots/mol07-before-*.png` 与 `docs/screenshots/mol07-after-*.png`；MOL-07b 的空态换行、无表示提示、Measure 类型切换、窄屏断点与工具面板避让改前/改后实拍（30 张，1440×900 / 390×844 / 1024×768 / 768×900 / 480×800 / 320×740，DPR 1）位于 `docs/screenshots/mol07b-*.png`。对应标签计数、重叠面积与验证层级见 [`docs/verification.md`](docs/verification.md)。

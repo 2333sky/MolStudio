@@ -121,6 +121,65 @@
   font-size: var(--ms-fs-2xs);
 }
 
+/* Measurement type switch -------------------------------------------------- */
+.ms-measure-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 2px;
+  border-radius: var(--ms-radius-sm);
+  background: rgba(8, 11, 16, 0.72);
+  box-shadow: inset 0 0 0 1px var(--ms-border-1);
+}
+
+.ms-measure-kind__seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--ms-radius-xs);
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    color var(--ms-dur-fast) var(--ms-ease),
+    background var(--ms-dur-fast) var(--ms-ease);
+}
+
+.ms-measure-kind__seg input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ms-measure-kind__seg:hover {
+  color: var(--ms-text-1);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ms-measure-kind__seg:has(input:checked),
+.ms-measure-kind__seg.is-active {
+  background: color-mix(in srgb, var(--ms-measure) 22%, transparent);
+  color: var(--ms-text-1);
+  font-weight: var(--ms-fw-semibold);
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.32);
+}
+
+.ms-measure-kind__seg:has(input:focus-visible) {
+  box-shadow: var(--ms-focus-ring);
+}
+
 .ms-measure-strip__picks {
   display: flex;
   flex-wrap: wrap;
@@ -671,6 +730,12 @@
   }
 }
 
+@media (max-width: 560px) {
+  .ms-measure-strip .ms-mode-strip__title {
+    display: none;
+  }
+}
+
 @media (max-width: 460px) {
   .ms-hud__lead {
     display: none;
@@ -682,6 +747,31 @@
 
   .ms-measure-strip {
     max-width: calc(100vw - 70px);
+    gap: 4px;
+    padding: 5px 6px 5px 8px;
+  }
+
+  .ms-measure-strip__row {
+    gap: 6px;
+  }
+
+  .ms-measure-kind__seg {
+    padding: 0 5px;
+  }
+}
+
+@media (max-width: 350px) {
+  .ms-measure-strip .ms-mode-strip__dot,
+  .ms-measure-strip__count {
+    display: none;
+  }
+
+  .ms-measure-strip__row {
+    gap: 4px;
+  }
+
+  .ms-measure-kind__seg {
+    padding: 0 4px;
   }
 }
 

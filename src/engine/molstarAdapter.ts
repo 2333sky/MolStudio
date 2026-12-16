@@ -37,6 +37,7 @@ import type {
   ViewerProjection,
   ViewerProjectionObject,
 } from './types';
+import { layoutOverlayLabels, OVERLAY_LABEL_PRIORITY, type OverlayLabelCandidate } from './overlayLayout';
 
 const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
 const REP_TRANSFORM: Record<RepKind, string> = {
@@ -1433,40 +1434,84 @@ export class MolstarAdapter implements ViewerPort {
       }
       return;
     }
-    let content = '';
+    // Lines and markers are always drawn; only text labels go through the
+    // collision layout so the overlay keeps its geometry but stops stacking
+    // unreadable glyphs on top of each other.
+    const parts: { markup: string; label?: OverlayLabelCandidate }[] = [];
+    const labels: OverlayLabelCandidate[] = [];
+    const addLabel = (candidate: OverlayLabelCandidate, markup: string): void => {
+      labels.push(candidate);
+      parts.push({ markup, label: candidate });
+    };
+
     for (const obj of proj.objects) {
       if (!obj.visible || obj.labels.size === 0) continue;
       for (const [key, text] of obj.labels) {
         const pt = this.projectAtom(obj.objectId, key);
         if (!pt) continue;
-        content += `<text class="ms-overlay-atom-label" x="${fmt(pt.x + 6)}" y="${fmt(pt.y - 5)}">${escapeXml(text)}</text>`;
+        const x = pt.x + 6;
+        const baseline = pt.y - 5;
+        addLabel(
+          { text, x, baseline, priority: OVERLAY_LABEL_PRIORITY.atom },
+          `<text class="ms-overlay-atom-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(text)}</text>`,
+        );
       }
     }
     for (const overlay of proj.overlays) {
       if (!overlay.visible) continue;
+      const lineLabelPriority =
+        overlay.kind === 'measurement'
+          ? OVERLAY_LABEL_PRIORITY.measurement
+          : OVERLAY_LABEL_PRIORITY.interaction;
       for (const seg of overlay.segments) {
         const from = this.projectAtom(seg.from.objectId, seg.from.key);
         const to = this.projectAtom(seg.to.objectId, seg.to.key);
         if (!from || !to) continue;
-        content += `<line class="ms-overlay-line" data-overlay-id="${escapeXml(overlay.id)}" x1="${fmt(from.x)}" y1="${fmt(from.y)}" x2="${fmt(to.x)}" y2="${fmt(to.y)}" stroke="${escapeXml(overlay.color)}" stroke-width="2"${seg.dashed ? ' stroke-dasharray="5 4"' : ''} />`;
+        parts.push({
+          markup: `<line class="ms-overlay-line" data-overlay-id="${escapeXml(overlay.id)}" x1="${fmt(from.x)}" y1="${fmt(from.y)}" x2="${fmt(to.x)}" y2="${fmt(to.y)}" stroke="${escapeXml(overlay.color)}" stroke-width="2"${seg.dashed ? ' stroke-dasharray="5 4"' : ''} />`,
+        });
         const label = seg.label;
         if (label) {
           const mx = (from.x + to.x) / 2;
           const my = (from.y + to.y) / 2;
-          content += `<text class="ms-overlay-line-label" x="${fmt(mx + 4)}" y="${fmt(my - 4)}">${escapeXml(label)}</text>`;
+          const x = mx + 4;
+          const baseline = my - 4;
+          addLabel(
+            { text: label, x, baseline, priority: lineLabelPriority },
+            `<text class="ms-overlay-line-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(label)}</text>`,
+          );
         }
       }
       for (const m of overlay.markers) {
         const pt = this.projectPoint(m.x, m.y, m.z);
         if (!pt) continue;
-        content += `<circle class="ms-overlay-marker" data-overlay-id="${escapeXml(overlay.id)}" cx="${fmt(pt.x)}" cy="${fmt(pt.y)}" r="5" fill="${escapeXml(m.color)}" stroke="#ffffff" stroke-width="1.5" />`;
-        content += `<text class="ms-overlay-marker-label" x="${fmt(pt.x + 8)}" y="${fmt(pt.y + 4)}">${escapeXml(m.label)}</text>`;
+        parts.push({
+          markup: `<circle class="ms-overlay-marker" data-overlay-id="${escapeXml(overlay.id)}" cx="${fmt(pt.x)}" cy="${fmt(pt.y)}" r="5" fill="${escapeXml(m.color)}" stroke="#ffffff" stroke-width="1.5" />`,
+        });
+        const x = pt.x + 8;
+        const baseline = pt.y + 4;
+        addLabel(
+          { text: m.label, x, baseline, priority: OVERLAY_LABEL_PRIORITY.pocketMarker },
+          `<text class="ms-overlay-marker-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(m.label)}</text>`,
+        );
       }
+    }
+    const { accepted } = layoutOverlayLabels(labels, this.overlayViewport());
+    const acceptedLabels = new Set<OverlayLabelCandidate>(accepted);
+    let content = '';
+    for (const part of parts) {
+      if (!part.label || acceptedLabels.has(part.label)) content += part.markup;
     }
     if (content !== this.lastOverlayContent) {
       svg.innerHTML = content;
       this.lastOverlayContent = content;
     }
+  }
+
+  private overlayViewport(): { width: number; height: number } {
+    const rect = this.container?.getBoundingClientRect();
+    if (!rect) return { width: 0, height: 0 };
+    return { width: rect.width, height: rect.height };
   }
 }
 

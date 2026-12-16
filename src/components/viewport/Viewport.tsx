@@ -21,6 +21,7 @@ import { useEscapeLayer } from '@/app/escapeStack';
 import { Popover } from '@/components/common/Popover';
 import { SelectionHud } from './SelectionHud';
 import { SceneContextMenu } from './SceneContextMenu';
+import { NoRepsHint } from './NoRepsHint';
 import './Viewport.css';
 
 const MEASURE_REQUIRED: Record<MeasurementKind, number> = {
@@ -40,6 +41,8 @@ const MEASURE_LABEL: Record<MeasurementKind, string> = {
   angle: 'Angle',
   dihedral: 'Dihedral',
 };
+
+const MEASURE_KINDS: readonly MeasurementKind[] = ['distance', 'angle', 'dihedral'];
 
 const MOUSE_PRESET_DETAIL: Record<MousePreset, string> = {
   modern: 'Click = focus preview · Shift+click toggles (sele)',
@@ -178,7 +181,24 @@ export function Viewport() {
           <div className="ms-measure-strip" role="status" aria-live="polite" data-testid="measure-strip">
             <div className="ms-measure-strip__row">
               <span className="ms-mode-strip__dot ms-mode-strip__dot--measure" aria-hidden="true" />
-              <span className="ms-mode-strip__title">Measure · {MEASURE_LABEL[measureKind] ?? measureKind}</span>
+              <span className="ms-mode-strip__title">Measure</span>
+              <div className="ms-measure-kind" role="radiogroup" aria-label="Measurement type">
+                {MEASURE_KINDS.map((kind) => (
+                  <label
+                    key={kind}
+                    className={classNames('ms-measure-kind__seg', measureKind === kind && 'is-active')}
+                  >
+                    <input
+                      type="radio"
+                      name="ms-measure-kind"
+                      value={kind}
+                      checked={measureKind === kind}
+                      onChange={() => studioApi.setMeasureKind(kind)}
+                    />
+                    <span>{MEASURE_LABEL[kind]}</span>
+                  </label>
+                ))}
+              </div>
               <span className="ms-measure-strip__hint">{MEASURE_HINT[measureKind] ?? 'Pick atoms'}</span>
               <span className="ms-measure-strip__count">
                 {measurePicks.length} / {requiredPicks}
@@ -316,6 +336,8 @@ export function Viewport() {
       ) : null}
 
       {showHud ? <SelectionHud /> : null}
+
+      <NoRepsHint />
 
       {showHint ? (
         <div className="ms-viewport__hint" aria-hidden="true">

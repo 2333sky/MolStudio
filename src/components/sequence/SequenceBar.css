@@ -13,6 +13,12 @@
   border-bottom: 1px solid var(--ms-border-1);
 }
 
+/* Empty-state copy wraps instead of being clipped on narrow viewports. */
+.ms-seq:has(.ms-seq__empty) {
+  height: auto;
+  min-height: var(--ms-sequence-h);
+}
+
 .ms-seq__head {
   display: flex;
   align-items: center;
@@ -54,11 +60,12 @@
 }
 
 .ms-seq__empty {
-  overflow: hidden;
+  min-width: 0;
   color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: var(--ms-lh-snug);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .ms-seq__object {
