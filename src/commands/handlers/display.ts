@@ -1,0 +1,766 @@
+import {
+  cloneSelection,
+  emptySelection,
+  selectionSize,
+  selectionSubtract,
+  selectionsEqual,
+  type AtomRecord,
+  type AtomSelection,
+} from '../../domain/atoms';
+import {
+  ensureColors,
+  ensureLabels,
+  ensureMask,
+  findObject,
+  findObjectByName,
+  nextId,
+  removeObject,
+  REP_KINDS,
+  resolveColorHex,
+  type DomainState,
+} from '../../domain/state';
+import { LIGHTING_PRESETS } from '../../domain/constants';
+import { countSelectionResidues } from '../../selection/evaluate';
+import { applyThemeColors, isColorTheme } from '../../tools/colorThemes';
+import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
+import {
+  argText,
+  formatAtomRef,
+  getRepKind,
+  parseFiniteNumber,
+  requireNonEmptyTarget,
+  RESERVED_SELECTION_NAMES,
+  resolveTarget,
+  validateSelectionName,
+} from '../helpers';
+
+function guardArgs(args: string[], min: number, max: number, usage: string): void {
+  if (args.length < min || args.length > max) throw new Error(`Usage: ${usage}`);
+}
+
+export const selectHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 2, 2, 'select <name>, <selection>');
+  const name = argText(args[0]);
+  validateSelectionName(name);
+  const exprText = argText(args[1]);
+  if (!exprText) throw new Error('Usage: select <name>, <selection>');
+  const members = ctx.resolveSelection(exprText);
+  const state = ctx.state;
+  const count = selectionSize(members);
+  const residues = countSelectionResidues(members, state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })));
+  const existing = state.selections.find((s) => s.name === name);
+  const warnings = count === 0 ? [`Selection '${name}' matched no atoms.`] : undefined;
+  if (existing) {
+    const sameDefinition = existing.expression === exprText && selectionsEqual(existing.members, members);
+    const currentSame = selectionsEqual(state.currentSelection, members);
+    existing.expression = exprText;
+    existing.members = cloneSelection(members);
+    existing.source = 'command';
+    state.currentSelection = cloneSelection(members);
+    if (!sameDefinition || !currentSame) ctx.markChanged();
+    return {
+      status: sameDefinition && currentSame ? 'noop' : 'ok',
+      message: `Selection '${name}': ${count} atoms in ${residues} residues.`,
+      warnings,
+    };
+  }
+  state.selections.push({
+    id: nextId(state, 'selection'),
+    name,
+    expression: exprText,
+    source: 'command',
+    members: cloneSelection(members),
+    highlightEnabled: false,
+  });
+  state.currentSelection = cloneSelection(members);
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message: `Selection '${name}': ${count} atoms in ${residues} residues.`,
+    warnings,
+  };
+};
+
+export const deselectHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 0, 1, 'deselect [selection]');
+  const state = ctx.state;
+  const before = cloneSelection(state.currentSelection);
+  const removeAll = args.length === 0 || argText(args[0]).toLowerCase() === 'all';
+  if (removeAll) {
+    state.currentSelection = emptySelection();
+  } else {
+    const expr = argText(args[0]);
+    if (!expr) throw new Error('Usage: deselect [selection]');
+    const sel = ctx.resolveSelection(expr);
+    state.currentSelection = selectionSubtract(state.currentSelection, sel);
+  }
+  if (selectionsEqual(before, state.currentSelection)) {
+    return { status: 'noop', message: 'Nothing selected to deselect.' };
+  }
+  const removed = selectionSize(before) - selectionSize(state.currentSelection);
+  const remaining = selectionSize(state.currentSelection);
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message: removeAll
+      ? `Cleared the current selection (${removed} atoms deselected).`
+      : `Deselected ${removed} atoms; ${remaining} atoms remain selected.`,
+  };
+};
+
+export const countAtomsHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 0, 1, 'count_atoms [selection]');
+  const state = ctx.state;
+  let selection: AtomSelection;
+  let label: string;
+  if (args.length === 0) {
+    selection = state.currentSelection;
+    label = 'current selection';
+  } else {
+    label = argText(args[0]);
+    if (!label) throw new Error('Usage: count_atoms [selection]');
+    selection = ctx.resolveSelection(label);
+  }
+  const atoms = selectionSize(selection);
+  const residues = countSelectionResidues(selection, state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })));
+  return {
+    status: 'ok',
+    message: `${label}: ${atoms} atoms in ${residues} residues.`,
+  };
+};
+
+function showRepresentation(
+  ctx: CommandContext,
+  args: string[],
+  replaceAll: boolean,
+  usage: string,
+): CommandRunResult {
+  guardArgs(args, 1, 2, usage);
+  const kind = getRepKind(args[0]);
+  const target = resolveTarget(ctx, args[1]);
+  requireNonEmptyTarget(ctx, target, replaceAll ? 'as' : 'show');
+  const state = ctx.state;
+  let added = 0;
+  let removed = 0;
+  for (const [objId, keys] of target.selection) {
+    const obj = findObject(state, objId);
+    if (!obj) continue;
+    const rec = ensureMask(state, objId);
+    for (const key of keys) {
+      if (!obj.byKey.has(key)) continue;
+      if (replaceAll) {
+        for (const other of REP_KINDS) {
+          if (other !== kind && rec[other].delete(key)) removed++;
+        }
+      }
+      if (!rec[kind].has(key)) {
+        rec[kind].add(key);
+        added++;
+      }
+    }
+  }
+  if (added === 0 && removed === 0) {
+    return {
+      status: 'noop',
+      message: `No change: ${kind} is already shown on the selected atoms.`,
+    };
+  }
+  ctx.markChanged();
+  let total = 0;
+  for (const rec of state.masks.values()) total += rec[kind].size;
+  if (replaceAll) {
+    return {
+      status: 'ok',
+      message: `Displayed ${added} atoms as ${kind}${removed ? ` (cleared ${removed} other representation assignments)` : ''}.`,
+    };
+  }
+  return {
+    status: 'ok',
+    message: `Showed ${kind} on ${added} atoms (${total} atoms in ${kind} mask).`,
+  };
+}
+
+export const showHandler: CommandHandler = (ctx, args) => showRepresentation(ctx, args, false, 'show <representation>[, <selection>]');
+
+export const showAsHandler: CommandHandler = (ctx, args) =>
+  showRepresentation(ctx, args, true, 'show_as <representation>[, <selection>]');
+
+export const hideHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 2, 'hide <representation|everything>[, <selection>]');
+  const state = ctx.state;
+  const first = argText(args[0]).toLowerCase();
+  if (first === 'everything' || first === 'all') {
+    let removed = 0;
+    if (args.length === 2) {
+      const label = argText(args[1]);
+      if (!label) throw new Error('Usage: hide everything[, <selection>]');
+      const target = ctx.resolveSelection(label);
+      for (const [objId, keys] of target) {
+        const rec = state.masks.get(objId);
+        if (!rec) continue;
+        for (const kind of REP_KINDS) {
+          for (const key of keys) if (rec[kind].delete(key)) removed++;
+        }
+      }
+    } else {
+      for (const rec of state.masks.values()) {
+        for (const kind of REP_KINDS) {
+          removed += rec[kind].size;
+          rec[kind].clear();
+        }
+      }
+      state.masks.clear();
+    }
+    if (removed === 0) return { status: 'noop', message: 'Nothing to hide.' };
+    ctx.markChanged();
+    return { status: 'ok', message: `Hid all representations (${removed} representation assignments removed).` };
+  }
+  const kind = getRepKind(args[0]);
+  const target = resolveTarget(ctx, args[1]);
+  let removed = 0;
+  for (const [objId, keys] of target.selection) {
+    const rec = state.masks.get(objId);
+    if (!rec) continue;
+    for (const key of keys) if (rec[kind].delete(key)) removed++;
+  }
+  if (removed === 0) return { status: 'noop', message: `Nothing to hide: ${kind} is not shown on the selected atoms.` };
+  ctx.markChanged();
+  return { status: 'ok', message: `Hid ${kind} on ${removed} atoms.` };
+};
+
+export const colorHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 2, 'color <color>[, <selection>]');
+  const state = ctx.state;
+  const rawColor = argText(args[0]);
+  if (!rawColor) throw new Error('Usage: color <color>[, <selection>]');
+  if (isColorTheme(rawColor)) {
+    const themeTarget = resolveTarget(ctx, args[1]);
+    requireNonEmptyTarget(ctx, themeTarget, 'color');
+    const result = applyThemeColors(state, themeTarget.selection, rawColor);
+    if (result.changed === 0) {
+      return {
+        status: 'noop',
+        message: `No color changes: atoms already use the ${rawColor} theme colors.`,
+      };
+    }
+    ctx.markChanged();
+    return {
+      status: 'ok',
+      message: `Colored ${result.changed} atoms by ${rawColor} theme.`,
+    };
+  }
+  const hex = resolveColorHex(rawColor, state.customColors);
+  if (!hex) {
+    throw new Error(
+      `Unknown color '${rawColor}'. Use a palette name, #rrggbb, or define one with set_color.`,
+    );
+  }
+  const target = resolveTarget(ctx, args[1]);
+  requireNonEmptyTarget(ctx, target, 'color');
+  let changed = 0;
+  for (const [objId, keys] of target.selection) {
+    const obj = findObject(state, objId);
+    if (!obj) continue;
+    for (const key of keys) {
+      if (!obj.byKey.has(key)) continue;
+      const map = ensureColors(state, objId);
+      if (map.get(key) !== hex) {
+        map.set(key, hex);
+        changed++;
+      }
+    }
+  }
+  if (changed === 0) {
+    return {
+      status: 'noop',
+      message: `No color changes: ${selectionSize(target.selection)} atoms are already ${rawColor.toLowerCase()} (${hex}).`,
+    };
+  }
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message: `Colored ${changed} atoms ${rawColor.toLowerCase()} (${hex}).`,
+  };
+};
+
+function parseColorSpec(spec: string, custom: Map<string, string>): string {
+  const text = spec.trim();
+  if (text.startsWith('[')) {
+    if (!text.endsWith(']')) {
+      throw new Error(`set_color: expected [r, g, b] with three components in 0..1, got '${text}'.`);
+    }
+    const parts = text.slice(1, -1).split(',').map((p) => p.trim());
+    if (parts.length !== 3 || parts.some((p) => p === '')) {
+      throw new Error(`set_color: expected [r, g, b] with three components in 0..1, got '${text}'.`);
+    }
+    const values: number[] = [];
+    for (const part of parts) {
+      if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(part)) {
+        throw new Error(`set_color: RGB component '${part}' is not a number.`);
+      }
+      const v = Number(part);
+      if (!Number.isFinite(v) || v < 0 || v > 1) {
+        throw new Error(`set_color: RGB components must be in 0..1 (got '${part}').`);
+      }
+      values.push(v);
+    }
+    return `#${values.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
+  }
+  if (text.startsWith('#')) {
+    const hex = resolveColorHex(text, custom);
+    if (!hex) throw new Error(`set_color: invalid hex color '${text}'. Expected #rrggbb.`);
+    return hex;
+  }
+  const hex = resolveColorHex(argText(text), custom);
+  if (!hex) {
+    throw new Error(
+      `set_color: expected [r, g, b] (0..1), #rrggbb, or an existing color name; got '${text}'.`,
+    );
+  }
+  return hex;
+}
+
+export const setColorHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 2, 2, 'set_color <name>, [r, g, b] | #rrggbb | <color>');
+  const state = ctx.state;
+  const name = argText(args[0]).toLowerCase();
+  if (!/^[a-z][a-z0-9_]*$/.test(name)) {
+    throw new Error(
+      `Invalid color name '${argText(args[0])}'. Use letters, digits and underscores, starting with a letter.`,
+    );
+  }
+  const hex = parseColorSpec(args[1], state.customColors);
+  const existing = state.customColors.get(name);
+  if (existing === hex) {
+    return { status: 'noop', message: `Color '${name}' is already defined as ${hex}.` };
+  }
+  state.customColors.set(name, hex);
+  ctx.markChanged();
+  return { status: 'ok', message: `Defined color ${name} = ${hex}.` };
+};
+
+export const zoomHandler: CommandHandler = async (ctx, args) => {
+  guardArgs(args, 0, 2, 'zoom [selection[, buffer]]');
+  const target =
+    args.length === 0
+      ? { selection: ctx.resolveSelection('all'), label: 'all', explicit: false }
+      : { selection: ctx.resolveSelection(argText(args[0])), label: argText(args[0]), explicit: true };
+  if (args.length > 0 && !target.label) throw new Error('Usage: zoom [selection[, buffer]]');
+  requireNonEmptyTarget(ctx, target, 'zoom');
+  let buffer = 0;
+  if (args.length === 2) {
+    buffer = parseFiniteNumber(args[1], 'zoom buffer');
+    if (buffer < 0) throw new Error(`zoom: buffer must be ≥ 0 Å (got ${buffer}).`);
+  }
+  await ctx.focusAtoms(target.selection, { buffer, centerOnly: false });
+  return {
+    status: 'ok',
+    message: `Zoomed to ${target.label}${args.length === 2 ? ` (buffer ${buffer} Å)` : ''}.`,
+  };
+};
+
+export const centerHandler: CommandHandler = async (ctx, args) => {
+  guardArgs(args, 0, 1, 'center [selection]');
+  const target =
+    args.length === 0
+      ? { selection: ctx.resolveSelection('all'), label: 'all', explicit: false }
+      : { selection: ctx.resolveSelection(argText(args[0])), label: argText(args[0]), explicit: true };
+  if (args.length > 0 && !target.label) throw new Error('Usage: center [selection]');
+  requireNonEmptyTarget(ctx, target, 'center');
+  await ctx.focusAtoms(target.selection, { buffer: 0, centerOnly: true });
+  return { status: 'ok', message: `Centered on ${target.label}.` };
+};
+
+export const resetHandler: CommandHandler = async (ctx, args) => {
+  guardArgs(args, 0, 0, 'reset');
+  await ctx.resetCamera();
+  return { status: 'ok', message: 'Camera reset.' };
+};
+
+function parseBackground(raw: string, custom: Map<string, string>): string {
+  const text = raw.trim().toLowerCase();
+  if (!text) throw new Error('bg_color: missing background color.');
+  if (text === 'white' || text === 'dark') return text;
+  const hex = resolveColorHex(raw.trim(), custom);
+  if (!hex) {
+    throw new Error(`Unknown background color '${raw}'. Use white, dark, a palette name or #rrggbb.`);
+  }
+  return hex;
+}
+
+export const bgColorHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 1, 'bg_color <white|dark|color>');
+  const state = ctx.state;
+  const value = parseBackground(argText(args[0]), state.customColors);
+  if (state.lighting.background === value) {
+    return { status: 'noop', message: `Background is already ${value}.` };
+  }
+  state.lighting.background = value;
+  ctx.markChanged();
+  return { status: 'ok', message: `Background set to ${value}.` };
+};
+
+export const styleHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 2, 2, 'style <lighting|background>, <value>');
+  const state = ctx.state;
+  const prop = argText(args[0]).toLowerCase();
+  const value = argText(args[1]);
+  if (prop === 'lighting') {
+    const preset = value.toLowerCase();
+    const match = LIGHTING_PRESETS.find((p) => p.id === preset);
+    if (!match) {
+      throw new Error(
+        `Unknown lighting preset '${value}'. Supported presets: ${LIGHTING_PRESETS.map((p) => p.id).join(', ')}.`,
+      );
+    }
+    if (state.lighting.preset === match.id) {
+      return { status: 'noop', message: `Lighting preset is already '${match.id}'.` };
+    }
+    state.lighting.preset = match.id;
+    ctx.markChanged();
+    return { status: 'ok', message: `Lighting preset set to '${match.id}'.` };
+  }
+  if (prop === 'background') {
+    const bg = parseBackground(value, state.customColors);
+    if (state.lighting.background === bg) {
+      return { status: 'noop', message: `Background is already ${bg}.` };
+    }
+    state.lighting.background = bg;
+    ctx.markChanged();
+    return { status: 'ok', message: `Background set to ${bg}.` };
+  }
+  throw new Error(`Unsupported style property '${prop}'. Supported properties: lighting, background.`);
+};
+
+function setObjectEnabled(ctx: CommandContext, args: string[], enabled: boolean): CommandRunResult {
+  const command = enabled ? 'enable' : 'disable';
+  guardArgs(args, 1, 1, `${command} <object|selection>`);
+  const state = ctx.state;
+  const cleaned = argText(args[0]);
+  if (!cleaned) throw new Error(`Usage: ${command} <object|selection>`);
+  let targetIds: string[];
+  const direct = findObjectByName(state, cleaned);
+  if (direct) {
+    targetIds = [direct.id];
+  } else {
+    const sel = ctx.resolveSelection(cleaned);
+    targetIds = [...sel.keys()].filter((id) => !!findObject(state, id));
+    if (targetIds.length === 0) throw new Error(`${command}: no objects matched '${cleaned}'.`);
+  }
+  const changedIds: string[] = [];
+  for (const id of targetIds) {
+    const current = state.objectVisible.get(id) ?? true;
+    if (current !== enabled) {
+      state.objectVisible.set(id, enabled);
+      changedIds.push(id);
+    }
+  }
+  if (changedIds.length === 0) {
+    return {
+      status: 'noop',
+      message: enabled
+        ? `All matched objects are already enabled (${targetIds.join(', ')}).`
+        : `All matched objects are already disabled (${targetIds.join(', ')}).`,
+    };
+  }
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message: `${enabled ? 'Enabled' : 'Disabled'} ${changedIds.length} object${changedIds.length === 1 ? '' : 's'}: ${changedIds.join(', ')}.`,
+  };
+}
+
+export const enableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx, args, true);
+export const disableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx, args, false);
+
+export const deleteHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 1, 'delete <object|named selection>');
+  const state = ctx.state;
+  const cleaned = argText(args[0]);
+  if (!cleaned) throw new Error('Usage: delete <object|named selection>');
+  const obj = findObjectByName(state, cleaned);
+  if (obj) {
+    const atomCount = obj.atoms.length;
+    const name = obj.name;
+    removeObject(state, obj.id);
+    // Prune overlays of surviving results and drop overlays that became empty.
+    state.overlays = state.overlays
+      .map((ov) => {
+        const members: AtomSelection = new Map();
+        for (const [oid, keys] of ov.members) {
+          const live = findObject(state, oid)?.byKey;
+          if (!live) continue;
+          const keep = new Set<string>();
+          for (const k of keys) if (live.has(k)) keep.add(k);
+          if (keep.size) members.set(oid, keep);
+        }
+        return { ...ov, members };
+      })
+      .filter((ov) => selectionSize(ov.members) > 0);
+    ctx.markChanged();
+    return { status: 'ok', message: `Deleted object '${name}' (${atomCount} atoms).` };
+  }
+  const selIndex = state.selections.findIndex((s) => s.name === cleaned);
+  if (selIndex >= 0) {
+    const sel = state.selections[selIndex];
+    state.selections.splice(selIndex, 1);
+    ctx.markChanged();
+    return { status: 'ok', message: `Deleted selection '${sel.name}'.` };
+  }
+  throw new Error(`Nothing named '${cleaned}' found to delete.`);
+};
+
+export const setNameHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 2, 2, 'set_name <old>, <new>');
+  const state = ctx.state;
+  const oldName = argText(args[0]);
+  const newName = argText(args[1]);
+  if (!oldName || !newName) throw new Error('Usage: set_name <old>, <new>');
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.\-]*$/.test(newName)) {
+    throw new Error(
+      `Invalid name '${newName}'. Use letters, digits, '_', '-' and '.' (no spaces).`,
+    );
+  }
+  if (newName === oldName) return { status: 'noop', message: `Name is already '${oldName}'.` };
+  const obj = findObjectByName(state, oldName);
+  if (obj) {
+    const clash = state.objects.find(
+      (o) => o.id !== obj.id && o.name.toLowerCase() === newName.toLowerCase(),
+    );
+    if (clash) throw new Error(`An object named '${newName}' already exists.`);
+    const before = obj.name;
+    obj.name = newName;
+    ctx.markChanged();
+    return { status: 'ok', message: `Renamed object '${before}' to '${newName}'.` };
+  }
+  const sel = state.selections.find((s) => s.name === oldName);
+  if (sel) {
+    validateSelectionName(newName);
+    const clash = state.selections.find((s) => s.id !== sel.id && s.name === newName);
+    if (clash) throw new Error(`A selection named '${newName}' already exists.`);
+    const before = sel.name;
+    sel.name = newName;
+    ctx.markChanged();
+    return { status: 'ok', message: `Renamed selection '${before}' to '${newName}'.` };
+  }
+  throw new Error(`Nothing named '${oldName}' found to rename.`);
+};
+
+const LABEL_FIELDS = new Set(['resn', 'resi', 'chain', 'name', 'elem', 'object']);
+type LabelFormatter = { clear: true } | { clear: false; format: (atom: AtomRecord, objectName: string) => string };
+
+function splitTopLevelPlus(expr: string): string[] {
+  const terms: string[] = [];
+  let current = '';
+  let quote: string | null = null;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && i + 1 < expr.length) current += expr[++i];
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '+') {
+      terms.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (quote) throw new Error('label: unterminated quoted literal in format expression.');
+  terms.push(current.trim());
+  return terms;
+}
+
+function tryParseLabelExpression(expr: string): LabelFormatter | null {
+  const terms = splitTopLevelPlus(expr);
+  if (terms.length === 0) return null;
+  const parsed: ({ kind: 'field'; name: string } | { kind: 'literal'; text: string })[] = [];
+  for (const term of terms) {
+    if (!term) return null;
+    if (term.length >= 2 && (term[0] === '"' || term[0] === "'") && term[term.length - 1] === term[0]) {
+      parsed.push({ kind: 'literal', text: term.slice(1, -1).replace(/\\(.)/g, '$1') });
+      continue;
+    }
+    if (LABEL_FIELDS.has(term)) {
+      parsed.push({ kind: 'field', name: term });
+      continue;
+    }
+    return null;
+  }
+  return {
+    clear: false,
+    format: (atom, objectName) =>
+      parsed
+        .map((p) => {
+          if (p.kind === 'literal') return p.text;
+          switch (p.name) {
+            case 'resn':
+              return atom.resn;
+            case 'resi':
+              return atom.resi;
+            case 'chain':
+              return atom.chain;
+            case 'name':
+              return atom.name;
+            case 'elem':
+              return atom.elem;
+            case 'object':
+              return objectName;
+            default:
+              return '';
+          }
+        })
+        .join(''),
+  };
+}
+
+function parseLabelFormat(rawArg: string): LabelFormatter {
+  const raw = rawArg.trim();
+  if (raw === '' || raw === '""' || raw === "''") return { clear: true };
+  // PyMOL-style template: "text %s ..." % (resn, resi)
+  const templateMatch = /^(["'])([\s\S]*)\1\s*%\s*\(([\s\S]*)\)$/.exec(raw);
+  if (templateMatch) {
+    const template = templateMatch[2];
+    const fields = templateMatch[3].split(',').map((f) => f.trim()).filter((f) => f !== '');
+    if (fields.length === 0) throw new Error('label: template field list is empty.');
+    for (const f of fields) {
+      if (!LABEL_FIELDS.has(f)) {
+        throw new Error(`label: unsupported field '${f}' (supported: resn, resi, chain, name, elem, object).`);
+      }
+    }
+    const pieces: string[] = [];
+    let fieldIndex = 0;
+    for (let i = 0; i < template.length; i++) {
+      const ch = template[i];
+      if (ch !== '%') {
+        pieces.push(ch);
+        continue;
+      }
+      if (i + 1 >= template.length) throw new Error('label: trailing % in template.');
+      const next = template[i + 1];
+      if (next === '%') {
+        pieces.push('%');
+        i++;
+        continue;
+      }
+      if (!/[sdifg]/.test(next)) {
+        throw new Error(`label: unsupported format specifier '%${next}' in template.`);
+      }
+      if (fieldIndex >= fields.length) {
+        throw new Error(
+          `label: template has more placeholders than fields (expected ${fields.length}).`,
+        );
+      }
+      const marker = `\u0000${fieldIndex++}\u0000`;
+      pieces.push(`%${next}`, marker);
+      i++;
+    }
+    if (fieldIndex !== fields.length) {
+      throw new Error(
+        `label: template has ${fieldIndex} placeholder${fieldIndex === 1 ? '' : 's'} but ${fields.length} field${fields.length === 1 ? '' : 's'}.`,
+      );
+    }
+    const joined = pieces.join('');
+    return {
+      clear: false,
+      format: (atom, objectName) => {
+        let out = joined;
+        fields.forEach((f, idx) => {
+          const value = labelFieldValue(f, atom, objectName);
+          out = out.replace(new RegExp(`%[sdifg]\\u0000${idx}\\u0000`, 'g'), value);
+          out = out.replace(new RegExp(`\\u0000${idx}\\u0000`, 'g'), '');
+        });
+        return out;
+      },
+    };
+  }
+  const quoted =
+    raw.length >= 2 && (raw[0] === '"' || raw[0] === "'") && raw[raw.length - 1] === raw[0];
+  if (quoted) {
+    const inner = raw.slice(1, -1).replace(/\\(.)/g, '$1');
+    if (inner.trim() === '') return { clear: true };
+    const expr = tryParseLabelExpression(inner);
+    if (expr) return expr;
+    // A quoted string that is not a valid field expression is a literal label.
+    return { clear: false, format: () => inner };
+  }
+  const expr = tryParseLabelExpression(raw);
+  if (expr) return expr;
+  throw new Error(
+    `label: cannot parse format '${raw}'. Use a field expression like resn+resi, 'resn + " " + resi' (fields: resn, resi, chain, name, elem, object), "..." % (resn, resi), or "" to clear.`,
+  );
+}
+
+function labelFieldValue(field: string, atom: AtomRecord, objectName: string): string {
+  switch (field) {
+    case 'resn':
+      return atom.resn;
+    case 'resi':
+      return atom.resi;
+    case 'chain':
+      return atom.chain;
+    case 'name':
+      return atom.name;
+    case 'elem':
+      return atom.elem;
+    case 'object':
+      return objectName;
+    default:
+      return '';
+  }
+}
+
+export const labelHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 2, 2, 'label <selection>, <format>');
+  const state = ctx.state;
+  const targetArg = argText(args[0]);
+  if (!targetArg) throw new Error('Usage: label <selection>, <format>');
+  const target = ctx.resolveSelection(targetArg);
+  requireNonEmptyTarget(ctx, { selection: target, label: targetArg, explicit: true }, 'label');
+  const formatter = parseLabelFormat(args[1]);
+  let changed = 0;
+  for (const [objId, keys] of target) {
+    const obj = findObject(state, objId);
+    if (!obj) continue;
+    const existing = state.labels.get(objId);
+    for (const key of keys) {
+      const atom = obj.byKey.get(key);
+      if (!atom) continue;
+      if (formatter.clear) {
+        if (existing?.delete(key)) changed++;
+      } else {
+        const text = formatter.format(atom, obj.name);
+        if (text === '') {
+          if (existing?.delete(key)) changed++;
+        } else if (existing?.get(key) !== text) {
+          ensureLabels(state, objId).set(key, text);
+          changed++;
+        }
+      }
+    }
+    if (existing && existing.size === 0) state.labels.delete(objId);
+  }
+  if (changed === 0) {
+    return { status: 'noop', message: formatter.clear ? 'No labels to clear.' : 'No label changes.' };
+  }
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message: formatter.clear ? `Cleared labels from ${changed} atoms.` : `Labeled ${changed} atoms.`,
+  };
+};
+
+/** Helper used by session GUI APIs to compute atom labels for display (not exported to commands). */
+export function formatLabelForAtom(atom: AtomRecord, objectName: string, template: string): string {
+  const parsed = parseLabelFormat(template);
+  return parsed.clear ? '' : parsed.format(atom, objectName);
+}
+
+export { formatAtomRef };

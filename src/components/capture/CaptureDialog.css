@@ -1,0 +1,51 @@
+/* Capture PNG dialog. */
+
+.ms-capture__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ms-capture__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ms-capture__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-2);
+  color: var(--ms-text-2);
+  font-size: var(--ms-fs-xs);
+  line-height: 1.5;
+}
+
+.ms-capture__note > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ms-accent-strong);
+}
+
+.ms-capture__note p {
+  margin: 0;
+}
+
+.ms-capture__blocker {
+  margin: 0;
+  color: var(--ms-warning);
+}
+
+.ms-capture__spinner {
+  animation: ms-spin 0.8s linear infinite;
+}
+
+@media (max-width: 480px) {
+  .ms-capture__grid {
+    grid-template-columns: 1fr;
+  }
+}

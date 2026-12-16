@@ -1,0 +1,331 @@
+import type { CommandContext, CommandHandler, CommandSpec } from './context';
+import {
+  angleHandler,
+  dihedralHandler,
+  distanceHandler,
+  interactionsHandler,
+  pocketHandler,
+} from './handlers/analysis';
+import {
+  bgColorHandler,
+  centerHandler,
+  colorHandler,
+  countAtomsHandler,
+  deleteHandler,
+  deselectHandler,
+  disableHandler,
+  enableHandler,
+  hideHandler,
+  labelHandler,
+  resetHandler,
+  selectHandler,
+  setColorHandler,
+  setNameHandler,
+  showAsHandler,
+  showHandler,
+  styleHandler,
+  zoomHandler,
+} from './handlers/display';
+import {
+  buildHelpMessage,
+  fetchHandler,
+  loadHandler,
+  pngHandler,
+  redoHandler,
+  undoHandler,
+} from './handlers/system';
+
+function unsupportedHandler(name: string): CommandHandler {
+  return () => {
+    throw new Error(
+      `${name} is not available in this build (P1). MolStudio v0.4 implements the P0 command set plus the pocket, interactions and style extensions.`,
+    );
+  };
+}
+
+const helpHandler: CommandHandler = (ctx, args) => {
+  void ctx;
+  if (args.length > 1) throw new Error('Usage: help [command]');
+  return {
+    status: 'ok',
+    message: buildHelpMessage(COMMAND_SPECS, args.length === 1 ? args[0] : undefined),
+  };
+};
+
+export const COMMAND_SPECS: CommandSpec[] = [
+  {
+    name: 'fetch',
+    usage: 'fetch <pdbId|url>',
+    summary: 'Download a structure from RCSB (4-character ID) or an http(s) URL and load it as a new object.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: fetchHandler,
+  },
+  {
+    name: 'load',
+    usage: 'load [url]',
+    summary: 'Load a structure: with no argument opens the local PDB/mmCIF file picker; with a URL downloads it.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: loadHandler,
+  },
+  {
+    name: 'select',
+    usage: 'select <name>, <selection>',
+    summary: 'Create or redefine a named selection, evaluate it, and make it the current selection.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: selectHandler,
+  },
+  {
+    name: 'deselect',
+    usage: 'deselect [selection|all]',
+    summary: 'Remove atoms from the current selection (no argument or "all" clears it).',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: deselectHandler,
+  },
+  {
+    name: 'count_atoms',
+    usage: 'count_atoms [selection]',
+    summary: 'Count atoms and residues in a selection (defaults to the current selection).',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: countAtomsHandler,
+  },
+  {
+    name: 'show',
+    usage: 'show <cartoon|sticks|spheres|surface|lines>[, <selection>]',
+    summary: 'Add a representation to the mask for the selected atoms (union; idempotent).',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: showHandler,
+  },
+  {
+    name: 'hide',
+    usage: 'hide <representation|everything>[, <selection>]',
+    summary: 'Remove representation assignments for the selected atoms, or clear all masks with "everything".',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: hideHandler,
+  },
+  {
+    name: 'show_as',
+    usage: 'show_as <representation>[, <selection>]',
+    summary: 'Replace all other representation assignments on the selected atoms with one representation.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: showAsHandler,
+  },
+  {
+    name: 'as',
+    usage: 'as <representation>[, <selection>]',
+    summary: 'Compatibility alias of show_as: replace the representation of the selected atoms.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: showAsHandler,
+  },
+  {
+    name: 'color',
+    usage: 'color <color>[, <selection>]',
+    summary: 'Color atoms (palette name, custom set_color name, or #rrggbb; latest assignment wins).',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: colorHandler,
+  },
+  {
+    name: 'set_color',
+    usage: 'set_color <name>, [r, g, b] | #rrggbb | <color>',
+    summary: 'Define a custom named color (RGB components in 0..1, hex, or copy an existing color).',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: setColorHandler,
+  },
+  {
+    name: 'zoom',
+    usage: 'zoom [selection[, buffer]]',
+    summary: 'Move the camera to frame a selection with an optional buffer in Å.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: zoomHandler,
+  },
+  {
+    name: 'center',
+    usage: 'center [selection]',
+    summary: 'Center the camera on a selection without changing zoom.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: centerHandler,
+  },
+  {
+    name: 'reset',
+    usage: 'reset',
+    summary: 'Reset the camera to its initial snapshot.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: resetHandler,
+  },
+  {
+    name: 'bg_color',
+    usage: 'bg_color <white|dark|color>',
+    summary: 'Set the viewport background to white, dark, or a palette/hex color.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: bgColorHandler,
+  },
+  {
+    name: 'enable',
+    usage: 'enable <object|selection>',
+    summary: 'Make matching objects visible without touching their representation masks.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: enableHandler,
+  },
+  {
+    name: 'disable',
+    usage: 'disable <object|selection>',
+    summary: 'Hide matching objects without touching their representation masks.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: disableHandler,
+  },
+  {
+    name: 'delete',
+    usage: 'delete <object|named selection>',
+    summary: 'Delete an object (with its masks, colors, labels, measurements and dependent results) or a named selection.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: deleteHandler,
+  },
+  {
+    name: 'set_name',
+    usage: 'set_name <old>, <new>',
+    summary: 'Rename an object or named selection.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: setNameHandler,
+  },
+  {
+    name: 'label',
+    usage: 'label <selection>, <format>',
+    summary: 'Attach atom labels from a field expression (resn+resi, name, "text %s" % (resn, resi)); "" clears.',
+    compatibility: 'approximate',
+    phase: 'p0',
+    details:
+      'Supported fields: resn, resi, chain, name, elem, object. Format forms: field expression joined with +, quoted literal, PyMOL-style template "..." % (field, ...) with %s/%d/%i/%f/%g, or "" to clear. Use sele for the current selection.',
+    handler: labelHandler,
+  },
+  {
+    name: 'distance',
+    usage: 'distance [name,] <selection1>, <selection2>',
+    summary: 'Measure a distance in Å (closest pair when either selection has multiple atoms) and add a result + overlay.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: distanceHandler,
+  },
+  {
+    name: 'angle',
+    usage: 'angle [name,] <selection1>, <selection2>, <selection3>',
+    summary: 'Measure an angle in degrees from three single-atom selections.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: angleHandler,
+  },
+  {
+    name: 'dihedral',
+    usage: 'dihedral [name,] <selection1>, <selection2>, <selection3>, <selection4>',
+    summary: 'Measure a signed dihedral angle in degrees from four single-atom selections.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: dihedralHandler,
+  },
+  {
+    name: 'png',
+    usage: 'png [filename]',
+    summary: 'Capture the current viewport as a PNG image.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: pngHandler,
+  },
+  {
+    name: 'help',
+    usage: 'help [command]',
+    summary: 'List supported commands or describe one command and its compatibility tag.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: helpHandler,
+  },
+  {
+    name: 'undo',
+    usage: 'undo',
+    summary: 'Undo the last committed change.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: undoHandler,
+  },
+  {
+    name: 'redo',
+    usage: 'redo',
+    summary: 'Redo the last undone change.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: redoHandler,
+  },
+  // Extensions beyond classic PyMOL commands.
+  {
+    name: 'pocket',
+    usage: 'pocket [selection[, cutoff]]',
+    summary: 'Detect binding-pocket residues around the reference selection (default current selection, 5 Å, heavy atoms, byres).',
+    compatibility: 'extension',
+    phase: 'extension',
+    handler: pocketHandler,
+  },
+  {
+    name: 'interactions',
+    usage: 'interactions [selection[, cutoff]]',
+    summary: 'Classify ligand–protein contacts (salt bridge, H-bond, hydrophobic) around the ligand selection.',
+    compatibility: 'extension',
+    phase: 'extension',
+    handler: interactionsHandler,
+  },
+  {
+    name: 'style',
+    usage: 'style <lighting|background>, <value>',
+    summary: 'Set the lighting preset (classic, flat, outline, soft-shadows, publication) or background.',
+    compatibility: 'extension',
+    phase: 'extension',
+    handler: styleHandler,
+  },
+  // P1 placeholders: explicitly unsupported in this build.
+  ...(
+    [
+      ['set', 'set <setting>, <value>'],
+      ['unset', 'unset <setting>'],
+      ['clip', 'clip <near|far|slab|off>[, distance]'],
+      ['orient', 'orient [selection]'],
+      ['scene', 'scene <store|recall|list>[, name]'],
+      ['view', 'view <alignment|store|recall|reset>[, args]'],
+      ['save', 'save <path>'],
+      ['align', 'align <mobile>, <target>'],
+    ] as [string, string][]
+  ).map(
+    ([name, usage]): CommandSpec => ({
+      name,
+      usage,
+      summary: 'P1 command — not implemented in this build.',
+      compatibility: 'unsupported',
+      phase: 'p1',
+      handler: unsupportedHandler(name),
+    }),
+  ),
+];
+
+export const COMMAND_REGISTRY: Map<string, CommandSpec> = new Map(
+  COMMAND_SPECS.map((spec) => [spec.name, spec]),
+);
+
+export function getCommandSpec(name: string): CommandSpec | undefined {
+  return COMMAND_REGISTRY.get(name.toLowerCase());
+}
+
+export type { CommandContext };

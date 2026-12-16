@@ -1,0 +1,108 @@
+/* Toast stack: engine toast + UI transport notice. Sits above the PyMOL> bar. */
+
+.ms-toasts {
+  position: fixed;
+  right: 14px;
+  bottom: calc(var(--ms-command-h) + 16px);
+  z-index: var(--ms-z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(380px, calc(100vw - 28px));
+  pointer-events: none;
+}
+
+.ms-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  padding: 9px 6px 9px 11px;
+  border: 1px solid var(--ms-border-2);
+  border-left: 3px solid var(--ms-accent);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-bg-3);
+  box-shadow: var(--ms-shadow-pop, 0 12px 32px rgba(0, 0, 0, 0.45));
+  color: var(--ms-text-1);
+  font-size: var(--ms-fs-sm);
+  line-height: 1.45;
+  pointer-events: auto;
+  animation: ms-toast-in var(--ms-dur) var(--ms-ease);
+}
+
+.ms-toast__icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ms-accent-strong);
+}
+
+.ms-toast__message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ms-toast__close {
+  flex: none;
+  margin-top: -2px;
+}
+
+.ms-toast--error {
+  border-left-color: var(--ms-danger);
+}
+
+.ms-toast--error .ms-toast__icon {
+  color: var(--ms-danger);
+}
+
+.ms-toast--success {
+  border-left-color: var(--ms-success);
+}
+
+.ms-toast--success .ms-toast__icon {
+  color: var(--ms-success);
+}
+
+.ms-toast--warning {
+  border-left-color: var(--ms-warning);
+}
+
+.ms-toast--warning .ms-toast__icon {
+  color: var(--ms-warning);
+}
+
+.ms-toast--info {
+  border-left-color: var(--ms-accent);
+}
+
+@keyframes ms-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 640px) {
+  .ms-toasts {
+    right: 10px;
+    bottom: calc(var(--ms-command-h) + 12px);
+    left: 10px;
+    align-items: stretch;
+    max-width: none;
+  }
+
+  .ms-toast {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-toast {
+    animation: none;
+  }
+}

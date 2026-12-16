@@ -1,0 +1,133 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { studioApi, useStudio } from '@/stores/studioStore';
+import { safeCall } from '@/app/actions';
+import { classNames } from '@/app/format';
+import { useEscapeLayer } from '@/app/escapeStack';
+import { trapTabKey } from '@/components/common/focus';
+import type { ContextMenuState } from '@/domain/types';
+
+interface SceneContextMenuProps {
+  menu: ContextMenuState;
+}
+
+/**
+ * 3D right-click menu. ContextMenuState.x / y are CSS pixels relative to the
+ * #molstudio-viewport container (same convention as SnapInfo).
+ */
+export function SceneContextMenu({ menu }: SceneContextMenuProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+
+  const close = () => studioApi.closeContextMenu();
+  useEscapeLayer(true, close);
+
+  useLayoutEffect(() => {
+    const container = document.getElementById('molstudio-viewport');
+    const containerRect = container?.getBoundingClientRect();
+    const menuEl = ref.current;
+    const width = menuEl?.offsetWidth ?? 248;
+    const height = menuEl?.offsetHeight ?? 280;
+    const originLeft = (containerRect?.left ?? 0) + menu.x;
+    const originTop = (containerRect?.top ?? 0) + menu.y;
+    const left = Math.max(8, Math.min(originLeft, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(originTop, window.innerHeight - height - 8));
+    setPosition({ left, top });
+  }, [menu]);
+
+  useEffect(() => {
+    const focusFirst = () => {
+      const root = ref.current;
+      if (!root) return;
+      const first = root.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+      first?.focus();
+    };
+    const frame = window.requestAnimationFrame(focusFirst);
+    return () => window.cancelAnimationFrame(frame);
+  }, [menu.x, menu.y, menu.title]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const root = ref.current;
+      if (root && event.target instanceof Node && !root.contains(event.target)) {
+        studioApi.closeContextMenu();
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+  }, []);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (ref.current && trapTabKey(ref.current, event)) return;
+    const items = Array.from(
+      ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [],
+    );
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next = -1;
+    if (event.key === 'ArrowDown') next = index < 0 ? 0 : (index + 1) % items.length;
+    else if (event.key === 'ArrowUp') next = index <= 0 ? items.length - 1 : index - 1;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    if (next >= 0) {
+      event.preventDefault();
+      items[next].focus();
+    }
+  };
+
+  const handleAction = (actionId: string, disabled?: boolean) => {
+    if (disabled) return;
+    void (async () => {
+      await safeCall(() => studioApi.runContextAction(actionId), 'Context action');
+      studioApi.closeContextMenu();
+    })();
+  };
+
+  return createPortal(
+    <div
+      ref={ref}
+      className="ms-context-menu"
+      role="menu"
+      aria-label={menu.title}
+      data-testid="context-menu"
+      style={{
+        left: position?.left ?? 0,
+        top: position?.top ?? 0,
+        visibility: position ? 'visible' : 'hidden',
+      }}
+      onKeyDown={handleKeyDown}
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      <div className="ms-context-menu__header">
+        <span className="ms-context-menu__title">{menu.title}</span>
+        {menu.subtitle ? (
+          <span className="ms-context-menu__subtitle" title={menu.subtitle}>
+            {menu.subtitle}
+          </span>
+        ) : null}
+        <span className="ms-context-menu__hit" data-hit={menu.hitKind}>
+          {menu.hitKind}
+        </span>
+      </div>
+      <div className="ms-context-menu__items">
+        {menu.actions.map((action, index) => (
+          <div key={action.id}>
+            {action.divider && index > 0 ? <hr className="ms-menu__divider" /> : null}
+            <button
+              type="button"
+              role="menuitem"
+              className={classNames('ms-menu__item', action.danger && 'ms-menu__item--danger')}
+              disabled={action.disabled}
+              title={action.disabled ? 'Not available for this target' : undefined}
+              onClick={() => handleAction(action.id, action.disabled)}
+            >
+              <span className="ms-menu__label">{action.label}</span>
+              {action.shortcut ? <span className="ms-menu__kbd">{action.shortcut}</span> : null}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>,
+    document.body,
+  );
+}

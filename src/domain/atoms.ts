@@ -1,0 +1,277 @@
+/**
+ * Atom identity and atom-set primitives shared by the pure domain layer,
+ * the selection/command engines and the Mol* adapter.
+ *
+ * An AtomKey is stable for a given structure revision:
+ *   `${chain}:${resi}:${resn}:${name}` (+ `:${altloc}` when altloc is set)
+ * where `resi` = sequence number + insertion code (e.g. "25" or "25A").
+ * Objects scope keys (keys are not globally unique across objects).
+ */
+
+export interface AtomRecord {
+  key: string;
+  objectId: string;
+  chain: string;
+  /** Residue sequence identifier including insertion code, e.g. "25A". */
+  resi: string;
+  resSeq: number;
+  insCode: string;
+  resn: string;
+  name: string;
+  altloc: string;
+  elem: string;
+  x: number;
+  y: number;
+  z: number;
+  isPolymer: boolean;
+  isSolvent: boolean;
+  isOrganic: boolean;
+  isHydrogen: boolean;
+  residueKey: string;
+  /** Isotropic B-factor / pLDDT column from the source record (0 when absent). */
+  bfactor: number;
+  /** Secondary structure code from Mol* when available ('H' | 'E' | 'C'); absent in pure PDB parsing. */
+  ss?: string;
+}
+
+/** Atom key material before an object id is attached. */
+export interface RawAtom {
+  chain: string;
+  resSeq: number;
+  insCode: string;
+  resn: string;
+  name: string;
+  altloc: string;
+  elem: string;
+  x: number;
+  y: number;
+  z: number;
+  isPolymer: boolean;
+  isSolvent: boolean;
+  bfactor?: number;
+  ss?: string;
+}
+
+export interface AtomTable {
+  atoms: AtomRecord[];
+  byKey: Map<string, AtomRecord>;
+  chains: string[];
+  residueCount: number;
+}
+
+export const SOLVENT_RESN = new Set([
+  'HOH', 'WAT', 'H2O', 'TIP', 'TIP3', 'TIP4', 'SOL', 'DOD', 'SPC', 'T3P',
+]);
+
+export function normalizeResi(resSeq: number, insCode: string): string {
+  const ic = insCode && insCode !== '.' && insCode !== '?' ? insCode.trim() : '';
+  return `${resSeq}${ic}`;
+}
+
+export function makeAtomKey(a: {
+  chain: string;
+  resi: string;
+  resn: string;
+  name: string;
+  altloc?: string;
+}): string {
+  const base = `${a.chain}:${a.resi}:${a.resn}:${a.name}`;
+  return a.altloc ? `${base}:${a.altloc}` : base;
+}
+
+export function residueKeyOf(chain: string, resi: string): string {
+  return `${chain}|${resi}`;
+}
+
+/** Turn raw atom rows into finalized AtomRecords with unique keys and residue flags. */
+export function finalizeAtoms(objectId: string, raw: RawAtom[]): AtomTable {
+  const residueHasCarbon = new Map<string, boolean>();
+  for (const a of raw) {
+    const rk = residueKeyOf(a.chain, normalizeResi(a.resSeq, a.insCode));
+    if (a.elem.toUpperCase() === 'C') residueHasCarbon.set(rk, true);
+    else if (!residueHasCarbon.has(rk)) residueHasCarbon.set(rk, false);
+  }
+  const seen = new Map<string, number>();
+  const atoms: AtomRecord[] = [];
+  const byKey = new Map<string, AtomRecord>();
+  const chains: string[] = [];
+  const chainSet = new Set<string>();
+  const residueSet = new Set<string>();
+
+  for (const a of raw) {
+    const resi = normalizeResi(a.resSeq, a.insCode);
+    const resn = a.resn.trim().toUpperCase();
+    const name = a.name.trim();
+    const altloc = a.altloc && a.altloc !== '.' && a.altloc !== '?' ? a.altloc.trim() : '';
+    const chain = a.chain.trim();
+    const elem = a.elem.trim().toUpperCase();
+    const isPolymer = a.isPolymer;
+    const isSolvent = a.isSolvent || SOLVENT_RESN.has(resn);
+    const rk = residueKeyOf(chain, resi);
+    const isOrganic = !isPolymer && !isSolvent && !!residueHasCarbon.get(rk);
+    let key = makeAtomKey({ chain, resi, resn, name, altloc });
+    const count = seen.get(key) ?? 0;
+    if (count > 0) {
+      // Defensive: malformed file with duplicate atom identity. Keep identity stable.
+      key = `${key}#${count + 1}`;
+    }
+    seen.set(key, count + 1);
+    const atom: AtomRecord = {
+      key,
+      objectId,
+      chain,
+      resi,
+      resSeq: a.resSeq,
+      insCode: a.insCode === '.' || a.insCode === '?' ? '' : a.insCode,
+      resn,
+      name,
+      altloc,
+      elem,
+      x: a.x,
+      y: a.y,
+      z: a.z,
+      isPolymer,
+      isSolvent,
+      isOrganic,
+      isHydrogen: elem === 'H' || elem === 'D',
+      residueKey: rk,
+      bfactor: a.bfactor ?? 0,
+      ss: a.ss,
+    };
+    atoms.push(atom);
+    byKey.set(key, atom);
+    if (!chainSet.has(chain)) {
+      chainSet.add(chain);
+      chains.push(chain);
+    }
+    residueSet.add(rk);
+  }
+  return { atoms, byKey, chains, residueCount: residueSet.size };
+}
+
+/** A selection is a per-object set of atom keys. */
+export type AtomSelection = Map<string, Set<string>>;
+
+export function emptySelection(): AtomSelection {
+  return new Map();
+}
+
+export function cloneSelection(sel: AtomSelection): AtomSelection {
+  const out: AtomSelection = new Map();
+  for (const [obj, keys] of sel) {
+    if (keys.size > 0) out.set(obj, new Set(keys));
+  }
+  return out;
+}
+
+export function selectionSize(sel: AtomSelection): number {
+  let n = 0;
+  for (const keys of sel.values()) n += keys.size;
+  return n;
+}
+
+export function selectionIsEmpty(sel: AtomSelection): boolean {
+  for (const keys of sel.values()) if (keys.size > 0) return false;
+  return true;
+}
+
+export function addKeys(sel: AtomSelection, objectId: string, keys: Iterable<string>): void {
+  let set = sel.get(objectId);
+  if (!set) {
+    set = new Set();
+    sel.set(objectId, set);
+  }
+  for (const k of keys) set.add(k);
+}
+
+export function selectionUnion(a: AtomSelection, b: AtomSelection): AtomSelection {
+  const out = cloneSelection(a);
+  for (const [obj, keys] of b) addKeys(out, obj, keys);
+  return out;
+}
+
+export function selectionIntersect(a: AtomSelection, b: AtomSelection): AtomSelection {
+  const out: AtomSelection = new Map();
+  for (const [obj, keys] of a) {
+    const other = b.get(obj);
+    if (!other) continue;
+    const hit = new Set<string>();
+    for (const k of keys) if (other.has(k)) hit.add(k);
+    if (hit.size) out.set(obj, hit);
+  }
+  return out;
+}
+
+export function selectionSubtract(a: AtomSelection, b: AtomSelection): AtomSelection {
+  const out = cloneSelection(a);
+  for (const [obj, keys] of b) {
+    const set = out.get(obj);
+    if (!set) continue;
+    for (const k of keys) set.delete(k);
+    if (set.size === 0) out.delete(obj);
+  }
+  return out;
+}
+
+export function selectionToggle(base: AtomSelection, delta: AtomSelection): AtomSelection {
+  const out = cloneSelection(base);
+  for (const [obj, keys] of delta) {
+    let set = out.get(obj);
+    if (!set) {
+      set = new Set();
+      out.set(obj, set);
+    }
+    for (const k of keys) {
+      if (set.has(k)) set.delete(k);
+      else set.add(k);
+    }
+    if (set.size === 0) out.delete(obj);
+  }
+  return out;
+}
+
+export function selectionsEqual(a: AtomSelection, b: AtomSelection): boolean {
+  const aSize = selectionSize(a);
+  const bSize = selectionSize(b);
+  if (aSize !== bSize) return false;
+  for (const [obj, keys] of a) {
+    const other = b.get(obj);
+    if (!other || other.size !== keys.size) return false;
+    for (const k of keys) if (!other.has(k)) return false;
+  }
+  return true;
+}
+
+export function selectionToAtomSets(
+  sel: AtomSelection,
+  revisionOf: (objectId: string) => number | undefined,
+): { objectId: string; topologyRevision: string; keys: string[] }[] {
+  const out: { objectId: string; topologyRevision: string; keys: string[] }[] = [];
+  const ids = [...sel.keys()].sort();
+  for (const objectId of ids) {
+    const keys = [...(sel.get(objectId) ?? [])].sort();
+    if (!keys.length) continue;
+    out.push({
+      objectId,
+      topologyRevision: String(revisionOf(objectId) ?? 0),
+      keys,
+    });
+  }
+  return out;
+}
+
+export function atomSetsToSelection(
+  sets: { objectId: string; keys: string[] }[],
+): AtomSelection {
+  const sel: AtomSelection = new Map();
+  for (const s of sets) addKeys(sel, s.objectId, s.keys);
+  return sel;
+}
+
+/** Element lookup used by the PDB parser when the element column is blank. */
+export function inferElement(atomName: string): string {
+  const letters = atomName.replace(/[^A-Za-z]/g, '');
+  if (!letters) return '';
+  // PDB convention: element symbol is right-justified in columns 13-14.
+  return letters[0].toUpperCase();
+}

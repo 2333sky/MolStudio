@@ -1,0 +1,97 @@
+import { selectionSize, type AtomSelection } from '../domain/atoms';
+import type { RepKind } from '../domain/types';
+import { unquote } from './lexer';
+import type { CommandContext } from './context';
+
+/** Trim and remove one layer of outer quotes. */
+export function argText(raw: string): string {
+  return unquote(raw.trim());
+}
+
+export function parseFiniteNumber(raw: string, what: string): number {
+  const text = argText(raw);
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(text)) {
+    throw new Error(`${what}: expected a number, got '${text}'.`);
+  }
+  const value = Number(text);
+  if (!Number.isFinite(value)) throw new Error(`${what}: expected a finite number, got '${text}'.`);
+  return value;
+}
+
+const REP_ALIASES: Record<string, RepKind> = {
+  cartoon: 'cartoon',
+  sticks: 'sticks',
+  stick: 'sticks',
+  licorice: 'sticks',
+  'ball-and-stick': 'sticks',
+  'ball_stick': 'sticks',
+  spheres: 'spheres',
+  sphere: 'spheres',
+  vdw: 'spheres',
+  surface: 'surface',
+  lines: 'lines',
+  line: 'lines',
+  wire: 'lines',
+};
+
+export function getRepKind(raw: string): RepKind {
+  const key = argText(raw).toLowerCase();
+  const kind = REP_ALIASES[key];
+  if (!kind) {
+    throw new Error(
+      `Unsupported representation '${argText(raw)}'. Supported representations: cartoon, sticks, spheres, surface, lines.`,
+    );
+  }
+  return kind;
+}
+
+export interface ResolvedTarget {
+  selection: AtomSelection;
+  label: string;
+  explicit: boolean;
+}
+
+/** Resolve an optional target argument; when omitted defaults to `all`. */
+export function resolveTarget(ctx: CommandContext, rawArg: string | undefined): ResolvedTarget {
+  if (rawArg === undefined) {
+    return { selection: ctx.resolveSelection('all'), label: 'all', explicit: false };
+  }
+  const label = argText(rawArg);
+  if (!label) throw new Error('Missing selection expression.');
+  const selection = ctx.resolveSelection(label);
+  return { selection, label, explicit: true };
+}
+
+export function requireNonEmptyTarget(ctx: CommandContext, target: ResolvedTarget, command: string): void {
+  if (selectionSize(target.selection) === 0) {
+    if (target.explicit) throw new Error(`${command}: selection '${target.label}' matched no atoms.`);
+    throw new Error(`${command}: no structure loaded.`);
+  }
+}
+
+export const RESERVED_SELECTION_NAMES = new Set([
+  'all', 'none', 'polymer', 'organic', 'solvent', 'protein', 'nucleic', 'inorganic', 'hetatm', 'hydro',
+  'backbone', 'sidechain', 'chain', 'resi', 'resid', 'residue', 'resn', 'resname', 'name', 'elem', 'element',
+  'object', 'obj', 'byres', 'byresidue', 'br', 'around', 'within', 'near_to', 'and', 'or', 'not', 'sele',
+  'selection', 'c', 'i', 'n', 'r', 'e', 'w', 'a', 's',
+]);
+
+export function validateSelectionName(name: string): void {
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
+    throw new Error(
+      `Invalid selection name '${name}'. Use letters, digits and underscores, starting with a letter.`,
+    );
+  }
+  if (RESERVED_SELECTION_NAMES.has(name.toLowerCase())) {
+    throw new Error(`Invalid selection name '${name}': reserved selection keyword.`);
+  }
+}
+
+export function formatAtomRef(atom: {
+  chain: string;
+  resn: string;
+  resi: string;
+  name: string;
+}): string {
+  return `${atom.chain || '-'}:${atom.resn}${atom.resi}:${atom.name}`;
+}

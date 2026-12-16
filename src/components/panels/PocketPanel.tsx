@@ -1,0 +1,153 @@
+import { CircleAlert, LoaderCircle, Target } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { safeCall } from '@/app/actions';
+import type { TargetRef } from '@/domain/types';
+import { studioApi, useStudio } from '@/stores/studioStore';
+import { ToolPanel } from './ToolPanel';
+
+const MIN_CUTOFF = 0.5;
+const MAX_CUTOFF = 20;
+
+export function PocketPanel() {
+  const objects = useStudio((state) => state.objects);
+  const outliner = useStudio((state) => state.outliner);
+  const selection = useStudio((state) => state.selection);
+
+  const [cutoff, setCutoff] = useState('5.0');
+  const [referenceChoice, setReferenceChoice] = useState('auto');
+  const [error, setError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+
+  const ligandRows = useMemo(
+    () => outliner.filter((row) => row.kind === 'ligand'),
+    [outliner],
+  );
+
+  const effectiveReference =
+    referenceChoice === 'selection'
+      ? selection.atomCount > 0
+        ? 'selection'
+        : 'auto'
+      : referenceChoice !== 'auto' && ligandRows.some((row) => row.id === referenceChoice)
+        ? referenceChoice
+        : 'auto';
+
+  const hasObjects = objects.length > 0;
+  const hasLigand = ligandRows.length > 0 || objects.some((object) => object.hasLigand);
+  const autoReferenceUsable = hasLigand;
+  const canRun = hasObjects && (effectiveReference !== 'auto' || autoReferenceUsable);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = Number.parseFloat(cutoff);
+    if (!Number.isFinite(parsed) || parsed < MIN_CUTOFF || parsed > MAX_CUTOFF) {
+      setError(`Enter a cutoff between ${MIN_CUTOFF} and ${MAX_CUTOFF} Å.`);
+      return;
+    }
+    setError(null);
+
+    let reference: TargetRef | undefined;
+    if (effectiveReference === 'selection') {
+      reference = { kind: 'current-selection' };
+    } else if (effectiveReference !== 'auto') {
+      reference = ligandRows.find((row) => row.id === effectiveReference)?.target;
+    }
+
+    setRunning(true);
+    await safeCall(() => studioApi.runPocket({ cutoff: parsed, reference }), 'Find pocket');
+    setRunning(false);
+  };
+
+  return (
+    <ToolPanel toolId="pocket" title="Pocket" icon={Target}>
+      <p className="ms-tool-panel__desc">
+        Collect residues within a distance cutoff of a ligand or the current selection, expanded to
+        whole residues.
+      </p>
+
+      <form className="ms-panel-form" onSubmit={submit}>
+        <label className="ms-field" htmlFor="pocket-reference">
+          <span className="ms-field__label">Reference</span>
+          <select
+            id="pocket-reference"
+            className="ms-select"
+            value={effectiveReference}
+            onChange={(event) => setReferenceChoice(event.target.value)}
+          >
+            <option value="auto">Ligand (automatic)</option>
+            {ligandRows.map((row) => (
+              <option key={row.id} value={row.id} title={row.expression}>
+                {row.label} — ligand
+              </option>
+            ))}
+            {selection.atomCount > 0 ? (
+              <option value="selection">
+                (sele) — {selection.atomCount} atoms · {selection.residueCount} res
+              </option>
+            ) : null}
+          </select>
+        </label>
+
+        <label className="ms-field" htmlFor="pocket-cutoff">
+          <span className="ms-field__label">Cutoff</span>
+          <span className="ms-unit-input">
+            <input
+              id="pocket-cutoff"
+              className="ms-input ms-input--mono"
+              value={cutoff}
+              onChange={(event) => {
+                setCutoff(event.target.value);
+                setError(null);
+              }}
+              inputMode="decimal"
+              spellCheck={false}
+              aria-invalid={Boolean(error)}
+            />
+            <span className="ms-unit-input__unit" aria-hidden="true">
+              Å
+            </span>
+          </span>
+        </label>
+
+        {error ? (
+          <p className="ms-error-text" role="alert">
+            <CircleAlert size={12} /> {error}
+          </p>
+        ) : null}
+
+        {!hasObjects ? (
+          <p className="ms-hint">Load a structure before running Pocket.</p>
+        ) : effectiveReference === 'auto' && !autoReferenceUsable ? (
+          <p className="ms-hint">
+            No ligand was detected in the loaded structure. Make a selection and choose it as the
+            reference above.
+          </p>
+        ) : (
+          <p className="ms-hint">
+            Default 5 Å. Byres expansion means whole residues are returned; this is a geometric
+            neighbourhood, not a pocket predictor.
+          </p>
+        )}
+
+        <button
+          type="submit"
+          className="ms-btn ms-btn--primary ms-btn--block"
+          disabled={running || !canRun}
+        >
+          {running ? (
+            <>
+              <LoaderCircle size={14} className="ms-spin-icon" /> Finding pocket…
+            </>
+          ) : (
+            'Find pocket'
+          )}
+        </button>
+      </form>
+
+      <p className="ms-tool-panel__note">
+        Residue rows appear in the Results drawer and the pocket overlay is listed under Active
+        Overlays. The reference version is recorded with the result.
+      </p>
+    </ToolPanel>
+  );
+}

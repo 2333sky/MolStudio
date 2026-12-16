@@ -1,0 +1,214 @@
+import { BookmarkPlus, CircleAlert, LoaderCircle, MousePointer2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { safeCall } from '@/app/actions';
+import { classNames } from '@/app/format';
+import type { PickGranularity, SelectMode } from '@/domain/types';
+import { studioApi, useStudio } from '@/stores/studioStore';
+import { ToolPanel } from './ToolPanel';
+
+const GRANULARITIES: { id: PickGranularity; label: string }[] = [
+  { id: 'atom', label: 'Atom' },
+  { id: 'residue', label: 'Residue' },
+  { id: 'chain', label: 'Chain' },
+  { id: 'object', label: 'Object' },
+];
+
+const SET_MODES: { id: SelectMode; label: string; hint: string }[] = [
+  { id: 'replace', label: 'Replace', hint: 'Replace (sele) with the picked target.' },
+  { id: 'add', label: 'Add', hint: 'Add the picked target to (sele).' },
+  { id: 'subtract', label: 'Subtract', hint: 'Remove the picked target from (sele).' },
+  { id: 'toggle', label: 'Toggle', hint: 'Toggle the picked target in (sele).' },
+];
+
+export function PickPanel() {
+  const activeTool = useStudio((state) => state.activeTool);
+  const selection = useStudio((state) => state.selection);
+  const measurePicks = useStudio((state) => state.measurePicks);
+
+  const granularity = useStudio((state) => state.pickGranularity);
+  const pickMode = useStudio((state) => state.pickMode);
+
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const activeMode = SET_MODES.find((mode) => mode.id === pickMode) ?? SET_MODES[0];
+
+  const startPicking = () => {
+    if (activeTool === 'measure' && measurePicks.length > 0) {
+      studioApi.cancelMeasure();
+    }
+    void safeCall(() => studioApi.setActiveTool('pick'), 'Activate Pick mode');
+  };
+
+  const clearSelection = () => {
+    void safeCall(() => studioApi.clearSelection(), 'Clear selection');
+  };
+
+  const submitSave = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setNameError('Enter a name for the selection.');
+      return;
+    }
+    setSaving(true);
+    await safeCall(() => studioApi.saveSelectionAs(trimmed), 'Save selection');
+    setSaving(false);
+    setSaveOpen(false);
+    setName('');
+    setNameError(null);
+  };
+
+  return (
+    <ToolPanel toolId="pick" title="Pick" icon={MousePointer2}>
+      <p className="ms-tool-panel__desc">
+        Pointer picks follow the active mouse preset. Granularity and set operation apply when
+        picking in the 3D view.
+      </p>
+
+      {activeTool === 'pick' ? (
+        <div className="ms-tool-status" role="status">
+          <span className="ms-tool-status__dot" aria-hidden="true" />
+          <span className="ms-tool-status__text">Pick mode active</span>
+          <span className="ms-tool-status__hint">Click in 3D · Esc to exit</span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="ms-btn ms-btn--primary ms-btn--block"
+          onClick={startPicking}
+        >
+          <MousePointer2 size={14} /> Start picking in 3D
+        </button>
+      )}
+
+      <div className="ms-field">
+        <span className="ms-field__label" id="pick-granularity-label">
+          Granularity
+        </span>
+        <div
+          className="ms-seg ms-seg--block"
+          role="group"
+          aria-labelledby="pick-granularity-label"
+        >
+          {GRANULARITIES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={classNames('ms-seg__btn', granularity === item.id && 'is-active')}
+              aria-pressed={granularity === item.id}
+              data-pick-granularity={item.id}
+              onClick={() => void safeCall(() => studioApi.setPickGranularity(item.id), 'Set pick granularity')}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="ms-field">
+        <span className="ms-field__label" id="pick-mode-label">
+          Set operation
+        </span>
+        <div className="ms-seg ms-seg--block" role="group" aria-labelledby="pick-mode-label">
+          {SET_MODES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={classNames('ms-seg__btn', pickMode === item.id && 'is-active')}
+              aria-pressed={pickMode === item.id}
+              data-pick-mode={item.id}
+              onClick={() => void safeCall(() => studioApi.setPickMode(item.id), 'Set set operation')}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <p className="ms-hint">{activeMode.hint}</p>
+      </div>
+
+      <div className="ms-tool-stat">
+        <span className="ms-tool-stat__label">(sele)</span>
+        <span className="ms-tool-stat__value">
+          {selection.residueCount} res · {selection.atomCount} atoms
+        </span>
+      </div>
+
+      <div className="ms-tool-panel__actions ms-tool-panel__actions--split">
+        <button
+          type="button"
+          className="ms-btn"
+          disabled={selection.atomCount === 0}
+          onClick={clearSelection}
+        >
+          Clear selection
+        </button>
+        <button
+          type="button"
+          className="ms-btn"
+          disabled={selection.atomCount === 0}
+          aria-expanded={saveOpen}
+          onClick={() => {
+            setSaveOpen((open) => !open);
+            setNameError(null);
+          }}
+        >
+          <BookmarkPlus size={14} /> Save as…
+        </button>
+      </div>
+
+      {saveOpen ? (
+        <form className="ms-panel-form" onSubmit={submitSave}>
+          <label className="ms-field">
+            <span className="ms-field__label">Selection name</span>
+            <input
+              className="ms-input"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setNameError(null);
+              }}
+              placeholder="binding_site"
+              autoFocus
+              aria-invalid={Boolean(nameError)}
+            />
+          </label>
+          {nameError ? (
+            <p className="ms-error-text" role="alert">
+              <CircleAlert size={12} /> {nameError}
+            </p>
+          ) : (
+            <p className="ms-hint">Saved as a reusable named selection; atoms stay in the structure.</p>
+          )}
+          <div className="ms-panel-form__actions">
+            <button
+              type="button"
+              className="ms-btn ms-btn--sm ms-btn--ghost"
+              onClick={() => {
+                setSaveOpen(false);
+                setNameError(null);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="ms-btn ms-btn--sm ms-btn--primary"
+              disabled={saving || selection.atomCount === 0}
+            >
+              {saving ? (
+                <>
+                  <LoaderCircle size={12} className="ms-spin-icon" /> Saving…
+                </>
+              ) : (
+                'Save selection'
+              )}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </ToolPanel>
+  );
+}

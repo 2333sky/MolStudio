@@ -1,0 +1,158 @@
+/*
+ * MolStudio design tokens.
+ *
+ * Sources:
+ * - docs/plan-v0.4.md §3.1 layout spec: 48px left rail, 340–380px right panel
+ *   (draggable + collapsible), 36–44px persistent PyMOL bar, ~240px inspector
+ *   drawer, 1440×900 baseline viewport.
+ * - docs/plan-v0.4.md §16.1 responsive rules: panels overlay the viewport rather
+ *   than resizing the canvas; narrow screens collapse the right panel first.
+ * - docs/plan-v0.4.md §16.6: colour cues for HUD / overlays / selection states.
+ *
+ * All component styles consume these semantic variables only; no ad-hoc colours
+ * or spacing numbers should be introduced inside component CSS files.
+ */
+:root {
+  color-scheme: dark;
+
+  /* ---- Surfaces (elevation ladder) ---- */
+  --ms-bg-app: #080b10;
+  --ms-bg-1: #0d1219;
+  --ms-bg-2: #111823;
+  --ms-bg-3: #16202c;
+  --ms-bg-4: #1d2937;
+  --ms-bg-viewport: #05080c;
+  --ms-bg-input: #0a0f15;
+  --ms-bg-hover: rgba(148, 163, 184, 0.08);
+  --ms-bg-pressed: rgba(148, 163, 184, 0.14);
+  --ms-bg-accent-soft: rgba(62, 197, 240, 0.12);
+  --ms-bg-accent-softer: rgba(62, 197, 240, 0.06);
+  --ms-bg-danger-soft: rgba(248, 113, 113, 0.13);
+  --ms-bg-warning-soft: rgba(251, 191, 36, 0.12);
+  --ms-bg-success-soft: rgba(52, 211, 153, 0.12);
+  --ms-bg-backdrop: rgba(3, 6, 10, 0.66);
+
+  /* ---- Text ---- */
+  --ms-text-1: #e6edf5;
+  --ms-text-2: #a9b7c7;
+  --ms-text-3: #748495;
+  --ms-text-4: #586777;
+  --ms-text-inverse: #04151d;
+
+  /* ---- Lines / borders (single hairline tone, no heavy boxes) ---- */
+  --ms-border-1: rgba(148, 163, 184, 0.11);
+  --ms-border-2: rgba(148, 163, 184, 0.19);
+  --ms-border-3: rgba(148, 163, 184, 0.32);
+
+  /* ---- Accent & semantic hues ---- */
+  --ms-accent: #3ec5f0;
+  --ms-accent-strong: #7bd8f7;
+  --ms-accent-ink: #04202b;
+  --ms-success: #34d399;
+  --ms-warning: #fbbf24;
+  --ms-danger: #f87171;
+  --ms-danger-strong: #fca5a5;
+  --ms-ligand: #facc15;
+  --ms-pocket: #22d3ee;
+  --ms-interactions: #f472b6;
+  --ms-measure: #a78bfa;
+  --ms-selection: #60a5fa;
+  --ms-superpose: #fb923c;
+
+  /* ---- Compatibility badges ---- */
+  --ms-compat-exact: var(--ms-success);
+  --ms-compat-approximate: var(--ms-warning);
+  --ms-compat-extension: var(--ms-accent);
+  --ms-compat-unsupported: var(--ms-danger);
+  --ms-compat-unverified: var(--ms-text-3);
+
+  /* ---- Typography ---- */
+  --ms-font-sans: "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --ms-font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace,
+    Menlo, Consolas, "Liberation Mono", monospace;
+
+  --ms-fs-2xs: 10px;
+  --ms-fs-xs: 11px;
+  --ms-fs-sm: 12px;
+  --ms-fs-md: 13px;
+  --ms-fs-lg: 15px;
+  --ms-fs-xl: 18px;
+  --ms-fs-2xl: 22px;
+
+  --ms-lh-tight: 1.2;
+  --ms-lh-snug: 1.35;
+  --ms-lh-normal: 1.5;
+
+  --ms-fw-regular: 400;
+  --ms-fw-medium: 500;
+  --ms-fw-semibold: 600;
+
+  --ms-tracking-wide: 0.06em;
+
+  /* ---- Spacing (4px base) ---- */
+  --ms-space-0: 0px;
+  --ms-space-1: 4px;
+  --ms-space-2: 8px;
+  --ms-space-3: 12px;
+  --ms-space-4: 16px;
+  --ms-space-5: 20px;
+  --ms-space-6: 24px;
+  --ms-space-8: 32px;
+
+  /* ---- Radii ---- */
+  --ms-radius-xs: 4px;
+  --ms-radius-sm: 6px;
+  --ms-radius-md: 8px;
+  --ms-radius-lg: 12px;
+  --ms-radius-pill: 999px;
+
+  /* ---- Shadows ---- */
+  --ms-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--ms-border-2);
+  --ms-shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px var(--ms-border-2);
+  --ms-shadow-panel: -10px 0 30px rgba(0, 0, 0, 0.45);
+
+  /* ---- Layout dimensions (plan §3.1) ---- */
+  --ms-header-h: 48px;
+  --ms-rail-w: 48px;
+  --ms-right-w: 360px;
+  --ms-right-min: 320px;
+  --ms-right-max: 480px;
+  --ms-right-collapsed-w: 38px;
+  --ms-drawer-h: 240px;
+  --ms-drawer-collapsed-h: 34px;
+  --ms-drawer-handle-h: 5px;
+  --ms-command-h: 42px;
+  --ms-sequence-h: 48px;
+  --ms-panel-w: 340px;
+  --ms-hud-bottom: 12px;
+  --ms-hud-height: 38px;
+
+  /* ---- Z-index ladder ---- */
+  --ms-z-base: 0;
+  --ms-z-overlay: 10;
+  --ms-z-hud: 20;
+  --ms-z-panel: 30;
+  --ms-z-right: 45;
+  --ms-z-popover: 60;
+  --ms-z-modal: 80;
+  --ms-z-toast: 90;
+  --ms-z-tooltip: 95;
+
+  /* ---- Motion ---- */
+  --ms-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ms-dur-fast: 110ms;
+  --ms-dur: 160ms;
+  --ms-dur-slow: 220ms;
+
+  /* ---- Focus ---- */
+  --ms-focus-ring: 0 0 0 2px var(--ms-bg-app), 0 0 0 4px var(--ms-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ms-dur-fast: 0ms;
+    --ms-dur: 0ms;
+    --ms-dur-slow: 0ms;
+  }
+}

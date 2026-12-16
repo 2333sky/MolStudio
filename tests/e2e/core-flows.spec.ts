@@ -1,0 +1,342 @@
+import { expect, test } from '@playwright/test';
+import {
+  findContextPoint,
+  findSnap,
+  fixturePath,
+  getState,
+  loadStructure,
+  openApp,
+  openPanel,
+  runCommand,
+  runScript,
+  SCRIPT_13_1,
+  scanPoints,
+  viewportBox,
+} from './helpers';
+
+test('loads local PDB/mmCIF and runs the §13.1 script against real Mol*', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await openApp(page);
+  await expect(page.locator('#molstudio-viewport')).not.toHaveAttribute('data-demo');
+  await loadStructure(page, '1hsg.pdb', { viaMenu: true });
+
+  await expect
+    .poll(async () => (await getState(page)).objects[0])
+    .toMatchObject({ id: '1hsg', atomCount: 1686, residueCount: 326 });
+  await expect(page.locator('#molstudio-viewport canvas').first()).toBeVisible();
+
+  await runScript(page, SCRIPT_13_1);
+
+  const state = await getState(page);
+  expect(state.objects).toHaveLength(1);
+  expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
+  const pocket = state.namedSelections.find((item) => item.name === 'pocket');
+  expect(pocket).toMatchObject({ atomCount: 236, residueCount: 33 });
+  expect(state.namedSelections.find((item) => item.name === 'ligand')).toMatchObject({
+    atomCount: 45,
+    residueCount: 1,
+  });
+
+  const objectRow = state.outliner.find((row) => row.id === 'obj:1hsg');
+  expect(objectRow?.activeReps).toEqual(expect.arrayContaining(['cartoon', 'sticks']));
+  expect(state.outliner.find((row) => row.label === 'MK1')?.color).toBe('#ffff00');
+  expect(state.outliner.find((row) => row.label === 'pocket')?.color).toBe('#00ffff');
+  expect(state.scriptLines.at(-1)).toBe('bg_color white');
+  expect(state.scriptLines).toContain('select pocket, byres (polymer within 5 of ligand)');
+
+  const hud = page.getByTestId('selection-hud');
+  await expect(hud).toBeVisible();
+  await expect(hud).toContainText('33 res');
+  await expect(hud).toContainText('236 atoms');
+
+  await page.getByTestId('drawer-tab-console').click();
+  await expect(page.getByTestId('console-list')).toContainText(/236/);
+  await page.getByTestId('drawer-tab-script').click();
+  await expect(page.getByTestId('script-panel')).toContainText('zoom ligand, 8');
+  await expect(page.getByTestId('script-panel')).toContainText('bg_color white');
+
+  // Multi-object loading: mmCIF creates a stable second id, delete removes only it.
+  await loadStructure(page, '1hsg.cif');
+  await expect
+    .poll(async () => (await getState(page)).objects.map((o) => o.id))
+    .toEqual(['1hsg', '1hsg2']);
+  const withCif = await getState(page);
+  expect(withCif.objects[1]).toMatchObject({ atomCount: 1686, residueCount: 326 });
+  await runCommand(page, 'delete 1hsg2');
+  await expect.poll(async () => (await getState(page)).objects.map((o) => o.id)).toEqual(['1hsg']);
+
+  expect(pageErrors).toEqual([]);
+  expect(fixturePath('1hsg.pdb')).toContain('1hsg.pdb');
+});
+
+test('CLI completion, history, ghost echo and failed commands never commit', async ({ page }) => {
+  await openApp(page);
+  await loadStructure(page);
+
+  await runCommand(page, 'show cartoon, polymer');
+  await runCommand(page, 'select ligand, resn MK1');
+  await expect
+    .poll(async () => (await getState(page)).selection)
+    .toEqual({ atomCount: 45, residueCount: 1 });
+
+  const input = page.locator('#ms-cmd-input');
+
+  // A GUI action produces the ghost echo; clicking it fills the input without executing.
+  await page.getByRole('button', { name: 'Show selection as' }).click();
+  await page.getByRole('menuitem', { name: /^Spheres/ }).click();
+  await expect.poll(async () => (await getState(page)).ghostEcho).toContain('show spheres');
+  const ghostEcho = (await getState(page)).ghostEcho!;
+  const ghost = page.locator('.ms-cmd__ghost');
+  await expect(ghost).toBeVisible();
+  await expect(ghost).toContainText(ghostEcho);
+  await ghost.click();
+  await expect(input).toHaveValue(ghostEcho);
+  await input.fill('');
+
+  // Parameter completion is keyboard reachable.
+  await input.fill('sho');
+  await expect(page.getByRole('listbox', { name: 'Command completions' })).toBeVisible();
+  await expect(
+    page.getByRole('option', { name: /show/ }).first(),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox', { name: 'Command completions' })).toHaveCount(0);
+  await input.fill('');
+
+  // History popover fills the input without executing.
+  await page.getByRole('button', { name: 'History' }).click();
+  const history = page.getByTestId('command-history');
+  await expect(history).toBeVisible();
+  await history.getByRole('button', { name: 'show cartoon, polymer' }).click();
+  await expect(input).toHaveValue('show cartoon, polymer');
+  await input.fill('');
+  await page.keyboard.press('Escape');
+
+  // ArrowUp recalls history once the field is focused.
+  await input.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(input).toHaveValue('select ligand, resn MK1');
+  await input.fill('');
+
+  const before = await getState(page);
+  expect(before.scriptLines.length).toBeGreaterThanOrEqual(3);
+
+  // Unknown command reports an error and commits nothing.
+  const unknown = await runCommand(page, 'notacommand 123', { allowError: true });
+  expect(unknown.ok).toBe(false);
+  expect(unknown.error).toContain("Unknown command 'notacommand'");
+  expect(unknown.error).toContain('unsupported');
+  await expect(page.getByTestId('command-error')).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss command error' }).click();
+  await expect(page.getByTestId('command-error')).toHaveCount(0);
+
+  const afterUnknown = await getState(page);
+  expect(afterUnknown.scriptLines).toEqual(before.scriptLines);
+  expect(afterUnknown.selection).toEqual(before.selection);
+  expect(afterUnknown.results).toEqual(before.results);
+  expect(afterUnknown.canUndo).toBe(before.canUndo);
+
+  // Async command failure rolls back / does not add results, overlays or script lines.
+  const failed = await runCommand(page, 'pocket resi 999, 5', { allowError: true });
+  expect(failed.ok).toBe(false);
+  expect(failed.error).toMatch(/matched no atoms/i);
+  const afterFailure = await getState(page);
+  expect(afterFailure.scriptLines).toEqual(before.scriptLines);
+  expect(afterFailure.selection).toEqual(before.selection);
+  expect(afterFailure.results).toEqual(before.results);
+  expect(afterFailure.overlays).toEqual(before.overlays);
+  expect(afterFailure.canUndo).toBe(before.canUndo);
+});
+
+test('sequence/3D selection, HUD, ASHLC and named selection editing share one AtomSet', async ({
+  page,
+}) => {
+  await openApp(page);
+  await loadStructure(page);
+  await runCommand(page, 'show cartoon, polymer');
+
+  // Sequence chain click selects the same atoms as the CLI expression.
+  const sequence = page.getByTestId('sequence-bar');
+  await sequence.getByRole('button', { name: 'B', exact: true }).click();
+  await expect
+    .poll(async () => (await getState(page)).selection)
+    .toEqual({ atomCount: 885, residueCount: 183 });
+  await expect(page.getByTestId('selection-hud')).toBeVisible();
+  await expect(page.getByTestId('selection-hud')).toContainText('183 res');
+  await expect(sequence).toContainText('(sele) 183 res · 885 atoms');
+
+  await runCommand(page, 'select testB, chain B');
+  let state = await getState(page);
+  expect(state.selection).toEqual({ atomCount: 885, residueCount: 183 });
+  expect(state.namedSelections.find((item) => item.name === 'testB')).toMatchObject({
+    atomCount: 885,
+    residueCount: 183,
+  });
+
+  await runCommand(page, 'deselect');
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+  await expect(page.getByTestId('selection-hud')).toHaveCount(0);
+  await expect(sequence).not.toContainText('(sele)');
+
+  // Named selection nesting, rename and delete in the outliner.
+  await runCommand(page, 'select foo, resi 25');
+  await runCommand(page, 'select bar, foo');
+  state = await getState(page);
+  const foo = state.namedSelections.find((item) => item.name === 'foo');
+  const bar = state.namedSelections.find((item) => item.name === 'bar');
+  expect(foo).toMatchObject({ atomCount: 16, residueCount: 2 });
+  expect(bar).toMatchObject({ atomCount: 16, residueCount: 2 });
+  expect(foo?.id).toBeTruthy();
+
+  let fooRow = page.locator(
+    `[data-testid="outliner-row"][data-row-id="sel:${foo!.id}"]`,
+  );
+  await fooRow.locator('button[aria-label^="Action for"]').click();
+  const renameForm = page.locator('.ms-rename-form');
+  await expect(renameForm).toBeVisible();
+  await renameForm.locator('input').fill('foo2');
+  await renameForm.getByRole('button', { name: 'Rename' }).click();
+  await expect
+    .poll(async () => (await getState(page)).namedSelections.map((item) => item.name))
+    .toEqual(expect.arrayContaining(['foo2', 'bar']));
+
+  const foo2 = (await getState(page)).namedSelections.find((item) => item.name === 'foo2')!;
+  fooRow = page.locator(`[data-testid="outliner-row"][data-row-id="sel:${foo2.id}"]`);
+  await fooRow.locator('button[aria-label^="Action for"]').click();
+  await page.getByRole('menuitem', { name: /Delete selection/ }).click();
+  await expect
+    .poll(async () => (await getState(page)).namedSelections.map((item) => item.name))
+    .not.toContain('foo2');
+  state = await getState(page);
+  expect(state.namedSelections.map((item) => item.name)).toContain('bar');
+  expect(state.selection).toEqual({ atomCount: 16, residueCount: 2 });
+
+  // HUD show/color actions produce the same reps/colors shown in the right panel.
+  await runCommand(page, 'select lig, resn MK1');
+  await expect(page.getByTestId('selection-hud')).toContainText('45 atoms');
+  await page.getByRole('button', { name: 'Show selection as' }).click();
+  await page.getByRole('menuitem', { name: /^Spheres/ }).click();
+  await expect
+    .poll(async () => (await getState(page)).scriptLines.at(-1))
+    .toContain('show spheres');
+  state = await getState(page);
+  expect(state.outliner.some((row) => row.activeReps.includes('spheres'))).toBe(true);
+
+  await page.getByRole('button', { name: 'Color selection' }).click();
+  await page.getByRole('menuitem', { name: 'Color Red' }).click();
+  await expect
+    .poll(async () => (await getState(page)).outliner.find((row) => row.label === 'MK1')?.color)
+    .toBe('#ff0000');
+
+  const mk1Row = page.locator('[data-testid="outliner-row"]').filter({ hasText: 'MK1' }).first();
+  await mk1Row.locator('button[aria-label="Color for MK1"]').click();
+  await page.getByRole('menuitem', { name: 'Color Green' }).click();
+  await expect
+    .poll(async () => (await getState(page)).outliner.find((row) => row.label === 'MK1')?.color)
+    .toBe('#00ff00');
+
+  await page.locator('[data-hud-clear]').click();
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+  await expect(page.getByTestId('selection-hud')).toHaveCount(0);
+
+  // disable/enable keeps representations and named selections.
+  await runCommand(page, 'disable 1hsg');
+  state = await getState(page);
+  expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.visible).toBe(false);
+  expect(state.namedSelections.map((item) => item.name)).toContain('bar');
+  await runCommand(page, 'enable 1hsg');
+  state = await getState(page);
+  expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.visible).toBe(true);
+  expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.activeReps).toContain('cartoon');
+});
+
+test('context menu, magnetised CA measure, local interactions and pocket stay in sync', async ({
+  page,
+}) => {
+  await openApp(page);
+  await loadStructure(page);
+  await runScript(page, SCRIPT_13_1);
+  await runCommand(page, 'select ligand, resn MK1');
+  await expect
+    .poll(async () => (await getState(page)).selection)
+    .toEqual({ atomCount: 45, residueCount: 1 });
+
+  const box = await viewportBox(page);
+  const points = scanPoints(box, 16);
+
+  // T25: right-click the ligand, launch Interactions without polluting (sele).
+  const ligandPoint = await findContextPoint(
+    page,
+    (text) => text.includes('MK1 B:902') && text.includes('Interactions'),
+    points,
+  );
+  expect(ligandPoint, 'ligand context menu should be reachable in the viewport').not.toBeNull();
+  const menu = page.getByTestId('context-menu');
+  await expect(menu).toContainText('MK1 B:902');
+  await expect(menu).toContainText('Select pocket');
+  await menu.getByRole('menuitem', { name: /^Interactions$/ }).click();
+
+  await expect
+    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'))
+    .toBe(true);
+  let state = await getState(page);
+  expect(state.selection).toEqual({ atomCount: 45, residueCount: 1 });
+  expect(state.results.some((r) => r.title === 'Ligand interactions' && r.status === 'ready')).toBe(
+    true,
+  );
+  expect(state.overlays.some((overlay) => overlay.kind === 'interactions')).toBe(true);
+  expect(state.drawer).toMatchObject({ open: true, tab: 'results' });
+  expect(state.scriptLines.at(-1)).toContain('interactions');
+
+  // Reopen the menu on the ligand and select its pocket without touching results.
+  const ligandPoint2 = await findContextPoint(
+    page,
+    (text) => text.includes('MK1 B:902') && text.includes('Select pocket'),
+    points,
+  );
+  expect(ligandPoint2).not.toBeNull();
+  const resultsBeforePocket = (await getState(page)).results;
+  await page.getByTestId('context-menu').getByRole('menuitem', { name: /^Select pocket$/ }).click();
+  await expect
+    .poll(async () => (await getState(page)).selection)
+    .toEqual({ atomCount: 236, residueCount: 33 });
+  state = await getState(page);
+  expect(state.results).toEqual(resultsBeforePocket);
+  expect(state.scriptLines.at(-1)).toContain('select pocket');
+  expect(state.namedSelections.find((item) => item.name === 'pocket')).toMatchObject({
+    atomCount: 236,
+    residueCount: 33,
+  });
+
+  // T25 / T13: measure tool magnetises to CA and records a distance result.
+  await page.locator('[data-rail-tool="measure"]').click();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('measure');
+  await expect(page.locator('#molstudio-viewport')).toBeVisible();
+
+  const first = await findSnap(page, (label) => /Snap → [A-Za-z0-9]+:[A-Z0-9]+:CA/.test(label), points);
+  expect(first, 'first CA magnet snap should be found').not.toBeNull();
+  expect(first!.label).toMatch(/:CA$/);
+  await page.mouse.click(first!.x, first!.y);
+  await expect.poll(async () => (await getState(page)).measurePickCount).toBe(1);
+
+  const second = await findSnap(
+    page,
+    (label) => /Snap → [A-Za-z0-9]+:[A-Z0-9]+:CA/.test(label) && label !== first!.label,
+    points,
+  );
+  expect(second, 'second CA magnet snap should be found').not.toBeNull();
+  await page.mouse.click(second!.x, second!.y);
+
+  await expect
+    .poll(async () => (await getState(page)).results.some((r) => /distance/i.test(r.title)))
+    .toBe(true);
+  state = await getState(page);
+  const distance = state.results.find((r) => /distance/i.test(r.title))!;
+  expect(distance.status).toBe('ready');
+  expect(distance.rows).toBeGreaterThanOrEqual(1);
+  expect(state.overlays.some((overlay) => /distance/i.test(overlay.label))).toBe(true);
+  await expect(page.getByTestId('results-panel')).toContainText(/Å/);
+  await expect(page.getByTestId('drawer')).toContainText(/distance 1/i);
+});

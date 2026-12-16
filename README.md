@@ -1,0 +1,119 @@
+# MolStudio
+
+MolStudio 是一个基于 [Mol* 5.0.0](https://molstar.org/) 的浏览器分子可视化工作台，面向结构生物学用户提供现代 GUI 交互，同时保留可复现的 PyMOL 风格单行命令、Script 会话与 Recipes。方案与验收基线见 `docs/plan-v0.4.md`，本次集成的验证记录见 [`docs/verification.md`](docs/verification.md)。
+
+## 启动方法
+
+要求：Node.js 20+（本次验证使用 Node v22.22.2 / npm 10.9.7）。
+
+```bash
+npm install
+npm run dev        # http://127.0.0.1:5173，默认使用真实 Mol* 引擎
+npm run build      # tsc --noEmit && vite build
+npm run preview    # 预览 dist/
+```
+
+其他常用命令：
+
+```bash
+npm run typecheck  # tsc --noEmit
+npm test           # Vitest 单元测试
+npm run test:e2e   # Playwright 端到端测试（真实 Chromium + 真实 Mol*）
+```
+
+打开页面即加载真实 Mol* 引擎，没有 mock/demo 分支：MOL-04b 已移除 `VITE_UI_DEMO`、`demoSeed`/`DemoBackdrop` 与 `DEMO_MODE`，全部 UI 状态只来自真实 `StudioSession`。
+
+E2E 测试说明：
+
+- `playwright.config.ts` 会在 5200 端口复用或启动 `npm run dev -- --port 5200 --strictPort`，测试文件读取 `tests/e2e/fixtures/1hsg.pdb` 与 `1hsg.cif`（来自 RCSB 1HSG 下载的本地 fixture，不依赖测试时联网）：
+  - `1hsg.pdb` SHA-256 `d430675c358060808ef614002cfdcfcfa824714d89f1240adf5749d2ba60fed2`（168,075 bytes）
+  - `1hsg.cif` SHA-256 `d2ba73b5c4be05c45275571bbb4dd042347927f91c6c05038c0df5d1ce23c268`（212,124 bytes）
+- 若本机 Playwright 自带浏览器版本缺失，会回退到 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 中最新的 Chromium；也可用 `E2E_CHROMIUM_PATH` 显式指定。
+- 无 GPU 环境使用 SwiftShader 软件 WebGL，真实 Mol* 渲染很慢：完整 E2E（8 条）约需 8–10 分钟；PNG 截图 1× 约 20–25 秒，2× 约 1–2 分钟。建议单进程（`workers: 1`）运行，并给 Capture 用例留足超时。
+
+## 操作示例（§13.1 / 1HSG）
+
+加载 `tests/e2e/fixtures/1hsg.pdb` 后，在底部 `PyMOL>` 输入栏逐行输入（或从 Recipes 运行“配体结合口袋视图”）：
+
+```pml
+hide everything
+show cartoon, polymer
+color gray80, polymer
+select ligand, resn MK1
+show sticks, ligand
+color yellow, ligand
+select pocket, byres (polymer within 5 of ligand)
+show sticks, pocket
+color cyan, pocket
+count_atoms pocket
+zoom ligand, 8
+bg_color white
+```
+
+该脚本在 1HSG 上选中 45 个原子的配体 MK1 与 236 个原子 / 33 个残基的 5 Å 口袋；同一命令系统同时服务于 GUI（Selection HUD、右栏 ASHLC、3D 右键菜单）、Sequence 操作、Recipes 与 CLI。
+
+## 支持矩阵
+
+| 能力 | 状态 | 说明 |
+| --- | --- | --- |
+| 加载本地 PDB / mmCIF、多对象 | ✅ | 稳定对象 ID（`1hsg`、`1hsg2`…），对象可独立删除；`fetch` 可从 RCSB 获取（需要网络） |
+| 选择语言（链/残基/名称/布尔/`byres`/`within`/命名选择） | ✅ | CLI、Sequence、3D 拾取、HUD、ASHLC、Recipe 共用同一 AtomSet；命名选择支持嵌套、重命名、删除 |
+| 表示与颜色（cartoon/sticks/spheres/surface/lines） | ✅ | `show`/`hide`/`show_as`/`as`/`color`/`set_color`；Surface 以局部补丁投影，不产生子集气泡 |
+| Selection HUD 与右栏 ASHLC / Rep Chips | ✅ | 非空选区自动出现；右侧逐行/逐表示控制独立于当前选区 |
+| 双鼠标预设（Modern / PyMOL Classic） | ✅ / ◐ | 预设契约与双击聚焦/选择回滚由单元测试覆盖；浏览器 E2E 只断言默认预设 `modern`，预设切换与双击未做浏览器端验证 |
+| 磁吸 Measure | ✅ / ⚠️ | 交互工具当前默认 Distance（2 次拾取），悬停 Cartoon 优先磁吸 `CA`；Angle（3 拾取）与 Dihedral（4 拾取）已有引擎/StudioApi 与 CLI 命令 `angle`/`dihedral` 并实测可用，但测量工具条尚无类型切换控件（集成缺口，见验证记录） |
+| 3D 右键菜单 | ✅ | 配体/残基/链/口袋等上下文动作，直接拉起 Pocket/Interactions 且不污染 `(sele)` |
+| 底部 Results 抽屉与 Active Overlays | ✅ | 宽表 Results、CSV 导出、overlay 独立显隐、Focus/Sele/删除动作；展开时右栏 ASHLC 可并行操作 |
+| Pocket / Interactions | ✅ | 口袋按配体 5 Å heavy-atom/byres 几何启发式；Interactions 为 heavy-atom 几何启发式（无氢原子时给出警告），结果含参数与单位 |
+| Recipes 与 GUI 幽灵回显 | ✅ | 内置 `ligand-pocket-view`、`publication-cartoon`、`ligand-interactions`、`plddt-confidence`（无 pLDDT 数据时明确禁用并说明原因）；Recipe 为单步可撤销事务 |
+| CLI 补全、历史、错误与 Script 面板 | ✅ | 单行 `PyMOL>`、参数级补全、历史、键盘导航、错误不提交、Script 面板输出完整命令序列 |
+| 保存 / 重载项目与基础 Undo/Redo | ✅ | 项目 JSON 保存对象、选择、结果、overlay、光照、profile 与相机；重载恢复状态；Script 历史不随项目持久化 |
+| PNG 截图 | ✅ / ⚠️ | 输出真实视口 PNG（需已加载结构并挂载 Viewer），支持 1×/2×/4× 与当前/白/深背景并在出图后恢复场景；E2E 实测 2× 深背景，软件 WebGL 下较慢（1× 约 20–25 秒，2× 约 1–2 分钟） |
+| 光照预设与背景 | ✅ | Classic/Flat/Outline/Soft shadows/Publication 预设与背景色切换 |
+| Superpose / Clipping / Scenes、PML 导入导出 | ❌（P1 未包含） | 本次执行范围为计划中选定的 P0 与部分 P1（双鼠标预设、HUD、3D 右键、磁吸 Measure、Results 抽屉、Recipes、幽灵回显、Pocket/Interactions）；上述 P1 能力未实现或仅保留占位 |
+| SASA、密度、轨迹、校验、突变等 P2/P3 | ❌ | 明确不在本次范围 |
+
+## 科学限制与已知边界
+
+- **不是 PyMOL 的完整兼容实现**：只实现并验证了文档列出的确定性命令子集，不执行任意 Python，不承诺 PSE 兼容或 ray 像素级复刻。
+- **Interactions 为几何启发式**：基于 3D 坐标与元素/残基分类推断 H-bond、Hydrophobic、Salt bridge；缺少氢原子时 H-bond/盐桥判定与质子化修正不精确，结果会附带明确警告。阈值、参考原子与单位记录在结果与 CSV 中。
+- **Binding pocket 为几何定义**：默认以配体（或指定参考）为参考，`within 5 Å` 的 `byres` heavy atoms；不进行空腔检测、打分排序或可药性预测。
+- **pLDDT** 仅在结构自身确携带置信度数据时启用；实验结构的 B-factor 不会被当作 pLDDT，缺失时 Recipe 明确禁用。
+- **测量值**来自当前坐标的欧氏距离/角度/二面角；坐标或拓扑变化后是否更新取决于所选结果的 revision 语义（见验证记录）。
+- **性能未做通用承诺**：本次验证环境为 2 核 CPU、无 GPU 的 SwiftShader 软件渲染，仅记录了端到端耗时与截图耗时，不代表桌面 GPU 下的性能指标。
+- **项目持久化**：保存对象、选择、结果、overlay、光照、鼠标预设与相机；Script 行为会话记录，不写入项目文件，重载后为空。
+- **交互式 Measure UI 缺口**：Angle/Dihedral 目前只能通过 CLI 或 `StudioApi.setMeasureKind` 进入（CLI 已实测可用），测量工具条没有类型切换控件；因此 T13 的交互式 2/3/4 拾取仅部分通过 GUI 验证。
+
+## 第三方许可说明
+
+本项目源码以 MIT 许可声明（`package.json` 中 `"license": "MIT"`）。主要运行时与开发依赖的许可（依据已安装包的 `package.json`）：
+
+| 依赖 | 已安装版本 | 许可 |
+| --- | --- | --- |
+| molstar | 5.0.0 | MIT |
+| react / react-dom | 18.3.1 | MIT |
+| zustand | 5.1.0 | MIT |
+| lucide-react | 0.469.0 | ISC |
+| typescript | 5.9.3 | Apache-2.0 |
+| vite | 6.4.6 | MIT |
+| vitest | 2.1.9 | MIT |
+| @playwright/test | 1.66.0 | Apache-2.0 |
+| jsdom | 25.0.1 | MIT |
+| @testing-library/react | 16.3.3 | MIT |
+| @vitejs/plugin-react | 4.7.0 | MIT |
+
+传递依赖的版本锁定在 `package-lock.json`，其许可见各包自身 `node_modules/*/package.json` 或上游仓库；发布二进制/静态站点时请随分发保留相应许可文本。Mol* 及其子依赖的版权文本以 `node_modules/molstar` 内声明与上游仓库为准。
+
+## 验证记录与集成截图
+
+完整的命令、SHA、测试结果、T01–T27 对照、资源与耗时数据以及未验证项记录在 [`docs/verification.md`](docs/verification.md)。本次集成实拍截图位于 `docs/screenshots/integrated-*.png`（真实 Chromium + 真实 Mol*，1440×900，DPR 1）：
+
+- `integrated-13-1.png` — §13.1 1HSG 脚本结果
+- `integrated-surface.png` — 口袋局部 Surface 补丁
+- `integrated-context-menu.png` — 3D 配体右键菜单
+- `integrated-measure.png` — 磁吸 CA 距离测量与 Results 抽屉
+- `integrated-results-tools.png` — Pocket / Interactions 宽表与右栏并行
+- `integrated-recipe.png` — Recipe 运行后画面与 Script 面板
+- `integrated-reopened.png` — 项目保存后重新载入
+
+MOL-04b 的 5 项视觉修复与 demo 路径删除的改前/改后实拍（1440×900、DPR 1）位于 `docs/screenshots/mol04b-*.png`，逐条属性对照见 [`docs/screenshots/README.md`](docs/screenshots/README.md)。
