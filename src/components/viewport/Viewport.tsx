@@ -58,7 +58,6 @@ function snapText(label: string): string {
 function backgroundStyle(background: string): string {
   const normalized = normalizeBackground(background);
   if (normalized === 'white') return '#ffffff';
-  if (normalized === 'dark') return '#0b1016';
   if (normalized === 'transparent') return 'var(--ms-bg-viewport)';
   return HEX_COLOR_RE.test(normalized) ? normalized : 'var(--ms-bg-viewport)';
 }
@@ -210,7 +209,7 @@ export function Viewport() {
                 title="Cancel current measure picks"
                 onClick={() => studioApi.cancelMeasure()}
               >
-                <X size={14} />
+                <X size={16} />
               </button>
             </div>
             {measurePicks.length > 0 ? (
@@ -228,7 +227,7 @@ export function Viewport() {
 
         {busy ? (
           <div className="ms-busy" role="status" aria-live="polite">
-            <LoaderCircle size={13} className="ms-spin-icon" />
+            <LoaderCircle size={16} className="ms-spin-icon" />
             <span className="ms-busy__label">{busy.label}</span>
             {formatPercent(busy.progress) ? (
               <span className="ms-busy__percent">{formatPercent(busy.progress)}</span>
@@ -245,7 +244,7 @@ export function Viewport() {
           aria-live="polite"
           data-testid="snap-label"
         >
-          <Magnet size={12} />
+          <Magnet size={16} />
           <span>{snapText(snap.label)}</span>
         </div>
       ) : null}
@@ -255,26 +254,32 @@ export function Viewport() {
           className="ms-peek-chip"
           title="Sidechains within 5 Å (or Shift) are previewed as temporary sticks while picking"
         >
-          <Eye size={12} />
+          <Eye size={16} />
           X-Ray peek
         </div>
       ) : null}
 
       {axisVisible ? (
         <div className="ms-axis" aria-label="Axis indicator" title="Axis reference indicator">
-          <svg width="58" height="58" viewBox="0 0 58 58" aria-hidden="true">
-            <circle cx="29" cy="29" r="27" fill="rgba(13,18,25,0.72)" stroke="var(--ms-border-2)" strokeWidth="1" />
+          <svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true">
+            <circle
+              cx="30"
+              cy="30"
+              r="28"
+              style={{ fill: 'var(--ms-surface-float)', stroke: 'var(--ms-border-2)' }}
+              strokeWidth="1"
+            />
             <g strokeLinecap="round" strokeWidth="1.8">
-              <line x1="29" y1="29" x2="47" y2="21" stroke="#f87171" />
-              <line x1="29" y1="29" x2="13" y2="20" stroke="#34d399" />
-              <line x1="29" y1="29" x2="29" y2="8" stroke="#60a5fa" />
+              <line x1="30" y1="30" x2="48" y2="22" style={{ stroke: 'var(--ms-danger)' }} />
+              <line x1="30" y1="30" x2="14" y2="21" style={{ stroke: 'var(--ms-success)' }} />
+              <line x1="30" y1="30" x2="30" y2="9" style={{ stroke: 'var(--ms-selection)' }} />
             </g>
-            <g fontFamily="var(--ms-font-mono)" fontSize="8" fontWeight="600">
-              <text x="50" y="21" fill="#f87171">X</text>
-              <text x="4" y="19" fill="#34d399">Y</text>
-              <text x="26" y="8" fill="#60a5fa">Z</text>
+            <g style={{ fontFamily: 'var(--ms-font-mono)', fontWeight: 600 }} fontSize="11">
+              <text x="50" y="22" style={{ fill: 'var(--ms-danger)' }}>X</text>
+              <text x="2" y="20" style={{ fill: 'var(--ms-success)' }}>Y</text>
+              <text x="25" y="8" style={{ fill: 'var(--ms-selection)' }}>Z</text>
             </g>
-            <circle cx="29" cy="29" r="2" fill="var(--ms-text-2)" />
+            <circle cx="30" cy="30" r="2" style={{ fill: 'var(--ms-text-2)' }} />
           </svg>
         </div>
       ) : null}
@@ -322,7 +327,7 @@ export function Viewport() {
                 onClick={() => void handleFetchOneHsg()}
                 disabled={fetchPending}
               >
-                {fetchPending ? <LoaderCircle size={13} className="ms-spin-icon" /> : null}
+                {fetchPending ? <LoaderCircle size={16} className="ms-spin-icon" /> : null}
                 {fetchPending ? 'Fetching 1HSG…' : 'Fetch 1HSG'}
               </button>
             </div>
@@ -359,9 +364,9 @@ export function Viewport() {
             setMouseAnchor((anchor) => (anchor ? null : button));
           }}
         >
-          <MousePointer2 size={14} />
+          <MousePointer2 size={16} />
           <span className="ms-vp-btn__label">Mouse: {MOUSE_PRESET_LABEL[profile.mousePreset]}</span>
-          <ChevronDown size={11} className="ms-vp-btn__chevron" />
+          <ChevronDown size={16} className="ms-vp-btn__chevron" />
         </button>
         <button
           type="button"
@@ -371,7 +376,7 @@ export function Viewport() {
           aria-label="Fit all in view"
           onClick={handleFit}
         >
-          <Maximize2 size={14} />
+          <Maximize2 size={16} />
           <span className="ms-vp-btn__label">Fit</span>
         </button>
         <button
@@ -382,7 +387,7 @@ export function Viewport() {
           aria-label="Toggle axis indicator"
           onClick={toggleAxis}
         >
-          <Compass size={14} />
+          <Compass size={16} />
           <span className="ms-vp-btn__label">Axis</span>
         </button>
       </div>
@@ -419,7 +424,7 @@ export function Viewport() {
                   </span>
                   {active ? (
                     <span className="ms-menu__check">
-                      <Check size={13} />
+                      <Check size={16} />
                     </span>
                   ) : null}
                 </button>

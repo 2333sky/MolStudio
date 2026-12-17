@@ -164,7 +164,7 @@ function runMeasurement(ctx: CommandContext, job: MeasurementJob): CommandRunRes
     kind: 'measurement',
     visible: true,
     members: cloneSelection(members),
-    color: '#fbbf24',
+    color: '#6d28d9',
   });
   const columns: ResultColumn[] = [
     { key: 'measurement', label: 'Measurement' },
@@ -361,7 +361,7 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
     label: `Binding pocket (${cutoff} Å)`,
     kind: 'pocket',
     members: cloneSelection(analysis.pocket),
-    color: '#22d3ee',
+    color: '#0f766e',
   });
   const result = makeResult(state, {
     tool: 'pocket',
@@ -428,7 +428,7 @@ export const interactionsHandler: CommandHandler = (ctx, args) => {
     label: `Interactions (≤ ${analysis.cutoff} Å)`,
     kind: 'interactions',
     members: cloneSelection(analysis.overlay),
-    color: '#f472b6',
+    color: '#be185d',
   });
   const countsText = Object.entries(analysis.counts)
     .map(([k, v]) => `${k}: ${v}`)

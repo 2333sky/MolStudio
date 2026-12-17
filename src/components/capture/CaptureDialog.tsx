@@ -8,7 +8,7 @@ import { studioApi, useStudio } from '@/stores/studioStore';
 import './CaptureDialog.css';
 
 type CaptureScale = 1 | 2 | 4;
-type CaptureBackground = 'current' | 'white' | 'dark';
+type CaptureBackground = 'current' | 'white';
 
 function defaultCaptureName(projectName: string): string {
   const slug = projectName
@@ -78,9 +78,9 @@ function CaptureDialogInner() {
         disabled={!canCapture}
       >
         {running ? (
-          <LoaderCircle size={14} className="ms-capture__spinner" aria-hidden="true" />
+          <LoaderCircle size={16} className="ms-capture__spinner" aria-hidden="true" />
         ) : (
-          <Camera size={14} aria-hidden="true" />
+          <Camera size={16} aria-hidden="true" />
         )}
         {running ? 'Capturing…' : 'Capture PNG'}
       </button>
@@ -151,13 +151,12 @@ function CaptureDialogInner() {
             >
               <option value="current">Current scene</option>
               <option value="white">White</option>
-              <option value="dark">Dark</option>
             </select>
           </label>
         </div>
 
         <div className="ms-capture__note">
-          <ImageIcon size={15} aria-hidden="true" />
+          <ImageIcon size={16} aria-hidden="true" />
           <p>
             Exports the live Mol* viewport as PNG. The current selection, overlays, camera and
             lighting preset (<span className="ms-mono">{lightingPreset}</span>) stay unchanged.

@@ -86,7 +86,7 @@ export function SequenceBar() {
     >
       <div className="ms-seq__head">
         <span className="ms-seq__badge">
-          <Activity size={11} />
+          <Activity size={16} />
           1D
         </span>
         <span className="ms-seq__title">Sequence</span>
@@ -156,7 +156,7 @@ export function SequenceBar() {
               >
                 <span className="ms-seq__marker-dot" aria-hidden="true" />
                 <span className="ms-seq__marker-label">{marker.label}</span>
-                {marker.id.startsWith('ov:') ? <X size={9} className="ms-seq__marker-x" aria-hidden="true" /> : null}
+                {marker.id.startsWith('ov:') ? <X size={16} className="ms-seq__marker-x" aria-hidden="true" /> : null}
               </button>
             ))
           )}

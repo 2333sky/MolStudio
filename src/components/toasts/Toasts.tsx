@@ -30,7 +30,7 @@ function ToastCard({ kind, message, onDismiss, testId }: ToastCardProps) {
       role={kind === 'error' ? 'alert' : 'status'}
       data-testid={testId}
     >
-      <Icon size={15} className="ms-toast__icon" aria-hidden="true" />
+      <Icon size={16} className="ms-toast__icon" aria-hidden="true" />
       <span className="ms-toast__message">{message}</span>
       <button
         type="button"
@@ -38,7 +38,7 @@ function ToastCard({ kind, message, onDismiss, testId }: ToastCardProps) {
         aria-label="Dismiss notification"
         onClick={onDismiss}
       >
-        <X size={13} />
+        <X size={16} />
       </button>
     </div>
   );

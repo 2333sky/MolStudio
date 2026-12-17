@@ -6,16 +6,13 @@ import { LIGHTING_PRESETS } from '@/domain/constants';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { ToolPanel } from './ToolPanel';
 
-const BACKGROUNDS = [
-  { id: 'dark', label: 'Dark', code: '#0b1016' },
-  { id: 'white', label: 'White', code: '#ffffff' },
-] as const;
+const BACKGROUNDS = [{ id: 'white', label: 'White', code: '#ffffff' }] as const;
 
 export function LightingPanel() {
   const lighting = useStudio((state) => state.lighting);
   const backgroundNorm = normalizeBackground(lighting.background);
   const [hexDraft, setHexDraft] = useState(
-    HEX_COLOR_RE.test(lighting.background) ? lighting.background : '#0b1016',
+    HEX_COLOR_RE.test(lighting.background) ? lighting.background : '#ffffff',
   );
   const [hexError, setHexError] = useState<string | null>(null);
 
@@ -29,7 +26,7 @@ export function LightingPanel() {
     void safeCall(() => studioApi.setLightingPreset(preset), 'Set lighting preset');
   };
 
-  const chooseBackground = (value: 'dark' | 'white') => {
+  const chooseBackground = (value: 'white') => {
     setHexError(null);
     void safeCall(() => studioApi.setBackground(value), 'Set background');
   };
@@ -38,7 +35,7 @@ export function LightingPanel() {
     event.preventDefault();
     const value = hexDraft.trim();
     if (!HEX_COLOR_RE.test(value)) {
-      setHexError('Use a hex color such as #0b1016.');
+      setHexError('Use a hex color such as #ffffff.');
       return;
     }
     setHexError(null);
@@ -49,7 +46,7 @@ export function LightingPanel() {
     setHexError(null);
     void safeCall(async () => {
       studioApi.setLightingPreset('classic');
-      await studioApi.setBackground('dark');
+      await studioApi.setBackground('white');
     }, 'Reset lighting');
   };
 
@@ -86,7 +83,7 @@ export function LightingPanel() {
                   <span className="ms-lighting-option__label">{preset.label}</span>
                   <span className="ms-lighting-option__hint">{preset.hint}</span>
                 </span>
-                {active ? <Check size={14} className="ms-lighting-option__check" aria-hidden="true" /> : null}
+                {active ? <Check size={16} className="ms-lighting-option__check" aria-hidden="true" /> : null}
               </button>
             );
           })}
@@ -118,7 +115,7 @@ export function LightingPanel() {
                   <span className="ms-bg-btn__label">{bg.label}</span>
                   <span className="ms-bg-btn__code">{bg.code}</span>
                 </span>
-                {active ? <Check size={13} className="ms-bg-btn__check" aria-hidden="true" /> : null}
+                {active ? <Check size={16} className="ms-bg-btn__check" aria-hidden="true" /> : null}
               </button>
             );
           })}
@@ -145,7 +142,7 @@ export function LightingPanel() {
               setHexDraft(event.target.value);
               setHexError(null);
             }}
-            placeholder="#0b1016"
+            placeholder="#ffffff"
             spellCheck={false}
             aria-invalid={Boolean(hexError)}
           />
@@ -155,7 +152,7 @@ export function LightingPanel() {
         </div>
         {hexError ? (
           <p className="ms-error-text" role="alert">
-            <CircleAlert size={12} /> {hexError}
+            <CircleAlert size={16} /> {hexError}
           </p>
         ) : (
           <p className="ms-hint">Six-digit hex color; accepts #rgb shorthand.</p>
@@ -167,7 +164,7 @@ export function LightingPanel() {
         className="ms-btn ms-btn--sm ms-btn--ghost ms-tool-panel__reset"
         onClick={resetLighting}
       >
-        Reset to Classic · dark
+        Reset to Classic · white
       </button>
     </ToolPanel>
   );

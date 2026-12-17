@@ -207,12 +207,16 @@ export function Popover({
     }
   };
 
+  const [side, align] = placement.split('-');
+  const originX = align === 'start' ? 'left' : align === 'end' ? 'right' : 'center';
+  const originY = side === 'top' ? 'bottom' : 'top';
   const style: CSSProperties = {
     left: position?.left ?? 0,
     top: position?.top ?? 0,
     visibility: position ? 'visible' : 'hidden',
     width,
     maxWidth: width ? 'calc(100vw - 16px)' : undefined,
+    transformOrigin: `${originX} ${originY}`,
   };
 
   return createPortal(

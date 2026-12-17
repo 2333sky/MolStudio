@@ -80,7 +80,7 @@ export function PickPanel() {
           className="ms-btn ms-btn--primary ms-btn--block"
           onClick={startPicking}
         >
-          <MousePointer2 size={14} /> Start picking in 3D
+          <MousePointer2 size={16} /> Start picking in 3D
         </button>
       )}
 
@@ -155,7 +155,7 @@ export function PickPanel() {
             setNameError(null);
           }}
         >
-          <BookmarkPlus size={14} /> Save as…
+          <BookmarkPlus size={16} /> Save as…
         </button>
       </div>
 
@@ -177,7 +177,7 @@ export function PickPanel() {
           </label>
           {nameError ? (
             <p className="ms-error-text" role="alert">
-              <CircleAlert size={12} /> {nameError}
+              <CircleAlert size={16} /> {nameError}
             </p>
           ) : (
             <p className="ms-hint">Saved as a reusable named selection; atoms stay in the structure.</p>
@@ -200,7 +200,7 @@ export function PickPanel() {
             >
               {saving ? (
                 <>
-                  <LoaderCircle size={12} className="ms-spin-icon" /> Saving…
+                  <LoaderCircle size={16} className="ms-spin-icon" /> Saving…
                 </>
               ) : (
                 'Save selection'

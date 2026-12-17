@@ -13,14 +13,12 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px 10px;
+  gap: 8px 12px;
   max-width: 460px;
-  padding: 10px 10px 10px 12px;
+  padding: 12px 12px 12px 12px;
   border-radius: var(--ms-radius-lg);
-  background: rgba(13, 18, 25, 0.84);
-  box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.42),
-    inset 0 0 0 1px var(--ms-border-1);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-float);
   backdrop-filter: blur(12px);
   pointer-events: none;
 }
@@ -29,8 +27,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-3);
   color: var(--ms-text-2);
@@ -43,7 +41,7 @@
 .ms-noreps__title {
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
-  font-weight: var(--ms-fw-semibold);
+  font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-tight);
 }
 
@@ -56,7 +54,7 @@
 
 .ms-noreps__text code {
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-accent-strong);
   font-family: var(--ms-font-mono);
@@ -72,7 +70,7 @@
 /* Keep the hint readable when a tool panel is open over the viewport. */
 @media (min-width: 900px) {
   .ms-app__stage:has(.ms-tool-panel-host) .ms-viewport__noreps {
-    padding-left: 334px;
+    padding-left: 336px;
   }
 }
 

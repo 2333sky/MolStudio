@@ -105,13 +105,13 @@ export function MorePanel() {
     <ToolPanel toolId="more" title="More" icon={Search}>
       <div className="ms-more-filters">
         <label className="ms-search-box">
-          <Search size={13} aria-hidden="true" />
+          <Search size={16} aria-hidden="true" />
           <input
             className="ms-input"
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search tools, analyses, SASA, density…"
+            placeholder="Search tools"
             aria-label="Search tools and analyses"
             spellCheck={false}
           />
@@ -161,7 +161,7 @@ export function MorePanel() {
                       data-more-availability={meta.availability}
                     >
                       <span className="ms-more-item__icon" aria-hidden="true">
-                        <Icon size={15} strokeWidth={1.85} />
+                        <Icon size={16} strokeWidth={1.85} />
                       </span>
                       <div className="ms-more-item__text">
                         <div className="ms-more-item__head">

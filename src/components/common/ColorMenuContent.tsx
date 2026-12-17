@@ -110,7 +110,7 @@ export function ColorMenuContent({
             >
               {active ? (
                 <Check
-                  size={13}
+                  size={16}
                   strokeWidth={3}
                   style={{ color: isLightColor(color.hex) ? '#04151d' : '#ffffff' }}
                 />
@@ -147,7 +147,7 @@ export function ColorMenuContent({
       </div>
       {feedback ? (
         <p className="ms-error-text ms-color-menu__feedback" role="alert">
-          <CircleAlert size={12} /> {feedback}
+          <CircleAlert size={16} /> {feedback}
         </p>
       ) : null}
     </div>

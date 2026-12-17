@@ -1,4 +1,5 @@
 import { COLOR_MAP } from './constants';
+import { DEFAULT_BACKGROUND } from './lighting';
 import type { AtomRecord, AtomTable } from './atoms';
 import { cloneSelection, emptySelection, type AtomSelection } from './atoms';
 import type {
@@ -211,7 +212,7 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     results: [],
     overlays: [],
     customColors: new Map(),
-    lighting: { preset: 'classic', background: 'dark' },
+    lighting: { preset: 'classic', background: DEFAULT_BACKGROUND },
     projectName,
     counters: { measurement: 0, result: 0, overlay: 0, selection: 0 },
     changeCounter: 0,

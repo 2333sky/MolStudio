@@ -1,8 +1,29 @@
 # MolStudio UI 实拍与验证记录（feat/ui）
 
-> 最新一轮：**MOL-04b（Observer 基线 5 项视觉问题修复 + demo/mock 路径移除）**。下面的 MOL-02 章节保留为历史基线：其中所有 `ui-*.png` 与说明均为 demo 路径删除前的记录，文中提到的 `src/app/demoSeed.ts`、`DemoBackdrop.tsx`、`VITE_UI_DEMO=1`、`ms-demo-badge` 等已在本轮删除。
+## Light UI（当前主题，16a66a7）
 
-## MOL-04b：改前 / 改后实拍与验证
+当前官方主题截图为以下 14 张 `light-*.png`（最终代码 `16a66a71a945ddd48e681690cac38a2770f4ae41`，真实 Chromium 1248 + 真实 Mol*，无 demo、无 mock，DPR 1；除 13/14 为 390×844 外均为 1440×900）。采集脚本为 `obs-molstudio/scripts/capture-light-baseline.mjs`；改前基线取自 `light-baseline/`（`21e619f`）同脚本同场景，量测与复核结论见 `obs-molstudio/reports/light-after-report.md` 与 `obs-molstudio/light-after/`。
+
+| 场景 | 文件 | 视口 | 说明 |
+| --- | --- | --- | --- |
+| 空状态 | `light-01-empty-1440x900.png` | 1440×900 | 空状态与引导卡片 |
+| 载入 1HSG（无表示） | `light-02-loaded-no-reps-1440x900.png` | 1440×900 | 载入结构后的无表示提示 |
+| §13.1 脚本结果 | `light-03-section-13-1-1440x900.png` | 1440×900 | §13.1 脚本结果、cartoon + sticks 与选区 HUD |
+| 3D 右键菜单 | `light-04-context-menu-1440x900.png` | 1440×900 | 配体右键菜单 |
+| 命令面板 | `light-05-command-palette-1440x900.png` | 1440×900 | 命令面板 |
+| Lighting 面板 | `light-06-lighting-panel-1440x900.png` | 1440×900 | 单一浅色主题；White/自定义 hex 与 Reset |
+| Capture 对话框 | `light-07-capture-dialog-1440x900.png` | 1440×900 | Capture PNG（Current scene / White） |
+| Pocket 结果 | `light-08-results-pocket-1440x900.png` | 1440×900 | Pocket 工具与 Results 抽屉 |
+| Interactions 结果 | `light-09-results-interactions-1440x900.png` | 1440×900 | Ligand interactions 结果与单行 Results 头部 |
+| Recipes 面板 | `light-10-recipes-panel-1440x900.png` | 1440×900 | Recipes 面板 |
+| Measure | `light-11-measure-1440x900.png` | 1440×900 | 磁吸 CA 距离测量与 overlay |
+| Console 抽屉 | `light-12-console-drawer-1440x900.png` | 1440×900 | Console 抽屉 |
+| 390 空状态 | `light-13-empty-390x844.png` | 390×844 | 窄屏空状态 |
+| 390 载入状态 | `light-14-loaded-390x844.png` | 390×844 | 窄屏载入状态 |
+
+> 以下 MOL-04b 与 MOL-02/02b 章节为旧主题/demo 时期的历史记录，不再代表当前主题；其中提到的 `src/app/demoSeed.ts`、`DemoBackdrop.tsx`、`VITE_UI_DEMO=1`、`ms-demo-badge` 等路径已在后续版本移除。
+
+## MOL-04b：改前 / 改后实拍与验证（历史）
 
 ### 证据边界
 

@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../domain/constants';
+import { normalizeBackgroundSetting } from '../domain/lighting';
 import {
   type AtomSelection,
 } from '../domain/atoms';
@@ -166,7 +167,10 @@ export function serializeProject(
     appVersion: APP_VERSION,
     savedAt: new Date().toISOString(),
     projectName: state.projectName,
-    lighting: { ...state.lighting },
+    lighting: {
+      preset: state.lighting.preset,
+      background: normalizeBackgroundSetting(state.lighting.background),
+    },
     profile: { ...extras.profile },
     camera: extras.camera,
     objects,
@@ -316,7 +320,8 @@ export function parseProjectJson(text: string): ProjectFile {
   const lightingRaw = isRecord(raw.lighting) ? raw.lighting : {};
   const lighting: LightingSettings = {
     preset: (typeof lightingRaw.preset === 'string' ? lightingRaw.preset : 'classic') as LightingSettings['preset'],
-    background: typeof lightingRaw.background === 'string' ? lightingRaw.background : 'dark',
+    // Light theme only: legacy or missing 'dark' backgrounds migrate silently to white.
+    background: normalizeBackgroundSetting(lightingRaw.background),
   };
   const profileRaw = isRecord(raw.profile) ? raw.profile : {};
   const profile: InteractionProfile = {
@@ -557,7 +562,10 @@ export function buildDomainFromProject(
     results: [],
     overlays: [],
     customColors: new Map(Object.entries(file.customColors)),
-    lighting: { ...file.lighting },
+    lighting: {
+      preset: file.lighting.preset,
+      background: normalizeBackgroundSetting(file.lighting.background),
+    },
     projectName: file.projectName,
     counters: { ...file.counters },
     changeCounter: 0,

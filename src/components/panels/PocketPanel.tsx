@@ -111,7 +111,7 @@ export function PocketPanel() {
 
         {error ? (
           <p className="ms-error-text" role="alert">
-            <CircleAlert size={12} /> {error}
+            <CircleAlert size={16} /> {error}
           </p>
         ) : null}
 
@@ -136,7 +136,7 @@ export function PocketPanel() {
         >
           {running ? (
             <>
-              <LoaderCircle size={14} className="ms-spin-icon" /> Finding pocket…
+              <LoaderCircle size={16} className="ms-spin-icon" /> Finding pocket…
             </>
           ) : (
             'Find pocket'

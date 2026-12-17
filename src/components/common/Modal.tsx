@@ -82,7 +82,7 @@ export function Modal({
           </div>
           {showCloseButton ? (
             <button type="button" className="ms-icon-btn" onClick={onClose} aria-label="Close dialog">
-              <X size={15} />
+              <X size={16} />
             </button>
           ) : null}
         </header>

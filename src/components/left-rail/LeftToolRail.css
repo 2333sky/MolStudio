@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex: none;
   width: var(--ms-rail-w);
   padding: 8px 0;
@@ -25,25 +25,24 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-3);
-  transition:
-    background var(--ms-dur-fast) var(--ms-ease),
-    color var(--ms-dur-fast) var(--ms-ease),
-    box-shadow var(--ms-dur-fast) var(--ms-ease);
+  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
 }
-
-.ms-rail__btn:hover {
+@media (hover: hover) and (pointer: fine) {
+  .ms-rail__btn:hover {
   background: var(--ms-bg-hover);
   color: var(--ms-text-1);
 }
+}
+
 
 .ms-rail__btn.is-active {
   background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
-  box-shadow: inset 0 0 0 1px rgba(62, 197, 240, 0.24);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 24%, transparent);
 }
 
 /* Persisted toggle (Sequence bar shown) reads as "on" without competing with the active tool. */
@@ -74,7 +73,7 @@
 
 .ms-rail__divider {
   flex: none;
-  width: 22px;
+  width: 24px;
   height: 1px;
   margin: 4px 0;
   background: var(--ms-border-1);
@@ -87,22 +86,19 @@
   flex-direction: column;
   gap: 2px;
   max-width: 220px;
-  padding: 6px 9px;
+  padding: 8px 8px;
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-4);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.5),
-    0 0 0 1px var(--ms-border-2);
+  box-shadow: var(--ms-shadow-float);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   line-height: var(--ms-lh-snug);
   pointer-events: none;
   transform: translateY(-50%);
-  animation: ms-fade-in var(--ms-dur-fast) var(--ms-ease);
 }
 
 .ms-tooltip__title {
-  font-weight: var(--ms-fw-semibold);
+  font-weight: var(--ms-fw-medium);
 }
 
 .ms-tooltip__detail {
@@ -112,9 +108,8 @@
 
 .ms-tooltip__meta {
   margin-top: 1px;
-  color: var(--ms-warning);
+  color: var(--ms-warning-strong);
   font-size: var(--ms-fs-2xs);
-  letter-spacing: 0.02em;
 }
 
 @media (max-width: 640px) {

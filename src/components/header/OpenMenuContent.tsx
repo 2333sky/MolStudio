@@ -64,7 +64,7 @@ export function OpenMenuContent({
             autoComplete="off"
           />
           <button type="submit" className="ms-btn ms-btn--primary" disabled={pending}>
-            {pending ? <LoaderCircle size={13} className="ms-spin-icon" /> : null}
+            {pending ? <LoaderCircle size={16} className="ms-spin-icon" /> : null}
             {pending ? 'Fetching' : 'Fetch'}
           </button>
         </div>
@@ -87,7 +87,7 @@ export function OpenMenuContent({
         </div>
         {error ? (
           <p className="ms-error-text" role="alert">
-            <CircleAlert size={12} /> {error}
+            <CircleAlert size={16} /> {error}
           </p>
         ) : null}
       </form>
@@ -97,19 +97,19 @@ export function OpenMenuContent({
       <div className="ms-menu" role="group" aria-label="Local files and project">
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickStructureFile}>
           <span className="ms-menu__icon">
-            <FileUp size={15} />
+            <FileUp size={16} />
           </span>
           <span className="ms-menu__label">Open PDB / mmCIF file…</span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickProjectFile}>
           <span className="ms-menu__icon">
-            <FolderOpen size={15} />
+            <FolderOpen size={16} />
           </span>
           <span className="ms-menu__label">Open project (.json)…</span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onNewProject}>
           <span className="ms-menu__icon">
-            <FilePlus2 size={15} />
+            <FilePlus2 size={16} />
           </span>
           <span className="ms-menu__label">New project</span>
         </button>

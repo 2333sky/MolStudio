@@ -65,7 +65,7 @@ export function RecipesPanel() {
               >
                 <header className="ms-recipe__top">
                   <span className="ms-recipe__icon" aria-hidden="true">
-                    <CategoryIcon size={15} strokeWidth={1.85} />
+                    <CategoryIcon size={16} strokeWidth={1.85} />
                   </span>
                   <div className="ms-recipe__titles">
                     <h3 className="ms-recipe__title">{recipe.title}</h3>
@@ -82,17 +82,17 @@ export function RecipesPanel() {
                   >
                     {isRunning ? (
                       <>
-                        <LoaderCircle size={12} className="ms-spin-icon" /> Running…
+                        <LoaderCircle size={16} className="ms-spin-icon" /> Running…
                       </>
                     ) : (
                       <>
-                        <Play size={12} /> Run recipe
+                        <Play size={16} /> Run recipe
                       </>
                     )}
                   </button>
                 ) : (
                   <p className="ms-recipe__reason">
-                    <CircleAlert size={12} />
+                    <CircleAlert size={16} />
                     <span>{recipe.reason ?? 'Required data is missing from the loaded structure.'}</span>
                   </p>
                 )}

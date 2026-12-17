@@ -93,12 +93,12 @@ export function Header() {
           onClick={() => setOpenAnchor((current) => (current ? null : openButtonRef.current))}
           title="Open structure or project"
         >
-          <FolderOpen size={15} />
+          <FolderOpen size={16} />
           <span className="ms-header__action-label">Open</span>
-          <ChevronDown size={12} className="ms-header__chevron" />
+          <ChevronDown size={16} className="ms-header__chevron" />
         </button>
         <button type="button" className="ms-header__btn" onClick={handleSave} title="Save project (JSON)">
-          <Save size={15} />
+          <Save size={16} />
           <span className="ms-header__action-label">Save</span>
         </button>
         <button
@@ -109,7 +109,7 @@ export function Header() {
           title={canUndo ? 'Undo' : 'Nothing to undo'}
           aria-label="Undo"
         >
-          <Undo2 size={15} />
+          <Undo2 size={16} />
           <span className="ms-header__action-label">Undo</span>
         </button>
         <button
@@ -120,7 +120,7 @@ export function Header() {
           title={canRedo ? 'Redo' : 'Nothing to redo'}
           aria-label="Redo"
         >
-          <Redo2 size={15} />
+          <Redo2 size={16} />
           <span className="ms-header__action-label">Redo</span>
         </button>
       </div>
@@ -134,8 +134,8 @@ export function Header() {
         aria-label="Search structures, tools and commands"
         title="Search PDB, tools, commands (Ctrl/⌘ K)"
       >
-        <Search size={14} />
-        <span className="ms-header__search-label">Search PDB, tools, commands…</span>
+        <Search size={16} />
+        <span className="ms-header__search-label">Search PDB, tools, commands</span>
         <kbd className="ms-kbd">⌘K</kbd>
       </button>
 
@@ -145,7 +145,7 @@ export function Header() {
         onClick={() => setCaptureOpen(true)}
         title="Capture PNG"
       >
-        <Camera size={15} />
+        <Camera size={16} />
         <span className="ms-header__action-label">Capture</span>
       </button>
 

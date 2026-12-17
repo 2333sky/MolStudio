@@ -17,7 +17,11 @@ interface SceneContextMenuProps {
  */
 export function SceneContextMenu({ menu }: SceneContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [position, setPosition] = useState<{
+    left: number;
+    top: number;
+    origin: string;
+  } | null>(null);
 
   const close = () => studioApi.closeContextMenu();
   useEscapeLayer(true, close);
@@ -32,7 +36,9 @@ export function SceneContextMenu({ menu }: SceneContextMenuProps) {
     const originTop = (containerRect?.top ?? 0) + menu.y;
     const left = Math.max(8, Math.min(originLeft, window.innerWidth - width - 8));
     const top = Math.max(8, Math.min(originTop, window.innerHeight - height - 8));
-    setPosition({ left, top });
+    const originX = left < originLeft ? 'right' : 'left';
+    const originY = top < originTop ? 'bottom' : 'top';
+    setPosition({ left, top, origin: `${originX} ${originY}` });
   }, [menu]);
 
   useEffect(() => {
@@ -94,7 +100,8 @@ export function SceneContextMenu({ menu }: SceneContextMenuProps) {
         left: position?.left ?? 0,
         top: position?.top ?? 0,
         visibility: position ? 'visible' : 'hidden',
-      }}
+        ['--ms-menu-origin' as string]: position?.origin ?? 'top left',
+      } as React.CSSProperties}
       onKeyDown={handleKeyDown}
       onContextMenu={(event) => event.preventDefault()}
     >

@@ -22,6 +22,7 @@ import { Color } from 'molstar/lib/mol-util/color/index.js';
 import 'molstar/build/viewer/molstar.css';
 
 import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom } from '../domain/atoms';
+import { normalizeBackgroundSetting } from '../domain/lighting';
 import type { RepKind } from '../domain/types';
 import type {
   ViewerAtomHit,
@@ -875,11 +876,10 @@ export class MolstarAdapter implements ViewerPort {
   // Background and lighting
 
   private backgroundHex(): string {
-    const value = this.background;
-    if (value === 'white') return '#ffffff';
-    if (value === 'dark') return '#1f2937';
-    if (/^#[0-9a-fA-F]{6}$/.test(value)) return value;
-    if (/^#[0-9a-fA-F]{3}$/.test(value)) {
+    // Light theme only: legacy 'dark' values normalize to white.
+    const value = normalizeBackgroundSetting(this.background);
+    if (/^#[0-9a-f]{6}$/.test(value)) return value;
+    if (/^#[0-9a-f]{3}$/.test(value)) {
       return `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`;
     }
     return '#ffffff';
@@ -1292,7 +1292,8 @@ export class MolstarAdapter implements ViewerPort {
   ): Promise<string> {
     const scale = options?.scale;
     const useScale = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== 1;
-    const background = options?.background;
+    const background =
+      options?.background === undefined ? undefined : normalizeBackgroundSetting(options.background);
     if (!useScale && background === undefined) return helper.getImageDataUri();
 
     const previousValues = helper.behaviors.values.value;

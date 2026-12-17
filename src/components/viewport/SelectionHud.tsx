@@ -109,9 +109,9 @@ export function SelectionHud() {
         title="Show"
         onClick={(event) => toggleMenu('show', event.currentTarget)}
       >
-        <Eye size={14} />
+        <Eye size={16} />
         <span className="ms-hud__btn-label">Show</span>
-        <ChevronDown size={11} className="ms-hud__chevron" />
+        <ChevronDown size={16} className="ms-hud__chevron" />
       </button>
       <button
         type="button"
@@ -122,9 +122,9 @@ export function SelectionHud() {
         title="Hide"
         onClick={(event) => toggleMenu('hide', event.currentTarget)}
       >
-        <EyeOff size={14} />
+        <EyeOff size={16} />
         <span className="ms-hud__btn-label">Hide</span>
-        <ChevronDown size={11} className="ms-hud__chevron" />
+        <ChevronDown size={16} className="ms-hud__chevron" />
       </button>
       <button
         type="button"
@@ -135,9 +135,9 @@ export function SelectionHud() {
         title="Color"
         onClick={(event) => toggleMenu('color', event.currentTarget)}
       >
-        <Palette size={14} />
+        <Palette size={16} />
         <span className="ms-hud__btn-label">Color</span>
-        <ChevronDown size={11} className="ms-hud__chevron" />
+        <ChevronDown size={16} className="ms-hud__chevron" />
       </button>
       <button
         type="button"
@@ -148,9 +148,9 @@ export function SelectionHud() {
         title="Label"
         onClick={(event) => toggleMenu('label', event.currentTarget)}
       >
-        <Tag size={14} />
+        <Tag size={16} />
         <span className="ms-hud__btn-label">Label</span>
-        <ChevronDown size={11} className="ms-hud__chevron" />
+        <ChevronDown size={16} className="ms-hud__chevron" />
       </button>
       <button
         type="button"
@@ -159,7 +159,7 @@ export function SelectionHud() {
         aria-label="Zoom to selection"
         onClick={() => void safeCall(() => studioApi.focusTarget(target), 'Zoom to selection')}
       >
-        <ZoomIn size={14} />
+        <ZoomIn size={16} />
         <span className="ms-hud__btn-label">Zoom</span>
       </button>
       <button
@@ -174,7 +174,7 @@ export function SelectionHud() {
           toggleMenu('save', event.currentTarget);
         }}
       >
-        <BookmarkPlus size={14} />
+        <BookmarkPlus size={16} />
         <span className="ms-hud__btn-label">Save as…</span>
       </button>
       <span className="ms-hud__sep" aria-hidden="true" />
@@ -186,7 +186,7 @@ export function SelectionHud() {
         data-hud-clear="true"
         onClick={() => void safeCall(() => studioApi.clearSelection(), 'Clear selection')}
       >
-        <X size={14} />
+        <X size={16} />
       </button>
 
       {openMenu?.id === 'show' ? (
@@ -245,7 +245,7 @@ export function SelectionHud() {
               }}
             >
               <span className="ms-menu__icon">
-                <EyeOff size={15} />
+                <EyeOff size={16} />
               </span>
               <span className="ms-menu__label">Hide everything</span>
             </button>
@@ -318,7 +318,7 @@ export function SelectionHud() {
                 onClick={() => runLabel(action.command)}
               >
                 <span className="ms-menu__icon">
-                  <Tag size={15} />
+                  <Tag size={16} />
                 </span>
                 <span className="ms-menu__label">{action.label}</span>
                 <span className="ms-menu__detail">{action.detail}</span>

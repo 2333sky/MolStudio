@@ -30,7 +30,7 @@ function HistoryPanel({
       <input
         type='search'
         className='ms-input ms-input--sm ms-history__search'
-        placeholder='Search command history…'
+        placeholder='Search history'
         aria-label='Search command history'
         value={query}
         data-autofocus
@@ -258,7 +258,7 @@ export function CommandBar() {
             aria-label='Dismiss command error'
             onClick={() => setInlineError(null)}
           >
-            <X size={12} />
+            <X size={16} />
           </button>
         </div>
       )}
@@ -280,7 +280,7 @@ export function CommandBar() {
             aria-activedescendant={showCompletions ? `ms-cmd-opt-${selectedIndex}` : undefined}
             aria-label='PyMOL command input'
             aria-invalid={inlineError ? true : undefined}
-            placeholder='show sticks, pocket  ·  type a command (help)'
+            placeholder='Type a command (help)'
             autoComplete='off'
             autoCapitalize='off'
             spellCheck={false}
@@ -328,7 +328,7 @@ export function CommandBar() {
           title='Command history (fills input, does not execute)'
           onClick={() => setHistoryOpen((value) => !value)}
         >
-          <History size={14} />
+          <History size={16} />
           <span className='ms-cmd__btn-label'>History</span>
         </button>
         <button
@@ -338,7 +338,7 @@ export function CommandBar() {
           title='Run command (Enter)'
           onClick={() => void execute()}
         >
-          <Play size={13} />
+          <Play size={16} />
           <span>Run</span>
         </button>
       </div>

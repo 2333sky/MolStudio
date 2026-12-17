@@ -256,7 +256,7 @@ export function ObjectPanel() {
           aria-label='Collapse Objects & Overlays panel'
           title='Collapse panel'
         >
-          <PanelRightClose size={15} />
+          <PanelRightClose size={16} />
         </button>
       </header>
 
@@ -296,7 +296,7 @@ export function ObjectPanel() {
                         void safeCall(() => studioApi.setObjectVisible(objectId, !row.visible))
                       }
                     >
-                      {row.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                      {row.visible ? <Eye size={16} /> : <EyeOff size={16} />}
                     </button>
                   ) : row.kind === 'named-selection' ? (
                     <button
@@ -314,7 +314,7 @@ export function ObjectPanel() {
                         if (namedSelection) studioApi.toggleSelectionHighlight(namedSelection.id);
                       }}
                     >
-                      <Highlighter size={13} />
+                      <Highlighter size={16} />
                     </button>
                   ) : (
                     <span className='ms-outliner__eye ms-outliner__eye--placeholder' aria-hidden='true'>
@@ -385,7 +385,7 @@ export function ObjectPanel() {
                   >
                     {row.activeReps.map((kind) => (
                       <span key={kind} className='ms-rep-chip'>
-                        <RepGlyph kind={kind} size={12} />
+                        <RepGlyph kind={kind} size={16} />
                         <span className='ms-rep-chip__label'>{REP_LABEL[kind]}</span>
                         <button
                           type='button'
@@ -396,7 +396,7 @@ export function ObjectPanel() {
                             void safeCall(() => studioApi.removeRepChip(row.id, kind as RepKind))
                           }
                         >
-                          <X size={10} />
+                          <X size={16} />
                         </button>
                       </span>
                     ))}
@@ -432,7 +432,7 @@ export function ObjectPanel() {
                     title={overlay.visible ? 'Hide overlay' : 'Show overlay'}
                     onClick={() => studioApi.toggleOverlay(overlay.id)}
                   >
-                    {overlay.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                    {overlay.visible ? <Eye size={16} /> : <EyeOff size={16} />}
                   </button>
                   {overlay.resultId ? (
                     <button
@@ -454,7 +454,7 @@ export function ObjectPanel() {
                     title='Delete overlay (keeps results)'
                     onClick={() => void safeCall(() => studioApi.deleteOverlay(overlay.id))}
                   >
-                    <X size={13} />
+                    <X size={16} />
                   </button>
                 </li>
               ))}
@@ -469,7 +469,7 @@ export function ObjectPanel() {
             aria-expanded={propsOpen}
             onClick={() => setPropsOpen((v) => !v)}
           >
-            {propsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            {propsOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
             <span>Properties</span>
           </button>
           {propsOpen && (
@@ -603,7 +603,7 @@ function RowPopoverContent({
       <div className='ms-menu'>
         <div className='ms-menu__heading'>Hide on {display}</div>
         <MenuButton
-          icon={<EyeOff size={14} />}
+          icon={<EyeOff size={16} />}
           label='Hide everything'
           detail='all reps'
           onClick={() => {
@@ -653,7 +653,7 @@ function RowPopoverContent({
         />
         <div className='ms-menu__divider' role='separator' />
         <MenuButton
-          icon={<X size={14} />}
+          icon={<X size={16} />}
           label='Clear labels'
           detail='empty expr'
           onClick={() => {
@@ -674,7 +674,7 @@ function RowPopoverContent({
     <div className='ms-menu'>
       <div className='ms-menu__heading'>Actions for {display}</div>
       <MenuButton
-        icon={<ZoomIn size={14} />}
+        icon={<ZoomIn size={16} />}
         label='Zoom'
         onClick={() => {
           onClose();
@@ -682,7 +682,7 @@ function RowPopoverContent({
         }}
       />
       <MenuButton
-        icon={<Crosshair size={14} />}
+        icon={<Crosshair size={16} />}
         label='Center'
         detail='center'
         disabled={!expression}
@@ -694,7 +694,7 @@ function RowPopoverContent({
       />
       {isObject && expression && (
         <MenuButton
-          icon={row.visible ? <EyeOff size={14} /> : <Eye size={14} />}
+          icon={row.visible ? <EyeOff size={16} /> : <Eye size={16} />}
           label={row.visible ? 'Disable object' : 'Enable object'}
           detail={row.visible ? 'disable' : 'enable'}
           onClick={() => {
@@ -706,7 +706,7 @@ function RowPopoverContent({
       {canRename && <RenameForm row={row} onDone={onClose} />}
       <div className='ms-menu__divider' role='separator' />
       <MenuButton
-        icon={<Trash2 size={14} />}
+        icon={<Trash2 size={16} />}
         label={row.kind === 'named-selection' ? 'Delete selection' : row.kind === 'selection' ? 'Clear selection' : 'Delete'}
         danger
         disabled={!canDelete}

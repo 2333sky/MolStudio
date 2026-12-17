@@ -102,7 +102,7 @@ function PaletteDialog() {
         title: `Fetch ${pdbId} from RCSB`,
         detail: 'Load through the command layer (network required)',
         hint: 'Enter',
-        icon: <Database size={15} />,
+        icon: <Database size={16} />,
         run: () => fetchPdb(pdbId),
       });
     }
@@ -114,7 +114,7 @@ function PaletteDialog() {
           group: 'PDB structures',
           title: id.toUpperCase(),
           detail: 'Fetch this PDB entry from RCSB',
-          icon: <Database size={15} />,
+          icon: <Database size={16} />,
           run: () => fetchPdb(id.toUpperCase()),
         });
       }
@@ -129,7 +129,7 @@ function PaletteDialog() {
         title: obj.name,
         detail: `${obj.format.toUpperCase()} · ${obj.residueCount} res · ${obj.atomCount.toLocaleString()} atoms`,
         hint: 'focus',
-        icon: <Box size={15} />,
+        icon: <Box size={16} />,
         run: () => {
           void safeCall(() => studioApi.focusTarget({ kind: 'object', objectId: obj.id }));
         },
@@ -152,7 +152,7 @@ function PaletteDialog() {
         title: meta.label,
         detail: meta.description || meta.hint,
         hint: `${meta.phase} · ${availabilityLabel(meta)}`,
-        icon: <Icon size={15} />,
+        icon: <Icon size={16} />,
         disabled: meta.availability === 'unimplemented',
         run: () => openToolFromPalette(meta),
       });
@@ -168,7 +168,7 @@ function PaletteDialog() {
         title: `(${selection.name})`,
         detail: `${selection.residueCount} res · ${selection.atomCount} atoms · named selection`,
         hint: 'select',
-        icon: <Bookmark size={15} />,
+        icon: <Bookmark size={16} />,
         run: () => {
           void safeCall(() => studioApi.selectTarget(target));
         },
@@ -189,7 +189,7 @@ function PaletteDialog() {
           title: spec.name,
           detail: spec.summary,
           hint: `${spec.stage} · fills PyMOL>`,
-          icon: <Terminal size={15} />,
+          icon: <Terminal size={16} />,
           run: () => {
             useUiStore.getState().loadCommand(`${spec.name}${spec.args.length > 0 ? ' ' : ''}`);
           },
@@ -274,7 +274,7 @@ function PaletteDialog() {
         </span>
         {item.hint ? <span className="ms-palette__opt-hint">{item.hint}</span> : null}
         {isActive ? (
-          <CornerDownLeft size={13} className="ms-palette__opt-enter" aria-hidden="true" />
+          <CornerDownLeft size={16} className="ms-palette__opt-enter" aria-hidden="true" />
         ) : null}
       </button>,
     );
@@ -290,7 +290,7 @@ function PaletteDialog() {
     >
       <div className="ms-palette" data-testid="command-palette">
         <div className="ms-palette__search">
-          <Search size={15} aria-hidden="true" />
+          <Search size={16} aria-hidden="true" />
           <input
             className="ms-input ms-palette__input"
             data-autofocus
@@ -301,7 +301,7 @@ function PaletteDialog() {
             aria-autocomplete="list"
             aria-activedescendant={activeKey ? optionDomId(activeKey) : undefined}
             aria-label="Search MolStudio"
-            placeholder="Search PDB IDs, objects, tools, selections, commands…"
+            placeholder="Search structures, tools, commands"
             value={query}
             spellCheck={false}
             autoComplete="off"

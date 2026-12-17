@@ -222,7 +222,8 @@ describe('StudioSession core', () => {
     expect(session.getView().objects[0]).toMatchObject({ name: '1hsg', atomCount: 8, residueCount: 2 });
 
     const outcomes = await session.executeScript(SCRIPT_LINES.join('\n'));
-    expect(outcomes.map((item) => item.status)).toEqual(['noop', ...Array(11).fill('ok')]);
+    // The final `bg_color white` is a no-op because the default background is now white.
+    expect(outcomes.map((item) => item.status)).toEqual(['noop', ...Array(10).fill('ok'), 'noop']);
     expect(outcomes[9]?.message).toMatch(/5 atoms in 1 residues/);
 
     const view = session.getView();
@@ -238,13 +239,58 @@ describe('StudioSession core', () => {
     await session.undo();
     const undone = session.getView();
     expect(undone.namedSelections).toHaveLength(0);
-    expect(undone.lighting.background).toBe('dark');
+    expect(undone.lighting.background).toBe('white');
     expect(undone.selection.atomCount).toBe(0);
 
     await session.redo();
     const redone = session.getView();
     expect(redone.namedSelections.map((item) => item.name).sort()).toEqual(['ligand', 'pocket']);
     expect(redone.lighting.background).toBe('white');
+  });
+
+  it('defaults the lighting background to white and maps legacy dark commands to white', async () => {
+    const session = new StudioSession();
+    expect(session.getView().lighting).toEqual({ preset: 'classic', background: 'white' });
+
+    const toWhite = await session.executeCommand('bg_color white');
+    expect(toWhite.status).toBe('noop');
+    expect(session.getView().lighting.background).toBe('white');
+
+    const toHex = await session.executeCommand('bg_color "#e2e8f0"');
+    expect(toHex.status).toBe('ok');
+    expect(session.getView().lighting.background).toBe('#e2e8f0');
+
+    const legacyBg = await session.executeCommand('bg_color dark');
+    expect(legacyBg).toMatchObject({ status: 'ok', message: 'Background set to white.' });
+    expect(session.getView().lighting.background).toBe('white');
+
+    const legacyBgAgain = await session.executeCommand('bg_color dark');
+    expect(legacyBgAgain.status).toBe('noop');
+    expect(session.getView().lighting.background).toBe('white');
+
+    await session.executeCommand('bg_color "#d1d5db"');
+    const legacyStyle = await session.executeCommand('style background, dark');
+    expect(legacyStyle).toMatchObject({ status: 'ok', message: 'Background set to white.' });
+    expect(session.getView().lighting.background).toBe('white');
+
+    const bad = await session.executeCommand('bg_color notacolor');
+    expect(bad.status).toBe('error');
+    expect(bad.message).toBe(
+      "Unknown background color 'notacolor'. Use white, a palette name or #rrggbb.",
+    );
+  });
+
+  it('does not expose a dark background action in the blank viewport context menu', async () => {
+    const viewer = new FakeViewer();
+    const session = new StudioSession({ createViewer: async () => viewer });
+    await session.mountViewer({} as HTMLElement);
+    viewer.callbacks!.onContextMenu(pointerInfo({ cssX: 100, cssY: 120 }));
+    const menu = session.getView().contextMenu;
+    expect(menu).not.toBeNull();
+    const ids = menu?.actions.map((action) => action.id) ?? [];
+    expect(ids).toContain('bg-white');
+    expect(ids).not.toContain('bg-dark');
+    expect(menu?.actions.map((action) => action.label)).not.toContain('Dark background');
   });
 
   it('logs failures to Console and never commits partial state', async () => {
