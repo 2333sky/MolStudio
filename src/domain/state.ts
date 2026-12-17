@@ -1,7 +1,7 @@
 import { COLOR_MAP } from './constants';
 import { DEFAULT_BACKGROUND } from './lighting';
 import type { AtomRecord, AtomTable } from './atoms';
-import { cloneSelection, emptySelection, type AtomSelection } from './atoms';
+import { cloneSelection, emptySelection, type AtomSelection, type AtomBond } from './atoms';
 import type {
   AnalysisResultView,
   CommandStatus,
@@ -33,6 +33,8 @@ export interface DomainObject {
   revision: number;
   atoms: AtomRecord[];
   byKey: Map<string, AtomRecord>;
+  /** Runtime-only bond graph (never serialized; project schema stays v1). */
+  bonds: ReadonlyArray<AtomBond>;
   chains: string[];
   residueCount: number;
   hasLigand: boolean;
@@ -43,6 +45,7 @@ export interface DomainObject {
 
 export interface StructureLoadInfo {
   table: AtomTable;
+  bonds?: ReadonlyArray<AtomBond>;
   warnings: string[];
   title?: string;
   hasLigand: boolean;
@@ -84,6 +87,7 @@ export function createDomainObject(params: {
     revision: params.revision ?? 1,
     atoms: info.table.atoms,
     byKey: info.table.byKey,
+    bonds: info.bonds ?? info.table.bonds ?? [],
     chains: info.table.chains,
     residueCount: info.table.residueCount,
     hasLigand: info.hasLigand || ligandInstances.length > 0,
@@ -340,12 +344,8 @@ export function removeObject(state: DomainState, objectId: string): void {
   state.labels.delete(objectId);
   state.objectVisible.delete(objectId);
   state.currentSelection.delete(objectId);
+  // Named selections stay in the outliner even when they become empty.
   for (const sel of state.selections) sel.members.delete(objectId);
-  state.selections = state.selections.filter((sel) => {
-    let total = 0;
-    for (const set of sel.members.values()) total += set.size;
-    return total > 0;
-  });
   const deadMeasurements = state.measurements.filter((m) => m.atoms.some((a) => a.objectId === objectId));
   for (const m of deadMeasurements) {
     state.measurements = state.measurements.filter((x) => x.id !== m.id);

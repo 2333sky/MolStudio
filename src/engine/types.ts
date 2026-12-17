@@ -4,7 +4,7 @@
  * without WebGL or a browser.
  */
 import type { AtomRecord } from '../domain/atoms';
-import type { RepKind } from '../domain/types';
+import type { MousePreset, RepKind } from '../domain/types';
 
 export interface ViewerAtomRef {
   objectId: string;
@@ -14,6 +14,8 @@ export interface ViewerAtomRef {
 export interface ViewerLoadedObject {
   /** Raw atom rows extracted from the parsed Mol* structure. */
   rawAtoms: import('../domain/atoms').RawAtom[];
+  /** Runtime bond graph as raw-atom index pairs (0-based into rawAtoms). */
+  bonds: import('../domain/atoms').RawBond[];
   title?: string;
 }
 
@@ -85,12 +87,18 @@ export interface ViewerPointerInfo {
   hit?: ViewerAtomHit;
 }
 
+export type ViewerInteractionPointer = ViewerPointerInfo;
+export type ViewerContextMenuInfo = ViewerPointerInfo;
+export type ViewerPointerIntent = 'navigate' | 'tool';
+
 export interface ViewerCallbacks {
   onPointerMove(info: ViewerPointerInfo): void;
   onPointerLeave(): void;
-  onClick(info: ViewerPointerInfo): void;
-  onDoubleClick(info: ViewerPointerInfo): void;
-  onContextMenu(info: ViewerPointerInfo): void;
+  /** Primary/secondary/auxiliary click from Mol*'s interaction pipeline. */
+  onClick(info: ViewerInteractionPointer): void;
+  /** Hover (loci under cursor) from Mol*'s interaction pipeline. */
+  onHover(info: ViewerInteractionPointer): void;
+  onContextMenu(info: ViewerContextMenuInfo): void;
   onError(message: string): void;
 }
 
@@ -136,6 +144,10 @@ export interface ViewerPort {
   project(projection: ViewerProjection): void;
   focusSelection(selection: Map<string, Set<string>>, options?: ViewerFocusOptions): void;
   resetCamera(): void;
+  /** Select the active mouse preset ('modern' | 'pymol'). */
+  setMousePreset(preset: MousePreset): void;
+  /** 'tool' temporarily disables native click-to-focus while Pick/Measure is active. */
+  setPointerIntent(intent: ViewerPointerIntent): void;
   capturePng(options?: ViewerCaptureOptions): Promise<void>;
   setXRay(selection: Map<string, Set<string>> | null): void;
 

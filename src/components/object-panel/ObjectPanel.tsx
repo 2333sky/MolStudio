@@ -146,6 +146,7 @@ export function ObjectPanel() {
   const rightWidth = useUiStore((s) => s.rightWidth);
   const [popover, setPopover] = useState<OpenPopover | null>(null);
   const [propsOpen, setPropsOpen] = useState(false);
+  const [overlaysOpen, setOverlaysOpen] = useState(true);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   // Close a letter popover if its row disappears (structure/selection deleted).
@@ -163,8 +164,8 @@ export function ObjectPanel() {
           type='button'
           className='ms-icon-btn ms-right__expand'
           onClick={() => studioApi.setRightCollapsed(false)}
-          aria-label='Expand Objects & Overlays panel'
-          title='Expand Objects & Overlays'
+          aria-label='Expand Objects & overlays panel'
+          title='Expand Objects & overlays'
         >
           <PanelRightOpen size={16} />
         </button>
@@ -179,6 +180,13 @@ export function ObjectPanel() {
     setPopover((current) =>
       current && current.rowId === rowId && current.kind === kind ? null : { rowId, kind, anchor },
     );
+  };
+
+  const openPopover = (rowId: string, kind: LetterKind, anchor: HTMLElement) => {
+    setPopover((current) => {
+      if (current && current.rowId === rowId && current.kind === kind) return current;
+      return { rowId, kind, anchor };
+    });
   };
 
   const closePopover = () => setPopover(null);
@@ -233,7 +241,7 @@ export function ObjectPanel() {
         className='ms-right__resizer'
         role='separator'
         aria-orientation='vertical'
-        aria-label='Resize Objects & Overlays panel'
+        aria-label='Resize Objects & overlays panel'
         aria-valuemin={320}
         aria-valuemax={480}
         aria-valuenow={rightWidth}
@@ -248,13 +256,13 @@ export function ObjectPanel() {
       />
 
       <header className='ms-right__header'>
-        <h2 className='ms-right__title'>Objects &amp; Overlays</h2>
+        <h2 className='ms-right__title'>Objects &amp; overlays</h2>
         <button
           type='button'
           className='ms-icon-btn ms-icon-btn--sm'
           onClick={() => studioApi.setRightCollapsed(true)}
-          aria-label='Collapse Objects & Overlays panel'
-          title='Collapse panel'
+          aria-label='Collapse Objects & overlays panel'
+          title='Collapse Objects & overlays'
         >
           <PanelRightClose size={16} />
         </button>
@@ -271,19 +279,32 @@ export function ObjectPanel() {
                 : undefined;
             const objectId = row.kind === 'object' && row.target.kind === 'object' ? row.target.objectId : null;
             const rowActivePopover = isActive ? popover?.kind : undefined;
+            const lettersDisabled = row.kind === 'all' && objects.length === 0;
+            const namedExpression =
+              row.kind === 'named-selection' ? (row.expression ?? namedSelection?.expression) : undefined;
+            const labelTitle = namedExpression
+              ? `${displayLabel(row)} — ${namedExpression}. Double-click to focus.`
+              : 'Double-click to focus';
             return (
               <li key={row.id} className='ms-outliner__item'>
                 <div
                   className={classNames(
                     'ms-outliner__row',
                     isActive && 'is-active',
-                    row.selectionActive && 'is-selected',
+                    row.kind === 'selection' && 'is-selected',
+                    row.kind === 'object' && row.selectionActive && 'is-partial',
                     row.highlighted && 'is-highlighted',
+                    row.kind === 'object' && !row.visible && 'ms-outliner__row--hidden',
+                    row.kind === 'named-selection' && row.atomCount === 0 && 'ms-outliner__row--muted',
                   )}
-                  style={{ paddingLeft: 6 + row.depth * 14 }}
                   data-testid='outliner-row'
                   data-row-id={row.id}
                   data-row-kind={row.kind}
+                  onContextMenu={(event) => {
+                    if (row.kind === 'all') return;
+                    event.preventDefault();
+                    openPopover(row.id, 'A', event.currentTarget);
+                  }}
                 >
                   {objectId !== null ? (
                     <button
@@ -316,16 +337,18 @@ export function ObjectPanel() {
                     >
                       <Highlighter size={16} />
                     </button>
-                  ) : (
+                  ) : row.kind === 'selection' ? (
                     <span className='ms-outliner__eye ms-outliner__eye--placeholder' aria-hidden='true'>
-                      {row.kind === 'selection' ? <span className='ms-outliner__sele-dot' /> : null}
+                      <span className='ms-outliner__sele-dot' />
                     </span>
+                  ) : (
+                    <span className='ms-outliner__spacer' aria-hidden='true' />
                   )}
 
                   <button
                     type='button'
                     className='ms-outliner__label'
-                    title='Double-click to focus'
+                    title={labelTitle}
                     onDoubleClick={() => void safeCall(() => studioApi.focusTarget(row.target))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
@@ -337,52 +360,42 @@ export function ObjectPanel() {
                     {displayLabel(row)}
                   </button>
 
-                  <span
-                    className={classNames(
-                      'ms-outliner__dot',
-                      row.colorMixed && 'is-mixed',
-                      !row.colorMixed && !row.color && 'is-none',
-                    )}
-                    style={
-                      !row.colorMixed && row.color
-                        ? { background: row.color }
-                        : undefined
-                    }
-                    title={
-                      row.colorMixed
-                        ? 'Mixed colors (per-chain / per-residue)'
-                        : row.color
-                          ? `Color ${row.color}`
-                          : 'No single color'
-                    }
-                  />
-
-                  <span className='ms-outliner__letters'>
+                  <span className={classNames('ms-outliner__letters', lettersDisabled && 'is-disabled')}>
                     {LETTERS.map(({ kind, label }) => (
                       <button
                         key={kind}
                         type='button'
                         className={classNames(
                           'ms-outliner__letter',
+                          kind === 'C' && 'ms-outliner__letter--color',
                           rowActivePopover === kind && 'is-active',
                         )}
+                        disabled={lettersDisabled}
                         aria-label={`${label} for ${displayLabel(row)}`}
                         aria-haspopup='true'
                         aria-expanded={rowActivePopover === kind}
-                        title={`${label} (${kind})`}
+                        title={lettersDisabled ? 'Load a structure first' : `${label} (${kind})`}
                         onClick={(e) => togglePopover(row.id, kind, e.currentTarget)}
                       >
                         {kind}
+                        {kind === 'C' && (
+                          <span
+                            className={classNames(
+                              'ms-outliner__dot',
+                              row.colorMixed && 'is-mixed',
+                              !row.colorMixed && !row.color && 'is-none',
+                            )}
+                            style={!row.colorMixed && row.color ? { background: row.color } : undefined}
+                            aria-hidden='true'
+                          />
+                        )}
                       </button>
                     ))}
                   </span>
                 </div>
 
                 {row.activeReps.length > 0 && (
-                  <div
-                    className='ms-outliner__reps'
-                    style={{ paddingLeft: 24 + row.depth * 14 }}
-                  >
+                  <div className='ms-outliner__reps'>
                     {row.activeReps.map((kind) => (
                       <span key={kind} className='ms-rep-chip'>
                         <RepGlyph kind={kind} size={16} />
@@ -407,96 +420,116 @@ export function ObjectPanel() {
           })}
         </ul>
 
-        <section className='ms-outliner-section' aria-label='Active overlays'>
-          <div className='ms-outliner-section__head'>
-            <h3 className='ms-section-label'>Active Overlays</h3>
-            <span className='ms-outliner-section__count'>{overlays.length}</span>
-          </div>
-          {overlays.length === 0 ? (
-            <p className='ms-outliner__empty'>
-              No overlays — measurements, pockets and interaction analyses appear here.
-            </p>
-          ) : (
-            <ul className='ms-overlay-list'>
-              {overlays.map((overlay) => (
-                <li
-                  key={overlay.id}
-                  className={classNames('ms-overlay-row', !overlay.visible && 'is-hidden')}
-                  data-testid='overlay-row'
-                >
-                  <button
-                    type='button'
-                    className='ms-outliner__eye'
-                    aria-label={overlay.visible ? `Hide overlay ${overlay.label}` : `Show overlay ${overlay.label}`}
-                    aria-pressed={overlay.visible}
-                    title={overlay.visible ? 'Hide overlay' : 'Show overlay'}
-                    onClick={() => studioApi.toggleOverlay(overlay.id)}
+        {objects.length === 0 && (
+          <p className='ms-outliner__empty' data-testid='outliner-empty'>
+            No structures loaded. Open a file or fetch a PDB ID to start.
+          </p>
+        )}
+
+        <section className='ms-right__section ms-overlays' aria-label='Active overlays'>
+          <h3 className='ms-overlays__heading'>
+            <button
+              type='button'
+              className='ms-section-toggle'
+              data-testid='overlays-toggle'
+              aria-expanded={overlaysOpen}
+              aria-controls='ms-overlays-list'
+              onClick={() => setOverlaysOpen((value) => !value)}
+            >
+              {overlaysOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+              <span className='ms-section-toggle__title'>Active overlays</span>
+              <span className='ms-section-toggle__count'>{overlays.length}</span>
+            </button>
+          </h3>
+          <div id='ms-overlays-list' hidden={!overlaysOpen}>
+            {overlays.length === 0 ? (
+              <p className='ms-outliner__empty'>
+                No overlays — measurements, pockets and interaction analyses appear here.
+              </p>
+            ) : (
+              <ul className='ms-overlay-list'>
+                {overlays.map((overlay) => (
+                  <li
+                    key={overlay.id}
+                    className={classNames('ms-overlay-row', !overlay.visible && 'is-hidden')}
+                    data-testid='overlay-row'
                   >
-                    {overlay.visible ? <Eye size={16} /> : <EyeOff size={16} />}
-                  </button>
-                  {overlay.resultId ? (
                     <button
                       type='button'
-                      className='ms-overlay-row__label ms-overlay-row__label--link'
-                      title='Open its result in the drawer'
-                      onClick={() => studioApi.setActiveResult(overlay.resultId!)}
+                      className='ms-outliner__eye'
+                      aria-label={overlay.visible ? `Hide overlay ${overlay.label}` : `Show overlay ${overlay.label}`}
+                      aria-pressed={overlay.visible}
+                      title={overlay.visible ? 'Hide overlay' : 'Show overlay'}
+                      onClick={() => studioApi.toggleOverlay(overlay.id)}
                     >
-                      {overlay.label}
+                      {overlay.visible ? <Eye size={16} /> : <EyeOff size={16} />}
                     </button>
-                  ) : (
-                    <span className='ms-overlay-row__label'>{overlay.label}</span>
-                  )}
-                  <span className='ms-overlay-row__kind'>{overlay.kind}</span>
-                  <button
-                    type='button'
-                    className='ms-icon-btn ms-icon-btn--sm'
-                    aria-label={`Delete overlay ${overlay.label}`}
-                    title='Delete overlay (keeps results)'
-                    onClick={() => void safeCall(() => studioApi.deleteOverlay(overlay.id))}
-                  >
-                    <X size={16} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className='ms-properties' aria-label='Properties'>
-          <button
-            type='button'
-            className='ms-properties__toggle'
-            aria-expanded={propsOpen}
-            onClick={() => setPropsOpen((v) => !v)}
-          >
-            {propsOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-            <span>Properties</span>
-          </button>
-          {propsOpen && (
-            <dl className='ms-properties__list'>
-              <dt>Project</dt>
-              <dd>
-                {project.name}
-                {project.dirty ? ' · modified' : ''}
-              </dd>
-              <dt>Objects</dt>
-              <dd>{stats.objects}</dd>
-              <dt>Atoms</dt>
-              <dd>{stats.atoms.toLocaleString()}</dd>
-              <dt>Residues</dt>
-              <dd>{stats.residues.toLocaleString()}</dd>
-              <dt>Selection</dt>
-              <dd>
-                {selection.atomCount === 0
-                  ? 'empty'
-                  : `${selection.residueCount} res · ${selection.atomCount} atoms`}
-              </dd>
-              <dt>Named selections</dt>
-              <dd>{namedSelections.length}</dd>
-            </dl>
-          )}
+                    {overlay.resultId ? (
+                      <button
+                        type='button'
+                        className='ms-overlay-row__label ms-overlay-row__label--link'
+                        title='Open its result in the drawer'
+                        onClick={() => studioApi.setActiveResult(overlay.resultId!)}
+                      >
+                        {overlay.label}
+                      </button>
+                    ) : (
+                      <span className='ms-overlay-row__label'>{overlay.label}</span>
+                    )}
+                    <span className='ms-overlay-row__kind'>{overlay.kind}</span>
+                    <button
+                      type='button'
+                      className='ms-icon-btn ms-icon-btn--sm'
+                      aria-label={`Delete overlay ${overlay.label}`}
+                      title='Delete overlay (keeps results)'
+                      onClick={() => void safeCall(() => studioApi.deleteOverlay(overlay.id))}
+                    >
+                      <X size={16} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </section>
       </div>
+
+      <section className='ms-properties' aria-label='Properties' data-testid='right-properties'>
+        <button
+          type='button'
+          className='ms-properties__toggle'
+          data-testid='properties-toggle'
+          aria-expanded={propsOpen}
+          aria-controls='ms-properties-list'
+          onClick={() => setPropsOpen((v) => !v)}
+        >
+          {propsOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          <span>Properties</span>
+        </button>
+        {propsOpen && (
+          <dl id='ms-properties-list' className='ms-properties__list'>
+            <dt>Project</dt>
+            <dd>
+              {project.name}
+              {project.dirty ? ' · modified' : ''}
+            </dd>
+            <dt>Objects</dt>
+            <dd>{stats.objects}</dd>
+            <dt>Atoms</dt>
+            <dd>{stats.atoms.toLocaleString()}</dd>
+            <dt>Residues</dt>
+            <dd>{stats.residues.toLocaleString()}</dd>
+            <dt>Selection</dt>
+            <dd>
+              {selection.atomCount === 0
+                ? 'empty'
+                : `${selection.residueCount} res · ${selection.atomCount} atoms`}
+            </dd>
+            <dt>Named selections</dt>
+            <dd>{namedSelections.length}</dd>
+          </dl>
+        )}
+      </section>
 
       {popover && popoverRow && (
         <Popover

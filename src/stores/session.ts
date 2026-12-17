@@ -24,7 +24,13 @@ import {
   type AtomSelection,
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
-import { parsePdbText } from '../domain/pdb';
+import { MULTI_MODEL_WARNING } from '../domain/constants';
+import { detectMmcifModelCount } from '../domain/mmcif';
+import {
+  mergePdbAnnotations,
+  parsePdbStructureFallback,
+  parsePdbText,
+} from '../domain/pdb';
 import {
   cloneDomain,
   createDomainObject,
@@ -41,6 +47,7 @@ import {
 } from '../domain/state';
 import type {
   CommandOutcomeView,
+  SelectionPreview,
   CommandSource,
   Compatibility,
   ConsoleEntry,
@@ -75,7 +82,25 @@ import type {
   CommandRunResult,
   ParsedStructureParams,
 } from '../commands/context';
-import { evaluateSelectionText } from '../selection/evaluate';
+import {
+  createSelectionEvalContext,
+  evaluateSelectionText,
+  selectionCounts,
+} from '../selection/evaluate';
+import {
+  applySelectMode,
+  compactSelection,
+  quoteSel,
+  selectionForChain,
+  selectionForGranularity,
+  selectionForLigandInstance,
+  unionResultRows,
+} from '../selection/apply';
+import {
+  resolveTargetSelection,
+  selectionToExpression,
+  targetToExpression as targetToExpressionPure,
+} from '../selection/targets';
 import { compileRecipe, type CompiledRecipe } from '../tools/recipes';
 import {
   buildDomainFromProject,
@@ -87,6 +112,8 @@ import { deriveOutliner, deriveProjection, deriveView } from './derive';
 import type {
   ViewerAtomHit,
   ViewerCallbacks,
+  ViewerContextMenuInfo,
+  ViewerInteractionPointer,
   ViewerPointerInfo,
   ViewerPort,
 } from '../engine/types';
@@ -95,7 +122,8 @@ const HISTORY_LIMIT = 100;
 const SCRIPT_HISTORY_LIMIT = 2000;
 const CONSOLE_LIMIT = 500;
 const TOAST_DURATION_MS = 4000;
-const PYMOL_CLICK_WINDOW_MS = 300;
+/** Maximum interval between two PyMOL clicks on the same target that counts as a double-click. */
+export const PYMOL_DBLCLICK_MS = 250;
 const PROFILE_STORAGE_KEY = 'molstudio.profile';
 
 const BACKBONE_NAMES = new Set(['N', 'CA', 'C', 'O', 'OXT']);
@@ -141,7 +169,7 @@ interface MeasurePickRef {
 
 interface PendingPyMolClick {
   objectId: string;
-  residueKey: string;
+  targetKey: string;
   at: number;
   before: DomainState;
   beforeActiveResultId: string | null;
@@ -211,104 +239,6 @@ function persistProfile(profile: InteractionProfile): void {
   } catch {
     // Persistence is best-effort.
   }
-}
-
-function quoteSel(value: string): string {
-  const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  return `"${escaped}"`;
-}
-
-function selectionForObject(obj: DomainObject): AtomSelection {
-  const keys = new Set(obj.atoms.map((atom) => atom.key));
-  return keys.size > 0 ? new Map([[obj.id, keys]]) : emptySelection();
-}
-
-function selectionForChain(obj: DomainObject, chain: string): AtomSelection {
-  const keys = new Set<string>();
-  for (const atom of obj.atoms) if (atom.chain === chain) keys.add(atom.key);
-  return keys.size > 0 ? new Map([[obj.id, keys]]) : emptySelection();
-}
-
-function selectionForResidue(obj: DomainObject, residueKey: string): AtomSelection {
-  const keys = new Set<string>();
-  for (const atom of obj.atoms) if (atom.residueKey === residueKey) keys.add(atom.key);
-  return keys.size > 0 ? new Map([[obj.id, keys]]) : emptySelection();
-}
-
-function selectionForLigandInstance(obj: DomainObject, ligand: LigandInstance): AtomSelection {
-  const keys = new Set<string>();
-  for (const atom of obj.atoms) {
-    if (atom.isOrganic && atom.chain === ligand.chain && atom.resi === ligand.resi && atom.resn === ligand.resn) {
-      keys.add(atom.key);
-    }
-  }
-  return keys.size > 0 ? new Map([[obj.id, keys]]) : emptySelection();
-}
-
-function selectionForGranularity(
-  obj: DomainObject,
-  atom: AtomRecord,
-  granularity: PickGranularity,
-): AtomSelection {
-  switch (granularity) {
-    case 'atom':
-      return new Map([[obj.id, new Set([atom.key])]]);
-    case 'chain':
-      return selectionForChain(obj, atom.chain);
-    case 'object':
-      return selectionForObject(obj);
-    case 'residue':
-    default:
-      return selectionForResidue(obj, atom.residueKey);
-  }
-}
-
-function allSelection(state: DomainState): AtomSelection {
-  const out: AtomSelection = new Map();
-  for (const obj of state.objects) {
-    const keys = new Set(obj.atoms.map((atom) => atom.key));
-    if (keys.size > 0) out.set(obj.id, keys);
-  }
-  return out;
-}
-
-function compactSelection(sel: AtomSelection): AtomSelection {
-  const out: AtomSelection = new Map();
-  for (const [objectId, keys] of sel) {
-    if (keys.size > 0) out.set(objectId, new Set(keys));
-  }
-  return out;
-}
-
-function mergeSelectionInPlace(target: AtomSelection, source: AtomSelection): void {
-  for (const [objectId, keys] of source) {
-    let set = target.get(objectId);
-    if (!set) {
-      set = new Set<string>();
-      target.set(objectId, set);
-    }
-    for (const key of keys) set.add(key);
-  }
-}
-
-function applySelectMode(base: AtomSelection, delta: AtomSelection, mode: SelectMode): AtomSelection {
-  switch (mode) {
-    case 'add':
-      return compactSelection(selectionUnion(base, delta));
-    case 'subtract':
-      return compactSelection(selectionSubtract(base, delta));
-    case 'toggle':
-      return compactSelection(selectionToggle(base, delta));
-    case 'replace':
-    default:
-      return compactSelection(delta);
-  }
-}
-
-function unionResultRows(result: AnalysisResultInternal): AtomSelection {
-  const out: AtomSelection = new Map();
-  for (const row of result.rows) mergeSelectionInPlace(out, row.members);
-  return out;
 }
 
 function describeLoaded(object: DomainObject, name: string): string {
@@ -410,7 +340,6 @@ export class StudioSession implements StudioApi {
   private snapRef: { objectId: string; key: string } | null = null;
   private lastSnapKey = '';
   private measureXray: AtomSelection | null = null;
-  private previewSelection: AtomSelection | null = null;
   private hoverHighlight: AtomSelection | null = null;
   private profile: InteractionProfile = loadStoredProfile();
   private drawer: { open: boolean; tab: DrawerTab } = { open: false, tab: 'console' };
@@ -583,7 +512,6 @@ export class StudioSession implements StudioApi {
 
   private resetInteractionState(): void {
     this.clearMeasureStateFields();
-    this.previewSelection = null;
     this.hoverHighlight = null;
     this.contextMenu = null;
     this.contextTarget = null;
@@ -598,7 +526,7 @@ export class StudioSession implements StudioApi {
           : null,
       );
     } else {
-      v.setXRay(this.previewSelection ?? this.hoverHighlight);
+      v.setXRay(this.hoverHighlight);
     }
   }
 
@@ -633,7 +561,7 @@ export class StudioSession implements StudioApi {
     fn: (work: DomainState) => boolean,
     undoable = true,
   ): boolean {
-    this.dropPendingPyMol();
+    this.commitPendingPyMolClick();
     const before = cloneDomain(this.domain);
     const work = cloneDomain(this.domain);
     if (!fn(work)) return false;
@@ -652,10 +580,16 @@ export class StudioSession implements StudioApi {
     return true;
   }
 
-  private dropPendingPyMol(): void {
+  /**
+   * Commits a pending PyMOL single click: the first click already mutated the
+   * selection and pushed its undo entry, so this only cancels the double-click
+   * window and lets any other state change proceed on top of it.
+   */
+  private commitPendingPyMolClick(): void {
     const pending = this.pendingPyMol;
     if (!pending) return;
     if (pending.timer !== null) clearTimeout(pending.timer);
+    pending.timer = null;
     this.pendingPyMol = null;
   }
 
@@ -667,6 +601,9 @@ export class StudioSession implements StudioApi {
     items: { line: string; source: CommandSource }[],
     atomic: boolean,
   ): Promise<CommandOutcomeView[]> {
+    // Any batch that follows a PyMOL click (atomic command, script or recipe)
+    // is a separate mutation: commit the pending click before it starts.
+    this.commitPendingPyMolClick();
     const outcomes: CommandOutcomeView[] = [];
     let before = cloneDomain(this.domain);
     let work = cloneDomain(this.domain);
@@ -678,7 +615,6 @@ export class StudioSession implements StudioApi {
     let hasCameraBefore = false;
 
     if (atomic) {
-      this.dropPendingPyMol();
       if (this.viewer) {
         try {
           cameraBefore = this.viewer.getCameraSnapshot();
@@ -832,15 +768,8 @@ export class StudioSession implements StudioApi {
       markChanged: () => tx.markChanged(),
       isChanged: () => tx.isChanged(),
       resolveSelection: (expr) =>
-        this.pruneSelection(
-          evaluateSelectionText(expr, {
-            objects: state.objects,
-            currentSelection: state.currentSelection,
-            resolveNamed: (name) => this.resolveNamedInState(state, name),
-          }),
-          state,
-        ),
-      selectionText: (sel) => this.selectionExpressionFor(sel, state),
+        this.pruneSelection(evaluateSelectionText(expr, createSelectionEvalContext(state)), state),
+      selectionText: (sel) => selectionToExpression(sel, state.objects),
       parseStructure: (params) => this.parseStructureFor(params),
       focusAtoms: async (sel, options) => {
         if (!this.viewerReady) return;
@@ -880,25 +809,46 @@ export class StudioSession implements StudioApi {
     };
   }
 
-  private resolveNamedInState(state: DomainState, name: string): AtomSelection | undefined {
-    const lower = name.toLowerCase();
-    const named = state.selections.find(
-      (sel) => sel.name.toLowerCase() === lower || sel.id === name || sel.id.toLowerCase() === lower,
-    );
-    if (named) return cloneSelection(named.members);
-    const obj = state.objects.find(
-      (object) => object.id.toLowerCase() === lower || object.name.toLowerCase() === lower,
-    );
-    if (obj) return selectionForObject(obj);
-    return undefined;
-  }
-
   private async parseStructureFor(
     params: ParsedStructureParams,
   ): Promise<{ object: DomainObject; warnings: string[] }> {
     const format = params.format === 'unknown' ? detectFormat(params.sourceText, params.name) : params.format;
+    const v = this.viewer;
+    const canUseViewer = !!v && this.viewerReady && v.isMounted();
     if (format === 'pdb') {
-      const parsed = parsePdbText(params.sourceText, params.objectId);
+      const precheck = parsePdbText(params.sourceText);
+      if (!canUseViewer) {
+        // Headless/unit fallback: identical pure parser table, no viewer involved.
+        const parsed = parsePdbStructureFallback(params.sourceText, params.objectId);
+        return createDomainObject({
+          id: params.objectId,
+          name: params.name,
+          format: 'pdb',
+          sourceText: params.sourceText,
+          sourceUrl: params.sourceUrl,
+          sourceHash: params.sourceHash,
+          revision: params.revision,
+          info: {
+            table: parsed.table,
+            warnings: [...precheck.warnings, ...parsed.warnings.filter((w) => !precheck.warnings.includes(w))],
+            title: precheck.title ?? parsed.title,
+            hasLigand: precheck.hasLigand || parsed.hasLigand,
+            hasPlddt: precheck.hasPlddt,
+          },
+        });
+      }
+      const loaded = await v!.loadObject(params.objectId, {
+        name: params.name,
+        format: 'pdb',
+        sourceText: params.sourceText,
+      });
+      if (this.viewer !== v) {
+        throw new Error('The 3D viewer was unmounted while loading the structure.');
+      }
+      this.loadedViewerIds.add(params.objectId);
+      const rawAtoms = mergePdbAnnotations(loaded.rawAtoms, precheck);
+      const table = finalizeAtoms(params.objectId, rawAtoms, loaded.bonds ?? []);
+      const hasLigand = precheck.hasLigand || table.atoms.some((atom) => atom.isOrganic);
       return createDomainObject({
         id: params.objectId,
         name: params.name,
@@ -908,19 +858,18 @@ export class StudioSession implements StudioApi {
         sourceHash: params.sourceHash,
         revision: params.revision,
         info: {
-          table: parsed.table,
-          warnings: parsed.warnings,
-          title: parsed.title,
-          hasLigand: parsed.hasLigand,
-          hasPlddt: parsed.hasPlddt,
+          table,
+          warnings: precheck.warnings,
+          title: precheck.title ?? loaded.title,
+          hasLigand,
+          hasPlddt: precheck.hasPlddt,
         },
       });
     }
-    const v = this.viewer;
-    if (!v || !this.viewerReady) {
+    if (!canUseViewer) {
       throw new Error('Loading mmCIF structures requires the 3D viewer to be mounted.');
     }
-    const loaded = await v.loadObject(params.objectId, {
+    const loaded = await v!.loadObject(params.objectId, {
       name: params.name,
       format: 'mmcif',
       sourceText: params.sourceText,
@@ -929,9 +878,11 @@ export class StudioSession implements StudioApi {
       throw new Error('The 3D viewer was unmounted while loading the structure.');
     }
     this.loadedViewerIds.add(params.objectId);
-    const table = finalizeAtoms(params.objectId, loaded.rawAtoms);
+    const table = finalizeAtoms(params.objectId, loaded.rawAtoms, loaded.bonds ?? []);
     const hasLigand = table.atoms.some((atom) => atom.isOrganic);
     const hasPlddt = /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000));
+    const warnings: string[] = [];
+    if (detectMmcifModelCount(params.sourceText) > 1) warnings.push(MULTI_MODEL_WARNING);
     return createDomainObject({
       id: params.objectId,
       name: params.name,
@@ -942,7 +893,7 @@ export class StudioSession implements StudioApi {
       revision: params.revision,
       info: {
         table,
-        warnings: [],
+        warnings,
         title: loaded.title,
         hasLigand,
         hasPlddt,
@@ -951,153 +902,16 @@ export class StudioSession implements StudioApi {
   }
 
   // ---------------------------------------------------------------------------
-  // Selection expression generation
+  // Selection expression helpers
   // ---------------------------------------------------------------------------
-
-  private selectionExpressionFor(sel: AtomSelection, state: DomainState = this.domain): string {
-    const objectParts: string[] = [];
-    for (const [objectId, keySet] of sel) {
-      if (keySet.size === 0) continue;
-      const obj = findObject(state, objectId);
-      if (!obj) continue;
-      interface Group {
-        atoms: AtomRecord[];
-        selected: Set<string>;
-      }
-      const groups = new Map<string, Group>();
-      for (const atom of obj.atoms) {
-        let group = groups.get(atom.residueKey);
-        if (!group) {
-          group = { atoms: [], selected: new Set() };
-          groups.set(atom.residueKey, group);
-        }
-        group.atoms.push(atom);
-        if (keySet.has(atom.key)) group.selected.add(atom.key);
-      }
-      const residueTerms: string[] = [];
-      for (const group of groups.values()) {
-        if (group.selected.size === 0) continue;
-        const rep = group.atoms[0];
-        const terms: string[] = [];
-        if (rep.chain) terms.push(`chain ${quoteSel(rep.chain)}`);
-        if (/^-?\d+[A-Za-z]?$/.test(rep.resi)) terms.push(`resi ${rep.resi}`);
-        terms.push(`resn ${quoteSel(rep.resn)}`);
-        if (group.selected.size < group.atoms.length) {
-          const names = Array.from(
-            new Set(group.atoms.filter((atom) => group.selected.has(atom.key)).map((atom) => atom.name)),
-          ).sort();
-          if (names.length > 0) terms.push(`name ${names.map(quoteSel).join('+')}`);
-        }
-        if (terms.length > 0) residueTerms.push(`(${terms.join(' and ')})`);
-      }
-      if (residueTerms.length === 0) continue;
-      objectParts.push(`(object ${quoteSel(obj.id)} and (${residueTerms.join(' or ')}))`);
-    }
-    return objectParts.length > 0 ? objectParts.join(' or ') : 'none';
-  }
-
-  private resolveTargetSelection(target: TargetRef, state: DomainState = this.domain): AtomSelection {
-    switch (target.kind) {
-      case 'all':
-        return allSelection(state);
-      case 'current-selection':
-        return cloneSelection(state.currentSelection);
-      case 'object': {
-        const obj = findObject(state, target.objectId);
-        return obj ? selectionForObject(obj) : emptySelection();
-      }
-      case 'chain': {
-        const obj = findObject(state, target.objectId);
-        return obj ? selectionForChain(obj, target.chain) : emptySelection();
-      }
-      case 'ligand': {
-        const obj = findObject(state, target.objectId);
-        if (!obj) return emptySelection();
-        const wanted = [target.ligandId, target.label]
-          .filter((value) => typeof value === 'string' && value.length > 0)
-          .map((value) => value.toLowerCase());
-        const out: AtomSelection = new Map();
-        const matches = obj.ligandInstances.filter((lig) => {
-          const id = lig.id.toLowerCase();
-          const resn = lig.resn.toLowerCase();
-          const chainResi = `${lig.chain}:${lig.resi}`.toLowerCase();
-          return wanted.some((want) => want === id || want === resn || want === chainResi || want === `${resn} ${chainResi}`);
-        });
-        for (const lig of matches) mergeSelectionInPlace(out, selectionForLigandInstance(obj, lig));
-        return compactSelection(out);
-      }
-      case 'named-selection': {
-        const named = state.selections.find((sel) => sel.id === target.selectionId);
-        return named ? cloneSelection(named.members) : emptySelection();
-      }
-      case 'result-row': {
-        const result = state.results.find((r) => r.id === target.resultId);
-        const row = result?.rows.find((r) => r.id === target.rowId);
-        return row ? cloneSelection(row.members) : emptySelection();
-      }
-      default:
-        return emptySelection();
-    }
-  }
 
   private targetExpression(target: TargetRef): string {
     const state = this.domain;
-    const sel = this.pruneSelection(this.resolveTargetSelection(target, state), state);
+    const sel = this.pruneSelection(resolveTargetSelection(target, state), state);
     if (selectionSize(sel) === 0) throw new Error('The target has no atoms.');
-    switch (target.kind) {
-      case 'all':
-        return 'all';
-      case 'current-selection':
-        return 'sele';
-      case 'named-selection': {
-        const named = state.selections.find((item) => item.id === target.selectionId);
-        if (named) return `(${quoteSel(named.name)})`;
-        break;
-      }
-      case 'object': {
-        const obj = findObject(state, target.objectId);
-        if (obj && selectionsEqual(sel, selectionForObject(obj))) {
-          return `object ${quoteSel(obj.id)}`;
-        }
-        break;
-      }
-      case 'chain': {
-        const obj = findObject(state, target.objectId);
-        if (obj && selectionsEqual(sel, selectionForChain(obj, target.chain))) {
-          return `(object ${quoteSel(obj.id)} and chain ${quoteSel(target.chain)})`;
-        }
-        break;
-      }
-      case 'ligand': {
-        const obj = findObject(state, target.objectId);
-        if (obj) {
-          const wanted = [target.ligandId, target.label]
-            .filter((value) => typeof value === 'string' && value.length > 0)
-            .map((value) => value.toLowerCase());
-          const matches = obj.ligandInstances.filter((lig) => {
-            const id = lig.id.toLowerCase();
-            const resn = lig.resn.toLowerCase();
-            const chainResi = `${lig.chain}:${lig.resi}`.toLowerCase();
-            return wanted.some((want) => want === id || want === resn || want === chainResi);
-          });
-          if (matches.length === 1) {
-            const lig = matches[0];
-            const candidate = selectionForLigandInstance(obj, lig);
-            if (selectionsEqual(sel, candidate)) {
-              const terms: string[] = [`object ${quoteSel(obj.id)}`];
-              if (lig.chain) terms.push(`chain ${quoteSel(lig.chain)}`);
-              if (/^-?\d+[A-Za-z]?$/.test(lig.resi)) terms.push(`resi ${lig.resi}`);
-              terms.push(`resn ${quoteSel(lig.resn)}`);
-              return `(${terms.join(' and ')})`;
-            }
-          }
-        }
-        break;
-      }
-      default:
-        break;
-    }
-    return this.selectionExpressionFor(sel, state);
+    const expression = targetToExpressionPure(target, state);
+    if (!expression) throw new Error('The target has no atoms.');
+    return expression;
   }
 
   // ---------------------------------------------------------------------------
@@ -1194,14 +1008,14 @@ export class StudioSession implements StudioApi {
   }
 
   async undo(): Promise<void> {
-    this.dropPendingPyMol();
+    this.commitPendingPyMolClick();
     if (!this.performUndo()) return;
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
   }
 
   async redo(): Promise<void> {
-    this.dropPendingPyMol();
+    this.commitPendingPyMolClick();
     if (!this.performRedo()) return;
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
@@ -1230,6 +1044,7 @@ export class StudioSession implements StudioApi {
       this.viewer = adapter;
       this.loadedViewerIds.clear();
       this.viewerReady = true;
+      this.applyViewerMouseState(adapter);
       this.publish();
       this.scheduleViewerSync();
     } catch (error) {
@@ -1254,7 +1069,7 @@ export class StudioSession implements StudioApi {
     this.loadedViewerIds.clear();
     this.viewerSyncQueued = false;
     this.queuedSyncState = null;
-    this.dropPendingPyMol();
+    this.commitPendingPyMolClick();
     this.resetInteractionState();
     this.publish();
     if (v) {
@@ -1327,14 +1142,38 @@ export class StudioSession implements StudioApi {
   // Viewer pointer / context-menu callbacks
   // ---------------------------------------------------------------------------
 
+  private pointerIntent(): 'navigate' | 'tool' {
+    return this.activeTool === 'pick' || this.activeTool === 'measure' ? 'tool' : 'navigate';
+  }
+
+  private applyViewerMouseState(v: ViewerPort | null = this.viewer): void {
+    if (!v) return;
+    try {
+      v.setMousePreset(this.profile.mousePreset);
+      v.setPointerIntent(this.pointerIntent());
+    } catch (error) {
+      this.reportViewerError(errorMessage(error));
+    }
+  }
+
+  private syncViewerPointerIntent(): void {
+    const v = this.viewer;
+    if (!v) return;
+    try {
+      v.setPointerIntent(this.pointerIntent());
+    } catch (error) {
+      this.reportViewerError(errorMessage(error));
+    }
+  }
+
   private makeViewerCallbacks(): ViewerCallbacks {
     return {
       onPointerMove: (info) => this.handlePointerMove(info),
       onPointerLeave: () => this.handlePointerLeave(),
-      onClick: (info) => {
-        void this.handleClick(info);
+      onClick: (info) => this.handleClick(info),
+      onHover: () => {
+        // Hover feedback is owned by Mol*'s HighlightLoci behavior in the adapter.
       },
-      onDoubleClick: (info) => this.handleDoubleClick(info),
       onContextMenu: (info) => this.handleContextMenu(info),
       onError: (message) => {
         this.log('error', `3D viewer error: ${message}`);
@@ -1541,7 +1380,7 @@ export class StudioSession implements StudioApi {
     this.publish();
   }
 
-  private async handleClick(info: ViewerPointerInfo): Promise<void> {
+  private handleClick(info: ViewerInteractionPointer): void {
     if (info.button !== 0) return;
     const hadOverlay = this.contextMenu !== null || this.contextTarget !== null;
     this.contextMenu = null;
@@ -1573,8 +1412,11 @@ export class StudioSession implements StudioApi {
     }
 
     if (info.shiftKey) {
+      // Shift+left adds the clicked target at the active pick granularity; it
+      // never focuses the camera. Shift+drag is intercepted by navigation.ts
+      // for panning and never reaches this click path.
       if (hit) {
-        const delta = selectionForGranularity(hit.object, hit.atom, 'residue');
+        const delta = this.selectionForGranularitySelection(hit.object, hit.atom, this.pickGranularity);
         const next = applySelectMode(this.domain.currentSelection, delta, 'add');
         if (!selectionsEqual(this.domain.currentSelection, next)) {
           this.runDomainMutation((work) => {
@@ -1590,21 +1432,21 @@ export class StudioSession implements StudioApi {
 
     if (this.profile.mousePreset === 'pymol') {
       if (!hit) {
+        // PyMOL leaves (sele) untouched on a blank click, but the click still
+        // ends any pending single-click window so a later click on the same
+        // target toggles normally instead of rolling the earlier click back.
+        this.commitPendingPyMolClick();
         if (hadOverlay) this.publish();
         return;
       }
-      this.pymolSingleClick(hit.object, hit.atom, hadOverlay);
+      this.pymolSingleClick(hit.object, hit.atom, this.pickGranularity);
       return;
     }
 
-    // Modern preset: plain click only previews transiently.
-    if (hit) {
-      this.previewSelection = selectionForGranularity(hit.object, hit.atom, 'residue');
-    } else {
-      this.previewSelection = null;
-    }
-    this.applyTransientXRay();
-    this.publish();
+    // Modern preset: Mol*'s Camera.FocusLoci behavior already focused the
+    // target and the adapter applied a transient highlight. A plain click
+    // never writes (sele), undo history, or ball-and-stick xray previews.
+    if (hadOverlay) this.publish();
   }
 
   private selectionForGranularitySelection(
@@ -1615,27 +1457,66 @@ export class StudioSession implements StudioApi {
     return selectionForGranularity(obj, atom, granularity);
   }
 
-  private pymolSingleClick(obj: DomainObject, atom: AtomRecord, hadOverlay = false): void {
-    const residueKey = atom.residueKey;
+  private pymolTargetKey(obj: DomainObject, atom: AtomRecord, granularity: PickGranularity): string {
+    switch (granularity) {
+      case 'atom':
+        return `atom:${atom.key}`;
+      case 'chain':
+        return `chain:${obj.id}:${atom.chain}`;
+      case 'object':
+        return `object:${obj.id}`;
+      case 'residue':
+      default:
+        return `residue:${obj.id}:${atom.residueKey}`;
+    }
+  }
+
+  private pymolSingleClick(obj: DomainObject, atom: AtomRecord, granularity: PickGranularity): void {
     const now = Date.now();
+    const targetKey = this.pymolTargetKey(obj, atom, granularity);
+    const delta = selectionForGranularity(obj, atom, granularity);
     const pending = this.pendingPyMol;
     if (
       pending &&
       pending.objectId === obj.id &&
-      pending.residueKey === residueKey &&
-      now - pending.at <= PYMOL_CLICK_WINDOW_MS
+      pending.targetKey === targetKey &&
+      now - pending.at <= PYMOL_DBLCLICK_MS
     ) {
-      // Second click of a potential double click: wait for onDoubleClick.
-      if (hadOverlay) this.publish();
+      // Second click on the same target within the double-click window:
+      // cancel the window, roll back the first click if its undo entry is
+      // still on top, and focus the target immediately without toggling again.
+      if (pending.timer !== null) clearTimeout(pending.timer);
+      pending.timer = null;
+      this.pendingPyMol = null;
+      if (this.undoStack[this.undoStack.length - 1] === pending.undoEntry) {
+        this.undoStack.pop();
+        this.domain = pending.before;
+        this.activeResultId = pending.beforeActiveResultId;
+        this.dirty = pending.beforeDirty;
+        this.redoStack = pending.beforeRedo;
+      }
+      this.contextMenu = null;
+      this.contextTarget = null;
+      if (this.viewer && this.viewerReady) {
+        try {
+          this.viewer.focusSelection(cloneSelection(delta), {});
+        } catch (error) {
+          this.reportViewerError(errorMessage(error));
+        }
+      }
+      this.publish();
+      this.scheduleViewerSync();
       return;
     }
-    this.dropPendingPyMol();
+
+    // A pending click on another target (or outside the window) is committed
+    // as a normal single click before this click toggles normally.
+    this.commitPendingPyMolClick();
     const before = cloneDomain(this.domain);
     const beforeActive = this.activeResultId;
     const beforeDirty = this.dirty;
     const beforeRedo = this.redoStack;
     const work = cloneDomain(this.domain);
-    const delta = selectionForGranularity(obj, atom, 'residue');
     work.currentSelection = compactSelection(selectionToggle(work.currentSelection, delta));
     const undoEntry: UndoEntry = { domain: before, activeResultId: beforeActive };
     this.undoStack.push(undoEntry);
@@ -1648,7 +1529,7 @@ export class StudioSession implements StudioApi {
     }
     const pendingClick: PendingPyMolClick = {
       objectId: obj.id,
-      residueKey,
+      targetKey,
       at: now,
       before,
       beforeActiveResultId: beforeActive,
@@ -1662,49 +1543,13 @@ export class StudioSession implements StudioApi {
         this.pendingPyMol = null;
         pendingClick.timer = null;
       }
-    }, PYMOL_CLICK_WINDOW_MS);
+    }, PYMOL_DBLCLICK_MS);
     this.pendingPyMol = pendingClick;
     this.publish();
     this.scheduleViewerSync();
   }
 
-  private handleDoubleClick(info: ViewerPointerInfo): void {
-    if (this.activeTool === 'measure' || this.activeTool === 'pick') return;
-    const hit = info.hit ? this.lookupAtom(info.hit) : null;
-    if (!hit) return;
-    const { object: obj, atom } = hit;
-    const pending = this.pendingPyMol;
-    if (
-      pending &&
-      pending.objectId === obj.id &&
-      pending.residueKey === atom.residueKey &&
-      Date.now() - pending.at <= PYMOL_CLICK_WINDOW_MS
-    ) {
-      if (pending.timer !== null) clearTimeout(pending.timer);
-      this.pendingPyMol = null;
-      if (this.undoStack[this.undoStack.length - 1] === pending.undoEntry) {
-        this.undoStack.pop();
-        this.domain = pending.before;
-        this.activeResultId = pending.beforeActiveResultId;
-        this.dirty = pending.beforeDirty;
-        this.redoStack = pending.beforeRedo;
-      }
-    }
-    this.contextMenu = null;
-    this.contextTarget = null;
-    if (this.viewer && this.viewerReady) {
-      try {
-        this.viewer.focusSelection(selectionForGranularity(obj, atom, 'residue'), {});
-      } catch (error) {
-        this.reportViewerError(errorMessage(error));
-        return;
-      }
-    }
-    this.publish();
-    this.scheduleViewerSync();
-  }
-
-  private handleContextMenu(info: ViewerPointerInfo): void {
+  private handleContextMenu(info: ViewerContextMenuInfo): void {
     const hit = info.hit ? this.lookupAtom(info.hit) : null;
     let menu: ContextMenuState;
     let contextTarget: ContextTarget;
@@ -1730,7 +1575,7 @@ export class StudioSession implements StudioApi {
       const obj = hit.object;
       const atom = hit.atom;
       const selection = selectionForGranularity(obj, atom, 'residue');
-      const expression = this.selectionExpressionFor(selection);
+      const expression = selectionToExpression(selection, this.domain.objects);
       const title = `${atom.resn} ${atom.chain}:${atom.resi}`;
       contextTarget = {
         kind: atom.isOrganic ? 'ligand' : 'residue',
@@ -1834,7 +1679,15 @@ export class StudioSession implements StudioApi {
         await this.runGuiCommand(`hide everything, ${expression}`);
         return;
       case 'select-pocket':
-        await this.runGuiCommand(`select pocket, byres (polymer within 5 of ${expression})`);
+        // Update both the named 'pocket' selection and (sele) in one atomic batch
+        // so the whole action is a single undo step.
+        await this.runBatch(
+          [
+            { line: `select pocket, byres (polymer within 5 of ${expression})`, source: 'gui' },
+            { line: 'select sele, pocket', source: 'gui' },
+          ],
+          true,
+        );
         return;
       case 'interactions':
         await this.runGuiCommand(`interactions ${expression}, 5`);
@@ -1843,7 +1696,7 @@ export class StudioSession implements StudioApi {
       case 'measure-from': {
         const atom = target.atom;
         if (!atom || !target.objectId) return;
-        this.dropPendingPyMol();
+        this.commitPendingPyMolClick();
         const ref: MeasurePickRef = {
           objectId: target.objectId,
           key: atom.key,
@@ -1861,6 +1714,7 @@ export class StudioSession implements StudioApi {
         this.lastSnapKey = '';
         this.activeTool = 'measure';
         this.measureKind = 'distance';
+        this.syncViewerPointerIntent();
         this.updateTransientXRay();
         this.publish();
         return;
@@ -1916,7 +1770,7 @@ export class StudioSession implements StudioApi {
         }
         if (keys.size === 0) throw new Error('No sidechain atoms are available for this residue.');
         const side: AtomSelection = new Map([[obj.id, keys]]);
-        await this.runGuiCommand(`show sticks, ${this.selectionExpressionFor(side)}`);
+        await this.runGuiCommand(`show sticks, ${selectionToExpression(side, this.domain.objects)}`);
         return;
       }
       case 'color-residue':
@@ -1946,7 +1800,7 @@ export class StudioSession implements StudioApi {
   }
 
   private async loadTextInternal(text: string, rawName: string, hint?: string): Promise<CommandOutcomeView> {
-    this.dropPendingPyMol();
+    this.commitPendingPyMolClick();
     const baseName = rawName.trim().replace(/\.(pdb|ent|cif|mmcif)$/i, '') || 'structure';
     const before = cloneDomain(this.domain);
     const work = cloneDomain(this.domain);
@@ -2057,7 +1911,7 @@ export class StudioSession implements StudioApi {
       throw error instanceof Error ? error : new Error(message);
     }
 
-    this.dropPendingPyMol();
+    this.commitPendingPyMolClick();
     const v = this.viewer;
     if (v) {
       try {
@@ -2112,6 +1966,7 @@ export class StudioSession implements StudioApi {
       this.activeTool = isToolId(activeTool) ? activeTool : null;
       this.profile = sanitizeProfile(project.profile);
       persistProfile(this.profile);
+      this.applyViewerMouseState(this.viewer);
       this.log('info', `Opened project '${project.projectName}'.`);
       this.publish();
       if (this.viewer && project.camera !== undefined) {
@@ -2149,6 +2004,7 @@ export class StudioSession implements StudioApi {
   }
 
   async saveProject(): Promise<void> {
+    this.commitPendingPyMolClick();
     let camera: unknown;
     if (this.viewer) {
       try {
@@ -2177,7 +2033,7 @@ export class StudioSession implements StudioApi {
   }
 
   async newProject(): Promise<void> {
-    this.dropPendingPyMol();
+    this.commitPendingPyMolClick();
     this.domain = emptyDomain();
     this.undoStack = [];
     this.redoStack = [];
@@ -2190,6 +2046,7 @@ export class StudioSession implements StudioApi {
     this.toolPanel = null;
     this.drawer = { open: false, tab: 'console' };
     this.resetInteractionState();
+    this.syncViewerPointerIntent();
     this.log('info', 'Started a new project.');
     this.publish();
     const v = this.viewer;
@@ -2216,7 +2073,7 @@ export class StudioSession implements StudioApi {
   // ---------------------------------------------------------------------------
 
   async selectTarget(target: TargetRef, mode: SelectMode = 'replace'): Promise<void> {
-    const delta = this.pruneSelection(this.resolveTargetSelection(target));
+    const delta = this.pruneSelection(resolveTargetSelection(target, this.domain));
     if (selectionSize(delta) === 0) return;
     const next = applySelectMode(this.domain.currentSelection, delta, mode);
     if (selectionsEqual(this.domain.currentSelection, next)) return;
@@ -2240,11 +2097,63 @@ export class StudioSession implements StudioApi {
     if (selectionSize(this.domain.currentSelection) === 0) {
       throw new Error('Nothing is selected to save.');
     }
-    await this.runGuiCommand(`select ${trimmed}, sele`);
+    const expression = selectionToExpression(this.domain.currentSelection, this.domain.objects);
+    this.saveNamedSelection(trimmed, expression, this.domain.currentSelection);
+  }
+
+  getSelectionPreview(expression: string): SelectionPreview {
+    const sel = evaluateSelectionText(expression, createSelectionEvalContext(this.domain));
+    return selectionCounts(sel, this.domain.objects);
+  }
+
+  async applySelectionExpression(expression: string): Promise<void> {
+    const sel = this.pruneSelection(
+      evaluateSelectionText(expression, createSelectionEvalContext(this.domain)),
+      this.domain,
+    );
+    if (selectionsEqual(this.domain.currentSelection, sel)) return;
+    this.runDomainMutation((work) => {
+      work.currentSelection = cloneSelection(sel);
+      return true;
+    }, true);
+  }
+
+  async saveSelectionExpression(name: string, expression: string): Promise<void> {
+    const trimmed = name.trim();
+    validateSelectionName(trimmed);
+    const sel = this.pruneSelection(
+      evaluateSelectionText(expression, createSelectionEvalContext(this.domain)),
+      this.domain,
+    );
+    this.saveNamedSelection(trimmed, expression, sel);
+  }
+
+  private saveNamedSelection(name: string, expression: string, members: AtomSelection): void {
+    this.runDomainMutation((work) => {
+      const existing = work.selections.find((sel) => sel.name.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        const same = existing.expression === expression && selectionsEqual(existing.members, members);
+        if (same && existing.name === name) return false;
+        existing.name = name;
+        existing.expression = expression;
+        existing.members = cloneSelection(members);
+        existing.source = 'command';
+        return true;
+      }
+      work.selections.push({
+        id: nextId(work, 'selection'),
+        name,
+        expression,
+        source: 'command',
+        members: cloneSelection(members),
+        highlightEnabled: false,
+      });
+      return true;
+    }, true);
   }
 
   async focusTarget(target: TargetRef): Promise<void> {
-    const sel = this.pruneSelection(this.resolveTargetSelection(target));
+    const sel = this.pruneSelection(resolveTargetSelection(target, this.domain));
     if (selectionSize(sel) === 0 || !this.viewer || !this.viewerReady) return;
     this.viewer.focusSelection(sel, {});
   }
@@ -2253,7 +2162,7 @@ export class StudioSession implements StudioApi {
     if (!on) {
       this.hoverHighlight = null;
     } else {
-      const sel = this.pruneSelection(this.resolveTargetSelection(target));
+      const sel = this.pruneSelection(resolveTargetSelection(target, this.domain));
       this.hoverHighlight = selectionSize(sel) > 0 ? sel : null;
     }
     this.applyTransientXRay();
@@ -2384,12 +2293,14 @@ export class StudioSession implements StudioApi {
   // ---------------------------------------------------------------------------
 
   setActiveTool(tool: ToolId | null): void {
+    this.commitPendingPyMolClick();
     if (tool !== 'measure') this.clearMeasureStateFields();
     if (tool !== 'pick') {
       this.contextMenu = null;
       this.contextTarget = null;
     }
     this.activeTool = tool;
+    this.syncViewerPointerIntent();
     this.updateTransientXRay();
     this.publish();
   }
@@ -2401,12 +2312,14 @@ export class StudioSession implements StudioApi {
 
   setPickGranularity(granularity: PickGranularity): void {
     if (!PICK_GRANULARITIES.includes(granularity)) return;
+    this.commitPendingPyMolClick();
     this.pickGranularity = granularity;
     this.publish();
   }
 
   setPickMode(mode: SelectMode): void {
     if (!SELECT_MODES.includes(mode)) return;
+    this.commitPendingPyMolClick();
     this.pickMode = mode;
     this.publish();
   }
@@ -2426,8 +2339,12 @@ export class StudioSession implements StudioApi {
 
   setProfile(patch: Partial<InteractionProfile>): void {
     const next: InteractionProfile = { ...this.profile };
+    let presetChanged = false;
     if (patch.mousePreset === 'modern' || patch.mousePreset === 'pymol') {
-      if (next.mousePreset !== patch.mousePreset) this.dropPendingPyMol();
+      if (next.mousePreset !== patch.mousePreset) {
+        this.commitPendingPyMolClick();
+        presetChanged = true;
+      }
       next.mousePreset = patch.mousePreset as MousePreset;
     }
     if (typeof patch.autoExpandDrawerOnCliUse === 'boolean') {
@@ -2441,6 +2358,13 @@ export class StudioSession implements StudioApi {
     }
     this.profile = next;
     persistProfile(next);
+    if (presetChanged && this.viewer) {
+      try {
+        this.viewer.setMousePreset(next.mousePreset);
+      } catch (error) {
+        this.reportViewerError(errorMessage(error));
+      }
+    }
     if (!next.enableXRayMeasurePeek) {
       this.measureXray = null;
       this.xrayPeek = false;
@@ -2533,7 +2457,7 @@ export class StudioSession implements StudioApi {
       throw new Error('No ligand found: load a structure containing a non-polymer organic residue.');
     }
     if (choices.length === 1) {
-      return this.selectionExpressionFor(choices[0].selection);
+      return selectionToExpression(choices[0].selection, this.domain.objects);
     }
     const current = this.pruneSelection(this.domain.currentSelection);
     if (!selectionIsEmpty(current)) {
@@ -2543,7 +2467,7 @@ export class StudioSession implements StudioApi {
       if (touching.length === 1) {
         const selectedInLigand = selectionIntersect(current, touching[0].selection);
         if (selectionsEqual(selectedInLigand, current)) {
-          return this.selectionExpressionFor(touching[0].selection);
+          return selectionToExpression(touching[0].selection, this.domain.objects);
         }
       }
     }
@@ -2672,7 +2596,7 @@ export class StudioSession implements StudioApi {
     if (selectionSize(members) === 0) {
       throw new Error('This result has no rows to display.');
     }
-    await this.runGuiCommand(`show sticks, ${this.selectionExpressionFor(members)}`);
+    await this.runGuiCommand(`show sticks, ${selectionToExpression(members, this.domain.objects)}`);
   }
 
   exportResultCsv(resultId: string): void {

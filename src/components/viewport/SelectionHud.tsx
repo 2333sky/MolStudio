@@ -77,11 +77,14 @@ export function SelectionHud() {
     }
     setSaving(true);
     setSaveError(null);
-    // saveSelectionAs resolves once the store has been updated; rejections are
-    // surfaced by safeCall as a toast notice.
-    await safeCall(() => studioApi.saveSelectionAs(name), 'Save selection');
-    setSaving(false);
-    closeMenu();
+    try {
+      await studioApi.saveSelectionAs(name);
+      setSaving(false);
+      closeMenu();
+    } catch (error) {
+      setSaving(false);
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const runLabel = (command: string) => {
@@ -99,6 +102,12 @@ export function SelectionHud() {
         {selection.residueCount} res <span aria-hidden="true">·</span> {selection.atomCount} atoms
       </span>
       <span className="ms-hud__sep" aria-hidden="true" />
+      <span
+        className="ms-hud__live"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >{`Selection: ${selection.residueCount} residues, ${selection.atomCount} atoms.`}</span>
 
       <button
         type="button"

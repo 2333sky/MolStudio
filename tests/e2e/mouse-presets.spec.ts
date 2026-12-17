@@ -1,0 +1,466 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  getState,
+  loadStructure,
+  openApp,
+  runCommand,
+  runScript,
+  scanPoints,
+  viewportBox,
+} from './helpers';
+
+interface CameraState {
+  position: number[];
+  target: number[];
+  radius: number;
+}
+
+async function cameraSnapshot(page: Page): Promise<CameraState> {
+  const snapshot = await page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const viewer = (mod.session as any).viewer;
+    const snap = viewer?.getCameraSnapshot?.();
+    return snap
+      ? {
+          position: [...(snap.position as number[])],
+          target: [...(snap.target as number[])],
+          radius: snap.radius as number,
+        }
+      : null;
+  });
+  if (!snapshot) throw new Error('Viewer camera snapshot is not available');
+  return snapshot;
+}
+
+function vecDistance(a: number[], b: number[]): number {
+  return Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+}
+
+/** Camera transitions can be slow under SwiftShader/CPU contention (poll), so give them headroom. */
+const CAMERA_CHANGE_TIMEOUT = 15_000;
+
+function cameraDelta(a: CameraState, b: CameraState): number {
+  return (
+    vecDistance(a.position, b.position) +
+    vecDistance(a.target, b.target) +
+    Math.abs(a.radius - b.radius)
+  );
+}
+
+/**
+ * Wait for Mol*'s camera transition to finish and the camera state to hold
+ * still. Transitions are time-based; under CPU load a fixed sleep can sample
+ * mid-animation and make the snapshot comparison flaky.
+ */
+async function waitForCameraIdle(page: Page): Promise<CameraState> {
+  await page.waitForTimeout(100);
+  let previous = await cameraSnapshot(page);
+  let stableSamples = 0;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(100);
+    const idle = await page.evaluate(async () => {
+      const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+      const viewer = (mod.session as any).viewer;
+      const transition = viewer?.plugin?.canvas3d?.camera?.transition;
+      return !transition || transition.inTransition === false;
+    });
+    const current = await cameraSnapshot(page);
+    if (idle && cameraDelta(current, previous) < 0.01) {
+      stableSamples += 1;
+    } else {
+      stableSamples = 0;
+    }
+    previous = current;
+    if (stableSamples >= 3) return current;
+  }
+  throw new Error('Viewer camera did not settle');
+}
+
+async function undoDepth(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    return (mod.session as any).undoStack.length as number;
+  });
+}
+
+async function xrayCount(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const viewer = (mod.session as any).viewer;
+    return (viewer?.xrayRefs?.size as number | undefined) ?? 0;
+  });
+}
+
+async function isCanvasPoint(page: Page, point: { x: number; y: number }): Promise<boolean> {
+  return page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.tagName === 'CANVAS',
+    point,
+  );
+}
+
+/** Find a rendered atom by Shift+clicking (Modern add-to-selection) and undo it. */
+async function findAtomPoint(page: Page): Promise<{ x: number; y: number }> {
+  const box = await viewportBox(page);
+  const points = scanPoints(box, 20);
+  for (const point of points.slice(0, 180)) {
+    if (!(await isCanvasPoint(page, point))) continue;
+    await page.keyboard.down('Shift');
+    await page.mouse.click(point.x, point.y);
+    await page.keyboard.up('Shift');
+    await page.waitForTimeout(35);
+    if ((await getState(page)).selection.atomCount > 0) {
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+      return point;
+    }
+  }
+  throw new Error('Could not find a clickable atom on the viewport');
+}
+
+/**
+ * Find a canvas point that hits no atom under the current camera. The camera
+ * moves during the tests (focus zooms in), so a fixed corner can land on the
+ * structure; ask the viewer's own hit test before clicking.
+ */
+async function blankPoint(page: Page): Promise<{ x: number; y: number }> {
+  const box = await viewportBox(page);
+  const candidates: Array<{ x: number; y: number }> = [
+    { x: box.x + 40, y: box.y + 70 },
+    { x: box.x + box.width - 40, y: box.y + 70 },
+    { x: box.x + 40, y: box.y + box.height - 70 },
+    { x: box.x + box.width - 40, y: box.y + box.height - 70 },
+  ];
+  for (let gy = 0.12; gy <= 0.88; gy += 0.19) {
+    for (let gx = 0.08; gx <= 0.92; gx += 0.14) {
+      candidates.push({
+        x: Math.round(box.x + box.width * gx),
+        y: Math.round(box.y + box.height * gy),
+      });
+    }
+  }
+  for (const candidate of candidates) {
+    const blank = await page.evaluate(async ({ x, y }) => {
+      if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') return false;
+      const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+      const viewer = (mod.session as any).viewer;
+      if (!viewer || typeof viewer.identifyHit !== 'function') return false;
+      return !viewer.identifyHit(x, y, x, y);
+    }, candidate);
+    if (blank) return candidate;
+  }
+  throw new Error('Could not find a blank canvas point');
+}
+
+/**
+ * Find a canvas point that hits an atom using the viewer's own picker. This is
+ * much cheaper than clicking a grid and is used to check that the next click
+ * after a navigation drag still reaches Mol*.
+ */
+async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }> {
+  const box = await viewportBox(page);
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  // A native FocusLoci click on an atom right next to the camera target barely
+  // moves the camera. Pick the farthest hit that is clearly off-centre instead,
+  // so a successful click produces a large, unambiguous camera change.
+  const points = scanPoints(box, 12)
+    .map((point) => ({ point, distance: Math.hypot(point.x - cx, point.y - cy) }))
+    .filter(({ distance }) => distance >= 80)
+    .sort((a, b) => b.distance - a.distance)
+    .map(({ point }) => point);
+  const found = await page.evaluate(
+    async ({ candidates, origin }) => {
+      const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+      const viewer = (mod.session as any).viewer;
+      if (!viewer || typeof viewer.identifyHit !== 'function') return null;
+      for (const point of candidates) {
+        if (document.elementFromPoint(point.x, point.y)?.tagName !== 'CANVAS') continue;
+        if (viewer.identifyHit(point.x, point.y, point.x - origin.x, point.y - origin.y)) return point;
+      }
+      return null;
+    },
+    { candidates: points, origin: { x: box.x, y: box.y } },
+  );
+  if (!found) throw new Error('Could not find a pickable atom point at least 80px from the viewport centre');
+  return found;
+}
+
+async function prepareStructure(page: Page): Promise<void> {
+  await openApp(page);
+  await loadStructure(page, '1hsg.pdb');
+  await runScript(page, ['hide everything', 'show cartoon, polymer', 'show sticks, resn MK1', 'zoom resn MK1, 8']);
+  await page.waitForTimeout(450);
+}
+
+test('Modern preset focuses natively, highlights without (sele), resets on blank and adds on Shift+click', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await prepareStructure(page);
+  const atom = await findAtomPoint(page);
+  const initial = await cameraSnapshot(page);
+  const depthBefore = await undoDepth(page);
+
+  // Shift+click adds the clicked residue to (sele) with a single undo step and
+  // does not move the camera.
+  await page.keyboard.down('Shift');
+  await page.mouse.click(atom.x, atom.y);
+  await page.keyboard.up('Shift');
+  const afterShiftSelection = await getState(page);
+  expect(afterShiftSelection.selection.atomCount).toBeGreaterThan(0);
+  expect(afterShiftSelection.selection.residueCount).toBe(1);
+  expect(await undoDepth(page)).toBe(depthBefore + 1);
+  await page.waitForTimeout(120);
+  expect(cameraDelta(await cameraSnapshot(page), initial)).toBeLessThan(0.05);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+
+  // Plain Modern click focuses the native Mol* camera and highlights without
+  // writing (sele), undo history or a ball-and-stick X-Ray overlay.
+  const focusedBefore = await cameraSnapshot(page);
+  await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => cameraDelta(await cameraSnapshot(page), focusedBefore), { timeout: CAMERA_CHANGE_TIMEOUT })
+    .toBeGreaterThan(0.5);
+  const focused = await waitForCameraIdle(page);
+  let state = await getState(page);
+  expect(state.selection).toEqual({ atomCount: 0, residueCount: 0 });
+  expect(await undoDepth(page)).toBe(depthBefore);
+  expect(await xrayCount(page)).toBe(0);
+  expect(cameraDelta(focused, initial)).toBeGreaterThan(0.5);
+
+  // Blank click resets the native camera to the whole visible scene and never
+  // touches (sele). The reset fits the scene rather than returning to the
+  // earlier ligand zoom, so verify it differs from the focused view and is
+  // deterministic when repeated after a manual zoom.
+  const blank = await blankPoint(page);
+  await page.mouse.click(blank.x, blank.y);
+  const reset = await waitForCameraIdle(page);
+  state = await getState(page);
+  expect(state.selection).toEqual({ atomCount: 0, residueCount: 0 });
+  expect(cameraDelta(reset, focused)).toBeGreaterThan(0.5);
+  expect(reset.radius).toBeGreaterThan(focused.radius);
+  expect(await undoDepth(page)).toBe(depthBefore);
+
+  await page.mouse.move(blank.x, blank.y);
+  await page.mouse.wheel(0, 400);
+  const zoomed = await waitForCameraIdle(page);
+  expect(cameraDelta(zoomed, reset)).toBeGreaterThan(0.1);
+  await page.mouse.click(blank.x, blank.y);
+  const resetAgain = await waitForCameraIdle(page);
+  expect(cameraDelta(resetAgain, reset)).toBeLessThan(0.05);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, and leaves blank clicks alone', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await prepareStructure(page);
+  const atom = await findAtomPoint(page);
+  const blank = await blankPoint(page);
+
+  await page.getByTestId('mouse-preset').click();
+  await page.getByRole('menuitemradio', { name: /PyMOL Classic/ }).click();
+  await expect.poll(async () => (await getState(page)).profile.mousePreset).toBe('pymol');
+  await expect(page.getByTestId('mouse-preset')).toHaveAttribute('aria-label', /PyMOL Classic/);
+  await page.waitForTimeout(450);
+
+  // Single click toggles the current granularity (residue) into (sele), and a
+  // second click after the 250 ms window toggles it back out.
+  await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => (await getState(page)).selection.atomCount)
+    .toBeGreaterThan(0);
+  const firstSelection = (await getState(page)).selection;
+  expect(firstSelection.residueCount).toBe(1);
+  await page.waitForTimeout(320);
+  await page.mouse.click(atom.x, atom.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+  // Let the second click's 250 ms window expire before the next click on the
+  // same atom, otherwise it merges into a double-click and rolls back.
+  await page.waitForTimeout(320);
+
+  // A blank click while a selection exists leaves (sele) and the camera alone.
+  await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => (await getState(page)).selection.atomCount)
+    .toBe(firstSelection.atomCount);
+  const beforeBlankCamera = await cameraSnapshot(page);
+  await page.mouse.click(blank.x, blank.y);
+  await page.waitForTimeout(60);
+  expect((await getState(page)).selection).toEqual(firstSelection);
+  expect(cameraDelta(await cameraSnapshot(page), beforeBlankCamera)).toBeLessThan(0.05);
+  await page.waitForTimeout(320);
+  expect((await getState(page)).selection).toEqual(firstSelection);
+  expect(cameraDelta(await cameraSnapshot(page), beforeBlankCamera)).toBeLessThan(0.05);
+  // Toggle it back out after the pending click has committed.
+  await page.mouse.click(atom.x, atom.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+  await page.waitForTimeout(320);
+
+  // A blank click commits a pending click: clicking the same atom right after
+  // toggles it back out normally instead of rolling it back as a double-click.
+  const depthBeforeBlankCommit = await undoDepth(page);
+  const cameraBeforeBlankCommit = await cameraSnapshot(page);
+  await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => (await getState(page)).selection.atomCount)
+    .toBe(firstSelection.atomCount);
+  await page.mouse.click(blank.x, blank.y);
+  await page.mouse.click(atom.x, atom.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+  expect(await undoDepth(page)).toBe(depthBeforeBlankCommit + 2);
+  await page.waitForTimeout(120);
+  expect(cameraDelta(await cameraSnapshot(page), cameraBeforeBlankCommit)).toBeLessThan(0.05);
+  await page.waitForTimeout(320);
+
+  // Two clicks within 250 ms are a double-click: the first toggle is rolled
+  // back with no undo entry left behind, and the camera focuses.
+  const depthBefore = await undoDepth(page);
+  const cameraBefore = await cameraSnapshot(page);
+  await page.mouse.click(atom.x, atom.y);
+  await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => cameraDelta(await cameraSnapshot(page), cameraBefore), { timeout: CAMERA_CHANGE_TIMEOUT })
+    .toBeGreaterThan(0.5);
+  await page.waitForTimeout(400);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+  expect(await undoDepth(page)).toBe(depthBefore);
+  expect(await xrayCount(page)).toBe(0);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('shared navigation: left drag rotates, middle and Shift+left drag pan, wheel zooms, right click opens menu', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await prepareStructure(page);
+  const box = await viewportBox(page);
+  const center = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  expect(await isCanvasPoint(page, center)).toBe(true);
+
+  // Left drag rotates: position changes, target stays put, selection untouched.
+  let before = await cameraSnapshot(page);
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down();
+  await page.mouse.move(center.x + 90, center.y + 30, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  let after = await cameraSnapshot(page);
+  expect(vecDistance(after.position, before.position)).toBeGreaterThan(0.5);
+  expect(vecDistance(after.target, before.target)).toBeLessThan(0.5);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  // Middle drag pans: target moves with the drag and selection stays empty.
+  before = after;
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(center.x + 70, center.y + 20, { steps: 8 });
+  await page.mouse.up({ button: 'middle' });
+  await page.waitForTimeout(250);
+  after = await cameraSnapshot(page);
+  expect(vecDistance(after.target, before.target)).toBeGreaterThan(0.5);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  // The click immediately after a middle-drag pan must still reach Mol* and
+  // focus the camera natively (a stale mouseup suppression would swallow it).
+  const atomAfterMiddlePan = await findAtomPointByHit(page);
+  const beforeMiddlePanClick = after;
+  await page.mouse.click(atomAfterMiddlePan.x, atomAfterMiddlePan.y);
+  await expect
+    .poll(async () => cameraDelta(await cameraSnapshot(page), beforeMiddlePanClick), { timeout: CAMERA_CHANGE_TIMEOUT })
+    .toBeGreaterThan(0.5);
+  after = await waitForCameraIdle(page);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  // Shift+left drag pans and must not trigger a Shift+click selection or rotate.
+  const beforeShiftPan = after;
+  const panDeltaBefore = vecDistance(beforeShiftPan.position, beforeShiftPan.target);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down();
+  await page.mouse.move(center.x - 70, center.y - 20, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(250);
+  after = await cameraSnapshot(page);
+  expect(vecDistance(after.target, beforeShiftPan.target)).toBeGreaterThan(0.5);
+  expect(Math.abs(vecDistance(after.position, after.target) - panDeltaBefore)).toBeLessThan(0.5);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  // The first click after a Shift+left pan must not be swallowed by Mol*'s
+  // InputObserver staying in the drag state.
+  const atomAfterShiftPan = await findAtomPointByHit(page);
+  const beforeShiftPanClick = after;
+  await page.mouse.click(atomAfterShiftPan.x, atomAfterShiftPan.y);
+  await expect
+    .poll(async () => cameraDelta(await cameraSnapshot(page), beforeShiftPanClick), { timeout: CAMERA_CHANGE_TIMEOUT })
+    .toBeGreaterThan(0.5);
+  after = await waitForCameraIdle(page);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  // Wheel zoom changes the camera distance.
+  before = after;
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(300);
+  after = await cameraSnapshot(page);
+  expect(cameraDelta(after, before)).toBeGreaterThan(0.1);
+
+  // Right click on blank canvas still opens the viewport context menu.
+  const blank = await blankPoint(page);
+  await page.mouse.click(blank.x, blank.y, { button: 'right' });
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await expect(page.getByTestId('context-menu')).toContainText('Reset camera');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+
+  // Right drag beyond 4px pans the camera and must not open the menu.
+  const beforeRightDrag = await cameraSnapshot(page);
+  await page.mouse.move(blank.x, blank.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(blank.x + 80, blank.y + 20, { steps: 10 });
+  await page.mouse.up({ button: 'right' });
+  await page.waitForTimeout(250);
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+  const afterRightDrag = await cameraSnapshot(page);
+  expect(vecDistance(afterRightDrag.target, beforeRightDrag.target)).toBeGreaterThan(0.5);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  // PyMOL preset: after a Shift+left pan, the next click still selects.
+  await page.getByTestId('mouse-preset').click();
+  await page.getByRole('menuitemradio', { name: /PyMOL Classic/ }).click();
+  await expect(page.getByTestId('mouse-preset')).toHaveAttribute('aria-label', /PyMOL Classic/);
+  const undoBeforePyMolPanClick = await undoDepth(page);
+  const beforePyMolPan = await cameraSnapshot(page);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down();
+  await page.mouse.move(center.x + 50, center.y + 16, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(250);
+  expect(vecDistance((await cameraSnapshot(page)).target, beforePyMolPan.target)).toBeGreaterThan(0.5);
+  const atomAfterPyMolPan = await findAtomPointByHit(page);
+  await page.mouse.click(atomAfterPyMolPan.x, atomAfterPyMolPan.y);
+  await expect
+    .poll(async () => (await getState(page)).selection.atomCount, { timeout: CAMERA_CHANGE_TIMEOUT })
+    .toBeGreaterThan(0);
+  expect(await undoDepth(page)).toBe(undoBeforePyMolPanClick + 1);
+
+  expect(pageErrors).toEqual([]);
+});

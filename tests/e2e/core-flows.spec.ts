@@ -29,9 +29,8 @@ test('loads local PDB/mmCIF and runs the §13.1 script against real Mol*', async
 
   await runScript(page, SCRIPT_13_1);
 
-  const state = await getState(page);
+  let state = await getState(page);
   expect(state.objects).toHaveLength(1);
-  expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
   const pocket = state.namedSelections.find((item) => item.name === 'pocket');
   expect(pocket).toMatchObject({ atomCount: 236, residueCount: 33 });
   expect(state.namedSelections.find((item) => item.name === 'ligand')).toMatchObject({
@@ -41,10 +40,16 @@ test('loads local PDB/mmCIF and runs the §13.1 script against real Mol*', async
 
   const objectRow = state.outliner.find((row) => row.id === 'obj:1hsg');
   expect(objectRow?.activeReps).toEqual(expect.arrayContaining(['cartoon', 'sticks']));
-  expect(state.outliner.find((row) => row.label === 'MK1')?.color).toBe('#ffff00');
+  expect(state.outliner.find((row) => row.label === 'ligand')?.color).toBe('#ffff00');
   expect(state.outliner.find((row) => row.label === 'pocket')?.color).toBe('#00ffff');
   expect(state.scriptLines.at(-1)).toBe('bg_color white');
   expect(state.scriptLines).toContain('select pocket, byres (polymer within 5 of ligand)');
+
+  // Named `select name, expression` does not replace (sele); select the named set explicitly.
+  await runCommand(page, 'select pocket');
+  await expect
+    .poll(async () => (await getState(page)).selection)
+    .toEqual({ atomCount: 236, residueCount: 33 });
 
   const hud = page.getByTestId('selection-hud');
   await expect(hud).toBeVisible();
@@ -76,7 +81,7 @@ test('CLI completion, history, ghost echo and failed commands never commit', asy
   await loadStructure(page);
 
   await runCommand(page, 'show cartoon, polymer');
-  await runCommand(page, 'select ligand, resn MK1');
+  await runCommand(page, 'select resn MK1');
   await expect
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 45, residueCount: 1 });
@@ -117,7 +122,7 @@ test('CLI completion, history, ghost echo and failed commands never commit', asy
   // ArrowUp recalls history once the field is focused.
   await input.focus();
   await page.keyboard.press('ArrowUp');
-  await expect(input).toHaveValue('select ligand, resn MK1');
+  await expect(input).toHaveValue('select resn MK1');
   await input.fill('');
 
   const before = await getState(page);
@@ -211,10 +216,13 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
     .not.toContain('foo2');
   state = await getState(page);
   expect(state.namedSelections.map((item) => item.name)).toContain('bar');
-  expect(state.selection).toEqual({ atomCount: 16, residueCount: 2 });
+  await runCommand(page, 'select bar');
+  await expect
+    .poll(async () => (await getState(page)).selection)
+    .toEqual({ atomCount: 16, residueCount: 2 });
 
   // HUD show/color actions produce the same reps/colors shown in the right panel.
-  await runCommand(page, 'select lig, resn MK1');
+  await runCommand(page, 'select resn MK1');
   await expect(page.getByTestId('selection-hud')).toContainText('45 atoms');
   await page.getByRole('button', { name: 'Show selection as' }).click();
   await page.getByRole('menuitem', { name: /^Spheres/ }).click();
@@ -227,14 +235,14 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
   await page.getByRole('button', { name: 'Color selection' }).click();
   await page.getByRole('menuitem', { name: 'Color Red' }).click();
   await expect
-    .poll(async () => (await getState(page)).outliner.find((row) => row.label === 'MK1')?.color)
+    .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#ff0000');
 
-  const mk1Row = page.locator('[data-testid="outliner-row"]').filter({ hasText: 'MK1' }).first();
-  await mk1Row.locator('button[aria-label="Color for MK1"]').click();
+  const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+  await seleRow.locator('button[aria-label="Color for (sele)"]').click();
   await page.getByRole('menuitem', { name: 'Color Green' }).click();
   await expect
-    .poll(async () => (await getState(page)).outliner.find((row) => row.label === 'MK1')?.color)
+    .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#00ff00');
 
   await page.locator('[data-hud-clear]').click();
@@ -258,7 +266,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   await openApp(page);
   await loadStructure(page);
   await runScript(page, SCRIPT_13_1);
-  await runCommand(page, 'select ligand, resn MK1');
+  await runCommand(page, 'select resn MK1');
   await expect
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 45, residueCount: 1 });
@@ -291,31 +299,44 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   expect(state.scriptLines.at(-1)).toContain('interactions');
 
   // Reopen the menu on the ligand and select its pocket without touching results.
+  // Opening the Interactions drawer shrinks the viewport and shifts the ligand,
+  // so the point grid must be recomputed against the current viewport box.
+  const drawerPoints = scanPoints(await viewportBox(page), 16);
   const ligandPoint2 = await findContextPoint(
     page,
     (text) => text.includes('MK1 B:902') && text.includes('Select pocket'),
-    points,
+    drawerPoints,
   );
   expect(ligandPoint2).not.toBeNull();
   const resultsBeforePocket = (await getState(page)).results;
   await page.getByTestId('context-menu').getByRole('menuitem', { name: /^Select pocket$/ }).click();
+  // The context action stores the named `pocket` selection and selects it as
+  // `(sele)` in one undoable step.
+  await expect
+    .poll(async () =>
+      (await getState(page)).namedSelections.find((item) => item.name === 'pocket'),
+    )
+    .toMatchObject({ atomCount: 236, residueCount: 33 });
   await expect
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 236, residueCount: 33 });
   state = await getState(page);
   expect(state.results).toEqual(resultsBeforePocket);
-  expect(state.scriptLines.at(-1)).toContain('select pocket');
-  expect(state.namedSelections.find((item) => item.name === 'pocket')).toMatchObject({
-    atomCount: 236,
-    residueCount: 33,
-  });
+  expect(state.scriptLines.at(-1)).toBe('select sele, pocket');
 
   // T25 / T13: measure tool magnetises to CA and records a distance result.
   await page.locator('[data-rail-tool="measure"]').click();
   await expect.poll(async () => (await getState(page)).activeTool).toBe('measure');
   await expect(page.locator('#molstudio-viewport')).toBeVisible();
 
-  const first = await findSnap(page, (label) => /Snap → [A-Za-z0-9]+:[A-Z0-9]+:CA/.test(label), points);
+  // The results drawer remains open while measuring, so use the current,
+  // smaller viewport box for both magnet scans instead of the initial grid.
+  const measurePoints = scanPoints(await viewportBox(page), 16);
+  const first = await findSnap(
+    page,
+    (label) => /Snap → [A-Za-z0-9]+:[A-Z0-9]+:CA/.test(label),
+    measurePoints,
+  );
   expect(first, 'first CA magnet snap should be found').not.toBeNull();
   expect(first!.label).toMatch(/:CA$/);
   await page.mouse.click(first!.x, first!.y);
@@ -324,7 +345,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   const second = await findSnap(
     page,
     (label) => /Snap → [A-Za-z0-9]+:[A-Z0-9]+:CA/.test(label) && label !== first!.label,
-    points,
+    measurePoints,
   );
   expect(second, 'second CA magnet snap should be found').not.toBeNull();
   await page.mouse.click(second!.x, second!.y);

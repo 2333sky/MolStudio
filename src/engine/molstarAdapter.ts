@@ -15,30 +15,42 @@ import type { ViewportScreenshotHelper } from 'molstar/lib/mol-plugin/util/viewp
 import { DefaultPluginUISpec } from 'molstar/lib/mol-plugin-ui/spec.js';
 import { Viewport } from 'molstar/lib/mol-plugin-ui/viewport.js';
 import { StructureElement, StructureProperties, Unit, type Structure } from 'molstar/lib/mol-model/structure.js';
+import { Bond } from 'molstar/lib/mol-model/structure/structure/unit/bonds.js';
+import { ModelSecondaryStructure } from 'molstar/lib/mol-model-formats/structure/property/secondary-structure.js';
 import { OrderedSet } from 'molstar/lib/mol-data/int.js';
+import { Loci } from 'molstar/lib/mol-model/loci.js';
+import { PluginBehaviors } from 'molstar/lib/mol-plugin/behavior.js';
+import { Binding } from 'molstar/lib/mol-util/binding.js';
+import { ButtonsType, ModifiersKeys } from 'molstar/lib/mol-util/input/input-observer.js';
+import { Vec2 } from 'molstar/lib/mol-math/linear-algebra.js';
+import { BoundaryHelper } from 'molstar/lib/mol-math/geometry/boundary-helper.js';
 import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
 import 'molstar/build/viewer/molstar.css';
 
-import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom } from '../domain/atoms';
+import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond, type SecondaryStructureCode } from '../domain/atoms';
 import { normalizeBackgroundSetting } from '../domain/lighting';
-import type { RepKind } from '../domain/types';
+import type { MousePreset, RepKind } from '../domain/types';
 import type {
   ViewerAtomHit,
   ViewerCallbacks,
+  ViewerContextMenuInfo,
   ViewerCaptureOptions,
   ViewerFocusOptions,
   ViewerFoundAtom,
+  ViewerInteractionPointer,
   ViewerLoadParams,
   ViewerFindAtomRequest,
   ViewerLoadedObject,
   ViewerPointerInfo,
+  ViewerPointerIntent,
   ViewerPort,
   ViewerProjection,
   ViewerProjectionObject,
 } from './types';
 import { layoutOverlayLabels, OVERLAY_LABEL_PRIORITY, type OverlayLabelCandidate } from './overlayLayout';
+import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
 
 const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
 const REP_TRANSFORM: Record<RepKind, string> = {
@@ -60,6 +72,8 @@ interface AdapterRecord {
   atoms: AtomRecord[];
   rawAtoms: RawAtom[];
   posByKey: Map<string, { x: number; y: number; z: number }>;
+  /** Final atom keys indexed by the element index inside each atomic unit. */
+  atomsByUnit: Map<Unit, string[]>;
 }
 
 interface ObjectNodes {
@@ -70,6 +84,13 @@ interface ObjectNodes {
 
 function stripDuplicateSuffix(key: string): string {
   return key.replace(/#\d+$/, '');
+}
+
+function domButtonFromFlag(flag: number): number {
+  if (flag === ButtonsType.Flag.Primary) return 0;
+  if (flag === ButtonsType.Flag.Auxilary) return 1;
+  if (flag === ButtonsType.Flag.Secondary) return 2;
+  return 3;
 }
 
 /**
@@ -154,6 +175,23 @@ export class MolstarAdapter implements ViewerPort {
   private autoFramePending = false;
 
   private pointerDown: { x: number; y: number; moved: number; button: number } | null = null;
+  private rightMenuRequest: {
+    clientX: number;
+    clientY: number;
+    button: number;
+    shiftKey: boolean;
+    ctrlKey: boolean;
+    altKey: boolean;
+    metaKey: boolean;
+  } | null = null;
+  private pendingRightClick = false;
+  private ignoreNextContextMenu = false;
+  private interactionSubs: { unsubscribe(): void }[] = [];
+  private navigation: ViewportNavigationHandle | undefined;
+  private mousePreset: MousePreset = 'modern';
+  private pointerIntent: ViewerPointerIntent = 'navigate';
+  private behaviorQueue: Promise<void> = Promise.resolve();
+  private lociMarkProvider: ((loci: any, action: any) => void) | undefined;
 
   private requirePlugin(): PluginUIContext {
     if (!this.plugin) throw new Error('3D viewer is not mounted.');
@@ -201,16 +239,20 @@ export class MolstarAdapter implements ViewerPort {
 
     const baseSpec = DefaultPluginUISpec();
     const MinimalViewport: FC = () => createElement(Viewport);
-    // Mol*'s built-in click behaviors (focus camera on click, reset camera on
-    // empty click, highlight/select loci) run alongside our own DOM pointer
-    // handling and would move the camera or alter visuals under the user's
-    // cursor. Keep trackball drag/wheel and keyboard camera controls instead.
+    // Mol*'s native camera FocusLoci behavior drives the Modern preset's click
+    // focus. We disable the native HighlightLoci behavior: its hover
+    // subscription re-marks on every pointer move (very expensive under
+    // software GL) and clears click highlights on hover. The adapter registers
+    // its own mark provider below for the click-only Modern highlight.
+    // Selection/focus-representation overlays stay disabled so clicking never
+    // adds ball-and-stick previews; the adapter owns selection rendering and
+    // binds FocusLoci per preset/tool.
     const disabledBehaviors = new Set([
-      'camera-focus-loci',
       'representation-focus-loci',
-      'representation-highlight-loci',
       'representation-select-loci',
+      'representation-highlight-loci',
       'camera-axis-helper',
+      'create-structure-focus-representation',
     ]);
     // Built-in transformers expose their name on `definition.name` (with the
     // `transformer.name` fallback for custom behaviors).
@@ -252,6 +294,7 @@ export class MolstarAdapter implements ViewerPort {
         spec,
       });
       this.plugin = plugin;
+      this.registerHighlightProvider(plugin);
       // Explicit focus/zoom commands can arrive before Mol* has committed any
       // geometry (e.g. a script that zooms right after loading). Mol* drops
       // camera reset requests while the scene is empty, so keep the request
@@ -259,6 +302,10 @@ export class MolstarAdapter implements ViewerPort {
       this.sceneFramed = false;
       this.autoFramePending = false;
       this.cameraCommitSub = plugin.canvas3d?.commited.subscribe(() => this.handleSceneCommit());
+      this.interactionSubs.push(
+        plugin.behaviors.interaction.click.subscribe((ev: any) => this.handleMolstarClick(ev)),
+        plugin.behaviors.interaction.hover.subscribe((ev: any) => this.handleMolstarHover(ev)),
+      );
     } catch (err) {
       this.cleanupDom();
       this.container = undefined;
@@ -279,7 +326,9 @@ export class MolstarAdapter implements ViewerPort {
     this.appliedBackground = null;
     this.appliedLighting = null;
     this.attachListeners();
+    this.attachNavigation();
     this.applyViewSettings();
+    this.syncFocusBehavior();
     this.overlayTimer = window.setInterval(() => this.renderOverlay(), 120);
   }
 
@@ -289,6 +338,18 @@ export class MolstarAdapter implements ViewerPort {
       this.overlayTimer = undefined;
     }
     this.detachListeners();
+    this.navigation?.detach();
+    this.navigation = undefined;
+    for (const sub of this.interactionSubs) {
+      try {
+        sub.unsubscribe();
+      } catch {
+        // ignore subscription teardown failures
+      }
+    }
+    this.interactionSubs = [];
+    this.behaviorQueue = Promise.resolve();
+    if (this.plugin) this.unregisterHighlightProvider(this.plugin);
     this.pendingCamera = undefined;
     this.sceneFramed = false;
     this.autoFramePending = false;
@@ -377,6 +438,9 @@ export class MolstarAdapter implements ViewerPort {
     }
     this.listeners = [];
     this.pointerDown = null;
+    this.rightMenuRequest = null;
+    this.pendingRightClick = false;
+    this.ignoreNextContextMenu = false;
   }
 
   private pointerInfo(ev: MouseEvent): ViewerPointerInfo | undefined {
@@ -399,13 +463,54 @@ export class MolstarAdapter implements ViewerPort {
     };
   }
 
+  private clientPointer(ev: MouseEvent): ViewerPointerInfo | undefined {
+    const container = this.container;
+    if (!container) return undefined;
+    const rect = container.getBoundingClientRect();
+    return {
+      cssX: ev.clientX - rect.left,
+      cssY: ev.clientY - rect.top,
+      clientX: ev.clientX,
+      clientY: ev.clientY,
+      button: ev.button,
+      shiftKey: ev.shiftKey,
+      ctrlKey: ev.ctrlKey,
+      altKey: ev.altKey,
+      metaKey: ev.metaKey,
+    };
+  }
+
   private attachListeners(): void {
     const container = this.container;
     if (!container) return;
 
+    const menuRequest = (ev: MouseEvent) => ({
+      clientX: ev.clientX,
+      clientY: ev.clientY,
+      button: ev.button,
+      shiftKey: ev.shiftKey,
+      ctrlKey: ev.ctrlKey,
+      altKey: ev.altKey,
+      metaKey: ev.metaKey,
+    });
+    const openContextMenu = (request: NonNullable<typeof this.rightMenuRequest>): void => {
+      const rect = container.getBoundingClientRect();
+      const cssX = request.clientX - rect.left;
+      const cssY = request.clientY - rect.top;
+      const info: ViewerPointerInfo = {
+        ...request,
+        cssX,
+        cssY,
+        hit: this.identifyHit(request.clientX, request.clientY, cssX, cssY),
+      };
+      this.callbacks?.onContextMenu(info);
+    };
     const onPointerDown: EventListener = (raw) => {
       const ev = raw as PointerEvent;
       const rect = container.getBoundingClientRect();
+      this.rightMenuRequest = null;
+      this.pendingRightClick = false;
+      this.ignoreNextContextMenu = false;
       this.pointerDown = {
         x: ev.clientX - rect.left,
         y: ev.clientY - rect.top,
@@ -424,39 +529,336 @@ export class MolstarAdapter implements ViewerPort {
       const info = this.pointerInfo(ev);
       if (info) this.callbacks?.onPointerMove(info);
     };
-    const onPointerUp: EventListener = () => {
-      // keep moved distance for the click/contextmenu that follow
-      window.setTimeout(() => {
-        this.pointerDown = null;
-      }, 0);
+    const onPointerUp: EventListener = (raw) => {
+      const ev = raw as PointerEvent;
+      const gesture = this.pointerDown;
+      if (!gesture) return;
+      this.pointerDown = null;
+      if (gesture.button !== 2) return;
+      if (gesture.moved >= 4) {
+        // A right-drag pans the camera natively; it must not open the menu.
+        // Linux Chromium delivers contextmenu at mousedown, so it is already
+        // held in rightMenuRequest; on platforms that deliver it after
+        // pointerup, remember to ignore that single trailing event.
+        if (!this.rightMenuRequest) this.ignoreNextContextMenu = true;
+        this.rightMenuRequest = null;
+        this.pendingRightClick = false;
+        return;
+      }
+      if (this.rightMenuRequest) {
+        const request = this.rightMenuRequest;
+        this.rightMenuRequest = null;
+        openContextMenu(request);
+      } else {
+        // The platform fires contextmenu after pointerup; wait for it.
+        this.pendingRightClick = true;
+      }
     };
     const onPointerLeave: EventListener = () => {
       this.callbacks?.onPointerLeave();
     };
-    const wasDrag = (): boolean => !!this.pointerDown && this.pointerDown.moved >= 4;
-    const onClick: EventListener = (raw) => {
-      if (wasDrag()) return;
-      const info = this.pointerInfo(raw as MouseEvent);
-      if (info) this.callbacks?.onClick(info);
-    };
-    const onDoubleClick: EventListener = (raw) => {
-      const info = this.pointerInfo(raw as MouseEvent);
-      if (info) this.callbacks?.onDoubleClick(info);
-    };
     const onContextMenu: EventListener = (raw) => {
       raw.preventDefault();
-      if (wasDrag()) return;
-      const info = this.pointerInfo(raw as MouseEvent);
-      if (info) this.callbacks?.onContextMenu(info);
+      const ev = raw as MouseEvent;
+      if (this.pointerDown?.button === 2) {
+        // decision pending until pointerup knows whether this became a drag
+        this.rightMenuRequest = menuRequest(ev);
+        return;
+      }
+      this.rightMenuRequest = null;
+      if (this.pendingRightClick) {
+        this.pendingRightClick = false;
+        openContextMenu(menuRequest(ev));
+        return;
+      }
+      if (this.ignoreNextContextMenu) {
+        this.ignoreNextContextMenu = false;
+        return;
+      }
+      openContextMenu(menuRequest(ev));
     };
 
     this.addListener(container, 'pointerdown', onPointerDown, true);
     this.addListener(container, 'pointermove', onPointerMove);
     this.addListener(container, 'pointerup', onPointerUp, true);
     this.addListener(container, 'pointerleave', onPointerLeave);
-    this.addListener(container, 'click', onClick);
-    this.addListener(container, 'dblclick', onDoubleClick);
     this.addListener(container, 'contextmenu', onContextMenu);
+  }
+
+  private attachNavigation(): void {
+    const container = this.container;
+    if (!container) return;
+    this.navigation = attachViewportNavigation(container, {
+      isCanvas: (target) => !!this.plugin?.canvas3dContext?.canvas && target === this.plugin.canvas3dContext.canvas,
+      onPan: (dx, dy) => this.panCamera(dx, dy),
+    });
+  }
+
+  /**
+   * Screen-space pan shared by both mouse presets. Same math as Mol*'s native
+   * trackball pan, applied directly so Shift+left and middle drag behave
+   * identically to right-drag pan.
+   */
+  private panCamera(dx: number, dy: number): void {
+    const plugin = this.plugin;
+    const canvas3d: any = plugin?.canvas3d;
+    const camera: any = canvas3d?.camera;
+    const canvas = this.plugin?.canvas3dContext?.canvas;
+    if (!plugin || !canvas3d || !camera || !canvas) return;
+    const vp = camera.viewport as { width: number; height: number } | undefined;
+    if (!vp || !(vp.width > 0) || !(vp.height > 0) || !(canvas.clientWidth > 0)) return;
+    const snap = camera.getSnapshot() as any;
+    if (!snap) return;
+    const zoom = Number(camera.zoom);
+    if (!(zoom > 0)) return;
+    const worldPerPx = vp.width / canvas.clientWidth / zoom;
+    const eyeX = snap.position[0] - snap.target[0];
+    const eyeY = snap.position[1] - snap.target[1];
+    const eyeZ = snap.position[2] - snap.target[2];
+    const eyeLen = Math.hypot(eyeX, eyeY, eyeZ);
+    if (!(eyeLen > 0)) return;
+    const ex = eyeX / eyeLen;
+    const ey = eyeY / eyeLen;
+    const ez = eyeZ / eyeLen;
+    const up = Array.isArray(snap.up) ? snap.up : [0, 1, 0];
+    // Camera right vector = normalize(cross(eye, up)), matching Mol* trackball.
+    let rx = ey * up[2] - ez * up[1];
+    let ry = ez * up[0] - ex * up[2];
+    let rz = ex * up[1] - ey * up[0];
+    const rLen = Math.hypot(rx, ry, rz);
+    if (!(rLen > 0)) return;
+    rx /= rLen;
+    ry /= rLen;
+    rz /= rLen;
+    const sx = dx * worldPerPx;
+    const sy = dy * worldPerPx;
+    const ox = rx * sx + up[0] * sy;
+    const oy = ry * sx + up[1] * sy;
+    const oz = rz * sx + up[2] * sy;
+    try {
+      camera.setState(
+        {
+          position: [snap.position[0] + ox, snap.position[1] + oy, snap.position[2] + oz],
+          target: [snap.target[0] + ox, snap.target[1] + oy, snap.target[2] + oz],
+        },
+        0,
+      );
+    } catch (err) {
+      this.reportError(`Failed to pan camera: ${errMessage(err)}`);
+    }
+  }
+
+  private focusBehaviorParams(preset: MousePreset, intent: ViewerPointerIntent): any {
+    const empty = Binding.Empty;
+    if (intent === 'tool' || preset === 'pymol') {
+      return {
+        minRadius: 8,
+        extraRadius: 4,
+        durationMs: 250,
+        bindings: {
+          clickCenterFocus: empty,
+          clickCenterFocusSelectMode: empty,
+          clickResetCameraOnEmpty: empty,
+          clickResetCameraOnEmptySelectMode: empty,
+        },
+      };
+    }
+    const primary = Binding([Binding.Trigger(ButtonsType.Flag.Primary, ModifiersKeys.create())]);
+    return {
+      minRadius: 8,
+      extraRadius: 4,
+      durationMs: 250,
+      bindings: {
+        clickCenterFocus: primary,
+        clickCenterFocusSelectMode: empty,
+        clickResetCameraOnEmpty: primary,
+        clickResetCameraOnEmptySelectMode: empty,
+      },
+    };
+  }
+
+  /**
+   * Re-binds Mol*'s native FocusLoci behavior after a preset or pointer-intent
+   * change. Tool mode clears all bindings so Pick/Measure clicks never fight
+   * the native camera reset; navigate mode restores the active preset.
+   */
+  setMousePreset(preset: MousePreset): void {
+    this.mousePreset = preset;
+    this.syncFocusBehavior();
+  }
+
+  setPointerIntent(intent: ViewerPointerIntent): void {
+    this.pointerIntent = intent;
+    this.syncFocusBehavior();
+  }
+
+  /**
+   * The click-only Modern highlight is owned by this adapter: Mol*'s native
+   * HighlightLoci behavior is disabled so hover never marks the canvas. This
+   * provider forwards `lociHighlights` changes to the canvas marking pass,
+   * which is the same provider Mol*'s own behavior used to register.
+   */
+  private registerHighlightProvider(plugin: PluginUIContext): void {
+    const highlights: any = plugin.managers.interactivity?.lociHighlights;
+    if (!highlights || typeof highlights.addProvider !== 'function') return;
+    this.lociMarkProvider = (loci: any, action: any) => {
+      plugin.canvas3d?.mark(loci, action);
+    };
+    highlights.addProvider(this.lociMarkProvider);
+  }
+
+  private unregisterHighlightProvider(plugin: PluginUIContext): void {
+    if (!this.lociMarkProvider) return;
+    try {
+      (plugin.managers.interactivity?.lociHighlights as any)?.removeProvider?.(this.lociMarkProvider);
+    } catch {
+      // ignore provider teardown failures
+    }
+    this.lociMarkProvider = undefined;
+  }
+
+  private syncFocusBehavior(): void {
+    // Snapshot the params when the change is requested: several synchronous
+    // calls (e.g. preset + pointer intent) must each apply their own bindings
+    // in order rather than all reading the latest fields.
+    const params = this.focusBehaviorParams(this.mousePreset, this.pointerIntent);
+    this.behaviorQueue = this.behaviorQueue
+      .then(async () => {
+        const plugin = this.plugin;
+        if (!plugin) return;
+        await plugin.state.updateBehavior(PluginBehaviors.Camera.FocusLoci, params);
+      })
+      .catch((err) => {
+        this.reportError(`Failed to configure mouse preset: ${errMessage(err)}`);
+      });
+  }
+
+  private handleMolstarClick(ev: any): void {
+    const info = this.interactionPointer(ev);
+    if (!info) return;
+    // Match the native Camera.FocusLoci trigger: only an unmodified primary
+    // click focuses (and therefore highlights) in the Modern preset.
+    const modified = !!(info.shiftKey || info.ctrlKey || info.altKey || info.metaKey);
+    if (
+      info.button === 0 &&
+      !modified &&
+      this.mousePreset === 'modern' &&
+      this.pointerIntent === 'navigate' &&
+      this.plugin
+    ) {
+      // Modern preset: focus is handled natively by Camera.FocusLoci; the
+      // adapter adds only a lightweight transient canvas highlight via its
+      // mark provider (no selection, no ball-and-stick overlay
+      // representation). A blank click clears it and hover never re-marks.
+      const highlights: any = this.plugin.managers.interactivity?.lociHighlights;
+      const current = ev?.current;
+      try {
+        if (current && !Loci.isEmpty(current.loci) && typeof highlights?.highlightOnly === 'function') {
+          highlights.highlightOnly(current);
+        } else if (typeof highlights?.clearHighlights === 'function') {
+          highlights.clearHighlights();
+        }
+      } catch {
+        // Highlight failures must never block click delivery.
+      }
+    }
+    this.callbacks?.onClick(info);
+  }
+
+  private handleMolstarHover(ev: any): void {
+    const info = this.interactionPointer(ev);
+    if (info) this.callbacks?.onHover(info);
+  }
+
+  private interactionPointer(ev: any): ViewerInteractionPointer | undefined {
+    const container = this.container;
+    const canvas = this.plugin?.canvas3dContext?.canvas;
+    const page = ev?.page;
+    if (!container || !canvas || !page) return undefined;
+    const canvasRect = canvas.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const pageX = Number(page[0]) || 0;
+    const pageY = Number(page[1]) || 0;
+    const cssX = canvasRect.left - containerRect.left + pageX;
+    const cssY = canvasRect.top - containerRect.top + pageY;
+    const mods = ev?.modifiers ?? {};
+    return {
+      cssX,
+      cssY,
+      clientX: canvasRect.left + pageX,
+      clientY: canvasRect.top + pageY,
+      button: domButtonFromFlag(Number(ev?.button) || 0),
+      shiftKey: !!mods.shift,
+      ctrlKey: !!mods.control,
+      altKey: !!mods.alt,
+      metaKey: !!mods.meta,
+      hit: this.hitFromLoci(ev?.current?.loci, cssX, cssY),
+    };
+  }
+
+  private identifyHit(clientX: number, clientY: number, cssX: number, cssY: number): ViewerAtomHit | undefined {
+    const canvas3d: any = this.plugin?.canvas3d;
+    const canvas = this.plugin?.canvas3dContext?.canvas;
+    if (!canvas3d || !canvas) return undefined;
+    try {
+      const rect = canvas.getBoundingClientRect();
+      // Mol* Canvas3D.identify returns a PickData ({ id, position }); getLoci
+      // takes the PickingId, not the PickData wrapper.
+      const pick = canvas3d.identify(Vec2.create(clientX - rect.left, clientY - rect.top));
+      if (!pick || !pick.id) return undefined;
+      const reprLoci = canvas3d.getLoci(pick.id);
+      return this.hitFromLoci(reprLoci?.loci, cssX, cssY);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private hitFromLoci(loci: any, cssX: number, cssY: number): ViewerAtomHit | undefined {
+    if (!loci || loci.kind !== 'element-loci' || !Array.isArray(loci.elements)) return undefined;
+    let best: { dist: number; hit: ViewerAtomHit } | undefined;
+    for (const element of loci.elements) {
+      const unit = element?.unit as Unit | undefined;
+      const indices = element?.indices;
+      if (!unit || !indices) continue;
+      let record: AdapterRecord | undefined;
+      let keys: string[] | undefined;
+      for (const candidate of this.records.values()) {
+        const candidateKeys = candidate.atomsByUnit.get(unit);
+        if (candidateKeys) {
+          record = candidate;
+          keys = candidateKeys;
+          break;
+        }
+      }
+      if (!record || !keys) continue;
+      if (this.objectVisible.get(record.objectId) === false) continue;
+      const count = OrderedSet.size(indices as any);
+      for (let i = 0; i < count; i++) {
+        const atomIndex = Number(OrderedSet.getAt(indices as any, i));
+        const key = keys[atomIndex];
+        if (!key) continue;
+        const pos = record.posByKey.get(key);
+        if (!pos) continue;
+        const proj = this.projectPoint(pos.x, pos.y, pos.z);
+        if (!proj) continue;
+        const dist = Math.hypot(proj.x - cssX, proj.y - cssY);
+        if (!best || dist < best.dist) {
+          best = {
+            dist,
+            hit: {
+              objectId: record.objectId,
+              key,
+              cssX,
+              cssY,
+              atomX: proj.x,
+              atomY: proj.y,
+              depth: proj.depth,
+            },
+          };
+        }
+      }
+    }
+    return best?.hit;
   }
 
   // ---------------------------------------------------------------------------
@@ -484,12 +886,19 @@ export class MolstarAdapter implements ViewerPort {
       created.push(structureSel);
       const structure = structureSel.obj?.data as Structure | undefined;
       if (!structure) throw new Error('Failed to build a Mol* structure from the input.');
-      const rawAtoms = this.extractRawAtoms(structure);
+      const { rawAtoms, bonds, unitRanges } = this.extractRawAtoms(structure);
       if (!rawAtoms.length) throw new Error('No atoms were found in the structure.');
-      const table = finalizeAtoms(objectId, rawAtoms);
+      const table = finalizeAtoms(objectId, rawAtoms, bonds);
       const posByKey = new Map<string, { x: number; y: number; z: number }>();
       for (const atom of table.atoms) {
         posByKey.set(atom.key, { x: atom.x, y: atom.y, z: atom.z });
+      }
+      const atomsByUnit = new Map<Unit, string[]>();
+      for (const range of unitRanges) {
+        atomsByUnit.set(
+          range.unit,
+          table.atoms.slice(range.start, range.start + range.length).map((atom) => atom.key),
+        );
       }
       this.records.set(objectId, {
         objectId,
@@ -501,8 +910,9 @@ export class MolstarAdapter implements ViewerPort {
         atoms: table.atoms,
         rawAtoms,
         posByKey,
+        atomsByUnit,
       });
-      return { rawAtoms };
+      return { rawAtoms, bonds };
     } catch (err) {
       // Best-effort cleanup of partially created nodes (children first).
       try {
@@ -525,31 +935,66 @@ export class MolstarAdapter implements ViewerPort {
     }
   }
 
-  private extractRawAtoms(structure: Structure): RawAtom[] {
+  private extractRawAtoms(structure: Structure): {
+    rawAtoms: RawAtom[];
+    bonds: RawBond[];
+    unitRanges: { unit: Unit; start: number; length: number }[];
+  } {
     const raw: RawAtom[] = [];
+    const unitRanges: { unit: Unit; start: number; length: number }[] = [];
+    const rangeByUnit = new Map<Unit, { start: number; unit: Unit.Atomic }>();
+    const normalizeCode = (value: unknown): string => {
+      const s = String(value ?? '');
+      return s && s !== '.' && s !== '?' ? s : '';
+    };
     for (const unit of structure.units) {
       if (!Unit.isAtomic(unit)) continue;
+      const atomicUnit = unit as Unit.Atomic;
+      const start = raw.length;
+      rangeByUnit.set(unit, { start, unit: atomicUnit });
       const elements = unit.elements;
+      unitRanges.push({ unit, start, length: elements.length });
+      const modelSecondaryStructure = ModelSecondaryStructure.Provider.get(unit.model);
       for (let i = 0; i < elements.length; i++) {
         const element = elements[i];
         const loc = StructureElement.Location.create(structure, unit, element);
         const chain = String(StructureProperties.chain.auth_asym_id(loc) ?? '');
+        const segi = normalizeCode(StructureProperties.chain.label_asym_id(loc));
         const resSeqRaw = Number(StructureProperties.residue.auth_seq_id(loc));
         const resSeq = Number.isFinite(resSeqRaw) ? resSeqRaw : 0;
-        const insRaw = String(StructureProperties.residue.pdbx_PDB_ins_code(loc) ?? '');
-        const insCode = insRaw && insRaw !== '.' && insRaw !== '?' ? insRaw : '';
+        const insCode = normalizeCode(StructureProperties.residue.pdbx_PDB_ins_code(loc));
         const resn = String(StructureProperties.atom.label_comp_id(loc) ?? '');
-        const name = String(StructureProperties.atom.label_atom_id(loc) ?? '');
-        const altRaw = String(StructureProperties.atom.label_alt_id(loc) ?? '');
-        const altloc = altRaw && altRaw !== '.' && altRaw !== '?' ? altRaw : '';
+        const name = String(StructureProperties.atom.auth_atom_id(loc) || StructureProperties.atom.label_atom_id(loc) || '');
+        const altloc = normalizeCode(StructureProperties.atom.label_alt_id(loc));
         const elem = String(StructureProperties.atom.type_symbol(loc) ?? '');
         const x = Number(StructureProperties.atom.x(loc));
         const y = Number(StructureProperties.atom.y(loc));
         const z = Number(StructureProperties.atom.z(loc));
         const bRaw = Number(StructureProperties.atom.B_iso_or_equiv(loc));
         const bfactor = Number.isFinite(bRaw) ? bRaw : 0;
+        const idRaw = Number(StructureProperties.atom.id(loc));
+        const id = Number.isFinite(idRaw) ? idRaw : raw.length + 1;
+        const occRaw = Number(StructureProperties.atom.occupancy(loc));
+        const occupancy = Number.isFinite(occRaw) ? occRaw : 1;
+        // Read the model's parsed secondary structure directly. The computed
+        // `residue.secondary_structure_type` property is only populated when
+        // Mol*'s computed-property provider runs (e.g. for cartoon rendering),
+        // which is not guaranteed at load time.
+        const residueIndex = modelSecondaryStructure ? unit.residueIndex[element] : undefined;
+        const ssFlag = Number(
+          modelSecondaryStructure && residueIndex !== undefined
+            ? modelSecondaryStructure.type[modelSecondaryStructure.getIndex(residueIndex)]
+            : 0,
+        );
+        const ss: SecondaryStructureCode =
+          (ssFlag & (2 | 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 | 65536)) !== 0
+            ? 'H'
+            : (ssFlag & (4 | 2097152 | 4194304 | 8388608 | 16777216)) !== 0
+              ? 'S'
+              : '';
         const entityType = StructureProperties.entity.type(loc);
         raw.push({
+          id,
           chain,
           resSeq,
           insCode,
@@ -563,10 +1008,37 @@ export class MolstarAdapter implements ViewerPort {
           isPolymer: entityType === 'polymer',
           isSolvent: entityType === 'water',
           bfactor,
+          occupancy,
+          segi,
+          ss,
         });
       }
     }
-    return raw;
+    // Extract the runtime bond graph (intra-unit and inter-unit) as raw index pairs.
+    const bonds: RawBond[] = [];
+    const seen = new Set<string>();
+    for (const { start, unit } of rangeByUnit.values()) {
+      const iter = new Bond.ElementBondIterator();
+      const elements = unit.elements;
+      for (let i = 0; i < elements.length; i++) {
+        iter.setElement(structure, unit, i as StructureElement.UnitIndex);
+        while (iter.hasNext) {
+          const bond = iter.move();
+          const otherRange = rangeByUnit.get(bond.otherUnit);
+          if (!otherRange) continue;
+          const a = start + i;
+          const b = otherRange.start + bond.otherIndex;
+          if (a === b) continue;
+          const lo = Math.min(a, b);
+          const hi = Math.max(a, b);
+          const key = `${lo}:${hi}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          bonds.push({ a: lo, b: hi });
+        }
+      }
+    }
+    return { rawAtoms: raw, bonds, unitRanges };
   }
 
   async removeObject(objectId: string): Promise<void> {
@@ -808,13 +1280,13 @@ export class MolstarAdapter implements ViewerPort {
     const insCode = insRaw && insRaw !== '.' && insRaw !== '?' ? insRaw : '';
     const resi = normalizeResi(Number.isFinite(resSeq) ? resSeq : 0, insCode);
     const resn = String(StructureProperties.atom.label_comp_id(loc) ?? '');
-    const name = String(StructureProperties.atom.label_atom_id(loc) ?? '');
+    const name = String(StructureProperties.atom.auth_atom_id(loc) || StructureProperties.atom.label_atom_id(loc) || '');
     const altRaw = String(StructureProperties.atom.label_alt_id(loc) ?? '');
     const altloc = altRaw && altRaw !== '.' && altRaw !== '?' ? altRaw : '';
     return makeAtomKey({ chain, resi, resn, name, altloc });
   }
 
-  private bundleForStructure(structure: Structure, keys: ReadonlySet<string>): StructureElement.Bundle | undefined {
+  private lociForStructure(structure: Structure, keys: ReadonlySet<string>): StructureElement.Loci | undefined {
     const desired = new Set<string>();
     for (const key of keys) desired.add(stripDuplicateSuffix(key));
     if (desired.size === 0) return undefined;
@@ -831,11 +1303,20 @@ export class MolstarAdapter implements ViewerPort {
     }
     if (groups.length === 0) return undefined;
     try {
-      const loci = StructureElement.Loci(
+      return StructureElement.Loci(
         structure,
         // Mol* brands UnitIndex as a number; the values built above are valid indices.
         groups.map((g) => ({ unit: g.unit, indices: OrderedSet.ofSortedArray(g.indices) as any })),
       );
+    } catch {
+      return undefined;
+    }
+  }
+
+  private bundleForStructure(structure: Structure, keys: ReadonlySet<string>): StructureElement.Bundle | undefined {
+    const loci = this.lociForStructure(structure, keys);
+    if (!loci) return undefined;
+    try {
       return StructureElement.Bundle.fromLoci(loci);
     } catch {
       return undefined;
@@ -1010,40 +1491,56 @@ export class MolstarAdapter implements ViewerPort {
       }
     }
     if (!this.flushPendingCamera() && this.autoFramePending) {
-      // A cleared project got its first visible scene: frame it. Mol*'s own
-      // reset-on-scene-change is disabled after the first scene
-      // (`manualReset`), so the app has to issue the reset explicitly.
-      if (this.applyCameraNow(undefined)) this.autoFramePending = false;
+      // A cleared project got its first visible scene: frame it through
+      // Mol*'s camera manager. Mol*'s reset-on-scene-change is disabled after
+      // the first scene (`manualReset`), so the app issues the reset explicitly.
+      if (this.frameVisibleScene()) this.autoFramePending = false;
     }
   }
 
   /**
-   * Applies a camera snapshot immediately, bypassing Mol*'s deferred
-   * `requestCameraReset` queue. That queue is resolved on the next canvas
-   * commit, where the request is silently dropped whenever the visible scene
-   * radius is 0 — which happens while representations are being rebuilt (e.g.
-   * a `show` command followed immediately by `zoom`). Applying the target
-   * camera state directly keeps the request deterministic.
-   *
-   * `snapshot === undefined` resets the camera to frame the visible scene.
-   * Returns false when the scene is not ready to be framed.
+   * Frames the current visible scene through Mol*'s native camera manager so
+   * radius limits and transition state stay owned by Mol*.
    */
-  private applyCameraNow(snapshot?: unknown): boolean {
+  private frameVisibleScene(): boolean {
     const plugin = this.plugin;
     const canvas3d: any = plugin?.canvas3d;
     const camera: any = canvas3d?.camera;
     if (!plugin || !canvas3d || !camera) return false;
+    const sphere = this.visibleSceneSphere();
+    if (sphere.count === 0 || !(sphere.radius > 0)) return false;
     try {
-      if (snapshot === undefined) {
-        const sphere = this.visibleSceneSphere();
-        if (sphere.count === 0 || !(sphere.radius > 0)) return false;
-        const focus = camera.getFocus(sphere.center, sphere.radius);
-        const factor = Number(canvas3d.props?.sceneRadiusFactor ?? 1);
-        const radiusMax = Math.max(sphere.radius * factor, 0.01);
-        camera.setState({ ...focus, radiusMax }, 0);
-      } else {
-        camera.setState(snapshot as any, 0);
+      const manager: any = plugin.managers.camera;
+      if (typeof manager?.focusSphere === 'function') {
+        manager.focusSphere(
+          { center: sphere.center, radius: sphere.radius },
+          { minRadius: 0, extraRadius: 0, durationMs: 0 },
+        );
+        return true;
       }
+      const focus = camera.getFocus(sphere.center, sphere.radius);
+      const factor = Number(canvas3d.props?.sceneRadiusFactor ?? 1);
+      const radiusMax = Math.max(sphere.radius * factor, 0.01);
+      camera.setState({ ...focus, radiusMax }, 0);
+      return true;
+    } catch (err) {
+      this.reportError(`Failed to frame scene: ${errMessage(err)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Applies an explicit saved camera snapshot immediately (project restore).
+   * Focus and blank-click resets no longer go through this path; they are
+   * delegated to Mol*'s camera manager.
+   */
+  private applyCameraSnapshot(snapshot: unknown): boolean {
+    const plugin = this.plugin;
+    const canvas3d: any = plugin?.canvas3d;
+    const camera: any = canvas3d?.camera;
+    if (!plugin || !canvas3d || !camera || snapshot === undefined || snapshot === null) return false;
+    try {
+      camera.setState(snapshot as any, 0);
     } catch (err) {
       this.reportError(`Failed to apply camera: ${errMessage(err)}`);
       return false;
@@ -1055,13 +1552,13 @@ export class MolstarAdapter implements ViewerPort {
     const pending = this.pendingCamera;
     if (!pending || !this.plugin?.canvas3d) return false;
     if (!this.isSceneReady()) return false;
-    if (!this.applyCameraNow(pending.snapshot)) return false;
+    if (!this.applyCameraSnapshot(pending.snapshot)) return false;
     this.pendingCamera = undefined;
     this.autoFramePending = false;
     return true;
   }
 
-  private queueCamera(snapshot?: unknown): void {
+  private queueCamera(snapshot: unknown): void {
     this.pendingCamera = { snapshot };
     this.flushPendingCamera();
   }
@@ -1177,75 +1674,75 @@ export class MolstarAdapter implements ViewerPort {
     return proj ? { x: proj.x, y: proj.y } : undefined;
   }
 
+  private lociBoundingSphere(loci: Loci[]): { center: [number, number, number]; radius: number } | undefined {
+    const spheres: any[] = [];
+    for (const locus of loci) {
+      const sphere = Loci.getBoundingSphere(locus);
+      if (sphere) spheres.push(sphere);
+    }
+    if (spheres.length === 0) return undefined;
+    if (spheres.length === 1) {
+      const s = spheres[0];
+      return { center: [s.center[0], s.center[1], s.center[2]], radius: s.radius };
+    }
+    const helper = new BoundaryHelper('14');
+    helper.reset();
+    for (const s of spheres) helper.includeSphere(s);
+    helper.finishedIncludeStep();
+    for (const s of spheres) helper.radiusSphere(s);
+    const merged = helper.getSphere();
+    return { center: [merged.center[0], merged.center[1], merged.center[2]], radius: merged.radius };
+  }
+
   focusSelection(selection: Map<string, Set<string>>, options?: ViewerFocusOptions): void {
     const plugin = this.plugin;
-    const camera: any = plugin?.canvas3d?.camera;
-    if (!plugin || !camera) return;
-    const points: { x: number; y: number; z: number }[] = [];
+    if (!plugin) return;
+    const loci: Loci[] = [];
     for (const [objId, keys] of selection) {
       const record = this.records.get(objId);
-      if (!record) continue;
-      const base = new Set([...keys].map(stripDuplicateSuffix));
-      for (const atom of record.atoms) {
-        if (base.has(stripDuplicateSuffix(atom.key))) points.push({ x: atom.x, y: atom.y, z: atom.z });
-      }
+      if (!record || keys.size === 0) continue;
+      const elementLoci = this.lociForStructure(record.structure, keys);
+      if (elementLoci) loci.push(elementLoci as any);
     }
-    if (points.length === 0) return;
-    let cx = 0;
-    let cy = 0;
-    let cz = 0;
-    for (const p of points) {
-      cx += p.x;
-      cy += p.y;
-      cz += p.z;
-    }
-    cx /= points.length;
-    cy /= points.length;
-    cz /= points.length;
-    let radius = 0;
-    for (const p of points) {
-      const d = Math.hypot(p.x - cx, p.y - cy, p.z - cz);
-      if (d > radius) radius = d;
-    }
-    const snap = camera.getSnapshot() as any;
-    if (!snap) return;
-    const oldTarget = snap.target as number[];
-    const oldPosition = snap.position as number[];
-    let dx = oldPosition[0] - oldTarget[0];
-    let dy = oldPosition[1] - oldTarget[1];
-    let dz = oldPosition[2] - oldTarget[2];
-    let len = Math.hypot(dx, dy, dz);
-    if (len < 1e-6) {
-      dx = 0;
-      dy = 0;
-      dz = 1;
-      len = 1;
-    }
-    dx /= len;
-    dy /= len;
-    dz /= len;
+    if (loci.length === 0) return;
+    const manager: any = plugin.managers.camera;
     const buffer = Math.max(0, options?.buffer ?? 0);
-    if (options?.centerOnly) {
-      const shiftX = cx - oldTarget[0];
-      const shiftY = cy - oldTarget[1];
-      const shiftZ = cz - oldTarget[2];
-      this.queueCamera({
-        target: [cx, cy, cz],
-        position: [oldPosition[0] + shiftX, oldPosition[1] + shiftY, oldPosition[2] + shiftZ],
+    try {
+      if (options?.centerOnly) {
+        const sphere = this.lociBoundingSphere(loci);
+        const snap = plugin.canvas3d?.camera.getSnapshot() as any;
+        if (!sphere || !snap) return;
+        const [tx, ty, tz] = sphere.center;
+        const target = snap.target as number[];
+        const position = snap.position as number[];
+        manager.setSnapshot(
+          {
+            ...snap,
+            target: [tx, ty, tz],
+            position: [position[0] + (tx - target[0]), position[1] + (ty - target[1]), position[2] + (tz - target[2])],
+          },
+          0,
+        );
+        return;
+      }
+      manager.focusLoci(loci.length === 1 ? loci[0] : loci, {
+        minRadius: 0,
+        extraRadius: buffer,
+        durationMs: 0,
       });
-      return;
+    } catch (err) {
+      this.reportError(`Failed to focus selection: ${errMessage(err)}`);
     }
-    const fov = Number(snap.fov) > 0 ? Number(snap.fov) : 0.7;
-    const distance = ((radius + buffer + 0.5) / Math.max(Math.sin(fov / 2), 0.05)) * 1.05;
-    this.queueCamera({
-      target: [cx, cy, cz],
-      position: [cx + dx * distance, cy + dy * distance, cz + dz * distance],
-      radius: Math.max(radius + buffer, 0.5),
-    });
   }
 
   resetCamera(): void {
-    this.queueCamera(undefined);
+    const plugin = this.plugin;
+    if (!plugin) return;
+    try {
+      plugin.managers.camera.reset(undefined, 0);
+    } catch (err) {
+      this.reportError(`Failed to reset camera: ${errMessage(err)}`);
+    }
   }
 
   getCameraSnapshot(): unknown {

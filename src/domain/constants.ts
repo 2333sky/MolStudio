@@ -80,3 +80,7 @@ export const MOUSE_PRESET_LABEL: Record<'modern' | 'pymol', string> = {
 };
 
 export const APP_VERSION = '0.1.0';
+
+/** Shared warning for PDB/mmCIF inputs that contain more than one model. */
+export const MULTI_MODEL_WARNING =
+  'Multi-model file: only the first model is loaded (trajectory support is P2).';

@@ -39,30 +39,47 @@ function guardArgs(args: string[], min: number, max: number, usage: string): voi
 }
 
 export const selectHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 2, 2, 'select <name>, <selection>');
-  const name = argText(args[0]);
-  validateSelectionName(name);
-  const exprText = argText(args[1]);
-  if (!exprText) throw new Error('Usage: select <name>, <selection>');
-  const members = ctx.resolveSelection(exprText);
+  if (args.length < 1 || args.length > 2) throw new Error('Usage: select [name,] selection');
+  let name: string;
+  let exprText: string;
+  if (args.length === 1) {
+    name = 'sele';
+    exprText = argText(args[0]);
+  } else {
+    name = argText(args[0]);
+    exprText = argText(args[1]);
+  }
+  if (!name) throw new Error('Usage: select [name,] selection');
+  if (!exprText) throw new Error('Usage: select [name,] selection');
   const state = ctx.state;
+  const isCurrent = name.toLowerCase() === 'sele' || name.toLowerCase() === 'selection';
+  if (!isCurrent) validateSelectionName(name);
+  const members = ctx.resolveSelection(exprText);
   const count = selectionSize(members);
-  const residues = countSelectionResidues(members, state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })));
-  const existing = state.selections.find((s) => s.name === name);
-  const warnings = count === 0 ? [`Selection '${name}' matched no atoms.`] : undefined;
+  const residues = countSelectionResidues(
+    members,
+    state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })),
+  );
+  const warnings = count === 0 ? [`Selection '${isCurrent ? '(sele)' : name}' matched no atoms.`] : undefined;
+  if (isCurrent) {
+    const same = selectionsEqual(state.currentSelection, members);
+    const message = `Selection '(sele)': ${count} atoms in ${residues} residues.`;
+    if (same) return { status: 'noop', message, warnings };
+    state.currentSelection = cloneSelection(members);
+    ctx.markChanged();
+    return { status: 'ok', message, warnings };
+  }
+  const existing = state.selections.find((s) => s.name.toLowerCase() === name.toLowerCase());
+  const message = `Selection '${name}': ${count} atoms in ${residues} residues.`;
   if (existing) {
     const sameDefinition = existing.expression === exprText && selectionsEqual(existing.members, members);
-    const currentSame = selectionsEqual(state.currentSelection, members);
+    if (sameDefinition && existing.name === name) return { status: 'noop', message, warnings };
+    existing.name = name;
     existing.expression = exprText;
     existing.members = cloneSelection(members);
     existing.source = 'command';
-    state.currentSelection = cloneSelection(members);
-    if (!sameDefinition || !currentSame) ctx.markChanged();
-    return {
-      status: sameDefinition && currentSame ? 'noop' : 'ok',
-      message: `Selection '${name}': ${count} atoms in ${residues} residues.`,
-      warnings,
-    };
+    ctx.markChanged();
+    return { status: 'ok', message, warnings };
   }
   state.selections.push({
     id: nextId(state, 'selection'),
@@ -72,13 +89,8 @@ export const selectHandler: CommandHandler = (ctx, args) => {
     members: cloneSelection(members),
     highlightEnabled: false,
   });
-  state.currentSelection = cloneSelection(members);
   ctx.markChanged();
-  return {
-    status: 'ok',
-    message: `Selection '${name}': ${count} atoms in ${residues} residues.`,
-    warnings,
-  };
+  return { status: 'ok', message, warnings };
 };
 
 export const deselectHandler: CommandHandler = (ctx, args) => {

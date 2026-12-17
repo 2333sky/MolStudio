@@ -1,0 +1,513 @@
+{
+  "fixtures": {
+    "1hsg": {
+      "path": "tests/e2e/fixtures/1hsg.pdb",
+      "queries": {
+        "(name CA) (name CB)": {
+          "count": 370,
+          "key_sha256": "4096eb6db7d56b05b2a6dd9295bd773a4aee4ec007969d144af0fddb9c96dc71"
+        },
+        "(name CA) around 5": {
+          "count": 1399,
+          "key_sha256": "a2cbc66f66bb94d611c7f12d81b6f9e3e2431fee5da29cd7a4e417001bad8020"
+        },
+        "(name CA) expand 5": {
+          "count": 1597,
+          "key_sha256": "5a446ded2e3d5d5c40a053359cadf02063facd61dee148e2fcb36cedd64244a7"
+        },
+        "(name CA) within 5 of (resn HOH)": {
+          "count": 133,
+          "key_sha256": "a03184390592094379629d589645727d81b8e1cf610d311812f57c2f29e73205"
+        },
+        "/*/*/*/*": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "/1hsg//A/10": {
+          "count": 8,
+          "key_sha256": "a45b838b65fcf189737a5f7e925234f547700377e0e122f906d1a1d6b477b18d"
+        },
+        "/1hsg//A/10/CA": {
+          "count": 1,
+          "key_sha256": "7828eed5dee47dc2782366b3407646a056fa1dddd4e7e238e4cd8ca0b8e212a8"
+        },
+        "all": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "all near_to 5 of (resn HOH)": {
+          "count": 940,
+          "key_sha256": "2e2bef200518469620ce36db69b1bfd96b7d1417487bc83bed38d0a1ac912c16"
+        },
+        "all not resi 1": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "alt \"\"": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "alt A": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "b > 15": {
+          "count": 1645,
+          "key_sha256": "46a4c6117feb86a30a399bfec85d8987f289d73a0aee95d87a5a072f9d53c51b"
+        },
+        "bound_to (name CA & resi 10 & chain A)": {
+          "count": 3,
+          "key_sha256": "cc1bdf285433c05881200ca88541b1527223052518e544ed65a07f6277990cfe"
+        },
+        "bound_to (name CA+CB & resi 10)": {
+          "count": 10,
+          "key_sha256": "50cbc180e91c2b667d78e19ef9d82aff3e8ca22f4cd67b6c87f771797ef5b998"
+        },
+        "bound_to (resi 10 & chain A)": {
+          "count": 10,
+          "key_sha256": "e9c86a4e205e5dd68dfd17f257491a8ecd9bbbc2904f3a55c6fc6f6ed71bbe14"
+        },
+        "bychain name CA": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "byobject name CA": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "byres name CA": {
+          "count": 1514,
+          "key_sha256": "19e5668f92ea1988835124f6928721850f6d723bae0da69b9884d0df07cf2383"
+        },
+        "chain A": {
+          "count": 801,
+          "key_sha256": "d5e140f59c8e7db0a3a1cfcc4c9be68705efd5dbc98d7bc6331111e44ef896af"
+        },
+        "elem C": {
+          "count": 1014,
+          "key_sha256": "d8d2465756643f5633e425fd7ad6f58d448cdf73bebee79852210a98dbc56b8e"
+        },
+        "id 1-10": {
+          "count": 10,
+          "key_sha256": "aeca043b2c5dc0ef11f31a67f60166b645d4db7f427a16ad332eb7c6cd35b035"
+        },
+        "id 2": {
+          "count": 1,
+          "key_sha256": "25746fcb21f14117ab6d003b3003f4457a166675fd348f1dda306751a720c8c6"
+        },
+        "name CA": {
+          "count": 198,
+          "key_sha256": "9ac82527f58d77fad0201fa28783e161dca2a1d4d4edc4ebb6408a1fb3ad9ab9"
+        },
+        "name CA name CB": {
+          "count": 370,
+          "key_sha256": "4096eb6db7d56b05b2a6dd9295bd773a4aee4ec007969d144af0fddb9c96dc71"
+        },
+        "name CA or name CB": {
+          "count": 370,
+          "key_sha256": "4096eb6db7d56b05b2a6dd9295bd773a4aee4ec007969d144af0fddb9c96dc71"
+        },
+        "name CA+CB": {
+          "count": 370,
+          "key_sha256": "4096eb6db7d56b05b2a6dd9295bd773a4aee4ec007969d144af0fddb9c96dc71"
+        },
+        "neighbor (name CA & resi 10 & chain A)": {
+          "count": 3,
+          "key_sha256": "cc1bdf285433c05881200ca88541b1527223052518e544ed65a07f6277990cfe"
+        },
+        "neighbor (resi 10 & chain A)": {
+          "count": 2,
+          "key_sha256": "949ae844e61639cd601fafeab5944e54f19add803614aa5d9150f53abe7819ae"
+        },
+        "neighbor (resi 10)": {
+          "count": 4,
+          "key_sha256": "97e4bd99cd03d2c58570925293b94e3de7888e42734a2e3ec73c9955199dac48"
+        },
+        "not resi 1": {
+          "count": 1672,
+          "key_sha256": "f6a8401e89ae5ae38638e79f2fc618f73b647bb2fe22228c725944ecaa5e82cb"
+        },
+        "organic": {
+          "count": 45,
+          "key_sha256": "f3b0215b3dd90d31b7de7fda2e4eaa91f01d281e771de4116fe3f788d73632c4"
+        },
+        "polymer": {
+          "count": 1514,
+          "key_sha256": "19e5668f92ea1988835124f6928721850f6d723bae0da69b9884d0df07cf2383"
+        },
+        "polymer near_to 5 of organic": {
+          "count": 115,
+          "key_sha256": "7e011351c0a97a7c0523a2d485cf89a4b5df7dba5d9e1afd3fd36b23e8dfcb35"
+        },
+        "polymer within 5 of organic": {
+          "count": 115,
+          "key_sha256": "7e011351c0a97a7c0523a2d485cf89a4b5df7dba5d9e1afd3fd36b23e8dfcb35"
+        },
+        "q = 1": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "resi 10": {
+          "count": 16,
+          "key_sha256": "3ca327df059ad6a965e5c553350477fa12dc500260f434a414689eefbdf04b5b"
+        },
+        "resi 10 & chain A": {
+          "count": 8,
+          "key_sha256": "a45b838b65fcf189737a5f7e925234f547700377e0e122f906d1a1d6b477b18d"
+        },
+        "resn HOH": {
+          "count": 127,
+          "key_sha256": "bb4fd4a2e9e99e76d6a635c2bc613b420b6acc66c94d5e6c5fa1f4df8adb5b73"
+        },
+        "resn HOH & not solvent": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "segi \"\"": {
+          "count": 1686,
+          "key_sha256": "f9ae50587c8c620772c62ff69b423bd3c4ae37895eee5c51a2156b7ab6404385"
+        },
+        "segi A": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "solvent": {
+          "count": 127,
+          "key_sha256": "bb4fd4a2e9e99e76d6a635c2bc613b420b6acc66c94d5e6c5fa1f4df8adb5b73"
+        },
+        "ss \"\"": {
+          "count": 922,
+          "key_sha256": "e06b72030b9bdd2637375ca1066a1ce7acec7ce1e512adba629420433a3236b8"
+        },
+        "ss H": {
+          "count": 70,
+          "key_sha256": "c8d0902ba3cff7f0560e50344f9cde3f8c0d95f8eaa0dc595959097e4d724e44"
+        },
+        "ss L": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "ss S": {
+          "count": 694,
+          "key_sha256": "0dd1ab39ee6d602bbd7487a78842614cfeb2f2a6a6389dad63bb8b8908ca4690"
+        }
+      },
+      "sha256": "d430675c358060808ef614002cfdcfcfa824714d89f1240adf5749d2ba60fed2",
+      "state": null
+    },
+    "1ubq": {
+      "path": "tests/fixtures/selection/1ubq.pdb",
+      "queries": {
+        "(name CA) around 5": {
+          "count": 548,
+          "key_sha256": "56444e4ea68c61c5ab5ebe82d8f16e98e58c51a0e251274465481eb4c255ace7"
+        },
+        "(name CA) expand 5": {
+          "count": 624,
+          "key_sha256": "8df22b85ccc638b215c08c8ab20445f5d418a1ee73dc6ed0aaf7eda6cfbc36fe"
+        },
+        "(name CA) within 5 of (resn HOH)": {
+          "count": 52,
+          "key_sha256": "201788b72952c4d954e32d4e06bd5168ce810a4314b8d3d6ac62c25e86ac1692"
+        },
+        "all": {
+          "count": 660,
+          "key_sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "alt \"\"": {
+          "count": 660,
+          "key_sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "b > 15": {
+          "count": 222,
+          "key_sha256": "57ed3397218eee11d0edca0af56204f60135219dd3b2bc692e307aa16e0f2470"
+        },
+        "bound_to (name CA & resi 10)": {
+          "count": 2,
+          "key_sha256": "fcd0753ee7e5676bd5ac15eb73c566d758b557f03a271039e9296dbe49e14601"
+        },
+        "byres name CA": {
+          "count": 602,
+          "key_sha256": "c81c945679bae023ac641259811c87553b2d577cad05b1ee0a94b2230edba5b1"
+        },
+        "chain A": {
+          "count": 660,
+          "key_sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "elem C": {
+          "count": 378,
+          "key_sha256": "309c3dfc9f66de649e8990cb5cbc48adb8f2cc22c84cc2d3aea8899cad64db2d"
+        },
+        "id 2": {
+          "count": 1,
+          "key_sha256": "00f22b796f29a156853c1851bce2155cf06f68966d71d93efa98e733486418dd"
+        },
+        "name CA": {
+          "count": 76,
+          "key_sha256": "2fd187d371f5114446e673ac7d9b933187e7adf0a9c4c02c0285ad5165455ef8"
+        },
+        "neighbor (name CA & resi 10)": {
+          "count": 2,
+          "key_sha256": "fcd0753ee7e5676bd5ac15eb73c566d758b557f03a271039e9296dbe49e14601"
+        },
+        "organic": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "polymer": {
+          "count": 602,
+          "key_sha256": "c81c945679bae023ac641259811c87553b2d577cad05b1ee0a94b2230edba5b1"
+        },
+        "q = 1": {
+          "count": 603,
+          "key_sha256": "d528c87db5e075912e511a84671255b43e6c76a29fa39ac40e6a97929e3484a4"
+        },
+        "resi 10": {
+          "count": 4,
+          "key_sha256": "2a7fa35d7a7ebea7c26e07b2f7a3c8e3c514a64f32b3c6511ecb61e2b4942e20"
+        },
+        "resn HOH": {
+          "count": 58,
+          "key_sha256": "cfb8d3339cb12f49e185824dddd165ffd098afb6585bfa575a8d6bac48b6aa02"
+        },
+        "solvent": {
+          "count": 58,
+          "key_sha256": "cfb8d3339cb12f49e185824dddd165ffd098afb6585bfa575a8d6bac48b6aa02"
+        },
+        "ss \"\"": {
+          "count": 254,
+          "key_sha256": "f9696aab1179761e473fc27ad20172f18f4797f0fda4ce999d28ba3cdffa7e8b"
+        },
+        "ss H": {
+          "count": 132,
+          "key_sha256": "51007d7d861b0c7a441dbdd5fd1c2532ed15b40828d2f07264961fa3dee70e65"
+        },
+        "ss S": {
+          "count": 274,
+          "key_sha256": "f5e21a40c72f985bc5d6084876f823a483352460a3d2f6bf9b33f15ab1440afa"
+        }
+      },
+      "sha256": "d4a6812d8951cf6594e6a0763f089e35f5a80b62acb3c117b2c5565228a7b161",
+      "state": null
+    },
+    "4hhb": {
+      "path": "tests/fixtures/selection/4hhb.pdb",
+      "queries": {
+        "(name CA) around 5": {
+          "count": 3972,
+          "key_sha256": "efd25bd3d2884b6d9a13a3fb69df54cc2cc06f7759aad4f304074bbb61406f91"
+        },
+        "(name CA) expand 5": {
+          "count": 4546,
+          "key_sha256": "b68b0c79dc1aebc170e9ec0ea155e0c624df0118e8faf74ec835933212a220fe"
+        },
+        "(name CA) within 5 of (resn HOH)": {
+          "count": 311,
+          "key_sha256": "3d6dc1ab470f5a121e9016ab02d602bafb61b47b5e0d63df7198f68954643bff"
+        },
+        "all": {
+          "count": 4779,
+          "key_sha256": "bc2822cb6efca3513cc809ad6af09603356ee1bc8ff3acd1e3a3ad808d92b010"
+        },
+        "alt \"\"": {
+          "count": 4779,
+          "key_sha256": "bc2822cb6efca3513cc809ad6af09603356ee1bc8ff3acd1e3a3ad808d92b010"
+        },
+        "alt A": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "b > 15": {
+          "count": 3738,
+          "key_sha256": "6f4a4edfbc2277c035524e33bbe0109b00042b7f532b27d66c85341037bd13d1"
+        },
+        "bound_to (name CA & resi 10)": {
+          "count": 12,
+          "key_sha256": "704d3b6259eb8589b359c75bd3db1a9eda4d35b2c2fa3a5dad8235e900b97b5d"
+        },
+        "byres name CA": {
+          "count": 4384,
+          "key_sha256": "81dd2703191b646d861d7b609d3637855187ae1202b5de7114fec2f4fb192d66"
+        },
+        "chain A": {
+          "count": 1168,
+          "key_sha256": "fe3fcdc39a49d7ee84494f0b70cdabedbfb76c3b43a640b37885c4605b4790df"
+        },
+        "elem C": {
+          "count": 2954,
+          "key_sha256": "3dc5f165577b4a332c48d83f74fc9ffbe1b665e01a389cfc24cce63d9de8788e"
+        },
+        "id 2": {
+          "count": 1,
+          "key_sha256": "4bb869e1a6890a2d01b318da1ed3aea5529ea1b63a2995705ca690cf45bf306c"
+        },
+        "name CA": {
+          "count": 574,
+          "key_sha256": "6260cf1ba1559bc832c64a47e536f561896eaef9d185c80260824fa403b84360"
+        },
+        "neighbor (name CA & resi 10)": {
+          "count": 12,
+          "key_sha256": "704d3b6259eb8589b359c75bd3db1a9eda4d35b2c2fa3a5dad8235e900b97b5d"
+        },
+        "organic": {
+          "count": 172,
+          "key_sha256": "84ce73335b925cb4ec2d398ae29d909964bb6332f66276575d176bff00cfb37a"
+        },
+        "polymer": {
+          "count": 4384,
+          "key_sha256": "81dd2703191b646d861d7b609d3637855187ae1202b5de7114fec2f4fb192d66"
+        },
+        "q = 1": {
+          "count": 4779,
+          "key_sha256": "bc2822cb6efca3513cc809ad6af09603356ee1bc8ff3acd1e3a3ad808d92b010"
+        },
+        "resi 10": {
+          "count": 24,
+          "key_sha256": "147e8e92bbb3ac4be53af27fbe80a4291a7f89ff0206e98e2cad00869ced4e5c"
+        },
+        "resn HEM": {
+          "count": 172,
+          "key_sha256": "84ce73335b925cb4ec2d398ae29d909964bb6332f66276575d176bff00cfb37a"
+        },
+        "resn HOH": {
+          "count": 221,
+          "key_sha256": "b9e235a592e90686505e6c70fe1ca5e5e735e90fe27d937e04f378066ba0184c"
+        },
+        "solvent": {
+          "count": 221,
+          "key_sha256": "b9e235a592e90686505e6c70fe1ca5e5e735e90fe27d937e04f378066ba0184c"
+        },
+        "ss \"\"": {
+          "count": 1451,
+          "key_sha256": "5ffc0acd4e61a1c1fd617eb44ba8d51c4bd22f0c76497dbe77ac8862ebb96d01"
+        },
+        "ss H": {
+          "count": 3328,
+          "key_sha256": "b6bca62c52d70fad4af21f402bb263e150ed527ee0df43e590e8b2d1a7430cef"
+        },
+        "ss S": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "sha256": "abf382e0fd84b53bd4c08b373d37c0d7fe9fbe1a9a9c3851b2f5f2fbbe627101",
+      "state": null
+    },
+    "alt_ins": {
+      "path": "tests/fixtures/selection/alt_ins.pdb",
+      "queries": {
+        "all": {
+          "count": 5,
+          "key_sha256": "83d93375192ee71e80175a301518a450403258daf964777b77ec6f3bbb679469"
+        },
+        "alt \"\"": {
+          "count": 3,
+          "key_sha256": "264d5278d1e684816f0757867fb31df436cb7e134f0d192a12e77ba847dda0a7"
+        },
+        "alt A": {
+          "count": 1,
+          "key_sha256": "f1c15b1d564be7104e8ecd8ce4fd8b91b2182cfcf2df35076727bebdb84e6dec"
+        },
+        "alt B": {
+          "count": 1,
+          "key_sha256": "34aae78d379b3d8a306813b2dae2aa548c8d601c7bcc35184c9aacc4d0a38e1a"
+        },
+        "byres name CA": {
+          "count": 5,
+          "key_sha256": "83d93375192ee71e80175a301518a450403258daf964777b77ec6f3bbb679469"
+        },
+        "id 2": {
+          "count": 1,
+          "key_sha256": "f1c15b1d564be7104e8ecd8ce4fd8b91b2182cfcf2df35076727bebdb84e6dec"
+        },
+        "name CA": {
+          "count": 3,
+          "key_sha256": "f843089bd0848863b53400718f0ce14616ad6b998978a79aaf3d8f12129e545b"
+        },
+        "resi 1": {
+          "count": 3,
+          "key_sha256": "d8311d06f531595fce3ae1e3f04c8061d0e130b6009f859fe6da55916e6c038c"
+        },
+        "resi 2": {
+          "count": 0,
+          "key_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "resi 2A": {
+          "count": 2,
+          "key_sha256": "87083f93c0cd0681afe9d270203099a68f823211afc143e03eb74fb23d3c27cc"
+        },
+        "resn ALA": {
+          "count": 3,
+          "key_sha256": "d8311d06f531595fce3ae1e3f04c8061d0e130b6009f859fe6da55916e6c038c"
+        }
+      },
+      "sha256": "52903500098b45ed94ed792c00a0577a9b68c56656e05d3f409a00aa9c48a643",
+      "state": null
+    },
+    "dist3": {
+      "path": "tests/fixtures/selection/dist3.pdb",
+      "queries": {
+        "(resi 1) around 4": {
+          "count": 1,
+          "key_sha256": "b7b25ce8fca539b2fe157e88a91239e6f5dd4a0b697cdd294e00e3ab459c4cb2"
+        },
+        "(resi 1) expand 4": {
+          "count": 2,
+          "key_sha256": "e2e7c082aa4fd84d3c4164a3c5c24d997c42a5814aaf5624f47fd37fdb7a239d"
+        },
+        "all": {
+          "count": 3,
+          "key_sha256": "e1267e71c9b9afec99a557b49bcdcf9801712da3603258e791b627ca0e5ad6e0"
+        },
+        "all near_to 4 of (resi 1)": {
+          "count": 1,
+          "key_sha256": "b7b25ce8fca539b2fe157e88a91239e6f5dd4a0b697cdd294e00e3ab459c4cb2"
+        },
+        "all within 4 of (resi 1)": {
+          "count": 2,
+          "key_sha256": "e2e7c082aa4fd84d3c4164a3c5c24d997c42a5814aaf5624f47fd37fdb7a239d"
+        },
+        "resi 1": {
+          "count": 1,
+          "key_sha256": "08023cd8196b39512c73092403b2371b2b109f1434427c6148212007c948016e"
+        },
+        "resi 1 or resi 2": {
+          "count": 2,
+          "key_sha256": "e2e7c082aa4fd84d3c4164a3c5c24d997c42a5814aaf5624f47fd37fdb7a239d"
+        },
+        "resi 2": {
+          "count": 1,
+          "key_sha256": "b7b25ce8fca539b2fe157e88a91239e6f5dd4a0b697cdd294e00e3ab459c4cb2"
+        }
+      },
+      "sha256": "784ddfeefcc2d2cd44d376772d90687a099e2aa6ae15f1b1099380805f3f7cf6",
+      "state": null
+    },
+    "multimodel": {
+      "path": "tests/fixtures/selection/multimodel.pdb",
+      "queries": {
+        "all": {
+          "count": 1,
+          "key_sha256": "60db70ad82f7a91257b27751df0cab0e11c602f09b1538654ad5ed9f3d812452"
+        },
+        "solvent": {
+          "count": 1,
+          "key_sha256": "60db70ad82f7a91257b27751df0cab0e11c602f09b1538654ad5ed9f3d812452"
+        }
+      },
+      "sha256": "19a852370da8fe586c78e876a2e6d77ac1f4ff6a54dda13c4cd1769911e0346e",
+      "state": 1
+    }
+  },
+  "generated_at": "2026-12-17T04:02:20.158317+00:00",
+  "generator": "tests/oracle/selection_oracle.py",
+  "key_format": "model|segi|chain|resi(with ins)|name|alt|elem|ID sorted; sha256 of newline-joined keys",
+  "pymol_version": {
+    "build": 1794565746,
+    "commit": "3250e7a3029ed734023c2c01890b0ca76f5579f6",
+    "major": 3.0,
+    "minor": 3000000,
+    "version": "3.2.0a"
+  },
+  "wheel": "pymol-open-source==3.2.0a0.post5859"
+}

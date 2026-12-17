@@ -71,8 +71,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'select',
-    usage: 'select <name>, <selection>',
-    summary: 'Create or redefine a named selection, evaluate it, and make it the current selection.',
+    usage: 'select [name,] selection',
+    summary: 'Select atoms: with one argument sets (sele); with a name saves a named selection without changing (sele).',
     compatibility: 'exact',
     phase: 'p0',
     handler: selectHandler,

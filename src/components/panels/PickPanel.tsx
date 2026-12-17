@@ -4,6 +4,7 @@ import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
 import type { PickGranularity, SelectMode } from '@/domain/types';
 import { studioApi, useStudio } from '@/stores/studioStore';
+import { SelectionBuilder } from './SelectionBuilder';
 import { ToolPanel } from './ToolPanel';
 
 const GRANULARITIES: { id: PickGranularity; label: string }[] = [
@@ -54,161 +55,198 @@ export function PickPanel() {
       return;
     }
     setSaving(true);
-    await safeCall(() => studioApi.saveSelectionAs(trimmed), 'Save selection');
-    setSaving(false);
-    setSaveOpen(false);
-    setName('');
     setNameError(null);
+    try {
+      await studioApi.saveSelectionAs(trimmed);
+      setSaving(false);
+      setSaveOpen(false);
+      setName('');
+    } catch (error) {
+      setSaving(false);
+      setNameError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   return (
     <ToolPanel toolId="pick" title="Pick" icon={MousePointer2}>
       <p className="ms-tool-panel__desc">
-        Pointer picks follow the active mouse preset. Granularity and set operation apply when
-        picking in the 3D view.
+        Pick in 3D, or build a selection from object, chain, residue, atom and element conditions.
       </p>
 
-      {activeTool === 'pick' ? (
-        <div className="ms-tool-status" role="status">
-          <span className="ms-tool-status__dot" aria-hidden="true" />
-          <span className="ms-tool-status__text">Pick mode active</span>
-          <span className="ms-tool-status__hint">Click in 3D · Esc to exit</span>
-        </div>
-      ) : (
-        <button
-          type="button"
-          className="ms-btn ms-btn--primary ms-btn--block"
-          onClick={startPicking}
-        >
-          <MousePointer2 size={16} /> Start picking in 3D
-        </button>
-      )}
+      <section
+        className="ms-tool-section ms-builder__section"
+        aria-labelledby="pick-pointer-heading"
+      >
+        <h3 className="ms-builder__section-title" id="pick-pointer-heading">
+          Pointer pick
+        </h3>
+        <p className="ms-hint">
+          Pointer picks follow the active mouse preset. Granularity and set operation apply when
+          picking in the 3D view.
+        </p>
 
-      <div className="ms-field">
-        <span className="ms-field__label" id="pick-granularity-label">
-          Granularity
-        </span>
-        <div
-          className="ms-seg ms-seg--block"
-          role="group"
-          aria-labelledby="pick-granularity-label"
-        >
-          {GRANULARITIES.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={classNames('ms-seg__btn', granularity === item.id && 'is-active')}
-              aria-pressed={granularity === item.id}
-              data-pick-granularity={item.id}
-              onClick={() => void safeCall(() => studioApi.setPickGranularity(item.id), 'Set pick granularity')}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="ms-field">
-        <span className="ms-field__label" id="pick-mode-label">
-          Set operation
-        </span>
-        <div className="ms-seg ms-seg--block" role="group" aria-labelledby="pick-mode-label">
-          {SET_MODES.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={classNames('ms-seg__btn', pickMode === item.id && 'is-active')}
-              aria-pressed={pickMode === item.id}
-              data-pick-mode={item.id}
-              onClick={() => void safeCall(() => studioApi.setPickMode(item.id), 'Set set operation')}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <p className="ms-hint">{activeMode.hint}</p>
-      </div>
-
-      <div className="ms-tool-stat">
-        <span className="ms-tool-stat__label">(sele)</span>
-        <span className="ms-tool-stat__value">
-          {selection.residueCount} res · {selection.atomCount} atoms
-        </span>
-      </div>
-
-      <div className="ms-tool-panel__actions ms-tool-panel__actions--split">
-        <button
-          type="button"
-          className="ms-btn"
-          disabled={selection.atomCount === 0}
-          onClick={clearSelection}
-        >
-          Clear selection
-        </button>
-        <button
-          type="button"
-          className="ms-btn"
-          disabled={selection.atomCount === 0}
-          aria-expanded={saveOpen}
-          onClick={() => {
-            setSaveOpen((open) => !open);
-            setNameError(null);
-          }}
-        >
-          <BookmarkPlus size={16} /> Save as…
-        </button>
-      </div>
-
-      {saveOpen ? (
-        <form className="ms-panel-form" onSubmit={submitSave}>
-          <label className="ms-field">
-            <span className="ms-field__label">Selection name</span>
-            <input
-              className="ms-input"
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-                setNameError(null);
-              }}
-              placeholder="binding_site"
-              autoFocus
-              aria-invalid={Boolean(nameError)}
-            />
-          </label>
-          {nameError ? (
-            <p className="ms-error-text" role="alert">
-              <CircleAlert size={16} /> {nameError}
-            </p>
-          ) : (
-            <p className="ms-hint">Saved as a reusable named selection; atoms stay in the structure.</p>
-          )}
-          <div className="ms-panel-form__actions">
-            <button
-              type="button"
-              className="ms-btn ms-btn--sm ms-btn--ghost"
-              onClick={() => {
-                setSaveOpen(false);
-                setNameError(null);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="ms-btn ms-btn--sm ms-btn--primary"
-              disabled={saving || selection.atomCount === 0}
-            >
-              {saving ? (
-                <>
-                  <LoaderCircle size={16} className="ms-spin-icon" /> Saving…
-                </>
-              ) : (
-                'Save selection'
-              )}
-            </button>
+        {activeTool === 'pick' ? (
+          <div className="ms-tool-status" role="status">
+            <span className="ms-tool-status__dot" aria-hidden="true" />
+            <span className="ms-tool-status__text">Pick mode active</span>
+            <span className="ms-tool-status__hint">Click in 3D · Esc to exit</span>
           </div>
-        </form>
-      ) : null}
+        ) : (
+          <button
+            type="button"
+            className="ms-btn ms-btn--primary ms-btn--block"
+            onClick={startPicking}
+          >
+            <MousePointer2 size={16} /> Start picking in 3D
+          </button>
+        )}
+
+        <div className="ms-field">
+          <span className="ms-field__label" id="pick-granularity-label">
+            Granularity
+          </span>
+          <div
+            className="ms-seg ms-seg--block"
+            role="group"
+            aria-labelledby="pick-granularity-label"
+          >
+            {GRANULARITIES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={classNames('ms-seg__btn', granularity === item.id && 'is-active')}
+                aria-pressed={granularity === item.id}
+                data-pick-granularity={item.id}
+                onClick={() => void safeCall(() => studioApi.setPickGranularity(item.id), 'Set pick granularity')}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ms-field">
+          <span className="ms-field__label" id="pick-mode-label">
+            Set operation
+          </span>
+          <div className="ms-seg ms-seg--block" role="group" aria-labelledby="pick-mode-label">
+            {SET_MODES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={classNames('ms-seg__btn', pickMode === item.id && 'is-active')}
+                aria-pressed={pickMode === item.id}
+                data-pick-mode={item.id}
+                onClick={() => void safeCall(() => studioApi.setPickMode(item.id), 'Set set operation')}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <p className="ms-hint">{activeMode.hint}</p>
+        </div>
+      </section>
+
+      <section
+        className="ms-tool-section ms-builder__section"
+        aria-labelledby="pick-builder-heading"
+      >
+        <h3 className="ms-builder__section-title" id="pick-builder-heading">
+          Selection builder
+        </h3>
+        <SelectionBuilder />
+      </section>
+
+      <section
+        className="ms-tool-section ms-builder__section"
+        aria-labelledby="pick-current-heading"
+      >
+        <h3 className="ms-builder__section-title" id="pick-current-heading">
+          Current selection
+        </h3>
+        <div className="ms-tool-stat">
+          <span className="ms-tool-stat__label">(sele)</span>
+          <span className="ms-tool-stat__value">
+            {selection.residueCount} res · {selection.atomCount} atoms
+          </span>
+        </div>
+
+        <div className="ms-tool-panel__actions ms-tool-panel__actions--split">
+          <button
+            type="button"
+            className="ms-btn"
+            disabled={selection.atomCount === 0}
+            onClick={clearSelection}
+          >
+            Clear selection
+          </button>
+          <button
+            type="button"
+            className="ms-btn"
+            disabled={selection.atomCount === 0}
+            aria-expanded={saveOpen}
+            onClick={() => {
+              setSaveOpen((open) => !open);
+              setNameError(null);
+            }}
+          >
+            <BookmarkPlus size={16} /> Save as…
+          </button>
+        </div>
+
+        {saveOpen ? (
+          <form className="ms-panel-form" onSubmit={submitSave}>
+            <label className="ms-field">
+              <span className="ms-field__label">Selection name</span>
+              <input
+                className="ms-input"
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameError(null);
+                }}
+                placeholder="binding_site"
+                autoFocus
+                disabled={saving}
+                aria-invalid={Boolean(nameError)}
+              />
+            </label>
+            {nameError ? (
+              <p className="ms-error-text" role="alert">
+                <CircleAlert size={16} /> {nameError}
+              </p>
+            ) : (
+              <p className="ms-hint">Saved as a reusable named selection; atoms stay in the structure.</p>
+            )}
+            <div className="ms-panel-form__actions">
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm ms-btn--ghost"
+                onClick={() => {
+                  setSaveOpen(false);
+                  setName('');
+                  setNameError(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="ms-btn ms-btn--sm ms-btn--primary"
+                disabled={saving || selection.atomCount === 0}
+              >
+                {saving ? (
+                  <>
+                    <LoaderCircle size={16} className="ms-spin-icon" /> Saving…
+                  </>
+                ) : (
+                  'Save selection'
+                )}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </section>
     </ToolPanel>
   );
 }

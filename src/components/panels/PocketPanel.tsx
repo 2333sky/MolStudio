@@ -2,6 +2,7 @@ import { CircleAlert, LoaderCircle, Target } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { safeCall } from '@/app/actions';
 import type { TargetRef } from '@/domain/types';
+import { quoteSel } from '@/selection/apply';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { ToolPanel } from './ToolPanel';
 
@@ -10,7 +11,6 @@ const MAX_CUTOFF = 20;
 
 export function PocketPanel() {
   const objects = useStudio((state) => state.objects);
-  const outliner = useStudio((state) => state.outliner);
   const selection = useStudio((state) => state.selection);
 
   const [cutoff, setCutoff] = useState('5.0');
@@ -19,8 +19,24 @@ export function PocketPanel() {
   const [running, setRunning] = useState(false);
 
   const ligandRows = useMemo(
-    () => outliner.filter((row) => row.kind === 'ligand'),
-    [outliner],
+    () =>
+      objects.flatMap((object) =>
+        object.ligandInstances.map((lig) => {
+          const expression = `(object ${quoteSel(object.id)} and chain ${quoteSel(lig.chain)} and resi ${lig.resi} and resn ${quoteSel(lig.resn)})`;
+          const label = `${lig.resn} ${lig.chain}:${lig.resi}`;
+          return {
+            id: `lig:${object.id}:${lig.id}`,
+            label,
+            expression,
+            target: {
+              kind: 'expression',
+              expression,
+              label,
+            } as TargetRef,
+          };
+        }),
+      ),
+    [objects],
   );
 
   const effectiveReference =

@@ -590,10 +590,8 @@ export function buildDomainFromProject(
     }
   }
   for (const selData of file.selections) {
+    // Named selections keep their row even when they have zero members.
     const members = pruneSelection(entriesToSelection(selData.members));
-    let total = 0;
-    for (const s of members.values()) total += s.size;
-    if (total === 0) continue;
     state.selections.push({
       id: selData.id,
       name: selData.name,

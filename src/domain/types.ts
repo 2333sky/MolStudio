@@ -34,10 +34,35 @@ export type TargetRef =
   | { kind: 'all' }
   | { kind: 'current-selection' }
   | { kind: 'object'; objectId: ObjectId }
-  | { kind: 'chain'; objectId: ObjectId; chain: string }
-  | { kind: 'ligand'; objectId: ObjectId; ligandId: string; label: string }
   | { kind: 'named-selection'; selectionId: string }
+  | { kind: 'expression'; expression: string; label?: string }
   | { kind: 'result-row'; resultId: string; rowId: string };
+
+export type OutlinerRowKind = 'all' | 'object' | 'selection' | 'named-selection';
+
+export interface ChainSummary {
+  objectId: ObjectId;
+  chain: string;
+  atomCount: number;
+  selectedAtomCount: number;
+}
+
+export interface SelectionClauseInput {
+  objectId?: string;
+  chain?: string;
+  resi?: string;
+  resn?: string;
+  name?: string;
+  elem?: string;
+  connector: 'and' | 'or';
+  negate: boolean;
+}
+
+export interface SelectionPreview {
+  atomCount: number;
+  residueCount: number;
+  objectCount: number;
+}
 
 /** Serialized atom set: stable atom keys scoped to one structure revision. */
 export interface AtomSet {
@@ -53,6 +78,13 @@ export interface StudioObject {
   atomCount: number;
   residueCount: number;
   chains: string[];
+  ligandInstances: {
+    id: string;
+    label: string;
+    chain: string;
+    resi: string;
+    resn: string;
+  }[];
   sourceUrl?: string;
   sourceHash?: string;
   revision: number;
@@ -62,9 +94,9 @@ export interface StudioObject {
 
 export interface OutlinerRow {
   id: string;
-  kind: 'all' | 'object' | 'chain' | 'ligand' | 'selection' | 'named-selection';
+  kind: OutlinerRowKind;
   label: string;
-  depth: number;
+  depth: 0;
   target: TargetRef;
   visible: boolean;
   /** Hex color for the row's C dot (e.g. "#00ffff"); null means no dot. */
@@ -73,6 +105,7 @@ export interface OutlinerRow {
   activeReps: RepKind[];
   selectionActive: boolean;
   atomCount?: number;
+  residueCount?: number;
   expression?: string;
   /** Named selections can be shown/highlighted independently of molecule visibility. */
   highlighted?: boolean;
@@ -204,6 +237,7 @@ export interface StudioViewState {
 
   objects: StudioObject[];
   outliner: OutlinerRow[];
+  chains: ChainSummary[];
   namedSelections: NamedSelectionView[];
   selection: SelectionSummary;
   results: AnalysisResultView[];
@@ -260,6 +294,9 @@ export interface StudioApi {
   selectTarget(target: TargetRef, mode?: SelectMode): Promise<void>;
   clearSelection(): Promise<void>;
   saveSelectionAs(name: string): Promise<void>;
+  getSelectionPreview(expression: string): SelectionPreview;
+  applySelectionExpression(expression: string): Promise<void>;
+  saveSelectionExpression(name: string, expression: string): Promise<void>;
   focusTarget(target: TargetRef): Promise<void>;
   highlightTarget(target: TargetRef, on: boolean): void;
 

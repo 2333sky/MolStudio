@@ -123,6 +123,7 @@ function addRecord(adapter: MolstarAdapter, id: string, atoms: AtomRecord[]): vo
     atoms,
     rawAtoms: [],
     posByKey: new Map(atoms.map((a) => [a.key, { x: a.x, y: a.y, z: a.z }])),
+    atomsByUnit: new Map(),
   });
 }
 

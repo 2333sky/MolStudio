@@ -238,29 +238,38 @@ function argItems(
   // Context-sensitive selection tokens: `chain A`, `resn MK1`.
   if (argKind === 'selection') {
     if (/(?:^|[\s(])chain\s+$/i.test(prefix)) {
-      return state.outliner
-        .filter((row) => row.kind === 'chain' && row.target.kind === 'chain')
-        .map((row) => {
-          const chain = row.target.kind === 'chain' ? row.target.chain : '';
-          return {
+      const seen = new Set<string>();
+      const items: CompletionItem[] = [];
+      for (const object of state.objects) {
+        for (const chain of object.chains) {
+          if (seen.has(chain)) continue;
+          seen.add(chain);
+          items.push({
             value: chain,
             label: chain,
-            detail: row.label,
+            detail: `Chain · ${object.name}`,
             kind: 'chain' as const,
-          };
-        })
-        .filter((item) => item.value.toLowerCase().startsWith(query));
+          });
+        }
+      }
+      return items.filter((item) => item.value.toLowerCase().startsWith(query));
     }
     if (/(?:^|[\s(])resn\s+$/i.test(prefix)) {
-      return state.outliner
-        .filter((row) => row.kind === 'ligand')
-        .map((row) => ({
-          value: row.label,
-          label: row.label,
-          detail: 'Ligand residue name',
-          kind: 'resn' as const,
-        }))
-        .filter((item) => item.value.toLowerCase().startsWith(query));
+      const seen = new Set<string>();
+      const items: CompletionItem[] = [];
+      for (const object of state.objects) {
+        for (const lig of object.ligandInstances) {
+          if (seen.has(lig.resn)) continue;
+          seen.add(lig.resn);
+          items.push({
+            value: lig.resn,
+            label: lig.resn,
+            detail: `Ligand residue name · ${object.name}`,
+            kind: 'resn' as const,
+          });
+        }
+      }
+      return items.filter((item) => item.value.toLowerCase().startsWith(query));
     }
   }
 
