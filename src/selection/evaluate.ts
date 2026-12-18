@@ -1,19 +1,22 @@
-import type { AtomRecord } from '../domain/atoms';
-import { addKeys, cloneSelection, emptySelection, type AtomSelection } from '../domain/atoms';
+import type { AtomBond, AtomRecord } from '../domain/atoms';
+import {
+  cloneSelection,
+  emptySelection,
+  type AtomSelection,
+} from '../domain/atoms';
+import type { DomainState } from '../domain/state';
 import type { ResiPoint, SelectionExpr, ResiTerm } from './expression';
 import { parseSelection } from './expression';
 
-export class SelectionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SelectionError';
-  }
-}
+import { SelectionError } from './errors';
+export { SelectionError } from './errors';
 
 export interface SelectionSourceObject {
   id: string;
   name?: string;
   atoms: AtomRecord[];
+  /** Undirected bond graph keyed by AtomKey. Undefined means unavailable. */
+  bondNeighbors?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export interface SelectionEvalContext {
@@ -45,28 +48,53 @@ class EvalContext implements SelectionEvalContext {
   }
 }
 
-type Coords = Map<string, Map<string, AtomRecord>>;
+const FLOAT_EPS = 1e-6;
 
-function allAtoms(objects: SelectionSourceObject[], coords: Coords, pred: (a: AtomRecord) => boolean): AtomSelection {
+function addAtom(out: AtomSelection, objectId: string, key: string): void {
+  let set = out.get(objectId);
+  if (!set) {
+    set = new Set();
+    out.set(objectId, set);
+  }
+  set.add(key);
+}
+
+function allAtoms(objects: SelectionSourceObject[], pred: (a: AtomRecord) => boolean): AtomSelection {
   const out: AtomSelection = new Map();
   for (const obj of objects) {
     const set = new Set<string>();
     for (const atom of obj.atoms) if (pred(atom)) set.add(atom.key);
     if (set.size) out.set(obj.id, set);
   }
-  void coords;
   return out;
 }
 
 function resiMatches(atom: AtomRecord, term: ResiTerm): boolean {
-  const pointMatch = (p: ResiPoint) => p.ins ? atom.insCode.toUpperCase() === p.ins : true;
+  const pointMatch = (p: ResiPoint, strictEmptyIns: boolean) => {
+    if (p.ins) return atom.insCode.toUpperCase() === p.ins;
+    return strictEmptyIns ? atom.insCode === '' : true;
+  };
   if (term.kind === 'single') {
-    return atom.resSeq === term.start.seq && pointMatch(term.start);
+    return atom.resSeq === term.start.seq && pointMatch(term.start, true);
   }
   if (atom.resSeq < term.start.seq || atom.resSeq > term.end.seq) return false;
-  if (atom.resSeq === term.start.seq && !pointMatch(term.start)) return false;
-  if (atom.resSeq === term.end.seq && !pointMatch(term.end)) return false;
+  if (atom.resSeq === term.start.seq && !pointMatch(term.start, false)) return false;
+  if (atom.resSeq === term.end.seq && !pointMatch(term.end, false)) return false;
   return true;
+}
+
+function compareValue(value: number, op: '<' | '<=' | '>' | '>=' | '=', target: number): boolean {
+  switch (op) {
+    case '<': return value < target - FLOAT_EPS;
+    case '<=': return value <= target + FLOAT_EPS;
+    case '>': return value > target + FLOAT_EPS;
+    case '>=': return value >= target - FLOAT_EPS;
+    case '=': return Math.abs(value - target) <= FLOAT_EPS;
+  }
+}
+
+function objectMatches(obj: SelectionSourceObject, value: string): boolean {
+  return obj.id === value || obj.name === value;
 }
 
 function collectCoords(sel: AtomSelection, ctx: EvalContext): AtomCoord[] {
@@ -86,26 +114,19 @@ function cellKey(x: number, y: number, z: number, cell: number): string {
   return `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
 }
 
-function withinRadius(
-  left: SelectionExpr,
-  target: SelectionExpr,
+function filterWithin(
+  leftSel: AtomSelection,
+  targetSel: AtomSelection,
   distance: number,
   ctx: EvalContext,
-  coords: Coords,
 ): AtomSelection {
   if (!(distance >= 0) || !Number.isFinite(distance)) {
     throw new SelectionError(`Distance must be a non-negative finite number (got ${distance})`);
   }
-  const leftSel = evaluate(left, ctx, coords);
-  const targetSel = evaluate(target, ctx, coords);
-  return filterWithin(leftSel, targetSel, distance, ctx);
-}
-
-function filterWithin(leftSel: AtomSelection, targetSel: AtomSelection, distance: number, ctx: EvalContext): AtomSelection {
   const targets = collectCoords(targetSel, ctx);
   const out: AtomSelection = new Map();
   if (!targets.length) return out;
-  const d2 = distance * distance;
+  const d2 = distance * distance + 1e-9;
   const cell = Math.max(distance, 1e-6);
   const grid = new Map<string, AtomCoord[]>();
   for (const t of targets) {
@@ -119,21 +140,21 @@ function filterWithin(leftSel: AtomSelection, targetSel: AtomSelection, distance
     if (!map) continue;
     const hit = new Set<string>();
     for (const key of keys) {
-      const a = map.get(key);
-      if (!a) continue;
+      const atom = map.get(key);
+      if (!atom) continue;
+      const cx = Math.floor(atom.x / cell);
+      const cy = Math.floor(atom.y / cell);
+      const cz = Math.floor(atom.z / cell);
       let found = false;
-      const cx = Math.floor(a.x / cell);
-      const cy = Math.floor(a.y / cell);
-      const cz = Math.floor(a.z / cell);
       for (let dx = -1; dx <= 1 && !found; dx++) {
         for (let dy = -1; dy <= 1 && !found; dy++) {
           for (let dz = -1; dz <= 1 && !found; dz++) {
             const bucket = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
             if (!bucket) continue;
             for (const t of bucket) {
-              const ddx = a.x - t.x;
-              const ddy = a.y - t.y;
-              const ddz = a.z - t.z;
+              const ddx = atom.x - t.x;
+              const ddy = atom.y - t.y;
+              const ddz = atom.z - t.z;
               if (ddx * ddx + ddy * ddy + ddz * ddz <= d2) {
                 found = true;
                 break;
@@ -149,37 +170,191 @@ function filterWithin(leftSel: AtomSelection, targetSel: AtomSelection, distance
   return out;
 }
 
-function evaluate(expr: SelectionExpr, ctx: EvalContext, coords: Coords): AtomSelection {
+function unionSelection(a: AtomSelection, b: AtomSelection): AtomSelection {
+  const out = cloneSelection(a);
+  for (const [objectId, keys] of b) {
+    const set = out.get(objectId) ?? new Set<string>();
+    for (const key of keys) set.add(key);
+    if (set.size) out.set(objectId, set);
+  }
+  return out;
+}
+
+function subtractSelection(a: AtomSelection, b: AtomSelection): AtomSelection {
+  const out: AtomSelection = new Map();
+  for (const [objectId, keys] of a) {
+    const remove = b.get(objectId);
+    const set = new Set<string>();
+    for (const key of keys) if (!remove || !remove.has(key)) set.add(key);
+    if (set.size) out.set(objectId, set);
+  }
+  return out;
+}
+
+function neighborsFor(expr: SelectionExpr, ctx: EvalContext, includeOperandBonded: boolean): AtomSelection {
+  const selected = evaluate(expr, ctx);
+  const out: AtomSelection = new Map();
+  for (const [objectId, keys] of selected) {
+    const obj = ctx.objects.find((o) => o.id === objectId);
+    if (!obj) continue;
+    if (!obj.bondNeighbors) {
+      throw new SelectionError(
+        `Bond connectivity is unavailable for object '${obj.id}' (neighbor/bound_to require a bond graph).`,
+      );
+    }
+    for (const key of keys) {
+      const neighbors = obj.bondNeighbors.get(key);
+      if (!neighbors) continue;
+      for (const other of neighbors) {
+        if (includeOperandBonded) {
+          // bound_to: every atom directly bonded to the operand, including
+          // operand atoms that are bonded to another operand atom.
+          addAtom(out, objectId, other);
+        } else if (!keys.has(other)) {
+          // neighbor: directly bonded atoms, excluding the whole operand.
+          addAtom(out, objectId, other);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function byRes(selected: AtomSelection, ctx: EvalContext): AtomSelection {
+  const out: AtomSelection = new Map();
+  for (const [objectId, keys] of selected) {
+    const obj = ctx.objects.find((o) => o.id === objectId);
+    if (!obj) continue;
+    const residueKeys = new Set<string>();
+    for (const atom of obj.atoms) if (keys.has(atom.key)) residueKeys.add(atom.residueKey);
+    const set = new Set<string>();
+    for (const atom of obj.atoms) if (residueKeys.has(atom.residueKey)) set.add(atom.key);
+    if (set.size) out.set(objectId, set);
+  }
+  return out;
+}
+
+function byChain(selected: AtomSelection, ctx: EvalContext): AtomSelection {
+  const out: AtomSelection = new Map();
+  for (const [objectId, keys] of selected) {
+    const obj = ctx.objects.find((o) => o.id === objectId);
+    if (!obj) continue;
+    const groups = new Set<string>();
+    for (const atom of obj.atoms) {
+      if (keys.has(atom.key)) groups.add(`${atom.chain}\u0000${atom.segi}`);
+    }
+    const set = new Set<string>();
+    for (const atom of obj.atoms) {
+      if (groups.has(`${atom.chain}\u0000${atom.segi}`)) set.add(atom.key);
+    }
+    if (set.size) out.set(objectId, set);
+  }
+  return out;
+}
+
+function byObject(selected: AtomSelection, ctx: EvalContext): AtomSelection {
+  const out: AtomSelection = new Map();
+  for (const [objectId, keys] of selected) {
+    if (!keys.size) continue;
+    const obj = ctx.objects.find((o) => o.id === objectId);
+    if (!obj) continue;
+    const set = new Set<string>();
+    for (const atom of obj.atoms) set.add(atom.key);
+    if (set.size) out.set(objectId, set);
+  }
+  return out;
+}
+
+function evaluate(expr: SelectionExpr, ctx: EvalContext): AtomSelection {
   switch (expr.kind) {
-    case 'all': return allAtoms(ctx.objects, coords, () => true);
-    case 'polymer': return allAtoms(ctx.objects, coords, (a) => a.isPolymer);
-    case 'organic': return allAtoms(ctx.objects, coords, (a) => a.isOrganic);
-    case 'solvent': return allAtoms(ctx.objects, coords, (a) => a.isSolvent);
-    case 'chain': {
-      const values = new Set(expr.values.map((v) => v.trim()));
-      return allAtoms(ctx.objects, coords, (a) => values.has(a.chain));
-    }
-    case 'resn': {
-      const values = new Set(expr.values.map((v) => v.trim().toUpperCase()));
-      return allAtoms(ctx.objects, coords, (a) => values.has(a.resn.toUpperCase()));
-    }
-    case 'name': {
-      const values = new Set(expr.values.map((v) => v.trim().toUpperCase()));
-      return allAtoms(ctx.objects, coords, (a) => values.has(a.name.toUpperCase()));
-    }
-    case 'elem': {
-      const values = new Set(expr.values.map((v) => v.trim().toUpperCase()));
-      return allAtoms(ctx.objects, coords, (a) => values.has(a.elem.toUpperCase()));
-    }
-    case 'object': {
-      const values = new Set(expr.values.map((v) => v.trim().toLowerCase()));
-      const match = ctx.objects.filter((o) => values.has(o.id.toLowerCase()) || (o.name !== undefined && values.has(o.name.toLowerCase())));
+    case 'all':
+      return allAtoms(ctx.objects, () => true);
+    case 'polymer':
+      return allAtoms(ctx.objects, (a) => a.isPolymer);
+    case 'protein': {
+      // PyMOL `protein` = polymer.protein: only amino-acid residues, not the
+      // whole polymer. Detect peptide residues by the backbone CA atom.
       const out: AtomSelection = new Map();
-      for (const obj of match) out.set(obj.id, new Set(obj.atoms.map((a) => a.key)));
+      for (const obj of ctx.objects) {
+        const proteinResidues = new Set<string>();
+        for (const a of obj.atoms) {
+          if (a.isPolymer && a.name === 'CA') proteinResidues.add(a.residueKey);
+        }
+        const keys = new Set<string>();
+        for (const a of obj.atoms) {
+          if (a.isPolymer && proteinResidues.has(a.residueKey)) keys.add(a.key);
+        }
+        if (keys.size > 0) out.set(obj.id, keys);
+      }
       return out;
     }
+    case 'organic':
+      return allAtoms(ctx.objects, (a) => a.isOrganic);
+    case 'solvent':
+      return allAtoms(ctx.objects, (a) => a.isSolvent);
+    case 'chain': {
+      const values = new Set(expr.values);
+      return allAtoms(ctx.objects, (a) => values.has(a.chain));
+    }
+    case 'segi': {
+      const values = new Set(expr.values);
+      return allAtoms(ctx.objects, (a) => values.has(a.segi));
+    }
+    case 'alt': {
+      const values = new Set(expr.values);
+      return allAtoms(ctx.objects, (a) => values.has(a.altloc));
+    }
+    case 'ss': {
+      const values = new Set(expr.values);
+      return allAtoms(ctx.objects, (a) => values.has(a.ss));
+    }
     case 'resi':
-      return allAtoms(ctx.objects, coords, (a) => expr.terms.some((t) => resiMatches(a, t)));
+      return allAtoms(ctx.objects, (a) => expr.terms.some((t) => resiMatches(a, t)));
+    case 'resn': {
+      const values = new Set(expr.values);
+      return allAtoms(ctx.objects, (a) => values.has(a.resn));
+    }
+    case 'name': {
+      const values = new Set(expr.values);
+      return allAtoms(ctx.objects, (a) => values.has(a.name));
+    }
+    case 'elem': {
+      const values = new Set(expr.values);
+      return allAtoms(ctx.objects, (a) => values.has(a.elem));
+    }
+    case 'object': {
+      const out: AtomSelection = new Map();
+      for (const obj of ctx.objects) {
+        if (!expr.values.some((v) => objectMatches(obj, v))) continue;
+        const set = new Set<string>();
+        for (const atom of obj.atoms) set.add(atom.key);
+        if (set.size) out.set(obj.id, set);
+      }
+      return out;
+    }
+    case 'id':
+      return allAtoms(ctx.objects, (a) =>
+        expr.terms.some((t) => t.kind === 'single' ? a.id === t.start : a.id >= t.start && a.id <= t.end));
+    case 'b':
+      return allAtoms(ctx.objects, (a) => compareValue(a.bfactor, expr.op, expr.value));
+    case 'q':
+      return allAtoms(ctx.objects, (a) => compareValue(a.occupancy, expr.op, expr.value));
+    case 'path': {
+      const out: AtomSelection = new Map();
+      for (const obj of ctx.objects) {
+        if (expr.object !== undefined && !objectMatches(obj, expr.object)) continue;
+        const set = new Set<string>();
+        for (const atom of obj.atoms) {
+          if (expr.segi !== undefined && atom.segi !== expr.segi) continue;
+          if (expr.chain !== undefined && atom.chain !== expr.chain) continue;
+          if (expr.resi !== undefined && !resiMatches(atom, expr.resi)) continue;
+          if (expr.name !== undefined && atom.name !== expr.name) continue;
+          set.add(atom.key);
+        }
+        if (set.size) out.set(obj.id, set);
+      }
+      return out;
+    }
     case 'named': {
       const lower = expr.name.toLowerCase();
       if (lower === 'sele' || lower === 'selection') {
@@ -189,81 +364,66 @@ function evaluate(expr: SelectionExpr, ctx: EvalContext, coords: Coords): AtomSe
       if (!resolved) throw new SelectionError(`Unknown selection name '${expr.name}'`);
       return cloneSelection(resolved);
     }
-    case 'not': {
-      const all = allAtoms(ctx.objects, coords, () => true);
-      const inner = evaluate(expr.expr, ctx, coords);
-      for (const [obj, keys] of inner) {
-        const allSet = all.get(obj);
-        if (!allSet) continue;
-        for (const k of keys) allSet.delete(k);
-        if (!allSet.size) all.delete(obj);
-      }
-      return all;
-    }
     case 'and': {
-      const left = evaluate(expr.left, ctx, coords);
-      const right = evaluate(expr.right, ctx, coords);
+      const left = evaluate(expr.left, ctx);
+      const right = evaluate(expr.right, ctx);
       const out: AtomSelection = new Map();
-      for (const [obj, keys] of left) {
-        const other = right.get(obj);
-        if (!other) continue;
-        const hit = new Set<string>();
-        for (const k of keys) if (other.has(k)) hit.add(k);
-        if (hit.size) out.set(obj, hit);
+      for (const [objectId, keys] of left) {
+        const r = right.get(objectId);
+        if (!r) continue;
+        const set = new Set<string>();
+        for (const key of keys) if (r.has(key)) set.add(key);
+        if (set.size) out.set(objectId, set);
       }
       return out;
     }
     case 'or': {
-      const left = evaluate(expr.left, ctx, coords);
-      const right = evaluate(expr.right, ctx, coords);
-      for (const [obj, keys] of right) addKeys(left, obj, keys);
-      return left;
+      const left = evaluate(expr.left, ctx);
+      const right = evaluate(expr.right, ctx);
+      return unionSelection(left, right);
     }
-    case 'byres': {
-      const inner = evaluate(expr.expr, ctx, coords);
-      const out: AtomSelection = new Map();
-      for (const [objectId, keys] of inner) {
-        const map = ctx.atomByObject.get(objectId);
-        const obj = ctx.objects.find((o) => o.id === objectId);
-        if (!map || !obj) continue;
-        const residueKeys = new Set<string>();
-        for (const k of keys) {
-          const a = map.get(k);
-          if (a) residueKeys.add(a.residueKey);
-        }
-        if (!residueKeys.size) continue;
-        const hit = new Set<string>();
-        for (const atom of obj.atoms) {
-          if (residueKeys.has(atom.residueKey)) hit.add(atom.key);
-        }
-        if (hit.size) out.set(objectId, hit);
-      }
-      return out;
+    case 'not': {
+      const inner = evaluate(expr.expr, ctx);
+      const all = allAtoms(ctx.objects, () => true);
+      return subtractSelection(all, inner);
     }
+    case 'byres':
+      return byRes(evaluate(expr.expr, ctx), ctx);
+    case 'bychain':
+      return byChain(evaluate(expr.expr, ctx), ctx);
+    case 'byobject':
+      return byObject(evaluate(expr.expr, ctx), ctx);
     case 'around': {
-      if (!(expr.distance >= 0) || !Number.isFinite(expr.distance)) {
-        throw new SelectionError(`Distance must be a non-negative finite number (got ${expr.distance})`);
-      }
-      const target = evaluate(expr.target, ctx, coords);
-      const all = allAtoms(ctx.objects, coords, () => true);
-      const near = filterWithin(all, target, expr.distance, ctx);
-      // around excludes the target atoms themselves.
-      for (const [obj, keys] of target) {
-        const set = near.get(obj);
-        if (!set) continue;
-        for (const k of keys) set.delete(k);
-        if (!set.size) near.delete(obj);
-      }
-      return near;
+      const target = evaluate(expr.expr, ctx);
+      const near = filterWithin(allAtoms(ctx.objects, () => true), target, expr.distance, ctx);
+      return subtractSelection(near, target);
     }
-    case 'within':
-      return withinRadius(expr.selection, expr.target, expr.distance, ctx, coords);
+    case 'expand': {
+      const target = evaluate(expr.expr, ctx);
+      const near = filterWithin(allAtoms(ctx.objects, () => true), target, expr.distance, ctx);
+      return unionSelection(near, target);
+    }
+    case 'within': {
+      const left = evaluate(expr.selection, ctx);
+      const target = evaluate(expr.target, ctx);
+      return filterWithin(left, target, expr.distance, ctx);
+    }
+    case 'near_to': {
+      const left = evaluate(expr.selection, ctx);
+      const target = evaluate(expr.target, ctx);
+      return subtractSelection(filterWithin(left, target, expr.distance, ctx), target);
+    }
+    case 'neighbor':
+      return neighborsFor(expr.expr, ctx, false);
+    case 'bound_to':
+      return neighborsFor(expr.expr, ctx, true);
   }
 }
 
 export function evaluateSelection(expr: SelectionExpr, ctx: SelectionEvalContext): AtomSelection {
   const ectx = new EvalContext(ctx.objects, ctx.currentSelection, ctx.resolveNamed);
-  return evaluate(expr, ectx, ectx.atomByObject);
+  const result = evaluate(expr, ectx);
+  return filterSelectionToObjects(result, ctx.objects);
 }
 
 export function evaluateSelectionText(source: string, ctx: SelectionEvalContext): AtomSelection {
@@ -298,4 +458,79 @@ export function filterSelectionToObjects(sel: AtomSelection, objects: SelectionS
 
 export function selectionEmpty(): AtomSelection {
   return emptySelection();
+}
+
+function buildBondGraph(
+  atoms: AtomRecord[],
+  bonds: ReadonlyArray<AtomBond> | undefined,
+): Map<string, Set<string>> | undefined {
+  if (!bonds) return undefined;
+  const known = new Set(atoms.map((a) => a.key));
+  const graph = new Map<string, Set<string>>();
+  for (const bond of bonds) {
+    if (!known.has(bond.a) || !known.has(bond.b)) continue;
+    let a = graph.get(bond.a);
+    if (!a) {
+      a = new Set();
+      graph.set(bond.a, a);
+    }
+    a.add(bond.b);
+    let b = graph.get(bond.b);
+    if (!b) {
+      b = new Set();
+      graph.set(bond.b, b);
+    }
+    b.add(bond.a);
+  }
+  return graph;
+}
+
+/**
+ * Build the shared evaluation context used by the session, commands and
+ * selection builder. Named lookups resolve case-insensitively as:
+ * named selection (name or id) -> object (id or name) -> undefined.
+ */
+export function createSelectionEvalContext(
+  state: Pick<DomainState, 'objects' | 'currentSelection' | 'selections'>,
+): SelectionEvalContext {
+  const objects: SelectionSourceObject[] = state.objects.map((obj) => ({
+    id: obj.id,
+    name: obj.name,
+    atoms: obj.atoms,
+    bondNeighbors: buildBondGraph(obj.atoms, obj.bonds),
+  }));
+  const resolveNamed = (name: string): AtomSelection | undefined => {
+    const lower = name.toLowerCase();
+    const named = state.selections.find(
+      (sel) => sel.name.toLowerCase() === lower || sel.id.toLowerCase() === lower,
+    );
+    if (named) return filterSelectionToObjects(cloneSelection(named.members), objects);
+    const object = state.objects.find(
+      (obj) => obj.id.toLowerCase() === lower || obj.name.toLowerCase() === lower,
+    );
+    if (object) {
+      const set = new Set<string>();
+      for (const atom of object.atoms) set.add(atom.key);
+      const out: AtomSelection = new Map();
+      if (set.size) out.set(object.id, set);
+      return out;
+    }
+    return undefined;
+  };
+  return { objects, currentSelection: state.currentSelection, resolveNamed };
+}
+
+export function selectionCounts(
+  sel: AtomSelection,
+  objects: SelectionSourceObject[],
+): { atomCount: number; residueCount: number; objectCount: number } {
+  let atomCount = 0;
+  let objectCount = 0;
+  for (const [, keys] of sel) {
+    if (keys.size) {
+      atomCount += keys.size;
+      objectCount++;
+    }
+  }
+  return { atomCount, residueCount: countSelectionResidues(sel, objects), objectCount };
 }

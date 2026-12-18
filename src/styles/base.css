@@ -200,7 +200,12 @@ button:not(:disabled):active,
   }
 
   .ms-btn--sm {
-    min-height: 36px;
+    min-height: 40px;
+  }
+
+  .ms-seg__btn {
+    min-width: 40px;
+    min-height: 40px;
   }
 
   .ms-icon-btn {
@@ -211,9 +216,18 @@ button:not(:disabled):active,
   .ms-app .ms-input,
   .ms-app .ms-select,
   .ms-app .ms-palette__input,
-  .ms-app .ms-cmd__input {
+  .ms-app .ms-cmd__input,
+  .ms-app .ms-script__input {
     min-height: 40px;
     font-size: 16px;
+  }
+
+  .ms-app .ms-script__input {
+    min-height: 48px;
+  }
+
+  .ms-app .ms-script__atomic {
+    min-height: 40px;
   }
 
   .ms-menu__item {
@@ -269,6 +283,70 @@ button:not(:disabled):active,
     min-width: 28px;
     min-height: 28px;
   }
+
+  .ms-app .ms-outliner__spacer {
+    width: 40px;
+    height: 40px;
+  }
+
+  .ms-app .ms-outliner__label {
+    min-height: 40px;
+  }
+
+  .ms-app .ms-outliner__letter {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    font-size: var(--ms-fs-xs);
+  }
+
+  .ms-app .ms-outliner__letter--color {
+    width: 40px;
+  }
+
+  .ms-app .ms-section-toggle,
+  .ms-app .ms-properties__toggle {
+    min-height: 40px;
+  }
+
+  .ms-app .ms-seq__chain {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .ms-app .ms-builder__connector,
+  .ms-app .ms-builder__not {
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .ms-app .ms-builder__clause-head {
+    padding-right: 44px;
+  }
+
+  .ms-app .ms-builder__remove {
+    top: 0;
+    right: 0;
+    width: 40px;
+    height: 40px;
+  }
+
+  .ms-app .ms-builder__apply {
+    min-height: 40px;
+  }
+}
+
+/* Visually hidden live region for the selection HUD announcements. */
+.ms-hud__live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 

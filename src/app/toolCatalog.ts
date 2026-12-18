@@ -24,7 +24,7 @@ import {
 import type { OverlayInfo, ToolId } from '@/domain/types';
 
 export type ToolPhase = 'P0' | 'P1' | 'P2' | 'P3';
-export type ToolAvailability = 'available' | 'engine-pending' | 'unimplemented';
+export type ToolAvailability = 'available' | 'unimplemented';
 export type ToolAction = 'tool' | 'panel' | 'sequence' | 'more';
 export type RailGroup = 'select' | 'analyze' | 'view' | 'recipe' | 'extend';
 
@@ -105,11 +105,11 @@ export const RAIL_TOOLS: ToolMeta[] = [
     id: 'superpose',
     toolId: 'superpose',
     label: 'Superpose',
-    hint: 'Align structures (P1)',
-    description: 'Structural alignment of two loaded objects.',
+    hint: 'Rigid-fit one structure onto another',
+    description: 'Rigid-body superposition of two loaded objects by sequence alignment or explicit atom pairs.',
     icon: Layers2,
     phase: 'P1',
-    availability: 'engine-pending',
+    availability: 'available',
     action: 'panel',
     railGroup: 'analyze',
     rail: true,
@@ -119,11 +119,11 @@ export const RAIL_TOOLS: ToolMeta[] = [
     id: 'clipping',
     toolId: 'clipping',
     label: 'Clipping',
-    hint: 'Section plane (P1)',
-    description: 'Interactive clipping planes through the viewport.',
+    hint: 'Near / far / slab clipping planes',
+    description: 'Clip the viewport projection with near, far, or slab planes without changing atoms.',
     icon: Scissors,
     phase: 'P1',
-    availability: 'engine-pending',
+    availability: 'available',
     action: 'panel',
     railGroup: 'view',
     rail: true,
@@ -147,11 +147,11 @@ export const RAIL_TOOLS: ToolMeta[] = [
     id: 'scenes',
     toolId: 'scenes',
     label: 'Scenes',
-    hint: 'Saved camera views (P1)',
-    description: 'Capture and recall camera scenes.',
+    hint: 'Capture and recall named views',
+    description: 'Store camera, clipping, visibility and styles as named scenes; import/export scene files.',
     icon: PanelsTopLeft,
     phase: 'P1',
-    availability: 'engine-pending',
+    availability: 'available',
     action: 'panel',
     railGroup: 'view',
     rail: true,
@@ -338,7 +338,6 @@ export const TOOL_OVERLAY_KIND: Partial<Record<ToolId, OverlayInfo['kind']>> = {
 
 export function availabilityLabel(meta: ToolMeta): string {
   if (meta.availability === 'available') return 'Available';
-  if (meta.availability === 'engine-pending') return 'P1 · engine pending';
   return meta.phase === 'P3' ? 'P3 · planned' : 'P2 · not implemented';
 }
 

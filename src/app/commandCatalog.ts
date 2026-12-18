@@ -27,14 +27,7 @@ interface CommandSpec {
   args: ArgKind[];
 }
 
-const P1_PROPERTIES = [
-  'cartoon_transparency',
-  'stick_radius',
-  'sphere_scale',
-  'bg_rgb',
-  'orthoscopic',
-  'ray_opaque_background',
-];
+const P1_PROPERTIES = ['stick_radius', 'orthoscopic', 'bg_rgb'];
 
 export const COMMAND_SPECS: CommandSpec[] = [
   { name: 'fetch', stage: 'P0', summary: 'Fetch a structure from RCSB by PDB ID', args: ['pdb'] },
@@ -64,14 +57,15 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { name: 'help', stage: 'P0', summary: 'Show command help', args: ['none'] },
   { name: 'undo', stage: 'P0', summary: 'Undo the last committed command', args: [] },
   { name: 'redo', stage: 'P0', summary: 'Redo the last undone command', args: [] },
-  { name: 'set', stage: 'P1', summary: 'Set a PyMOL property', args: ['property'] },
-  { name: 'unset', stage: 'P1', summary: 'Unset a PyMOL property', args: ['property'] },
-  { name: 'clip', stage: 'P1', summary: 'Move the clipping slab', args: [] },
-  { name: 'orient', stage: 'P1', summary: 'Orient the camera to a selection', args: ['selection'] },
-  { name: 'scene', stage: 'P1', summary: 'Save or recall a camera scene', args: ['name'] },
-  { name: 'view', stage: 'P1', summary: 'Apply a named camera view', args: ['name'] },
-  { name: 'save', stage: 'P1', summary: 'Save a session file', args: ['name'] },
-  { name: 'align', stage: 'P1', summary: 'Align two selections', args: ['selection', 'selection'] },
+  { name: 'set', stage: 'P1', summary: 'Set a whitelisted PyMOL setting (stick_radius, orthoscopic, bg_rgb)', args: ['property'] },
+  { name: 'unset', stage: 'P1', summary: 'Reset a whitelisted setting', args: ['property'] },
+  { name: 'clip', stage: 'P1', summary: 'Set clipping (off/near/far/slab)', args: [] },
+  { name: 'orient', stage: 'P1', summary: 'Not available in this build', args: ['selection'] },
+  { name: 'scene', stage: 'P1', summary: 'Store, recall, rename, delete or list scenes', args: ['name'] },
+  { name: 'view', stage: 'P1', summary: 'Not available in this build', args: ['name'] },
+  { name: 'save', stage: 'P1', summary: 'Not available in this build', args: ['name'] },
+  { name: 'align', stage: 'P1', summary: 'Not available in this build', args: ['selection', 'selection'] },
+  { name: 'superpose', stage: 'EXT', summary: 'Rigid-fit mobile onto reference by sequence matching (MolStudio extension)', args: ['name', 'name'] },
   { name: 'interactions', stage: 'EXT', summary: 'Analyze ligand interactions (MolStudio extension)', args: ['selection'] },
   { name: 'pocket', stage: 'EXT', summary: 'Compute a binding pocket around a selection (MolStudio extension)', args: ['selection'] },
   { name: 'style', stage: 'EXT', summary: 'Apply a scene style preset (MolStudio extension)', args: [] },
@@ -238,29 +232,38 @@ function argItems(
   // Context-sensitive selection tokens: `chain A`, `resn MK1`.
   if (argKind === 'selection') {
     if (/(?:^|[\s(])chain\s+$/i.test(prefix)) {
-      return state.outliner
-        .filter((row) => row.kind === 'chain' && row.target.kind === 'chain')
-        .map((row) => {
-          const chain = row.target.kind === 'chain' ? row.target.chain : '';
-          return {
+      const seen = new Set<string>();
+      const items: CompletionItem[] = [];
+      for (const object of state.objects) {
+        for (const chain of object.chains) {
+          if (seen.has(chain)) continue;
+          seen.add(chain);
+          items.push({
             value: chain,
             label: chain,
-            detail: row.label,
+            detail: `Chain · ${object.name}`,
             kind: 'chain' as const,
-          };
-        })
-        .filter((item) => item.value.toLowerCase().startsWith(query));
+          });
+        }
+      }
+      return items.filter((item) => item.value.toLowerCase().startsWith(query));
     }
     if (/(?:^|[\s(])resn\s+$/i.test(prefix)) {
-      return state.outliner
-        .filter((row) => row.kind === 'ligand')
-        .map((row) => ({
-          value: row.label,
-          label: row.label,
-          detail: 'Ligand residue name',
-          kind: 'resn' as const,
-        }))
-        .filter((item) => item.value.toLowerCase().startsWith(query));
+      const seen = new Set<string>();
+      const items: CompletionItem[] = [];
+      for (const object of state.objects) {
+        for (const lig of object.ligandInstances) {
+          if (seen.has(lig.resn)) continue;
+          seen.add(lig.resn);
+          items.push({
+            value: lig.resn,
+            label: lig.resn,
+            detail: `Ligand residue name · ${object.name}`,
+            kind: 'resn' as const,
+          });
+        }
+      }
+      return items.filter((item) => item.value.toLowerCase().startsWith(query));
     }
   }
 

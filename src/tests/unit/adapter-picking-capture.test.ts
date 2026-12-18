@@ -123,6 +123,7 @@ function addRecord(adapter: MolstarAdapter, id: string, atoms: AtomRecord[]): vo
     atoms,
     rawAtoms: [],
     posByKey: new Map(atoms.map((a) => [a.key, { x: a.x, y: a.y, z: a.z }])),
+    atomsByUnit: new Map(),
   });
 }
 
@@ -146,6 +147,9 @@ function projectionFor(id: string, masks: Partial<Record<string, Set<string>>>):
     overlays: [],
     background: '#ffffff',
     lighting: 'classic',
+    clipping: { enabled: false, mode: 'slab', near: 5, far: 15 },
+    cameraMode: 'perspective',
+    stickRadius: 0.2,
   };
 }
 

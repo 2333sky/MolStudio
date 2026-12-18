@@ -45,8 +45,8 @@ const MEASURE_LABEL: Record<MeasurementKind, string> = {
 const MEASURE_KINDS: readonly MeasurementKind[] = ['distance', 'angle', 'dihedral'];
 
 const MOUSE_PRESET_DETAIL: Record<MousePreset, string> = {
-  modern: 'Click = focus preview · Shift+click toggles (sele)',
-  pymol: 'Click toggles (sele) · double-click rolls back and zooms',
+  modern: 'Click = focus + highlight (no sele) · Shift+click adds to (sele)',
+  pymol: 'Click toggles (sele) · double-click (250 ms) rolls back and focuses',
 };
 
 function snapText(label: string): string {
@@ -64,6 +64,7 @@ function backgroundStyle(background: string): string {
 
 export function Viewport() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLElement>(null);
 
   const viewerReady = useStudio((state) => state.viewerReady);
   const objects = useStudio((state) => state.objects);
@@ -149,16 +150,28 @@ export function Viewport() {
   const requiredPicks = MEASURE_REQUIRED[measureKind] ?? 2;
   const selectedColor = backgroundStyle(lighting.background);
   const showHud = selection.atomCount > 0 && activeTool !== 'measure';
+  const showHudRef = useRef(showHud);
+  useEffect(() => {
+    const wasShown = showHudRef.current;
+    showHudRef.current = showHud;
+    if (!wasShown || showHud) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      viewportRef.current?.focus();
+    }
+  }, [showHud]);
   const showHint = !showHud && activeTool !== 'measure' && activeTool !== 'pick';
   const showWaiting = !viewerReady;
   const showEmpty = viewerReady && objects.length === 0;
 
   return (
     <section
+      ref={viewportRef}
       className="ms-viewport"
       style={{ backgroundColor: selectedColor }}
       data-testid="viewport"
       aria-label="3D viewport"
+      tabIndex={-1}
     >
       <div id="molstudio-viewport" ref={containerRef} className="ms-viewport__canvas" />
 
@@ -432,7 +445,7 @@ export function Viewport() {
             })}
           </div>
           <p className="ms-hud__menu-note">
-            Switch applies immediately · double-click rollback window 250 ms.
+            Switch applies immediately · PyMOL double-click focus window: 250 ms.
           </p>
         </Popover>
       ) : null}

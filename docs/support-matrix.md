@@ -1,0 +1,175 @@
+# MolStudio 命令与选择表达式支持矩阵（参数级）
+
+本文件是 `docs/plan-v0.4.md` §7.1 / §17.3 要求的参数级兼容矩阵，数据来源是 `src/commands/registry.ts` 的 `CommandSpec.compatibility`、`src/commands/handlers/**`、`src/selection/**` 与 `src/tools/**`，并与固定版本 PyMOL oracle 逐项对照。
+
+## 约定
+
+- **exact**：该参数组合已在固定版本 PyMOL（`pymol-open-source==3.2.0a0.post5859`，`cmd.get_version()` = `3.2.0a` build `1794565746` commit `3250e7a3029ed734023c2c01890b0ca76f5579f6`）上做过状态级对照，Mol 路径结果逐原子键一致（或数值在 0.01 显示精度内一致）。仅有单元测试不算 exact。
+- **approximate**：实现了同一命令/语法，但至少有一个已记录差异（键感知、表现方式、几何、默认命名、或未做 oracle 对照），不会静默声称与 PyMOL 完全一致。
+- **extension**：PyMOL 没有的 MolStudio 行为（浏览器文件选择器、命令历史撤销、Help 文本、Pocket/Interactions/Style 等），或有意扩展的容错语法。容错语法单独列出，不计入 PyMOL exact。
+- **unsupported**：显式拒绝并报错（`unsupported` 命令注册项、未知命令/参数、选择语法中的 `beyond` 等），不会当成成功执行或 no-op。
+
+命令级摘要表的 Registry tag 与 `CommandSpec.compatibility` 一致；参数级差异在下文逐行列出，取该参数组合自己的标签。测试 `src/tests/unit/support-matrix.test.ts` 校验所有注册命令在本表出现且标签/阶段与注册表一致。
+
+## 命令级摘要
+
+| Command | Phase | Registry tag | PyMOL 主形式 | 说明 |
+| --- | --- | --- | --- | --- |
+| `fetch` | p0 | approximate | `fetch <pdbId\|url>` | 从 RCSB 或 http(s) URL 下载并新建对象；网络异步、不自动对齐，未做 PyMOL 状态对照 |
+| `load` | p0 | extension | `load` / `load <url>` | 浏览器构建没有本地文件系统路径；无参数打开文件选择器，URL 形式下载，均拒绝本地路径 |
+| `select` | p0 | exact | `select [name,] <selection>` | PyMOL 选择语法求值与 `select`/命名选择快照经命令级 oracle 对照；容错语法与命名选择动态语义见参数表 |
+| `deselect` | p0 | extension | `deselect [selection]` | PyMOL 的 `deselect` 只隐藏 `sele`，MolStudio 清空 `(sele)` 或从其中减去选区 |
+| `count_atoms` | p0 | exact | `count_atoms [selection]` | 无参数默认 all（与 PyMOL 一致），输出 atom 数与 residue 数 |
+| `show` | p0 | approximate | `show <rep>[, <selection>]` | 表示分配是 mask 并集；未纳入 oracle 的表示/局部 surface 投影有差异 |
+| `hide` | p0 | exact | `hide <rep\|everything>[, <selection>]` | 从 mask 移除表示；`hide everything` 的场景级对照通过 |
+| `show_as` | p0 | approximate | `show_as <rep>[, <selection>]` | 替换选中原子的全部表示；与 PyMOL 同义但表示语义/局部 surface 不完全一致 |
+| `as` | p0 | approximate | `as <rep>[, <selection>]` | `show_as` 的兼容别名 |
+| `color` | p0 | exact | `color <color>[, <selection>]` | 调色板、主题色、自定义颜色与命名颜色经 oracle 对照；包含扩展颜色名 |
+| `set_color` | p0 | approximate | `set_color <name>, <rgb\|hex\|copy>` | RGB 0..1 元组、`#rrggbb` 与复制已有颜色；浏览器命名/存储与 PyMOL 不完全一致 |
+| `zoom` | p0 | approximate | `zoom [selection[, buffer]]` | 相机包围盒由 Mol* 实现，buffer 单位 Å；相机数值未做 PyMOL 像素级对照 |
+| `center` | p0 | approximate | `center [selection]` | 相机中心由 Mol* 实现，未做相机数值 oracle |
+| `reset` | p0 | approximate | `reset` | 恢复会话初始相机快照；不是 PyMOL 的 `reset` 全状态语义 |
+| `bg_color` | p0 | exact | `bg_color <color>` | 单一浅色主题；PyMOL 调色板/hex 取色与 oracle `background` 字段一致，legacy `dark` 映射为 `white` |
+| `enable` | p0 | exact | `enable <object\|selection>` | `enable <object>` 对象级对照通过；`enable <selection>` 为扩展参数形式 |
+| `disable` | p0 | exact | `disable <object\|selection>` | `disable <object>` 对象级对照通过；`disable <selection>` 为扩展参数形式 |
+| `delete` | p0 | approximate | `delete <object\|named selection>` | 对象删除经 oracle 对照；删除命名选择只删定义而非像 PyMOL 那样删除选中原子 |
+| `set_name` | p0 | approximate | `set_name <old>, <new>` | 对象重命名对照通过；内部稳定对象 ID 不随 `set_name` 变化（PyMOL 选择路径会变） |
+| `label` | p0 | approximate | `label <selection>, <format>` | 白名单格式字段（`resn`/`resi`/`chain`/`name`/`elem`/`object`），禁用任意 Python；未做全格式 oracle |
+| `distance` | p0 | exact | `distance [name,] <selection1>, <selection2>` | 独立坐标公式对照 + PyMOL oracle 数值（2 位小数）；无名字时自动命名格式为差异 |
+| `angle` | p0 | exact | `angle [name,] <sel1>, <sel2>, <sel3>` | 单原子三选择经 PyMOL oracle 数值对照；多原子选择报错 |
+| `dihedral` | p0 | exact | `dihedral [name,] <sel1>, <sel2>, <sel3>, <sel4>` | 单原子四选择经 PyMOL oracle 数值对照；多原子选择报错 |
+| `png` | p0 | approximate | `png [filename]` | 浏览器视口截图；不支持 PyMOL 的 width/height/dpi/ray 参数，输出分辨率由视口/scale 决定 |
+| `help` | p0 | extension | `help [command]` | MolStudio 帮助文本与兼容等级展示，PyMOL 无同名内置行为 |
+| `undo` | p0 | extension | `undo` | MolStudio 命令历史撤销，不是 PyMOL 构象 undo |
+| `redo` | p0 | extension | `redo` | MolStudio 命令历史重做，不是 PyMOL 构象 redo |
+| `pocket` | extension | extension | `pocket ...` | MolStudio 口袋分析扩展（5 Å heavy-atom/byres 几何启发式） |
+| `interactions` | extension | extension | `interactions ...` | MolStudio 相互作用分析扩展（heavy-atom 几何启发式，无氢原子时警告） |
+| `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
+| `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
+| `set` | p1 | approximate | `set <setting>, <value>` | 白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；拒绝其他 setting 与选区作用域 |
+| `unset` | p1 | approximate | `unset <setting>` | 恢复白名单默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]） |
+| `clip` | p1 | approximate | `clip off` / `clip near, d` / `clip far, d` / `clip slab, n, f` | 映射到 Mol* 相机裁剪范围；状态级单元/E2E 验证，未做 PyMOL 相机数值 oracle |
+| `orient` | p1 | unsupported | — | 未实现，显式报错（不静默成功） |
+| `scene` | p1 | approximate | `scene store/recall/rename/delete/list[, names]` | 场景快照含相机/裁剪/光照/样式；与 PyMOL scene 数据模型不同，未做 oracle |
+| `view` | p1 | unsupported | — | 未实现，显式报错 |
+| `save` | p1 | unsupported | — | 未实现，显式报错（浏览器不写本地路径） |
+| `align` | p1 | unsupported | — | 未实现，显式报错（刚体叠合见 `superpose` 扩展） |
+
+## 选择表达式矩阵
+
+PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-oracle.json`，固定 PyMOL 版本见上。共 **125 条查询**，覆盖 `1hsg`（56）、`1ubq`（22）、`4hhb`（26）、`altins`（11）、`dist3`（8）、`multimodel`（2）。对照路径：
+
+- headless：`src/tests/unit/selection.test.ts`（纯 PDB fallback，逐查询比较 `count` 与 `key_sha256`）
+- 生产路径：`src/tests/unit/selection-molstar-oracle.test.ts`（真实 Mol* `parseTrajectory` + 生产 `extractRawAtoms`，逐查询比较完整排序原子键集合与 Jaccard=1，非空查询 0 missing/0 extra）
+- 命令级状态对照：`tests/oracle/command_oracle.py` → `tests/oracle/command-oracle.json`，32 个场景 / 120 条命令，`src/tests/unit/command-oracle.test.ts` 全部通过（32/32 场景，共 33 条用例）
+
+| 语法 / 关键字 | 参数形式 | 标签 | 证据 | 已知差异 / 备注 |
+| --- | --- | --- | --- | --- |
+| `all` | `all` | exact | 全 6 个 fixture 查询（含 multimodel） | — |
+| `polymer` / `organic` / `solvent` | 单独使用或与其他条件布尔组合 | exact | 1hsg/1ubq/4hhb/multimodel 查询 | 分类基于 PDB/MMCIF 记录与拓扑 |
+| `protein` | 单独使用或与其他条件布尔组合 | approximate | 单元测试（合成蛋白+核酸 fixture，真子集断言） | CA 启发式：polymer 残基含 `CA` 原子视为蛋白残基；oracle fixture 无核酸结构，未做 PyMOL 状态对照，故不标 exact |
+| `chain` / `segi` / `alt` / `ss` | `chain A`、`segi A`、`alt A`、`alt ""`、`ss H` 等 | exact | 1hsg/1ubq/4hhb/altins 查询 | 值大小写敏感；`alt ""`/`ss ""` 为无值 |
+| `resi` | 单值、插入码 `resi 2A`、区间 `resi 10-20`（支持负数如 `resi -5-10`） | exact | 1hsg/altins/4hhb/1ubq 查询 | 插入码严格匹配；`resi 2` 不命中 `2A`；负数区间为解析器修复（单元测试覆盖），未单独 oracle 对照 |
+| `resn` / `name` / `elem` | 单值、`+` 列表、空格分隔列表 | exact | 1hsg/1ubq/4hhb 查询（`name CA+CB`、`resn HOH` 等） | 值大小写敏感；`name CA name CB` 隐式 OR |
+| `id` | `id 2`、`id 1-10` | exact | 1hsg/1ubq/altins 查询 | 使用原始原子 ID |
+| `b` / `q` 比较 | `b > 15`、`b >= 15`、`b < 15`、`b <= 15`、`b = 15`、`q = 1`、`q > 1`、`q >= 1`、`q < 1`、`q <= 1` | exact | 1hsg 全部 10 种形式查询；其余 fixture 覆盖 `b > 15`、`q = 1` | — |
+| `object` / `model` / `obj` | `object <id>` | exact | 命名对象引用/通配路径查询；单元测试覆盖 | 对象 ID 大小写不敏感；对象名来自真实加载 ID |
+| 布尔与优先级 | `and` / `or` / `not`、隐式 OR、括号 | exact | 1hsg/1ubq/4hhb 查询 + 单元测试 | 与 PyMOL 优先级一致（`not` > `and` > `or`，隐式 OR） |
+| `byres` / `bychain` / `byobject` | 带括号或弱绑定前缀 | exact | 1hsg/1ubq/4hhb/altins 查询 | 弱绑定语义与 PyMOL 一致，单元测试对照显式括号 |
+| `around` / `expand` | `<sel> around <Å>`、`<sel> expand <Å>` | exact | 1hsg/1ubq/4hhb/dist3 查询 | 距离单位 Å；包含语义由 oracle 键集合确认 |
+| `within ... of ...` | `<sel> within <Å> of <sel>` | exact | 1hsg/1ubq/4hhb/dist3 查询 | 需要 `of`；缺少 `of` 报 `Expected 'of'` |
+| `near_to ... of ...` | `<sel> near_to <Å> of <sel>` | extension | 1hsg/dist3 查询（tolerant 对照） | 容错别名，按 PyMOL oracle 计数核对但按约定**不标 exact** |
+| 独立 `within` | `within 5 of (...)`（省略左侧选区） | extension | 单元测试 | 容错语法：省略左侧等价于 `all within ...`；**不标 exact**，不是 PyMOL 语法 |
+| `neighbor` / `bound_to` | `neighbor <sel>`、`bound_to <sel>` | approximate | 1hsg/1ubq/4hhb oracle 计数；Mol* 路径键集合；fallback 单元测试 | 依赖解析到的键图，不额外推断金属配位；**4HHB HEM FE–N 为已知差异/oracle 负样本**：PyMOL 返回 20 个配位 N（4 heme FE × 4 porphyrin N + proximal HIS NE2）；纯 headless PDB fallback 无金属配位推断，返回 0（`selection.test.ts` 的 `KNOWN_DIVERGENCES` 固定 20 vs 0）；真实 Mol* 路径当前从 Mol* 键图得到 20 并逐键匹配，但依赖 Mol* 的键感知，不作 exact 声明 |
+| 5 段斜杠路径 | `/obj//chain/resi/name`（PyMOL 全式，支持 `*` 通配） | exact | 1hsg/altins 查询（`/1hsg//A/10/CA`、`/1hsg//A/10`、`/*/*/*/*`） | 空字段语义与 PyMOL 一致 |
+| 4 段斜杠路径 | `/obj/chain/resi/name` | extension | 单元测试（`/1hsg/A/10/CA`、`/altins/A/2A/CA`） | 已确认保留的简写扩展，补全省略的空段；**不标 exact**；2–3 段报 `Slash path needs 4 fields` |
+| 命名选择 | `(sele)`、用户命名选择、嵌套引用、`select` 同名 | approximate | 命令级 oracle 快照对照（`select`/`select named`/`select-named-and-use`/`select-sele-name`） | 名称解析大小写不敏感；成员是创建时冻结的快照（plan §6），PyMOL 命名选择会随结构变化动态重算，故整体标 approximate |
+| 容错别名 | `near_to`、弱绑定 `byres`/`bychain`/`byobject`、隐式 OR、值列表 `+` | extension（仅非 PyMOL 语法部分） | 见上逐行 | `byres`/`bychain`/`byobject` 弱绑定和隐式 OR/`+` 列表已在 PyMOL 对照中验证的部分按 exact 行计；`near_to` 与独立 `within` 单独 extension |
+| `beyond` | `beyond ...` | unsupported | 单元测试断言 `Unsupported selection token 'beyond'` | 显式报错，不静默当成其他算子 |
+| 其他未实现 token | `bymolecule`、`byring`、`gap`、`index`、`p.prop`、`p.stick`、`%foo`、`polymer.protein`、`polymer.nucleic` 等 | unsupported | 单元测试逐 token 报 `Unsupported selection token '<tok>' at position N.` | 语法位置明确报错 |
+
+## 命令参数级矩阵
+
+| 命令 | 参数形式 | 标签 | 证据 | 已知差异 / 说明 |
+| --- | --- | --- | --- | --- |
+| `fetch` | `fetch <4-char PDB ID>` | approximate | 单元测试/系统处理 | 联网异步，不自动对齐；对象名取小写 ID |
+| `fetch` | `fetch <http(s) URL>` | extension | 系统处理 | 浏览器下载扩展；返回内容按格式探测，HTML 拒绝 |
+| `load` | `load`（无参数） | extension | 单元测试 | 打开浏览器文件选择器，PyMOL 无此交互 |
+| `load` | `load <http(s) URL>` | extension | 单元测试 | 下载并解析；本地路径显式拒绝 |
+| `load` | `load <本地路径>` | unsupported | 错误路径测试 | 浏览器无法读本地路径，报错提示改用文件选择器或 URL |
+| `select` | `select <selection>` | exact | command-oracle `select-current`；selection oracle 125 查询 | 设置 `(sele)` 为选中原子 |
+| `select` | `select <name>, <selection>` | exact（快照）/ approximate（动态） | command-oracle `select-named`、`select-named-and-use`；单元测试 | 创建时成员与 oracle 一致；名称冻结为快照（plan §6），后续结构变化不动态重算 |
+| `select` | `select sele, ...` | exact | command-oracle `select-sele-name` | 重建 `(sele)` |
+| `select` | 4 段简写 / 独立 `within` / `near_to` | extension | selection oracle tolerant 查询 + 单元测试 | 见选择矩阵，不计 exact |
+| `deselect` | `deselect` / `deselect all` | extension | 单元测试 | 清空 `(sele)`；PyMOL 只隐藏选择、保留成员 |
+| `deselect` | `deselect <selection>` | extension | 单元测试 | 从当前选区减去；PyMOL 无此参数语义 |
+| `count_atoms` | `count_atoms` | exact | command-oracle `count-atoms-all` | 默认 all（修正前默认选区，已对齐 PyMOL） |
+| `count_atoms` | `count_atoms <selection>` | exact | command-oracle `count-atoms-selection` | 输出原子数与残基数 |
+| `show` | `show <rep>` | approximate | command-oracle `show-sticks-default` | 无可选表示 subset 细节；Surface 为局部投影 |
+| `show` | `show <rep>, <selection>` | approximate | command-oracle `show-sticks-chainA`、`show-cartoon-all` | 表示写入 mask，不改变其他表示 |
+| `hide` | `hide <rep>[, <selection>]` | exact | command-oracle `hide-sticks-chainA` | 从 mask 移除指定表示 |
+| `hide` | `hide everything[, <selection>]` | exact | command-oracle `hide-everything` | 场景级对照通过 |
+| `show_as` | `show_as <rep>[, <selection>]` | approximate | command-oracle `show-as-lines-chainA` | 替换所有其他表示 |
+| `as` | `as <rep>[, <selection>]` | approximate | command-oracle `as-lines-chainA` | `show_as` 别名 |
+| `color` | `color <palette>` | exact | command-oracle `color-red-all` | 默认选区 target 行为与 oracle 一致 |
+| `color` | `color <palette>, <selection>` | exact | command-oracle `color-chainA-ca-yellow`、`color-resn-salmon` | 支持 PyMOL 调色板与主题色名 |
+| `color` | `color <custom name>, <selection>` | exact | command-oracle `color-set-color`（配 `set_color`） | — |
+| `color` | `color #rrggbb, <selection>` / 扩展颜色名 | extension | 单元测试 + 常量表 | PyMOL 的 hex 语法/扩展颜色名并非完全同名同义 |
+| `set_color` | `set_color <name>, [r,g,b]` | exact | command-oracle `color-set-color` | RGB 分量 0..1，按 8-bit 取整；与随后 `color <name>` 的状态快照一起对照 |
+| `set_color` | `set_color <name>, #rrggbb` | extension | 单元测试 | PyMOL 不接受的简写扩展 |
+| `set_color` | `set_color <name>, <existing name>` | approximate | 单元测试 | 复制已有颜色 |
+| `zoom` | `zoom [selection[, buffer]]` | approximate | 单元测试/浏览器验证 | Mol* 相机包围盒；未做 PyMOL 相机矩阵数值对照 |
+| `center` | `center [selection]` | approximate | 单元测试/浏览器验证 | 只改相机中心，不改缩放 |
+| `reset` | `reset` | approximate | 单元测试 | 恢复初始相机快照，不是 PyMOL 全状态 reset |
+| `bg_color` | `bg_color <color>` | exact | command-oracle `bg-color-teal`、`bg-color-red` | 调色板/hex 取色一致 |
+| `bg_color` | `bg_color dark`（legacy） | extension | 单元测试 | 映射为 `white`（单一浅色主题兼容旧项目/脚本） |
+| `bg_color` | `bg_color white`（已是白色） | exact/no-op | 单元测试 | 对齐 PyMOL no-op 结果 |
+| `enable` | `enable <object>` | exact | command-oracle `enable-object` | 对象级可见性 |
+| `enable` | `enable <selection>` | extension | 单元测试 | 按选区启用对应对象 |
+| `disable` | `disable <object>` | exact | command-oracle `disable-object` | 对象级 |
+| `disable` | `disable <selection>` | extension | 单元测试 | 按选区禁用对应对象 |
+| `delete` | `delete <object>` | approximate | command-oracle `delete-object` | 对象删除状态对照通过；同时清理掩码、颜色、标签、测量与依赖结果（PyMOL 部分对象自动清理但表达不同） |
+| `delete` | `delete <named selection>` | approximate | 单元测试 | 只删除命名选择定义，不删除其原子；PyMOL `delete <selection>` 会删除选中原子 |
+| `set_name` | `set_name <object>, <new>` | approximate | command-oracle `set-name-object` | 显示名改变，稳定 object ID 不变；PyMOL 选择路径按新名 |
+| `set_name` | `set_name <selection>, <new>` | extension | 单元测试 | 命名选择重命名扩展 |
+| `label` | `label <selection>, <format>` | approximate | 单元测试（含清空） | 白名单字段 `resn`/`resi`/`chain`/`name`/`elem`/`object`、模板 `%field` 与字面量；不使用 Python eval；PyMOL 完整格式语法不支持 |
+| `distance` | `distance <sel1>, <sel2>` | approximate | 单元测试 | 自动命名 `distance <n>`，PyMOL 为 `dist01` 全局计数；多原子选区取最近一对并给 warning（PyMOL `distance` 通常要求单原子） |
+| `distance` | `distance <name>, <sel1>, <sel2>` | exact | command-oracle `distance-single`、`distance-multi`；独立坐标公式单元测试 | 数值四舍五入 2 位；多原子距离 oracle 使用 PyMOL 坐标最近对公式 |
+| `angle` | `angle <sel1>, <sel2>, <sel3>` | approximate | 单元测试 | 自动命名格式差异（`angle <n>` vs `angle02`）；多原子选区显式报错 |
+| `angle` | `angle <name>, <sel1>, <sel2>, <sel3>` | exact | command-oracle `angle-single`；独立坐标公式单元测试 | 每选区必须恰好 1 个原子，否则报错 |
+| `dihedral` | `dihedral <sel1>, <sel2>, <sel3>, <sel4>` | approximate | 单元测试 | 自动命名格式差异 |
+| `dihedral` | `dihedral <name>, <sel1>, <sel2>, <sel3>, <sel4>` | exact | command-oracle `dihedral-single`；独立坐标公式单元测试 | 每选区必须恰好 1 个原子，否则报错 |
+| `png` | `png [filename]` | approximate | 单元测试/E2E 2× 实拍 | 浏览器视口 PNG；文件名可选，无宽高/dpi/ray 参数 |
+| `png` | `png <file>, <width>, <height>, ...` | unsupported | 参数校验 | 多于 1 个参数报 `Usage: png [filename]` |
+| `help` | `help [command]` | extension | 单元测试/E2E | MolStudio 帮助，含兼容标签 |
+| `undo` / `redo` | `undo` / `redo` | extension | 单元测试 | MolStudio 命令历史，与 PyMOL 构象历史不同；Atomic 脚本内显式拒绝（整批回滚），单命令与非原子脚本可用 |
+| `pocket` | `pocket [selection]` 等参数 | extension | 单元测试/E2E/验证记录 | 口袋几何启发式，详见 `docs/verification.md` |
+| `interactions` | `interactions [selection][, distance]` | extension | 单元测试/E2E/验证记录 | 相互作用几何启发式，无氢时警告 |
+| `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white` |
+| `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |
+| `set` | `set orthoscopic, on 或 off` | approximate | 单元测试 | 映射到 Mol* 透视/正交相机模式；不是 PyMOL `orthoscopic` 数值等价 |
+| `set` | `set bg_rgb, [r, g, b]` | approximate | 单元测试 | 每分量 0..1，转 hex 写入浅色主题背景；不改变主题明暗 |
+| `set` | 未知 setting / 三参数作用域 | unsupported | 单元测试 | 显式报错，列出白名单；不静默忽略 |
+| `unset` | `unset <setting>`（stick_radius / orthoscopic / bg_rgb） | approximate | 单元测试 | 恢复默认值并记为一次可撤销变更 |
+| `clip` | `clip off`、`clip near, d`（0.1–500）、`clip far, d`（0–1000） | approximate | 单元测试 + E2E 相机状态 | `clip off` 恢复完整裁剪；距离越界显式报错 |
+| `clip` | `clip slab, near, far`（near ≥ 0.1，far ≥ near，far ≤ 1000） | approximate | 单元测试 + E2E 相机状态 | 近/远平面同时生效；与 PyMOL `clip slab` 参数顺序一致但相机实现不同 |
+| `scene` | `scene store, name` / `scene recall, name` | approximate | 单元测试（含挂载 viewer 相机恢复） | 保存/恢复相机、裁剪、光照、stick 半径、对象可见性/表示/颜色/标签；重复名与未知名报错 |
+| `scene` | `scene rename, old, new` / `scene delete, name` / `scene list` | approximate | 单元测试 | 重命名保持稳定 scene id；删除与列出为 MolStudio 扩展行为 |
+| `scene` | `scene` 其他动作/参数 | unsupported | 单元测试 | 显式报错 `Usage:` |
+| `superpose` | `superpose mobile, reference[, fit=backbone 或 ca]` | extension | 单元测试（已知刚体变换恢复、undo/redo、restore、provenance）+ 真实浏览器 E2E | 序列配对自动选择链对，并列同分歧义以 warning 提示改用显式原子对（仍确定性取首个）；不足 3 对报错；显式原子对仅面板/API；源必须为 PDB/mmCIF 且坐标行与已加载原子逐行身份对账（chain/resi/resn/name/altloc 多集合），多模型/不可改写源及携带此类元数据的旧项目在提交前显式拒绝（旧项目通过 `Open project` 提示错误，原项目不变） |
+| `orient` / `view` / `save` / `align` | 任意参数 | unsupported | 单元测试 | 显式报错「not available in this build」；不写入 Script |
+| 未知命令 | 任意 | unsupported | parser/命令测试 | 报 `Unknown command`，不提交状态、不写 Script |
+| 参数数量/类型错误 | 任意命令的非法参数 | unsupported（错误路径） | 单元测试 | 显式 `Usage:` / 类型错误信息，不静默修正 |
+
+## P2 明确不做：`super` / `cealign`
+
+阶段 6 的 P1 范围只实现 MolStudio 自己的 `superpose` 扩展；计划 §7.1 归入 P2 的 PyMOL `super` / `cealign` 本阶段**不实现、不注册、不伪装成等价命令**。用户输入或 PML 导入这两个命令时由 parser 明确报 `Unknown command`（失败、不提交状态、不写 Script），不会静默成功。
+
+| `super` | `super <mobile>, <target>` | unsupported | 计划 §7.1（P2）；未注册 | 本阶段不实现；PyMOL 的 `super` 需要真实的结构对齐算法验证，不能与 `superpose` 混用同名入口 |
+| `cealign` | `cealign <target>, <mobile>` | unsupported | 计划 §7.1（P2）；未注册 | 本阶段不实现；CE 对齐算法与 PyMOL 参数语义尚未验证，不宣称等价 |
+
+## 表达为 exact 之前的门禁
+
+1. 该参数组合必须在固定版本 PyMOL oracle 中有记录，并由 `src/tests/unit/**` 在真实加载路径或受控状态上逐项比较（selection 键集合 / command 状态快照 / 数值）。
+2. `npm run typecheck`、`npm test` 与对应 E2E 通过。
+3. 有任何已知差异（包括 fallback 与 Mol* 加载差异、默认命名、键感知限制）时降级为 approximate，并在上表与 `docs/verification.md` 的已知限制中写明。

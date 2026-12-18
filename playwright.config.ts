@@ -34,6 +34,8 @@ function chromiumExecutable(): string | undefined {
 }
 
 const executablePath = chromiumExecutable();
+const port = Number(process.env.E2E_PORT ?? 5200);
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -45,7 +47,7 @@ export default defineConfig({
   reporter: [['list']],
   outputDir: 'test-results',
   use: {
-    baseURL: 'http://127.0.0.1:5200',
+    baseURL,
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1,
     headless: true,
@@ -58,8 +60,8 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'npm run dev -- --port 5200 --strictPort',
-    url: 'http://127.0.0.1:5200',
+    command: `npm run dev -- --port ${port} --strictPort`,
+    url: baseURL,
     reuseExistingServer: true,
     timeout: 120_000,
   },

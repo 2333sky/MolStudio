@@ -458,6 +458,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .ms-script__header {
@@ -477,8 +478,73 @@
   line-height: 1.4;
 }
 
+.ms-script__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.ms-script__actions .ms-btn {
+  padding: 0 6px;
+}
+
+.ms-script__atomic {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: var(--ms-radius-xs);
+  color: var(--ms-text-2);
+  font-size: var(--ms-fs-2xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Full-size transparent input keeps the whole label a clickable/tappable
+ * toggle while the visible box below carries the focus ring. */
+.ms-script__atomic input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ms-script__atomic-control {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ms-border-3);
+  border-radius: var(--ms-radius-xs);
+  background: var(--ms-bg-input);
+  color: transparent;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    border-color var(--ms-dur-fast) var(--ms-ease);
+}
+
+.ms-script__atomic input:checked ~ .ms-script__atomic-control {
+  border-color: var(--ms-accent);
+  background: var(--ms-accent);
+  color: var(--ms-accent-ink);
+}
+
+.ms-script__atomic input:focus-visible ~ .ms-script__atomic-control {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 2px;
+}
+
 .ms-script__pre {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   margin: 0;
   padding: 8px 12px;
@@ -493,10 +559,60 @@
 }
 
 @media (max-width: 640px) {
+  /* A 240px open drawer cannot show the header, editor, run bar and script
+   * outcomes together; keep enough room for a readable outcome list. */
+  .ms-drawer.is-open {
+    min-height: 360px;
+  }
+
+  /* The script tab needs room for the editor, the run bar and three-line
+   * outcome rows; keep the session PML preview visible below them. */
+  .ms-drawer.is-open[data-tab='script'] {
+    min-height: 440px;
+  }
+
   .ms-drawer__tab {
     gap: 4px;
     padding: 0 8px;
     font-size: var(--ms-fs-2xs);
+  }
+
+  .ms-script__hint {
+    display: none;
+  }
+
+  .ms-script__header {
+    padding: 4px 8px;
+  }
+
+  .ms-script__actions {
+    flex-wrap: nowrap;
+    gap: 2px;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ms-script__actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ms-script__actions .ms-btn {
+    gap: 2px;
+    padding: 0 2px;
+  }
+
+  .ms-script__atomic {
+    gap: 2px;
+    padding: 0 2px;
+  }
+
+  /* The base rules below this media query set flex-shrink and max-height;
+   * raise specificity so the mobile list grows to its content (up to 132px)
+   * instead of clipping the last outcome row. */
+  .ms-script .ms-script__outcomes {
+    flex: 0 0 auto;
+    max-height: 132px;
   }
 
   .ms-results__header {
@@ -539,4 +655,91 @@
   .ms-drawer__meta {
     display: none;
   }
+}
+
+.ms-script__runner {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ms-border-1);
+  overflow: hidden;
+}
+
+.ms-script__input {
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-sm, 4px);
+  background: var(--ms-bg-input);
+  color: var(--ms-text-1);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  line-height: 1.5;
+}
+
+.ms-script__input:focus-visible {
+  outline: none;
+  border-color: var(--ms-accent);
+  box-shadow: 0 0 0 2px var(--ms-accent-ring, rgba(37, 99, 235, 0.2));
+}
+
+.ms-script__runbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-script__outcomes {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  max-height: 88px;
+  overflow: auto;
+}
+
+.ms-script__outcome {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  line-height: 1.5;
+}
+
+.ms-script__outcome-line {
+  flex: none;
+  min-width: 44px;
+  color: var(--ms-text-3);
+}
+
+.ms-script__outcome-status {
+  flex: none;
+  font-weight: var(--ms-fw-medium);
+}
+
+.ms-script__outcome.is-error .ms-script__outcome-status,
+.ms-script__outcome.is-error .ms-script__outcome-msg {
+  color: var(--ms-danger, #b42318);
+}
+
+.ms-script__outcome-msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ms-text-2);
+}
+
+.ms-script__outcome.is-rolled-back .ms-script__outcome-status {
+  color: var(--ms-warning-strong, #b54708);
+}
+
+.ms-script__outcome.is-rolled-back .ms-script__outcome-msg {
+  color: var(--ms-text-3);
 }

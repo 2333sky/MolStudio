@@ -112,13 +112,6 @@
   font-size: var(--ms-fs-2xs);
 }
 
-@media (max-width: 640px) {
-  .ms-rail__btn[data-advanced='true'],
-  .ms-rail__divider[data-hidden-narrow='true'] {
-    display: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ms-tooltip {
     animation: none;

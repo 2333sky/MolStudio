@@ -21,25 +21,95 @@ export function stripComment(line: string): string {
   return line;
 }
 
-/** Split a script into non-empty statements (one per line, comments stripped). */
-export function splitStatements(text: string): string[] {
-  const out: string[] = [];
+export interface ScriptStatement {
+  /** Statement text without surrounding whitespace/comments. */
+  line: string;
+  /** 1-based source line number. */
+  lineNumber: number;
+  /** 1-based column of the first non-whitespace character on that line. */
+  column: number;
+}
+
+function splitLineStatements(raw: string): { text: string; offset: number }[] {
+  const out: { text: string; offset: number }[] = [];
+  const push = (start: number, end: number): void => {
+    const segment = raw.slice(start, end);
+    const stripped = segment.trim();
+    if (!stripped) return;
+    out.push({ text: stripped, offset: start + segment.indexOf(stripped) });
+  };
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === '\\') {
+        // Skip the escaped character. A trailing backslash leaves the quote
+        // open, and the remaining statement is still emitted below so the
+        // parser reports the unterminated literal instead of dropping the line.
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '#') {
+      // Rest of the line is a comment; terminate the current statement.
+      push(start, i);
+      return out;
+    }
+    if (ch === ';') {
+      push(start, i);
+      start = i + 1;
+    }
+  }
+  push(start, raw.length);
+  return out;
+}
+
+/**
+ * Split a multi-line script into non-empty statements, supporting several
+ * statements per line separated by top-level semicolons. Comments start with
+ * `#` outside quotes. Line and column are 1-based for error reporting.
+ */
+export function splitScriptLines(text: string): ScriptStatement[] {
+  const out: ScriptStatement[] = [];
   const lines = text.split(/\r?\n/);
-  for (const raw of lines) {
-    const line = stripComment(raw).trim();
-    if (line) out.push(line);
+  for (let li = 0; li < lines.length; li++) {
+    for (const part of splitLineStatements(lines[li])) {
+      out.push({ line: part.text, lineNumber: li + 1, column: part.offset + 1 });
+    }
   }
   return out;
+}
+
+/** Split a script into non-empty statements (comments stripped, semicolons split). */
+export function splitStatements(text: string): string[] {
+  return splitScriptLines(text).map((entry) => entry.line);
 }
 
 /**
  * Split a command argument list at top-level commas, respecting quotes, parentheses
  * and bracketed lists (e.g. `[0.2, 0.5, 0.9]`). Never a naive `split(',')`.
  */
+export class CommandLexError extends Error {
+  readonly position: number;
+  constructor(message: string, position: number) {
+    super(message);
+    this.name = 'CommandLexError';
+    this.position = position;
+  }
+}
+
 export function splitArgs(rest: string): string[] {
   const args: string[] = [];
   let current = '';
   let quote: string | null = null;
+  let quoteStart = -1;
   let paren = 0;
   let bracket = 0;
   let brace = 0;
@@ -56,6 +126,7 @@ export function splitArgs(rest: string): string[] {
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
+      quoteStart = i;
       current += ch;
       continue;
     }
@@ -72,7 +143,7 @@ export function splitArgs(rest: string): string[] {
     }
     current += ch;
   }
-  if (quote) throw new Error('Unterminated string literal in command arguments');
+  if (quote) throw new CommandLexError('Unterminated string literal in command arguments', Math.max(0, quoteStart));
   if (paren !== 0 || bracket !== 0 || brace !== 0) {
     throw new Error('Unbalanced parentheses or brackets in command arguments');
   }

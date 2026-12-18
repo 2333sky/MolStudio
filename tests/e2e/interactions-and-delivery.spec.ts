@@ -66,7 +66,15 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
     .toContain('surface');
   let state = await getState(page);
   expect(state.scriptLines).toContain('show surface, pocket');
-  expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
+  expect(state.namedSelections.find((item) => item.name === 'pocket')).toMatchObject({
+    atomCount: 236,
+    residueCount: 33,
+  });
+  // Named `select name, expression` does not replace (sele); select the named set explicitly.
+  await runCommand(page, 'select pocket');
+  await expect
+    .poll(async () => (await getState(page)).selection)
+    .toEqual({ atomCount: 236, residueCount: 33 });
 
   // Pocket tool panel produces a READY table with the expected reference/pocket counts.
   await openPanel(page, 'pocket');
@@ -121,19 +129,7 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.visible)
     .toBe(true);
 
-  // T26: while Results is open, right-panel ASHLC chain toggle and Rep Chip removal work.
-  await page.locator('button[aria-label="Hide for Chain A"]').click();
-  await page.getByRole('menuitem', { name: /Hide everything/ }).click();
-  await expect
-    .poll(
-      async () =>
-        (await getState(page)).outliner.find((row) => row.kind === 'chain' && row.label === 'Chain A')
-          ?.activeReps ?? [],
-    )
-    .toEqual([]);
-  await expect(resultsPanel).toBeVisible();
-  await expect(resultsPanel).toContainText('Ligand interactions');
-
+  // T26: while Results is open, right-panel ASHLC object toggle and Rep Chip removal work.
   const objectItem = page.locator(
     'li:has([data-testid="outliner-row"][data-row-id="obj:1hsg"])',
   );
@@ -143,17 +139,27 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
     .not.toContain('sticks');
   await expect(resultsPanel).toContainText('Ligand interactions');
 
-  await page.locator('button[aria-label="Show representation for Chain A"]').click();
+  await page.locator('button[aria-label="Hide for 1hsg"]').click();
+  await page.getByRole('menuitem', { name: /Hide everything/ }).click();
+  await expect
+    .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.activeReps ?? [])
+    .toEqual([]);
+  await expect(resultsPanel).toBeVisible();
+
+  await page.locator('button[aria-label="Show representation for 1hsg"]').click();
   await page.getByRole('menuitem', { name: /Cartoon/ }).click();
   await expect
-    .poll(
-      async () =>
-        (await getState(page)).outliner.find((row) => row.kind === 'chain' && row.label === 'Chain A')
-          ?.activeReps ?? [],
-    )
+    .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.activeReps ?? [])
     .toContain('cartoon');
   await expect(resultsPanel).toBeVisible();
 
+  // Deleting a result removes only the table entry; its overlay is independent.
+  await resultsPanel.getByRole('tab', { name: /Ligand interactions/ }).click();
+  await resultsPanel.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect
+    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'))
+    .toBe(false);
+  expect((await getState(page)).overlays.some((o) => o.kind === 'interactions')).toBe(true);
 });
 
 test('T27 recipe, ghost echo and single-step undo/redo', async ({ page }) => {
@@ -177,13 +183,16 @@ test('T27 recipe, ghost echo and single-step undo/redo', async ({ page }) => {
   const state = await getState(page);
   const afterRecipeScript = [...state.scriptLines];
   expect(state.scriptLines.length - scriptBeforeRecipe.length).toBe(12);
-  expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.color).toBe('#cccccc');
+  expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.color).toBe('#cecece');
   expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.activeReps).toEqual(
     expect.arrayContaining(['cartoon', 'sticks']),
   );
-  expect(state.outliner.find((row) => row.label === 'MK1')?.color).toBe('#ffff00');
+  expect(state.outliner.find((row) => row.label === 'ligand')?.color).toBe('#ffff00');
   expect(state.outliner.find((row) => row.label === 'pocket')?.color).toBe('#00ffff');
-  expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
+  expect(state.namedSelections.find((item) => item.name === 'pocket')).toMatchObject({
+    atomCount: 236,
+    residueCount: 33,
+  });
   expect(state.lighting.preset).toBe('classic');
   expect(String(state.lighting.background)).toMatch(/^(white|#ffffff)$/i);
   expect(state.namedSelections.map((item) => item.name)).toEqual(
@@ -218,7 +227,7 @@ test('T27 recipe, ghost echo and single-step undo/redo', async ({ page }) => {
   await page.getByRole('button', { name: 'Redo' }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.color)
-    .toBe('#cccccc');
+    .toBe('#cecece');
   undoed = await getState(page);
   expect(undoed.scriptLines).toEqual(afterRecipeScript);
 });
@@ -307,14 +316,18 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
     .poll(async () => (await getState(page)).results.length, { timeout: 30_000 })
     .toBeGreaterThanOrEqual(1);
   state = await getState(page);
-  expect(state.selection).toEqual({ atomCount: 45, residueCount: 1 });
+  expect(state.selection).toEqual({ atomCount: 0, residueCount: 0 });
   expect(state.namedSelections.map((item) => item.name)).toContain('ligand');
+  expect(state.namedSelections.find((item) => item.name === 'ligand')).toMatchObject({
+    atomCount: 45,
+    residueCount: 1,
+  });
   expect(state.results.find((r) => r.title === 'Ligand interactions')?.status).toBe('ready');
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
   expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.activeReps).toEqual(
     expect.arrayContaining(['cartoon', 'sticks']),
   );
-  expect(state.outliner.find((row) => row.label === 'MK1')?.color).toBe('#ffff00');
+  expect(state.outliner.find((row) => row.label === 'ligand')?.color).toBe('#ffff00');
   expect(state.profile.mousePreset).toBe('modern');
   expect(String(state.lighting.background)).toMatch(/^(white|#ffffff)$/i);
   expect(state.scriptLines).toEqual([]);

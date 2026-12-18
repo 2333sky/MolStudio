@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { safeCall } from '@/app/actions';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { ToolPanel } from './ToolPanel';
+import { OpenStructureButton } from './OpenStructureButton';
 
 const MIN_CUTOFF = 1;
 const MAX_CUTOFF = 12;
@@ -38,8 +39,39 @@ export function InteractionsPanel() {
     setRunning(false);
   };
 
+  if (!hasObjects) {
+    return (
+      <ToolPanel toolId="interactions" title="Interactions" icon={Network}>
+        <div className="ms-empty" data-testid="interactions-empty">
+          <span className="ms-empty__icon" aria-hidden="true">
+            <Network size={18} />
+          </span>
+          <div className="ms-empty__title">No structures to analyze</div>
+          <p>
+            Interactions classifies hydrogen bonds, salt bridges and hydrophobic contacts. Open a
+            PDB structure first, then choose a cutoff.
+          </p>
+          <div className="ms-empty__actions">
+            <OpenStructureButton />
+          </div>
+        </div>
+      </ToolPanel>
+    );
+  }
+
   return (
-    <ToolPanel toolId="interactions" title="Interactions" icon={Network}>
+    <ToolPanel
+      toolId="interactions"
+      title="Interactions"
+      icon={Network}
+      note={
+        <>
+          Contacts are geometric inferences from 3D coordinates. Missing hydrogens, protonation
+          states and metal coordination can change the classification; thresholds and atom pairs are
+          recorded in the exported CSV.
+        </>
+      }
+    >
       <p className="ms-tool-panel__desc">
         Classify non-covalent contacts for the current scope: hydrogen bonds, salt bridges and
         hydrophobic contacts.
@@ -78,9 +110,7 @@ export function InteractionsPanel() {
           </p>
         ) : null}
 
-        {!hasObjects ? (
-          <p className="ms-hint">Load a structure before running interactions.</p>
-        ) : !hasScope ? (
+        {!hasScope ? (
           <p className="ms-hint">
             No ligand was detected and (sele) is empty. Select a group of atoms in the viewport, or
             load a structure that contains a ligand.
@@ -105,12 +135,6 @@ export function InteractionsPanel() {
           )}
         </button>
       </form>
-
-      <p className="ms-tool-panel__note">
-        Contacts are geometric inferences from 3D coordinates. Missing hydrogens, protonation states
-        and metal coordination can change the classification; thresholds and atom pairs are
-        recorded in the exported CSV.
-      </p>
     </ToolPanel>
   );
 }

@@ -1,3 +1,4 @@
+import { inferCovalentBondPairs } from './bonds';
 /**
  * Atom identity and atom-set primitives shared by the pure domain layer,
  * the selection/command engines and the Mol* adapter.
@@ -8,9 +9,13 @@
  * Objects scope keys (keys are not globally unique across objects).
  */
 
+export type SecondaryStructureCode = 'H' | 'S' | 'L' | '';
+
 export interface AtomRecord {
   key: string;
   objectId: string;
+  /** Atom serial / `_atom_site.id` from the source model (0 when absent). */
+  id: number;
   chain: string;
   /** Residue sequence identifier including insertion code, e.g. "25A". */
   resi: string;
@@ -30,12 +35,18 @@ export interface AtomRecord {
   residueKey: string;
   /** Isotropic B-factor / pLDDT column from the source record (0 when absent). */
   bfactor: number;
-  /** Secondary structure code from Mol* when available ('H' | 'E' | 'C'); absent in pure PDB parsing. */
-  ss?: string;
+  /** Occupancy (`q` selector), 0..1, 1 when absent. */
+  occupancy: number;
+  /** Segment identifier (SEGID column for PDB, `label_asym_id` for mmCIF). */
+  segi: string;
+  /** Secondary structure code; `''` when unassigned. */
+  ss: SecondaryStructureCode;
 }
 
 /** Atom key material before an object id is attached. */
 export interface RawAtom {
+  /** Atom serial / `_atom_site.id` from the source model (0 when absent). */
+  id?: number;
   chain: string;
   resSeq: number;
   insCode: string;
@@ -49,7 +60,21 @@ export interface RawAtom {
   isPolymer: boolean;
   isSolvent: boolean;
   bfactor?: number;
+  occupancy?: number;
+  segi?: string;
   ss?: string;
+}
+
+/** Raw bond as indices into the raw atom array passed to finalizeAtoms. */
+export interface RawBond {
+  a: number;
+  b: number;
+}
+
+/** Runtime-only covalent bond between two finalized atom keys of one object. */
+export interface AtomBond {
+  a: string;
+  b: string;
 }
 
 export interface AtomTable {
@@ -57,6 +82,8 @@ export interface AtomTable {
   byKey: Map<string, AtomRecord>;
   chains: string[];
   residueCount: number;
+  /** Sorted, de-duplicated covalent bonds between finalized atom keys. */
+  bonds: AtomBond[];
 }
 
 export const SOLVENT_RESN = new Set([
@@ -84,7 +111,20 @@ export function residueKeyOf(chain: string, resi: string): string {
 }
 
 /** Turn raw atom rows into finalized AtomRecords with unique keys and residue flags. */
-export function finalizeAtoms(objectId: string, raw: RawAtom[]): AtomTable {
+function normalizeSecondaryStructure(value: unknown): SecondaryStructureCode {
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (code === 'H') return 'H';
+  if (code === 'S' || code === 'E' || code === 'B') return 'S';
+  if (code === 'L' || code === 'C') return 'L';
+  if (code === '') return '';
+  return '';
+}
+
+export function finalizeAtoms(
+  objectId: string,
+  raw: RawAtom[],
+  rawBonds: ReadonlyArray<RawBond> = [],
+): AtomTable {
   const residueHasCarbon = new Map<string, boolean>();
   for (const a of raw) {
     const rk = residueKeyOf(a.chain, normalizeResi(a.resSeq, a.insCode));
@@ -94,6 +134,7 @@ export function finalizeAtoms(objectId: string, raw: RawAtom[]): AtomTable {
   const seen = new Map<string, number>();
   const atoms: AtomRecord[] = [];
   const byKey = new Map<string, AtomRecord>();
+  const finalKeyByRawIndex: string[] = new Array(raw.length);
   const chains: string[] = [];
   const chainSet = new Set<string>();
   const residueSet = new Set<string>();
@@ -116,9 +157,11 @@ export function finalizeAtoms(objectId: string, raw: RawAtom[]): AtomTable {
       key = `${key}#${count + 1}`;
     }
     seen.set(key, count + 1);
+    finalKeyByRawIndex[atoms.length] = key;
     const atom: AtomRecord = {
       key,
       objectId,
+      id: Number.isFinite(a.id) ? Number(a.id) : 0,
       chain,
       resi,
       resSeq: a.resSeq,
@@ -136,7 +179,9 @@ export function finalizeAtoms(objectId: string, raw: RawAtom[]): AtomTable {
       isHydrogen: elem === 'H' || elem === 'D',
       residueKey: rk,
       bfactor: a.bfactor ?? 0,
-      ss: a.ss,
+      occupancy: Number.isFinite(a.occupancy) ? Number(a.occupancy) : 1,
+      segi: a.segi ?? '',
+      ss: normalizeSecondaryStructure(a.ss),
     };
     atoms.push(atom);
     byKey.set(key, atom);
@@ -146,7 +191,23 @@ export function finalizeAtoms(objectId: string, raw: RawAtom[]): AtomTable {
     }
     residueSet.add(rk);
   }
-  return { atoms, byKey, chains, residueCount: residueSet.size };
+  const bonds: AtomBond[] = [];
+  const bondSeen = new Set<string>();
+  // Runtime bond graph = Mol* connectivity (template/metal bonds) + a
+  // PyMOL-compatible distance pass for elongated deposited bonds.
+  for (const b of [...rawBonds, ...inferCovalentBondPairs(raw)]) {
+    const ka = finalKeyByRawIndex[b.a];
+    const kb = finalKeyByRawIndex[b.b];
+    if (!ka || !kb || ka === kb) continue;
+    const a = ka < kb ? ka : kb;
+    const z = ka < kb ? kb : ka;
+    const id = `${a}\u0000${z}`;
+    if (bondSeen.has(id)) continue;
+    bondSeen.add(id);
+    bonds.push({ a, b: z });
+  }
+  bonds.sort((x, y) => (x.a < y.a ? -1 : x.a > y.a ? 1 : x.b < y.b ? -1 : x.b > y.b ? 1 : 0));
+  return { atoms, byKey, chains, residueCount: residueSet.size, bonds };
 }
 
 /** A selection is a per-object set of atom keys. */
@@ -266,12 +327,4 @@ export function atomSetsToSelection(
   const sel: AtomSelection = new Map();
   for (const s of sets) addKeys(sel, s.objectId, s.keys);
   return sel;
-}
-
-/** Element lookup used by the PDB parser when the element column is blank. */
-export function inferElement(atomName: string): string {
-  const letters = atomName.replace(/[^A-Za-z]/g, '');
-  if (!letters) return '';
-  // PDB convention: element symbol is right-justified in columns 13-14.
-  return letters[0].toUpperCase();
 }

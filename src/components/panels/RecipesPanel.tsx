@@ -35,7 +35,17 @@ export function RecipesPanel() {
   };
 
   return (
-    <ToolPanel toolId="recipes" title="Recipes" icon={Sparkles}>
+    <ToolPanel
+      toolId="recipes"
+      title="Recipes"
+      icon={Sparkles}
+      note={
+        <>
+          Each run writes its PML to the Script tab and echoes the last command next to PyMOL&gt;.
+          Running a recipe is one undoable transaction.
+        </>
+      }
+    >
       <p className="ms-tool-panel__desc">
         One-click scientific views compiled from standard commands into a single undo step.
       </p>
@@ -101,11 +111,6 @@ export function RecipesPanel() {
           })}
         </div>
       )}
-
-      <p className="ms-tool-panel__note">
-        Each run writes its PML to the Script tab and echoes the last command next to PyMOL&gt;.
-        Running a recipe is one undoable transaction.
-      </p>
     </ToolPanel>
   );
 }

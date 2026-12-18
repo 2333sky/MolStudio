@@ -39,30 +39,47 @@ function guardArgs(args: string[], min: number, max: number, usage: string): voi
 }
 
 export const selectHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 2, 2, 'select <name>, <selection>');
-  const name = argText(args[0]);
-  validateSelectionName(name);
-  const exprText = argText(args[1]);
-  if (!exprText) throw new Error('Usage: select <name>, <selection>');
-  const members = ctx.resolveSelection(exprText);
+  if (args.length < 1 || args.length > 2) throw new Error('Usage: select [name,] selection');
+  let name: string;
+  let exprText: string;
+  if (args.length === 1) {
+    name = 'sele';
+    exprText = argText(args[0]);
+  } else {
+    name = argText(args[0]);
+    exprText = argText(args[1]);
+  }
+  if (!name) throw new Error('Usage: select [name,] selection');
+  if (!exprText) throw new Error('Usage: select [name,] selection');
   const state = ctx.state;
+  const isCurrent = name.toLowerCase() === 'sele' || name.toLowerCase() === 'selection';
+  if (!isCurrent) validateSelectionName(name);
+  const members = ctx.resolveSelection(exprText);
   const count = selectionSize(members);
-  const residues = countSelectionResidues(members, state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })));
-  const existing = state.selections.find((s) => s.name === name);
-  const warnings = count === 0 ? [`Selection '${name}' matched no atoms.`] : undefined;
+  const residues = countSelectionResidues(
+    members,
+    state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })),
+  );
+  const warnings = count === 0 ? [`Selection '${isCurrent ? '(sele)' : name}' matched no atoms.`] : undefined;
+  if (isCurrent) {
+    const same = selectionsEqual(state.currentSelection, members);
+    const message = `Selection '(sele)': ${count} atoms in ${residues} residues.`;
+    if (same) return { status: 'noop', message, warnings };
+    state.currentSelection = cloneSelection(members);
+    ctx.markChanged();
+    return { status: 'ok', message, warnings };
+  }
+  const existing = state.selections.find((s) => s.name.toLowerCase() === name.toLowerCase());
+  const message = `Selection '${name}': ${count} atoms in ${residues} residues.`;
   if (existing) {
     const sameDefinition = existing.expression === exprText && selectionsEqual(existing.members, members);
-    const currentSame = selectionsEqual(state.currentSelection, members);
+    if (sameDefinition && existing.name === name) return { status: 'noop', message, warnings };
+    existing.name = name;
     existing.expression = exprText;
     existing.members = cloneSelection(members);
     existing.source = 'command';
-    state.currentSelection = cloneSelection(members);
-    if (!sameDefinition || !currentSame) ctx.markChanged();
-    return {
-      status: sameDefinition && currentSame ? 'noop' : 'ok',
-      message: `Selection '${name}': ${count} atoms in ${residues} residues.`,
-      warnings,
-    };
+    ctx.markChanged();
+    return { status: 'ok', message, warnings };
   }
   state.selections.push({
     id: nextId(state, 'selection'),
@@ -72,13 +89,8 @@ export const selectHandler: CommandHandler = (ctx, args) => {
     members: cloneSelection(members),
     highlightEnabled: false,
   });
-  state.currentSelection = cloneSelection(members);
   ctx.markChanged();
-  return {
-    status: 'ok',
-    message: `Selection '${name}': ${count} atoms in ${residues} residues.`,
-    warnings,
-  };
+  return { status: 'ok', message, warnings };
 };
 
 export const deselectHandler: CommandHandler = (ctx, args) => {
@@ -114,8 +126,9 @@ export const countAtomsHandler: CommandHandler = (ctx, args) => {
   let selection: AtomSelection;
   let label: string;
   if (args.length === 0) {
-    selection = state.currentSelection;
-    label = 'current selection';
+    // PyMOL: count_atoms with no selection counts all atoms, not `sele`.
+    selection = ctx.resolveSelection('all');
+    label = 'all';
   } else {
     label = argText(args[0]);
     if (!label) throw new Error('Usage: count_atoms [selection]');
@@ -501,7 +514,13 @@ export const deleteHandler: CommandHandler = (ctx, args) => {
     ctx.markChanged();
     return { status: 'ok', message: `Deleted object '${name}' (${atomCount} atoms).` };
   }
-  const selIndex = state.selections.findIndex((s) => s.name === cleaned);
+  // Named selections resolve case-insensitively (same as `select`); prefer an
+  // exact-case match when both exist.
+  let selIndex = state.selections.findIndex((s) => s.name === cleaned);
+  if (selIndex < 0) {
+    const lower = cleaned.toLowerCase();
+    selIndex = state.selections.findIndex((s) => s.name.toLowerCase() === lower);
+  }
   if (selIndex >= 0) {
     const sel = state.selections[selIndex];
     state.selections.splice(selIndex, 1);
@@ -675,7 +694,8 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
         let out = joined;
         fields.forEach((f, idx) => {
           const value = labelFieldValue(f, atom, objectName);
-          out = out.replace(new RegExp(`%[sdifg]\\u0000${idx}\\u0000`, 'g'), value);
+          // Function replacer: field values must not be interpreted as `$&` etc.
+          out = out.replace(new RegExp(`%[sdifg]\\u0000${idx}\\u0000`, 'g'), () => value);
           out = out.replace(new RegExp(`\\u0000${idx}\\u0000`, 'g'), '');
         });
         return out;

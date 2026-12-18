@@ -21,6 +21,80 @@
 | 390 空状态 | `light-13-empty-390x844.png` | 390×844 | 窄屏空状态 |
 | 390 载入状态 | `light-14-loaded-390x844.png` | 390×844 | 窄屏载入状态 |
 
+## 阶段 7：视觉与可用性收尾（MOL-24-7，当前实拍）
+
+代码候选 `7091e42d194e5d9d496119da748f2b01c0b73d34`，改前基线 `97d3caadd1aba2c33e6a3fa3f925a84abeea61cd`。真实 Chromium 1248 + 真实 Mol*，无 demo、无 mock，DPR 1；每对同数据（同一 `1hsg.pdb` 与同组命令/步骤）、同视口、同一采集脚本，改前由 `97d3caa`、改后由 `7091e42` 提供。视口为 1440×900 与 390×844（另有 1024×768 Superpose 探针）；完整 31 组与采集/量测记录在仓库外 `obs-molstudio/designer-stage7/`，本仓库选取 10 组入库以控制体积（20 张，约 2.2 MB）。
+
+### 逐项变化（元素 → 属性 → 改前值 → 改后值）
+
+1. **工具面板打开时的左栏浮层**：工具面板开启时左栏按钮提示浮层由显示改为抑制，关闭面板后恢复；1440 Superpose/result-open、Clipping 与 390 Superpose 实拍中，浮层不再遮挡 Mobile 下拉或 Mode 选择控件，修改后的控件文字与标签完整可读。
+2. **Superpose / Scenes 面板滚动与底部说明**：面板 body 滚动区与底部说明的边界调整，主操作按钮和底部说明落在面板内部；Superpose 量测 body 可见高度 372/444、footer note 位于 592–676 且面板底 676（说明在界内）；Scenes 面板底 792→767，列表滚动与底部说明完整可见。
+3. **Superpose 空态**：完整禁用表单（空白下拉、disabled Preview/Apply/Restore + 浮层）→ `No structures yet` 紧凑引导卡片 + `Open PDB…` 可用 CTA；点击可加载 1HSG，页面无错误。
+4. **Clipping 空态/布局**：Mode 标签恢复可见（改前被浮层遮挡）；`Fit all` / `Reset` / `Apply clipping` 由同一行排列改为 `Apply clipping` 独占一行并占满宽度，主次操作不再挤压。
+5. **其它工具空态与禁用说明**：Pocket、Interactions 等空态不再展示不可用表单；Pick 保留的 5 个禁用控件补齐 `title` 原因说明，启用控件原有 `title` 保留。
+6. **More 列表与触控尺寸**：1440×900 More 列表 19 项末项底 712、footer 顶 724，无重叠；`.ms-seg__btn` 增加 `min-width: 40px`，390×844 下 All 为 40×40、Clear filters 为 87×40 等紧凑控件达到 ≥40×40 触控目标。
+7. **键盘焦点与 Escape**：工具面板内焦点停留（Tab 6 次不离开面板），Escape 返回左工具轨；Scenes 重命名内联编辑中第一次 Escape 取消并留在面板，第二次关闭面板。
+8. **390×844 Script 抽屉**：逐行结果区与操作行重新分配高度/宽度，3/3 条结果完整可见（结果区 clientHeight 119.5），操作行右缘 336.2（≤342，无横向溢出）；改前仅首条结果部分可见。
+9. **空态 CTA 与错误边界**：Empty Superpose 的 `Open PDB…` 与视口空态 `Fetch 1HSG` 等 CTA 可点并真实加载成功；采集与探针页面错误为空（`errors: []`），无 WebGL 错误。
+
+### 截图索引（改前 / 改后同数据，DPR 1）
+
+| 场景 | 改前 | 改后 |
+| --- | --- | --- |
+| Superpose 应用结果 + Results 抽屉，1440×900 | `mol24-7-before-1440-superpose-result-open.png` | `mol24-7-after-1440-superpose-result-open.png` |
+| Superpose 面板滚动，1440×900 | `mol24-7-before-1440-superpose-scrolled.png` | `mol24-7-after-1440-superpose-scrolled.png` |
+| Clipping 空态/布局，1440×900 | `mol24-7-before-1440-clipping.png` | `mol24-7-after-1440-clipping.png` |
+| Scenes 面板滚动，1440×900 | `mol24-7-before-1440-scenes.png` | `mol24-7-after-1440-scenes.png` |
+| Script 抽屉，1440×900 | `mol24-7-before-1440-script.png` | `mol24-7-after-1440-script.png` |
+| More 列表，1440×900 | `mol24-7-before-1440-more.png` | `mol24-7-after-1440-more.png` |
+| Superpose 空态，1440×900 | `mol24-7-before-1440-empty-superpose.png` | `mol24-7-after-1440-empty-superpose.png` |
+| Script 抽屉，390×844 | `mol24-7-before-390-script.png` | `mol24-7-after-390-script.png` |
+| Scenes 面板，390×844 | `mol24-7-before-390-scenes.png` | `mol24-7-after-390-scenes.png` |
+| Superpose 面板，390×844 | `mol24-7-before-390-superpose.png` | `mol24-7-after-390-superpose.png` |
+
+### 证据边界
+
+- 改前/改后为同一 headless Chromium 1248 + 真实 Mol* 数据，DPR 1；非真实移动设备、无触屏/软键盘、无 Safari/Firefox、无屏幕阅读器验证，390×844 为桌面 Chromium 视口模拟（另用 Playwright 键盘/鼠标探针验证焦点、Escape 与触控目标尺寸）。
+- 阶段 7 代码候选 `7091e42` 在 `980f69f` 基础上仅追加 `.ms-seg__btn { min-width: 40px }` 一条 CSS；阶段 7 记录的类型检查 exit 0、19 文件/204 单测（23.1s）、阶段 6 E2E 5 passed 与完整 E2E 25 passed/16.8m 对应 `980f69f`，build 在最终候选 `7091e42` 上复核 exit 0，并在 390 More 探针复核该 CSS 改动；最终代码面全量门禁在阶段 8 章节。
+- 完整 31 组中其余 21 组保存在 `obs-molstudio/designer-stage7/{before,after}`（仓库外），未纳入 Git；本目录只收录 10 组代表性场景，不代表逐像素视觉回归基线。
+- 所有图仅覆盖浅色主题与 1HSG 真实场景；不包含 P2/P3 功能截图，也不改变任何 3D 数据/测量语义。
+
+## 阶段 6：P1 Superpose / Clipping / Scenes / PML（MOL-24-6）
+
+代码候选 `6c4a3be3adb0db7e43b02827abcfe320c5f5251c`，改前基线 `c02a49e93ba8a3f94c573374ef576ea8eb6d366a`（`MolStudio-align-p0`）。真实 Chromium 1248 + 真实 Mol*，无 demo、无 mock，DPR 1；每张改前/改后同数据（同一 `1hsg.pdb` 载入两次、同一组命令）、同视口、同一采集脚本 `/tmp/mol24-6-p1/capture-p1.mjs`（一次性脚本，不入库）。改前由 `MolStudio-align-p0` 的 Vite 5231 提供，改后由 `MolStudio-align-p1` 的 Vite 5232 提供。WebGL 使用 Chromium 默认软件渲染；早期误加 `--use-gl=swiftshader` 导致 WebGL 不可用报错的图已全部废弃重拍。
+
+### 逐项变化（元素 → 属性 → 改前值 → 改后值）
+
+1. **左栏 P1 工具入口（窄屏）**：`LeftToolRail.css` 的 `@media (max-width: 640px) .ms-rail__btn[data-advanced='true']` 由 `display: none` 删除该隐藏规则；`LeftToolRail.tsx` 移除 `NARROW_HIDDEN`/`data-advanced` 标记。390×844 下 Superpose / Clipping / Scenes 图标由不可见变为可见可点；1440 下三处入口由 ComingSoon 占位变为真实面板。
+2. **Superpose 面板**：`ComingSoonPanel`（“P1 · not implemented / Not available in this build”）→ `SuperposePanel`（mobile/reference 下拉、Pairing method、Atoms used for fit、Pairs / Rejected / RMSD before / after / Aligned residues / Chain pair 统计、Matched atom pairs 表、Preview superpose / Apply superpose / Restore original coordinates）。1440 改后显示 RMSD 0.000 Å、aligned residues 99、chain pair A→A、matched atom pairs 396。
+3. **Clipping 面板**：`ComingSoonPanel` → `ClippingPanel`（Mode off/near/far/slab、Near/Far 数值、Fit all、Reset、Apply clipping、当前状态）；改后 slab 5/18 真实裁剪结构，Domain 原子数不变。
+4. **Scenes 面板**：`ComingSoonPanel` → `ScenesPanel`（New scene name、Capture current view、场景列表含 Recall / rename / export / delete、Import scene file）；改后列表含 `overview` 与 `binding site`。
+5. **Script 抽屉**：单行命令历史 + Copy / PML / Import → 多行 `textarea` 脚本编辑器 + `Run script` + 逐行结果（line / status / message）；默认遇错停止并保留已提交前缀；勾选 Atomic 后错误批次整体回滚，前面成功行标 `rolled back`，一次 Undo 恢复；无任意 Python 执行。改后错误示例：`line 1:1 rolled back ...`、`line 2:1 error Unknown command 'bogus_command'`、toast 说明已回滚。
+6. **P1 面板样式**：`panels.css` 新增 `.ms-p1-*` 统计/列表/表单样式与面板内滚动；保持全白浅色主题。
+
+### 截图索引（改前 / 改后同数据，DPR 1）
+
+| 场景 | 改前 | 改后 |
+| --- | --- | --- |
+| Superpose 面板 1440×900 | `mol24-6-before-superpose-1440x900.png` | `mol24-6-after-superpose-1440x900.png` |
+| Superpose 面板 390×844 | `mol24-6-before-superpose-390x844.png` | `mol24-6-after-superpose-390x844.png` |
+| Superpose 预览/匹配对 1440×900 | （基线无预览功能） | `mol24-6-after-superpose-preview-1440x900.png` |
+| Superpose 预览/匹配对 390×844 | （基线无预览功能） | `mol24-6-after-superpose-preview-390x844.png` |
+| Clipping 面板 1440×900 | `mol24-6-before-clipping-1440x900.png` | `mol24-6-after-clipping-1440x900.png` |
+| Clipping 面板 390×844 | `mol24-6-before-clipping-390x844.png` | `mol24-6-after-clipping-390x844.png` |
+| Script 抽屉 1440×900 | `mol24-6-before-script-1440x900.png` | `mol24-6-after-script-1440x900.png` |
+| Script 抽屉 390×844 | `mol24-6-before-script-390x844.png` | `mol24-6-after-script-390x844.png` |
+| Script 错误/Atomic 回滚 1440×900 | （基线无脚本编辑器） | `mol24-6-after-script-error-1440x900.png` |
+| Script 错误/Atomic 回滚 390×844 | （基线无脚本编辑器） | `mol24-6-after-script-error-390x844.png` |
+| Scenes 面板 1440×900 | `mol24-6-before-scenes-1440x900.png` | `mol24-6-after-scenes-1440x900.png` |
+| Scenes 面板 390×844 | `mol24-6-before-scenes-390x844.png` | `mol24-6-after-scenes-390x844.png` |
+
+### 证据边界
+
+- 改前 390×844 的 P1 工具入口在基线被 CSS 隐藏，采集脚本通过 `studioApi.openToolPanel()` 打开基线的 ComingSoon 占位，以便与改后真实面板配对；改后 390 直接点击左栏按钮。
+- 对象名差异：基线第二次载入同名对象仍显示 `1hsg`，改后去重为 `1hsg-2`；两端均为同一 `1hsg.pdb` 载入两次（每次 1686 原子）。
+- 所有图均为真实浏览器与真实 Mol* 渲染；`superpose-preview` 与 `script-error` 为改后新增状态，改前不存在对应功能，表中已注明。
+
 > 以下 MOL-04b 与 MOL-02/02b 章节为旧主题/demo 时期的历史记录，不再代表当前主题；其中提到的 `src/app/demoSeed.ts`、`DemoBackdrop.tsx`、`VITE_UI_DEMO=1`、`ms-demo-badge` 等路径已在后续版本移除。
 
 ## MOL-04b：改前 / 改后实拍与验证（历史）
@@ -120,7 +194,7 @@ dist/assets/index-DinvEURa.js   301.77 kB │ gzip: 87.87 kB
 | `?ui=recipes` | `ui-recipes.png` | Recipes 面板：两可用 + pLDDT 不可用及原因说明 |
 | `?ui=lighting` | `ui-lighting.png` | Lighting 面板 5 个预设、Dark/White 背景、自定义 hex 输入、Reset；面板内降级说明 |
 | `?ui=pick` | `ui-pick.png` | Pick 面板（粒度/集合操作）、pick mode strip；抽屉折叠 |
-| `?ui=more` | `ui-more.png` | More 搜索与 All/Available/Planned 过滤、P1 engine pending 标记 |
+| `?ui=more` | `ui-more.png` | More 搜索与 All/Available/Planned 过滤（历史基线；当时 P1 工具为占位，阶段 6 已替换为真实面板） |
 | `?ui=context` | `ui-context.png` | 3D 右键菜单（配体命中）：7 项动作、焦点在首项 |
 | `?ui=toast` | `ui-toast.png` | Toast 提示及关闭按钮 |
 | `?ui=palette` | `ui-palette.png` | 命令面板：PDB 结构/对象/工具/命令分组与相位/可用性徽标 |
@@ -174,7 +248,7 @@ dist/assets/index-Cp7RE_Ir.js   301.93 kB │ gzip: 87.92 kB
 1. **Pick 粒度/集合操作的契约通道**：已按 main `04c5cf1` 的契约落地——`StudioViewState` 的 `pickGranularity`/`pickMode` 与 `StudioApi.setPickGranularity`/`setPickMode` 由 mock store 默认持有；Pick 面板与 Viewport HUD 均读取 `useStudio()`，不再写 uiStore/localStorage。真实引擎需在 3D 拾取时消费这两个字段。
 2. **失败命令的 Console 记录**：mock 的 `executeCommand` 失败时没有向 `consoleLog` 追加错误条目，当前只有内联错误条和兼容性徽标；真实引擎需按 `docs/plan-v0.4.md:643-668` 在失败时写入 Console 日志。
 3. **`Promise<void>` 类操作的失败上报**：`runPocket` / `runInteractions` / `runRecipe` / `capturePng` / `openProjectFile` 的签名是 `Promise<void>`，UI 以 reject 作为失败信号（`safeCall` 转 toast）。若引擎返回 resolved 却内部失败，UI 无法感知；引擎须在失败时 reject 并保持/回滚状态。`loadFile` 返回 `CommandOutcomeView`，UI 对 resolved `status === 'error'` 也会弹 toast。
-4. **P1/P2/P3 范围**：Superpose / Clipping / Scenes 按 Chief 口径标记为 `P1 · not implemented`；More 中的 P2（SASA、find pockets、validation 等）和 P3（send to）显示为 planned/不可用，未实现。
+4. **P1/P2/P3 范围（历史基线记录）**：当时 Superpose / Clipping / Scenes 标记为 `P1 · not implemented`；阶段 6 已实现这三块与 PML 子集（见上文阶段 6/7 章节）。More 中的 P2（SASA、find pockets、validation 等）和 P3（send to）仍为 planned/不可用，未实现。
 5. **Label 动作**：HUD Label 菜单通过 `executeCommand('label ...')` 执行（无独立 label API）；mock 下会返回 `Mock: engine not ready` 错。
 6. **真实 3D 场景**：仍待 Fixer 将 Mol* 引擎挂载到 `#molstudio-viewport`；本分支只保证容器为空且 overlay 不拦截画布交互（仅覆盖区域接收指针事件）。
 7. **测试套件**：仓库当前无 `tests/` 目录/测试文件（`npm test` 会因无测试文件报错），所以未运行 vitest；交互验证由一次性 Playwright 探针（位于 `/tmp/ms-probe/`，不提交）完成。

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Activity, X } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
+import { quoteSel } from '@/selection/apply';
 import type { OverlayInfo, TargetRef } from '@/domain/types';
 import './SequenceBar.css';
 
@@ -24,19 +25,11 @@ interface TrackMarker {
 
 export function SequenceBar() {
   const objects = useStudio((state) => state.objects);
-  const outliner = useStudio((state) => state.outliner);
+  const chains = useStudio((state) => state.chains);
   const namedSelections = useStudio((state) => state.namedSelections);
   const overlays = useStudio((state) => state.overlays);
   const selection = useStudio((state) => state.selection);
   const activeTool = useStudio((state) => state.activeTool);
-  const [activeChainKey, setActiveChainKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!activeChainKey) return;
-    const [objectId] = activeChainKey.split('::');
-    if (!objects.some((object) => object.id === objectId)) setActiveChainKey(null);
-  }, [objects, activeChainKey]);
-
   const markers = useMemo<TrackMarker[]>(() => {
     const selectionMarkers = namedSelections.map((selectionItem) => ({
       id: `sel:${selectionItem.id}`,
@@ -69,9 +62,15 @@ export function SequenceBar() {
   const selectionActive = selection.atomCount > 0;
 
   const selectChain = (objectId: string, chain: string) => {
-    const key = `${objectId}::${chain}`;
-    setActiveChainKey(key);
-    void safeCall(() => studioApi.selectTarget({ kind: 'chain', objectId, chain }), 'Select chain');
+    void safeCall(
+      () =>
+        studioApi.selectTarget({
+          kind: 'expression',
+          expression: `(object ${quoteSel(objectId)} and chain ${quoteSel(chain)})`,
+          label: `Chain ${chain}`,
+        }),
+      'Select chain',
+    );
   };
 
   const handleMarker = (marker: TrackMarker) => {
@@ -101,18 +100,22 @@ export function SequenceBar() {
                   {object.name}
                 </span>
                 {object.chains.map((chain) => {
-                  const key = `${object.id}::${chain}`;
-                  const active = activeChainKey === key;
-                  const chainRow = outliner.find(
-                    (row) => row.kind === 'chain' && row.target.kind === 'chain' && row.target.objectId === object.id && row.target.chain === chain,
+                  const chainSummary = chains.find(
+                    (entry) => entry.objectId === object.id && entry.chain === chain,
                   );
+                  const active = (chainSummary?.selectedAtomCount ?? 0) > 0;
+                  const atomCount = chainSummary?.atomCount ?? 0;
+                  const selectedAtomCount = chainSummary?.selectedAtomCount ?? 0;
+                  const title = active
+                    ? `Chain ${chain} · ${selectedAtomCount}/${atomCount} atoms selected — click to replace selection with this chain`
+                    : `Chain ${chain} · ${atomCount} atoms — click to select this chain`;
                   return (
                     <button
                       key={chain}
                       type="button"
                       className={classNames('ms-seq__chain', active && 'is-active')}
                       aria-pressed={active}
-                      title={`Chain ${chain}${chainRow ? ` · ${chainRow.atomCount ?? '?'} atoms` : ''} — click to focus`}
+                      title={title}
                       onClick={() => selectChain(object.id, chain)}
                     >
                       {chain}
@@ -166,8 +169,8 @@ export function SequenceBar() {
       <div
         className="ms-seq__track"
         role="img"
-        aria-label={`1D analysis track placeholder${markers.length ? `, ${markers.length} active markers` : ', no markers'}`}
-        title="Residue-level 1D analysis track (placeholder in P0) — pocket, ligand contacts and planned P2 annotations map here"
+        aria-label={`Read-only 1D analysis track${markers.length ? `, ${markers.length} active markers` : ', no markers'}`}
+        title="Read-only 1D analysis track — active result and selection markers are listed here; sequence annotations are not implemented"
       >
         {markers.map((marker) => (
           <span

@@ -69,14 +69,37 @@
   flex: none;
 }
 
+.ms-tool-panel:focus {
+  outline: none;
+}
+
+.ms-tool-panel:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: -2px;
+}
+
+/* The body is the only scrolling region. A fixed footer below it never
+ * overlaps controls, and edge fades signal hidden content on either side. */
+.ms-tool-panel__scroll {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .ms-tool-panel__body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 8px;
+  min-height: 0;
   padding: 12px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ms-border-3) transparent;
 }
 
 /* Keep each control at its designed height when the panel body scrolls on
@@ -92,35 +115,48 @@
   line-height: var(--ms-lh-snug);
 }
 
-/* The note is a sticky footer inside the panel's scroll area: long lists
- * scroll beneath it and never clip it at the panel's bottom edge. */
-.ms-tool-panel__note {
-  position: sticky;
-  bottom: -10px;
+.ms-tool-panel__fade {
+  position: absolute;
+  right: 0;
+  left: 0;
   z-index: 1;
+  height: 24px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ms-dur-fast) var(--ms-ease);
+}
+
+.ms-tool-panel__fade--top {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--ms-bg-2) 96%, transparent),
+    transparent
+  );
+}
+
+.ms-tool-panel__fade--bottom {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--ms-bg-2) 96%, transparent),
+    transparent
+  );
+}
+
+.ms-tool-panel__fade.is-visible {
+  opacity: 1;
+}
+
+.ms-tool-panel__note {
   flex: none;
-  margin: 0 -12px -12px;
-  padding: 8px 12px 12px;
+  margin: 0;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--ms-border-1);
   background: var(--ms-bg-2);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
   line-height: 1.45;
-}
-
-.ms-tool-panel__note::before {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: 100%;
-  left: 0;
-  height: 16px;
-  background: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--ms-bg-2) 94%, transparent),
-    transparent
-  );
-  pointer-events: none;
 }
 
 .ms-tool-panel__actions {
@@ -253,15 +289,20 @@
   gap: 8px;
 }
 
-/* Coming soon placeholder */
-.ms-coming-soon {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+/* Compact empty states inside the narrow tool panels */
+.ms-tool-panel .ms-empty {
+  gap: 6px;
+  padding: 16px 8px;
 }
 
-.ms-coming-soon > .ms-badge {
-  align-self: flex-start;
+.ms-tool-panel .ms-empty__title {
+  font-size: var(--ms-fs-sm);
+}
+
+.ms-tool-panel .ms-empty p {
+  margin: 0;
+  font-size: var(--ms-fs-xs);
+  line-height: 1.45;
 }
 
 /* Recipes */
@@ -647,6 +688,159 @@
   align-self: center;
   color: var(--ms-text-4);
   font-size: var(--ms-fs-sm);
+}
+
+.ms-panel-form__actions--split {
+  display: flex;
+  justify-content: stretch;
+  gap: 8px;
+}
+
+.ms-panel-form__actions--split > .ms-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.ms-panel-form__grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.ms-textarea {
+  height: auto;
+  min-height: 76px;
+  padding: 6px 8px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+/* P1 tool panels: stat grid, scene list */
+.ms-p1-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ms-p1-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-input);
+}
+
+.ms-p1-stat__label {
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  line-height: 1.2;
+}
+
+.ms-p1-stat__value {
+  color: var(--ms-text-1);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ms-p1-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ms-p1-pairs__scroll {
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-input);
+}
+
+.ms-p1-pairs__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  line-height: 1.4;
+}
+
+.ms-p1-pairs__table th,
+.ms-p1-pairs__table td {
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.ms-p1-pairs__table th {
+  position: sticky;
+  top: 0;
+  background: var(--ms-bg-1);
+  color: var(--ms-text-3);
+  font-family: var(--ms-font-sans);
+  font-weight: var(--ms-fw-medium);
+  border-bottom: 1px solid var(--ms-border-1);
+}
+
+.ms-p1-pairs__table td + td,
+.ms-p1-pairs__table th + th {
+  border-left: 1px solid var(--ms-border-1);
+}
+
+.ms-p1-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ms-p1-list__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-1);
+}
+
+.ms-p1-list__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ms-p1-list__name {
+  color: var(--ms-text-1);
+  font-size: var(--ms-fs-sm);
+  font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-snug);
+  overflow-wrap: anywhere;
+}
+
+.ms-p1-list__meta {
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  line-height: 1.3;
+}
+
+.ms-p1-list__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ms-p1-list__actions > .ms-btn {
+  margin-right: auto;
 }
 
 @media (max-width: 700px) {

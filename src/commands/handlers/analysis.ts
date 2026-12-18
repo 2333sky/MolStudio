@@ -90,6 +90,87 @@ function distanceBetweenAtoms(a: FlatAtom, b: FlatAtom): number {
   return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+/**
+ * Closest pair between two atom sets via a spatial hash grid over `right`,
+ * expanding ring search per left atom. Avoids the O(n×m) brute force for
+ * large selections while returning the exact same pair (ties keep the first
+ * pair in left-then-right iteration order, matching the old brute force).
+ */
+export function closestPairBetween(
+  left: FlatAtom[],
+  right: FlatAtom[],
+): { pair: [FlatAtom, FlatAtom]; dist: number } | null {
+  if (left.length === 0 || right.length === 0) return null;
+  const CELL = 4;
+  const cellOf = (v: number): number => Math.floor(v / CELL);
+  const grid = new Map<string, FlatAtom[]>();
+  let minCx = Infinity, minCy = Infinity, minCz = Infinity;
+  let maxCx = -Infinity, maxCy = -Infinity, maxCz = -Infinity;
+  for (const b of right) {
+    const cx = cellOf(b.atom.x), cy = cellOf(b.atom.y), cz = cellOf(b.atom.z);
+    const key = `${cx}:${cy}:${cz}`;
+    const bucket = grid.get(key);
+    if (bucket) bucket.push(b);
+    else grid.set(key, [b]);
+    if (cx < minCx) minCx = cx;
+    if (cy < minCy) minCy = cy;
+    if (cz < minCz) minCz = cz;
+    if (cx > maxCx) maxCx = cx;
+    if (cy > maxCy) maxCy = cy;
+    if (cz > maxCz) maxCz = cz;
+  }
+  let best = Infinity;
+  let bestPair: [FlatAtom, FlatAtom] | null = null;
+  for (const a of left) {
+    const cx = cellOf(a.atom.x), cy = cellOf(a.atom.y), cz = cellOf(a.atom.z);
+    // Largest ring that can still intersect the grid's bounding box.
+    const maxRing = Math.max(
+      cx - minCx, maxCx - cx,
+      cy - minCy, maxCy - cy,
+      cz - minCz, maxCz - cz,
+      0,
+    );
+    // Sparse-grid fallback: when the ring cube would visit far more cells
+    // than actually exist (e.g. two distant clusters), scan occupied buckets
+    // directly instead of iterating mostly-empty rings.
+    if ((2 * maxRing + 1) ** 3 > grid.size * 8) {
+      for (const bucket of grid.values()) {
+        for (const b of bucket) {
+          if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
+          const d = distanceBetweenAtoms(a, b);
+          if (d < best) {
+            best = d;
+            bestPair = [a, b];
+          }
+        }
+      }
+      continue;
+    }
+    for (let r = 0; r <= maxRing; r++) {
+      // Any atom in ring r is at least (r-1)*CELL away from a.
+      if (r > 0 && (r - 1) * CELL >= best) break;
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dz = -r; dz <= r; dz++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) !== r) continue;
+            const bucket = grid.get(`${cx + dx}:${cy + dy}:${cz + dz}`);
+            if (!bucket) continue;
+            for (const b of bucket) {
+              if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
+              const d = distanceBetweenAtoms(a, b);
+              if (d < best) {
+                best = d;
+                bestPair = [a, b];
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return bestPair ? { pair: bestPair, dist: best } : null;
+}
+
 function validateMeasurementName(raw: string, command: string): string {
   const name = raw.trim();
   if (!name) throw new Error(`${command}: measurement name must not be empty.`);
@@ -118,24 +199,13 @@ function runMeasurement(ctx: CommandContext, job: MeasurementJob): CommandRunRes
     if (left.length === 1 && right.length === 1) {
       chosen = [left[0], right[0]];
     } else {
-      let best: [FlatAtom, FlatAtom] | null = null;
-      let bestDist = Infinity;
-      for (const a of left) {
-        for (const b of right) {
-          if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
-          const d = distanceBetweenAtoms(a, b);
-          if (d < bestDist) {
-            bestDist = d;
-            best = [a, b];
-          }
-        }
-      }
-      if (!best) {
+      const closest = closestPairBetween(left, right);
+      if (!closest) {
         throw new Error(
           `${job.command}: the two selections contain only the same atom; nothing to measure.`,
         );
       }
-      chosen = best;
+      chosen = closest.pair;
       if (left.length * right.length > 1) {
         warnings.push(
           `Measured the closest pair between ${left.length} and ${right.length} atoms.`,
@@ -295,8 +365,6 @@ function resolvePocketArgs(args: string[], command: string, usage: string): Pock
 }
 
 function currentSelectionOrError(ctx: CommandContext, command: string, hint: string): AtomSelection {
-  const current = ctx.resolveSelection('all');
-  void current;
   const sel = ctx.state.currentSelection;
   if (selectionSize(sel) === 0) {
     throw new Error(`${command}: no selection. ${hint}`);

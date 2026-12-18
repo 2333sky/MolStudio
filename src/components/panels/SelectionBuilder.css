@@ -1,0 +1,236 @@
+/* Selection builder and Pick panel sections. */
+
+.ms-tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-tool-section + .ms-tool-section {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ms-border-1);
+}
+
+.ms-builder__section-title {
+  margin: 0;
+  color: var(--ms-text-2);
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-snug);
+}
+
+.ms-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-builder__clauses {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-builder__clause {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-input);
+}
+
+.ms-builder__clause-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding-right: 28px;
+}
+
+.ms-builder__connector {
+  flex: none;
+  width: auto;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  font-size: var(--ms-fs-2xs);
+}
+
+.ms-builder__not {
+  flex: none;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 6px;
+  border-color: var(--ms-border-2);
+  background: transparent;
+  color: var(--ms-text-2);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  letter-spacing: 0;
+}
+
+.ms-builder__not.is-active,
+.ms-builder__not[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--ms-bg-accent-softer);
+  color: var(--ms-accent-strong);
+  box-shadow: inset 0 0 0 1px var(--ms-accent);
+}
+
+.ms-builder__clause-label {
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-snug);
+  white-space: nowrap;
+}
+
+.ms-builder__remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.ms-builder__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-builder__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ms-builder__field .ms-field__label {
+  overflow-wrap: anywhere;
+}
+
+.ms-builder__field .ms-input,
+.ms-builder__field .ms-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.ms-builder__add-row {
+  display: flex;
+}
+
+.ms-builder__add {
+  align-self: flex-start;
+  color: var(--ms-text-2);
+}
+
+.ms-builder__output {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-builder__preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.ms-builder__preview-label {
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+}
+
+.ms-builder__count {
+  color: var(--ms-text-2);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-xs);
+  line-height: var(--ms-lh-snug);
+  text-align: right;
+}
+
+.ms-builder__count--pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ms-text-3);
+  font-family: var(--ms-font-sans);
+}
+
+.ms-builder__count--warn {
+  color: var(--ms-warning-strong);
+}
+
+.ms-builder__hint {
+  margin: 0;
+}
+
+.ms-builder__error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ms-builder__expr-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ms-builder__expr-label {
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+}
+
+.ms-builder__expr {
+  display: block;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-xs);
+  background: var(--ms-bg-input);
+  color: var(--ms-text-2);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-xs);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ms-builder__expr.is-placeholder {
+  color: var(--ms-text-3);
+}
+
+.ms-builder__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ms-builder__save-form {
+  margin: 0;
+}
+
+.ms-builder__live {
+  margin: 0;
+  font-size: var(--ms-fs-2xs);
+  line-height: var(--ms-lh-snug);
+}
+
+/* The first save-form field aligns with the rest of the builder rhythm. */
+.ms-builder__save-form > .ms-field__label {
+  display: block;
+}

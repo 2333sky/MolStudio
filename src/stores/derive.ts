@@ -37,6 +37,7 @@ import type {
   ToolId,
 } from '../domain/types';
 import { countSelectionResidues } from '../selection/evaluate';
+import { computeMeasurement } from '../tools/geometry';
 import { listRecipes } from '../tools/recipes';
 import type {
   ViewerOverlayMarker,
@@ -52,6 +53,7 @@ export interface DeriveInput {
   busy: { label: string; progress?: number } | null;
   consoleLog: ConsoleEntry[];
   scriptLines: string[];
+  events: import('../domain/types').CommandEventLogEntry[];
   commandHistory: string[];
   ghostEcho: string | null;
   activeTool: ToolId | null;
@@ -82,11 +84,13 @@ function toStudioObject(o: DomainObject): StudioObject {
     atomCount: o.atoms.length,
     residueCount: o.residueCount,
     chains: [...o.chains],
+    ligandInstances: o.ligandInstances.map((lig) => ({ ...lig })),
     sourceUrl: o.sourceUrl,
     sourceHash: o.sourceHash,
     revision: o.revision,
     hasLigand: o.hasLigand,
     hasPlddt: o.hasPlddt,
+    superposed: Boolean(o.superpose),
   };
 }
 
@@ -174,7 +178,8 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
     color: null,
     colorMixed: true,
     activeReps: allReps,
-    selectionActive: selectionSize(domain.currentSelection) > 0,
+    // The virtual `all` row never shows a selected/partial state.
+    selectionActive: false,
   });
 
   for (const obj of domain.objects) {
@@ -195,49 +200,8 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       activeReps: activeRepsFor(objMasks),
       selectionActive: selectionTouches(domain.currentSelection, obj.id),
       atomCount: obj.atoms.length,
+      residueCount: obj.residueCount,
     });
-
-    for (const chain of obj.chains) {
-      const chainKeys = new Set<string>();
-      for (const atom of obj.atoms) if (atom.chain === chain) chainKeys.add(atom.key);
-      const cDom = dominantColor(objColors, chainKeys);
-      rows.push({
-        id: `chain:${obj.id}:${chain}`,
-        kind: 'chain',
-        label: `Chain ${chain}`,
-        depth: 1,
-        target: { kind: 'chain', objectId: obj.id, chain },
-        visible,
-        color: cDom.color,
-        colorMixed: cDom.mixed,
-        activeReps: activeRepsFor(objMasks, chainKeys),
-        selectionActive: selectionTouches(domain.currentSelection, obj.id, chainKeys),
-        atomCount: chainKeys.size,
-      });
-    }
-
-    for (const lig of obj.ligandInstances) {
-      const ligKeys = new Set<string>();
-      for (const atom of obj.atoms) {
-        if (atom.chain === lig.chain && atom.resi === lig.resi && atom.resn === lig.resn) {
-          ligKeys.add(atom.key);
-        }
-      }
-      const lDom = dominantColor(objColors, ligKeys);
-      rows.push({
-        id: `lig:${obj.id}:${lig.id}`,
-        kind: 'ligand',
-        label: lig.label,
-        depth: 1,
-        target: { kind: 'ligand', objectId: obj.id, ligandId: lig.resn, label: lig.label },
-        visible,
-        color: lDom.color,
-        colorMixed: lDom.mixed,
-        activeReps: activeRepsFor(objMasks, ligKeys),
-        selectionActive: selectionTouches(domain.currentSelection, obj.id, ligKeys),
-        atomCount: ligKeys.size,
-      });
-    }
   }
 
   const selectedCount = selectionSize(domain.currentSelection);
@@ -320,6 +284,7 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       activeReps: reps,
       selectionActive: false,
       atomCount: count,
+      residueCount: countSelectionResidues(sel.members, domain.objects),
       expression: sel.expression,
       highlighted: sel.highlightEnabled,
     });
@@ -381,6 +346,20 @@ export function deriveView(input: DeriveInput): StudioViewState {
     atoms += obj.atoms.length;
     residues += obj.residueCount;
   }
+  const chains: StudioViewState['chains'] = [];
+  for (const obj of domain.objects) {
+    const sel = domain.currentSelection.get(obj.id);
+    for (const chain of obj.chains) {
+      let atomCount = 0;
+      let selectedAtomCount = 0;
+      for (const atom of obj.atoms) {
+        if (atom.chain !== chain) continue;
+        atomCount++;
+        if (sel?.has(atom.key)) selectedAtomCount++;
+      }
+      if (atomCount > 0) chains.push({ objectId: obj.id, chain, atomCount, selectedAtomCount });
+    }
+  }
   const recipes = listRecipes({ objects: domain.objects, currentSelection: domain.currentSelection });
 
   return {
@@ -389,6 +368,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     busy: input.busy,
     objects,
     outliner: deriveOutliner(domain),
+    chains,
     namedSelections,
     selection,
     results,
@@ -396,6 +376,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     overlays,
     consoleLog: input.consoleLog,
     scriptLines: input.scriptLines,
+    events: input.events,
     commandHistory: input.commandHistory,
     ghostEcho: input.ghostEcho,
     activeTool: input.activeTool,
@@ -408,6 +389,16 @@ export function deriveView(input: DeriveInput): StudioViewState {
     xrayPeek: input.xrayPeek,
     profile: input.profile,
     lighting: { ...domain.lighting },
+    clipping: { ...domain.clipping },
+    cameraMode: domain.cameraMode,
+    stickRadius: domain.stickRadius,
+    scenes: domain.scenes.map((s) => ({
+      id: s.id,
+      name: s.name,
+      createdAt: s.createdAt,
+      hasCamera: s.camera !== null,
+      clipping: { ...s.clipping },
+    })),
     drawer: input.drawer,
     rightCollapsed: input.rightCollapsed,
     sequenceVisible: input.sequenceVisible,
@@ -434,12 +425,33 @@ function atomsOfSelection(domain: DomainState, selection: AtomSelection): { obje
   return out;
 }
 
+// Measurement labels are recomputed from current atom coordinates so that
+// transforms (e.g. superpose) keep the displayed value in sync with geometry.
+// Falls back to the stored value when atoms are gone or geometry is degenerate.
+function measurementLabel(domain: DomainState, m: DomainState['measurements'][number]): string {
+  let value = m.value;
+  let unit = m.unit;
+  try {
+    const points = m.atoms.map((ref) => {
+      const atom = findObject(domain, ref.objectId)?.byKey.get(ref.key);
+      if (!atom) throw new Error('atom missing');
+      return { x: atom.x, y: atom.y, z: atom.z };
+    });
+    const live = computeMeasurement(m.kind, points);
+    value = live.value;
+    unit = live.unit;
+  } catch {
+    // keep stored value
+  }
+  return `${value.toFixed(2)}${unit === '°' ? '°' : ' Å'}`;
+}
+
 function overlaySegments(domain: DomainState, overlayId: string): ViewerOverlaySegment[] {
   const segments: ViewerOverlaySegment[] = [];
   const measurements = domain.measurements.filter((m) => m.overlayId === overlayId);
   for (const m of measurements) {
     if (m.atoms.length < 2) continue;
-    const label = `${m.value.toFixed(2)}${m.unit === '°' ? '°' : ' Å'}`;
+    const label = measurementLabel(domain, m);
     if (m.kind === 'dihedral' && m.atoms.length >= 4) {
       segments.push({ from: { objectId: m.atoms[0].objectId, key: m.atoms[0].key }, to: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, dashed: true });
       segments.push({ from: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, to: { objectId: m.atoms[2].objectId, key: m.atoms[2].key }, label, dashed: false });
@@ -564,6 +576,9 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     overlays,
     background: domain.lighting.background,
     lighting: domain.lighting.preset as LightingPreset,
+    clipping: { ...domain.clipping },
+    cameraMode: domain.cameraMode,
+    stickRadius: domain.stickRadius,
   };
 }
 

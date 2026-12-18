@@ -34,6 +34,10 @@ interface PopoverProps {
   autoFocus?: boolean;
   children: ReactNode;
   id?: string;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
+  /** Called with the element Popover is about to restore focus to on unmount. */
+  onRestoreFocus?: (target: HTMLElement) => void;
 }
 
 interface Position {
@@ -109,9 +113,11 @@ export function Popover({
   autoFocus = true,
   children,
   id,
+  onPointerEnter,
+  onPointerLeave,
+  onRestoreFocus,
 }: PopoverProps) {
   const contentRef = useRef<HTMLDivElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<Position | null>(null);
 
   const updatePosition = useCallback(() => {
@@ -151,29 +157,32 @@ export function Popover({
   }, [anchor, onClose]);
 
   const hasFocused = useRef(false);
+  const onRestoreFocusRef = useRef(onRestoreFocus);
+  onRestoreFocusRef.current = onRestoreFocus;
 
   useEffect(() => {
-    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!autoFocus) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return () => {
-      const previous = previousFocus.current;
-      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+      if (previous && previous.isConnected) {
+        onRestoreFocusRef.current?.(previous);
+        previous.focus({ preventScroll: true });
+      }
     };
-  }, []);
+  }, [autoFocus]);
 
   // The panel starts hidden until its position is measured; browsers refuse
   // to focus descendants of visibility:hidden content. Move focus only after
   // the first visible layout commit, and only once.
   useEffect(() => {
-    if (position === null || hasFocused.current) return;
+    if (!autoFocus || position === null || hasFocused.current) return;
     const content = contentRef.current;
     if (!content) return;
     hasFocused.current = true;
-    if (autoFocus) {
-      const preferred = content.querySelector<HTMLElement>(
-        '[data-autofocus], [role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled]), button:not([disabled]), input:not([disabled]), select:not([disabled])',
-      );
-      (preferred ?? content).focus({ preventScroll: true });
-    }
+    const preferred = content.querySelector<HTMLElement>(
+      '[data-autofocus], [role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled]), button:not([disabled]), input:not([disabled]), select:not([disabled])',
+    );
+    (preferred ?? content).focus({ preventScroll: true });
   }, [position, autoFocus]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -228,6 +237,8 @@ export function Popover({
       role={role}
       aria-label={ariaLabel}
       tabIndex={-1}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       onKeyDown={handleKeyDown}
       data-popover=""
     >

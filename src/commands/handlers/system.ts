@@ -165,17 +165,24 @@ export function buildHelpMessage(
     if (!spec) {
       throw new Error(`Unknown command '${name}'. Run "help" for the command list.`);
     }
-    return `${spec.usage} — ${spec.summary} [${spec.compatibility}${spec.phase === 'p1' ? ', P1 not available' : ''}]`;
+    return `${spec.usage} — ${spec.summary} [${spec.compatibility}${spec.compatibility === 'unsupported' ? ', not available' : ''}]`;
   }
   const groups = new Map<string, string[]>();
   for (const spec of specs) {
-    const key = spec.phase === 'p0' ? 'P0' : spec.phase === 'extension' ? 'Extensions' : 'P1 (not available)';
+    const key =
+      spec.phase === 'p0'
+        ? 'P0'
+        : spec.phase === 'extension'
+          ? 'Extensions'
+          : spec.compatibility === 'unsupported'
+            ? 'P1 (unsupported)'
+            : 'P1';
     const arr = groups.get(key) ?? [];
     arr.push(spec.usage);
     groups.set(key, arr);
   }
   const lines: string[] = ['MolStudio commands:'];
-  for (const key of ['P0', 'Extensions', 'P1 (not available)']) {
+  for (const key of ['P0', 'Extensions', 'P1', 'P1 (unsupported)']) {
     const list = groups.get(key);
     if (!list || !list.length) continue;
     lines.push('', `[${key}]`);

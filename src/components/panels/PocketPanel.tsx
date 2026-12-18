@@ -2,15 +2,16 @@ import { CircleAlert, LoaderCircle, Target } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { safeCall } from '@/app/actions';
 import type { TargetRef } from '@/domain/types';
+import { quoteSel } from '@/selection/apply';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { ToolPanel } from './ToolPanel';
+import { OpenStructureButton } from './OpenStructureButton';
 
 const MIN_CUTOFF = 0.5;
 const MAX_CUTOFF = 20;
 
 export function PocketPanel() {
   const objects = useStudio((state) => state.objects);
-  const outliner = useStudio((state) => state.outliner);
   const selection = useStudio((state) => state.selection);
 
   const [cutoff, setCutoff] = useState('5.0');
@@ -19,8 +20,24 @@ export function PocketPanel() {
   const [running, setRunning] = useState(false);
 
   const ligandRows = useMemo(
-    () => outliner.filter((row) => row.kind === 'ligand'),
-    [outliner],
+    () =>
+      objects.flatMap((object) =>
+        object.ligandInstances.map((lig) => {
+          const expression = `(object ${quoteSel(object.id)} and chain ${quoteSel(lig.chain)} and resi ${lig.resi} and resn ${quoteSel(lig.resn)})`;
+          const label = `${lig.resn} ${lig.chain}:${lig.resi}`;
+          return {
+            id: `lig:${object.id}:${lig.id}`,
+            label,
+            expression,
+            target: {
+              kind: 'expression',
+              expression,
+              label,
+            } as TargetRef,
+          };
+        }),
+      ),
+    [objects],
   );
 
   const effectiveReference =
@@ -58,8 +75,38 @@ export function PocketPanel() {
     setRunning(false);
   };
 
+  if (!hasObjects) {
+    return (
+      <ToolPanel toolId="pocket" title="Pocket" icon={Target}>
+        <div className="ms-empty" data-testid="pocket-empty">
+          <span className="ms-empty__icon" aria-hidden="true">
+            <Target size={18} />
+          </span>
+          <div className="ms-empty__title">No structures to search</div>
+          <p>
+            Pocket collects residues near a ligand or selection. Open a PDB structure first, then
+            choose a reference and cutoff.
+          </p>
+          <div className="ms-empty__actions">
+            <OpenStructureButton />
+          </div>
+        </div>
+      </ToolPanel>
+    );
+  }
+
   return (
-    <ToolPanel toolId="pocket" title="Pocket" icon={Target}>
+    <ToolPanel
+      toolId="pocket"
+      title="Pocket"
+      icon={Target}
+      note={
+        <>
+          Residue rows appear in the Results drawer and the pocket overlay is listed under Active
+          Overlays. The reference version is recorded with the result.
+        </>
+      }
+    >
       <p className="ms-tool-panel__desc">
         Collect residues within a distance cutoff of a ligand or the current selection, expanded to
         whole residues.
@@ -115,9 +162,7 @@ export function PocketPanel() {
           </p>
         ) : null}
 
-        {!hasObjects ? (
-          <p className="ms-hint">Load a structure before running Pocket.</p>
-        ) : effectiveReference === 'auto' && !autoReferenceUsable ? (
+        {effectiveReference === 'auto' && !autoReferenceUsable ? (
           <p className="ms-hint">
             No ligand was detected in the loaded structure. Make a selection and choose it as the
             reference above.
@@ -143,11 +188,6 @@ export function PocketPanel() {
           )}
         </button>
       </form>
-
-      <p className="ms-tool-panel__note">
-        Residue rows appear in the Results drawer and the pocket overlay is listed under Active
-        Overlays. The reference version is recorded with the result.
-      </p>
     </ToolPanel>
   );
 }
