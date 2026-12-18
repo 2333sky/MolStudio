@@ -142,7 +142,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `png` | `png [filename]` | approximate | 单元测试/E2E 2× 实拍 | 浏览器视口 PNG；文件名可选，无宽高/dpi/ray 参数 |
 | `png` | `png <file>, <width>, <height>, ...` | unsupported | 参数校验 | 多于 1 个参数报 `Usage: png [filename]` |
 | `help` | `help [command]` | extension | 单元测试/E2E | MolStudio 帮助，含兼容标签 |
-| `undo` / `redo` | `undo` / `redo` | extension | 单元测试 | MolStudio 命令历史，与 PyMOL 构象历史不同 |
+| `undo` / `redo` | `undo` / `redo` | extension | 单元测试 | MolStudio 命令历史，与 PyMOL 构象历史不同；Atomic 脚本内显式拒绝（整批回滚），单命令与非原子脚本可用 |
 | `pocket` | `pocket [selection]` 等参数 | extension | 单元测试/E2E/验证记录 | 口袋几何启发式，详见 `docs/verification.md` |
 | `interactions` | `interactions [selection][, distance]` | extension | 单元测试/E2E/验证记录 | 相互作用几何启发式，无氢时警告 |
 | `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white` |
@@ -156,7 +156,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `scene` | `scene store, name` / `scene recall, name` | approximate | 单元测试（含挂载 viewer 相机恢复） | 保存/恢复相机、裁剪、光照、stick 半径、对象可见性/表示/颜色/标签；重复名与未知名报错 |
 | `scene` | `scene rename, old, new` / `scene delete, name` / `scene list` | approximate | 单元测试 | 重命名保持稳定 scene id；删除与列出为 MolStudio 扩展行为 |
 | `scene` | `scene` 其他动作/参数 | unsupported | 单元测试 | 显式报错 `Usage:` |
-| `superpose` | `superpose mobile, reference[, fit=backbone 或 ca]` | extension | 单元测试（已知刚体变换恢复、undo/redo、restore、provenance）+ 真实浏览器 E2E | 序列配对自动选择链对；不足 3 对报错；显式原子对仅面板/API；源必须为 PDB/mmCIF 且坐标行与已加载原子数一致，多模型/不可改写源及携带此类元数据的旧项目在提交前显式拒绝（旧项目通过 `Open project` 提示错误，原项目不变） |
+| `superpose` | `superpose mobile, reference[, fit=backbone 或 ca]` | extension | 单元测试（已知刚体变换恢复、undo/redo、restore、provenance）+ 真实浏览器 E2E | 序列配对自动选择链对，并列同分歧义以 warning 提示改用显式原子对（仍确定性取首个）；不足 3 对报错；显式原子对仅面板/API；源必须为 PDB/mmCIF 且坐标行与已加载原子逐行身份对账（chain/resi/resn/name/altloc 多集合），多模型/不可改写源及携带此类元数据的旧项目在提交前显式拒绝（旧项目通过 `Open project` 提示错误，原项目不变） |
 | `orient` / `view` / `save` / `align` | 任意参数 | unsupported | 单元测试 | 显式报错「not available in this build」；不写入 Script |
 | 未知命令 | 任意 | unsupported | parser/命令测试 | 报 `Unknown command`，不提交状态、不写 Script |
 | 参数数量/类型错误 | 任意命令的非法参数 | unsupported（错误路径） | 单元测试 | 显式 `Usage:` / 类型错误信息，不静默修正 |

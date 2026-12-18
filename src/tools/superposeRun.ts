@@ -1,6 +1,6 @@
 import type { AtomRecord, AtomSelection } from '../domain/atoms';
 import type { DomainObject, DomainState } from '../domain/state';
-import { transformSourceCoordinates } from '../domain/sourceTransform';
+import { atomIdentity, transformSourceCoordinates } from '../domain/sourceTransform';
 import {
   addResult,
   findObject,
@@ -63,7 +63,13 @@ const EMPTY_PREVIEW = {
  */
 export function superposeRewriteError(mobile: DomainObject, transform: RigidTransform): string | null {
   try {
-    transformSourceCoordinates(mobile.format, mobile.sourceText, transform, mobile.atoms.length);
+    transformSourceCoordinates(
+      mobile.format,
+      mobile.sourceText,
+      transform,
+      mobile.atoms.length,
+      mobile.atoms.map(atomIdentity),
+    );
     return null;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -98,12 +104,19 @@ export function buildSuperposePlan(state: DomainState, params: SuperposeParams):
     let rejected = 0;
     let alignedResidues = 0;
     let chainPair: [string, string] | undefined;
+    const warnings: string[] = [];
     if (params.method === 'sequence') {
       const matched = matchSequencePairs(mobile, reference, params.fitAtoms);
       pairs = matched.pairs;
       rejected = matched.rejected;
       alignedResidues = matched.alignedResidues;
       chainPair = matched.chainPair;
+      if (matched.ambiguousChainPairs && matched.ambiguousChainPairs.length > 1) {
+        const options = matched.ambiguousChainPairs.map(([m, r]) => `${m}→${r}`).join(', ');
+        warnings.push(
+          `Sequence matching found ${matched.ambiguousChainPairs.length} equally scoring chain pairs (${options}); picked ${matched.chainPair?.join('→')} deterministically. Use explicit atom pairs to disambiguate.`,
+        );
+      }
     } else {
       const entries = params.explicitPairs ?? [];
       if (entries.length === 0) {
@@ -132,6 +145,7 @@ export function buildSuperposePlan(state: DomainState, params: SuperposeParams):
       rmsdAfter: fitted.rmsdAfter,
       alignedResidues,
       ...(chainPair ? { chainPair } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
       matchedPairs: pairs.map((pair) => ({ mobileKey: pair.mobileKey, referenceKey: pair.referenceKey })),
       transform: {
         rotation: matrixToArray(fitted.fit.rotation),
@@ -231,6 +245,7 @@ export function applySuperposeToState(
     rows,
     warnings: [
       'Rigid fit uses Horn quaternion least squares on the listed atom pairs; it is not PyMOL super/cealign equivalence.',
+      ...(preview.warnings ?? []),
     ],
     parameters: {
       method: params.method,

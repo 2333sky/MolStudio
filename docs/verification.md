@@ -793,3 +793,29 @@ BUILD_EXIT:0
 
 - 新增单测 `src/tests/unit/review-fixes.test.ts`（8 项）：protein 真子集、segi 首模型、closestPairBetween 与暴力对拍及边界、测量标签实时重算/回退、delete 大小写、label `$&` 字面量；`p1-session.test.ts` PML 用例补充头部/扩展提示断言。
 - 已知边界：`protein` 为 CA 启发式（无 CA 的残基不识别，如仅骨架 N/C 的截断残基）；`polymer.protein`/`polymer.nucleic` 仍 unsupported；closestPairBetween 在精确浮点并列时可能选不同原子对（fixture 无此情形）；AtomKey `#N` 重复后缀在 Mol* 侧仍折叠到首个匹配（已注释文档化，未改键格式）。
+
+## 深度 Review 第二批修复（qoder/general-session-4qdo7a）
+
+对象：第一批修复后仍存在的 5 项问题（项目打开事务、mmCIF 改写、原子身份对账、Atomic 副作用、多链歧义与基准）。
+
+### 修复清单
+
+1. **`openProjectFile` 事务化**（`src/stores/session.ts`）：不再先清空 viewer 再解析。先读文件并 `parseProjectJson`；与已提交 Domain/viewer 冲突的 id 用临时 `__project_probe__<id>` 探针解析（加载后立即移除，不写簿记、不投影、不动相机），非冲突 id 直接以最终 id 加载并在成功后保留——常见路径每结构只加载一次。全部解析与 `buildDomainFromProject`、Superpose 改写预校验通过后才提交 Domain；失败时移除直载对象、显式恢复打开前相机并 `requestViewerSync` 回滚场景，删除了旧的异步 `recoverViewerAfterProjectFailure`。
+2. **mmCIF 坐标改写重写**（`src/domain/sourceTransform.ts`）：由按物理行 tileize 改为全文位置追踪 CIF 1.1 tokenizer（引号串、行首 `;` 多行文本、`#` 注释、空白无结构意义），按 `loop_` 列数消费 token；跨行记录、一行多记录、空行不再误判循环结束，`;` 文本内的假 `loop_`/tag 被忽略，`save_`/`stop_`/`global_`/`data_` 保留字正确终止循环；行内出现 tag/保留字或截断即显式报错。坐标以 `{start,end,text}` 原位替换，其余字节逐字保留。
+3. **原子身份逐行对账**：新增 `atomIdentity`（`chain|resi|resn|name|altloc`）；`transformSourceCoordinates` 增加可选 `expectedIdentities` 参数，PDB 按固定列、mmCIF 按 auth/label 候选组合（容忍 Mol* 属性回退）做多集合对账，行数相同但原子不同的源被拒绝。`superposeRewriteError` 与 `viewerSourceFor` 均传入已加载原子身份；行数检查文案保持既有断言。
+4. **Atomic Script 历史与即时副作用**：atomic 脚本内 `undo`/`redo` 显式报错并整批回滚（单命令与非原子脚本路径不受影响）；`focusAtoms`/`resetCamera`/`capturePng`/`openFilePicker` 在 atomic 批中延迟到提交成功后执行，失败批丢弃，非 atomic 保持立即执行。
+5. **多链 Superpose 并列歧义**：`matchSequencePairs` 记录同分链对（`ambiguousChainPairs`），经 `SuperposePlan`/`SuperposePreview.warnings` 传到命令 warnings、结果行 warnings 与 Superpose 面板提示，建议改用显式原子对；仍确定性取首个（不破坏 4hhb 类同源多链用例）。
+6. **新增基准** `tests/bench/domain.bench.ts`：双份 4HHB 加载、序列 Superpose apply/undo/redo 计时、含身份对账的源改写计时、`cloneDomain` 与 `serializeProject` 快照计时、CDP heap 与 pageErrors。
+
+### 门禁
+
+| 命令 | 结果 | 日志 |
+| --- | --- | --- |
+| `npm run typecheck` | exit 0 | 会话输出 |
+| `npx vitest run` | exit 0，`Test Files 21 passed (21)`、`Tests 231 passed (231)`（基线 213 + 新增 18） | 会话输出 |
+| `npm run build` | exit 0，`built in 13.09s`（仅既有 chunk 提示） | `/tmp/build3.log` |
+| `npx playwright test --config=playwright.bench.config.ts tests/bench/domain.bench.ts` | exit 0，1 passed (16.6s)；4HHB×2 加载 455/380 ms，Superpose apply 189.5 ms、undo 10.3 ms、redo 57.9 ms，改写中位 15.8 ms，cloneDomain ≤0.1 ms，serialize 中位 2.6 ms，heap Δ+12.04 MB，pageErrors 空；4hhb 真实触发 4 并列链对 warning | `/tmp/bench-domain.log` |
+| `npx playwright test`（全量 E2E） | exit 0，`26 passed (16.7m)`（1 worker，真实 Chromium + Mol*；含 mmCIF 真实坐标 Superpose 身份对账、Atomic 回滚、项目重开） | `/tmp/e2e3.log` |
+| `npx playwright test --config=playwright.bench.config.ts tests/bench/lifecycle.bench.ts`（回归复核） | exit 0，1 passed (1.0m)；5 轮加载/删除、4 对象 deleteAll 750 ms、unmount/remount 两轮 canvas 0→1、pageErrors 空 | `/tmp/bench-lifecycle2.log` |
+
+- 新增单测 `src/tests/unit/review-fixes-2.test.ts`（18 项）：CIF tokenizer 跨行/一行多记录/空行/`;` 文本/引号/save_/stop_/global_/注释/截断/行内 tag、身份对账拒绝与 auth/label 回退、PDB 身份对账、多链并列歧义 warning 传播与无歧义不告警、atomic 内 undo 拒绝与整批回滚、单命令/非原子 undo 保留、focus/reset/png 延迟与失败丢弃、openProjectFile 单次加载/失败保相机保场景/碰撞 probe+单次重载。

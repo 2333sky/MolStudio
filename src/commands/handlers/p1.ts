@@ -269,5 +269,6 @@ export const superposeHandler: CommandHandler = (ctx, args): CommandRunResult =>
   return {
     status: 'ok',
     message: `Superposed ${mobile.name} onto ${reference.name}: ${outcome.pairCount} pairs, RMSD ${outcome.rmsdBefore.toFixed(3)} → ${outcome.rmsdAfter.toFixed(3)} Å (Horn rigid fit; not PyMOL super/cealign).`,
+    ...(outcome.warnings && outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {}),
   };
 };

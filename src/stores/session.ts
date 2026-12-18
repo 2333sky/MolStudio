@@ -147,7 +147,7 @@ import {
   requireSceneById,
   snapshotScene,
 } from '../tools/scenesRun';
-import { transformSourceCoordinates } from '../domain/sourceTransform';
+import { atomIdentity, transformSourceCoordinates } from '../domain/sourceTransform';
 import {
   buildEventLogJson,
   buildPmlDocument,
@@ -238,6 +238,8 @@ interface CommandTx {
   isChanged: () => boolean;
   setActiveResult: (id: string | null) => void;
   setCameraSnapshot: (snapshot: unknown) => void;
+  /** In atomic batches, irreversible viewer/UI effects are queued until commit. */
+  deferEffect: (effect: () => Promise<void>) => boolean;
 }
 
 function errorMessage(error: unknown): string {
@@ -720,6 +722,7 @@ export class StudioSession implements StudioApi {
   private async runBatch(
     items: { line: string; source: CommandSource; lineNumber?: number; column?: number }[],
     atomic: boolean,
+    allowHistory = true,
   ): Promise<CommandOutcomeView[]> {
     // Any batch that follows a PyMOL click (atomic command, script or recipe)
     // is a separate mutation: commit the pending click before it starts.
@@ -731,6 +734,7 @@ export class StudioSession implements StudioApi {
     let activeResultOverride: string | null | undefined;
     const deferredScript: { line: string; echo: boolean }[] = [];
     const deferredCamera: unknown[] = [];
+    const deferredEffects: (() => Promise<void>)[] = [];
     let failed = false;
     let cameraBefore: unknown;
     let hasCameraBefore = false;
@@ -806,6 +810,20 @@ export class StudioSession implements StudioApi {
       }
 
       const isHistory = parsed.name === 'undo' || parsed.name === 'redo';
+      if (isHistory && !allowHistory) {
+        // An atomic script rolls back as one transaction; undo/redo would
+        // mutate the shared history stacks and cannot be rolled back with it.
+        const failedOutcome = this.failCommand(
+          item.line,
+          spec.compatibility,
+          `'${parsed.name}' cannot run inside an atomic script because it mutates the undo/redo history. Run it as a separate command after the script.`,
+        );
+        if (item.lineNumber !== undefined) failedOutcome.line = item.lineNumber;
+        if (item.column !== undefined) failedOutcome.column = item.column ?? 1;
+        outcomes.push(failedOutcome);
+        failed = true;
+        break;
+      }
       if (isHistory) flush();
 
       const lineBefore = cloneDomain(work);
@@ -819,6 +837,11 @@ export class StudioSession implements StudioApi {
         },
         setCameraSnapshot: (snapshot) => {
           if (snapshot) deferredCamera.push(snapshot);
+        },
+        deferEffect: (effect) => {
+          if (!atomic) return false;
+          deferredEffects.push(effect);
+          return true;
         },
       };
       const ctx = this.makeCommandContext(work, item.source, tx);
@@ -922,6 +945,25 @@ export class StudioSession implements StudioApi {
         }
       }
     }
+    if (!(failed && atomic) && deferredEffects.length > 0) {
+      // Irreversible effects (focus/reset camera, PNG download, file picker)
+      // only run once the atomic batch has committed; a failed batch drops
+      // them entirely.
+      if (this.viewer && this.viewerReady) {
+        try {
+          await this.requestViewerSync(this.domain);
+        } catch {
+          // Projection is best-effort; effects still run against the scene.
+        }
+      }
+      for (const effect of deferredEffects) {
+        try {
+          await effect();
+        } catch (error) {
+          this.log('error', errorMessage(error));
+        }
+      }
+    }
     return outcomes;
   }
 
@@ -936,6 +978,16 @@ export class StudioSession implements StudioApi {
       selectionText: (sel) => selectionToExpression(sel, state.objects),
       parseStructure: (params) => this.parseStructureFor(params),
       focusAtoms: async (sel, options) => {
+        const selection = cloneSelection(sel);
+        if (
+          tx.deferEffect(async () => {
+            if (!this.viewerReady) return;
+            await this.requestViewerSync(this.domain);
+            if (this.viewer && this.viewerReady) this.viewer.focusSelection(selection, options);
+          })
+        ) {
+          return;
+        }
         if (!this.viewerReady) return;
         // Commands such as `zoom ligand` may run right after `fetch` (or in
         // the same script batch). Wait until the viewer has loaded the
@@ -943,18 +995,44 @@ export class StudioSession implements StudioApi {
         // Mol* has no atom positions yet and silently keeps the old camera.
         await this.requestViewerSync(state);
         if (this.viewer && this.viewerReady) {
-          this.viewer.focusSelection(cloneSelection(sel), options);
+          this.viewer.focusSelection(selection, options);
         }
       },
       resetCamera: async () => {
+        if (
+          tx.deferEffect(async () => {
+            if (!this.viewerReady) return;
+            await this.requestViewerSync(this.domain);
+            if (this.viewer && this.viewerReady) this.viewer.resetCamera();
+          })
+        ) {
+          return;
+        }
         if (!this.viewerReady) return;
         await this.requestViewerSync(state);
         if (this.viewer && this.viewerReady) this.viewer.resetCamera();
       },
       capturePng: async (options) => {
+        if (!this.viewer || !this.viewerReady) {
+          throw new Error('PNG capture requires the 3D viewer to be mounted.');
+        }
+        if (
+          tx.deferEffect(async () => {
+            await this.capturePngInternal(options);
+          })
+        ) {
+          return;
+        }
         await this.capturePngInternal(options);
       },
       openFilePicker: () => {
+        if (
+          tx.deferEffect(async () => {
+            this.openFilePicker();
+          })
+        ) {
+          return;
+        }
         this.openFilePicker();
       },
       setActiveResult: (id) => {
@@ -987,10 +1065,15 @@ export class StudioSession implements StudioApi {
 
   private async parseStructureFor(
     params: ParsedStructureParams,
+    probe = false,
   ): Promise<{ object: DomainObject; warnings: string[] }> {
     const format = params.format === 'unknown' ? detectFormat(params.sourceText, params.name) : params.format;
     const v = this.viewer;
     const canUseViewer = !!v && this.viewerReady && v.isMounted();
+    // Probe parses validate a source through the real Mol* load path under a
+    // transient id that is removed immediately: no bookkeeping, no projection,
+    // no camera change, and the committed viewer scene stays untouched.
+    const loadId = probe ? `__project_probe__${params.objectId}` : params.objectId;
     if (format === 'pdb') {
       const precheck = parsePdbText(params.sourceText);
       if (!canUseViewer) {
@@ -1013,16 +1096,19 @@ export class StudioSession implements StudioApi {
           },
         });
       }
-      const loaded = await v!.loadObject(params.objectId, {
+      const loaded = await v!.loadObject(loadId, {
         name: params.name,
         format: 'pdb',
         sourceText: params.sourceText,
       });
+      if (probe) await v!.removeObject(loadId);
       if (this.viewer !== v) {
         throw new Error('The 3D viewer was unmounted while loading the structure.');
       }
-      this.loadedViewerIds.add(params.objectId);
-      this.viewerSignatures.set(params.objectId, 'original');
+      if (!probe) {
+        this.loadedViewerIds.add(params.objectId);
+        this.viewerSignatures.set(params.objectId, 'original');
+      }
       const rawAtoms = mergePdbAnnotations(loaded.rawAtoms, precheck);
       const table = finalizeAtoms(params.objectId, rawAtoms, loaded.bonds ?? []);
       const hasLigand = precheck.hasLigand || table.atoms.some((atom) => atom.isOrganic);
@@ -1046,16 +1132,19 @@ export class StudioSession implements StudioApi {
     if (!canUseViewer) {
       throw new Error('Loading mmCIF structures requires the 3D viewer to be mounted.');
     }
-    const loaded = await v!.loadObject(params.objectId, {
+    const loaded = await v!.loadObject(loadId, {
       name: params.name,
       format: 'mmcif',
       sourceText: params.sourceText,
     });
+    if (probe) await v!.removeObject(loadId);
     if (this.viewer !== v) {
       throw new Error('The 3D viewer was unmounted while loading the structure.');
     }
-    this.loadedViewerIds.add(params.objectId);
-    this.viewerSignatures.set(params.objectId, 'original');
+    if (!probe) {
+      this.loadedViewerIds.add(params.objectId);
+      this.viewerSignatures.set(params.objectId, 'original');
+    }
     const table = finalizeAtoms(params.objectId, loaded.rawAtoms, loaded.bonds ?? []);
     const hasLigand = table.atoms.some((atom) => atom.isOrganic);
     const hasPlddt = /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000));
@@ -1129,6 +1218,7 @@ export class StudioSession implements StudioApi {
         column: entry.column,
       })),
       options?.atomic === true,
+      options?.atomic !== true,
     );
   }
 
@@ -1331,7 +1421,13 @@ export class StudioSession implements StudioApi {
     }
     // Superpose prechecks rewrite support before committing (see superposeRun);
     // any failure here is a real error and must not silently show stale coordinates.
-    const transformed = transformSourceCoordinates(format, obj.sourceText, obj.superpose.transform, obj.atoms.length);
+    const transformed = transformSourceCoordinates(
+      format,
+      obj.sourceText,
+      obj.superpose.transform,
+      obj.atoms.length,
+      obj.atoms.map(atomIdentity),
+    );
     return { format, sourceText: transformed.text, signature };
   }
 
@@ -2149,24 +2245,27 @@ export class StudioSession implements StudioApi {
 
     this.commitPendingPyMolClick();
     const v = this.viewer;
+    let cameraBefore: unknown;
+    let hasCameraBefore = false;
     if (v) {
       try {
-        await v.clearObjects();
-        this.loadedViewerIds.clear();
-      this.viewerSignatures.clear();
-      } catch (error) {
-        const message = errorMessage(error);
-        this.log('error', message);
-        this.publish();
-        await this.recoverViewerAfterProjectFailure(v);
-        throw error instanceof Error ? error : new Error(message);
+        cameraBefore = v.getCameraSnapshot();
+        hasCameraBefore = true;
+      } catch {
+        hasCameraBefore = false;
       }
     }
-
+    // Structures loaded directly under their final id while parsing. On
+    // success they are kept so each structure is loaded into the viewer once;
+    // on failure they are removed and the committed scene/camera are restored.
+    const directLoaded: string[] = [];
     try {
       const objects: DomainObject[] = [];
       for (const data of project.objects) {
         const format = data.format === 'unknown' ? detectFormat(data.sourceText, data.name) : data.format;
+        // An id that already exists in the committed domain or viewer must not
+        // be replaced before validation: probe-parse it under a transient id.
+        const collision = !!findObject(this.domain, data.id) || this.loadedViewerIds.has(data.id);
         const parsed = await this.parseStructureFor({
           objectId: data.id,
           name: data.name,
@@ -2175,7 +2274,8 @@ export class StudioSession implements StudioApi {
           sourceUrl: data.sourceUrl,
           sourceHash: data.sourceHash,
           revision: data.revision,
-        });
+        }, collision);
+        if (!collision && this.loadedViewerIds.has(data.id)) directLoaded.push(data.id);
         objects.push(parsed.object);
       }
       const built = buildDomainFromProject(project, objects);
@@ -2200,8 +2300,6 @@ export class StudioSession implements StudioApi {
       this.events = [];
       this.eventSeq = 0;
       this.ghostEcho = null;
-      this.loadedViewerIds.clear();
-      this.viewerSignatures.clear();
       this.resetInteractionState();
       this.activeTool = null;
       this.toolPanel = null;
@@ -2217,6 +2315,19 @@ export class StudioSession implements StudioApi {
       this.profile = sanitizeProfile(project.profile);
       persistProfile(this.profile);
       this.applyViewerMouseState(this.viewer);
+      // Reconcile the viewer scene: keep structures already loaded with the
+      // new source, drop everything else (old objects and probe-parsed ids)
+      // so the sync below loads each remaining structure exactly once.
+      if (v && this.viewer === v) {
+        const liveIds = new Set(this.domain.objects.map((o) => o.id));
+        const keep = new Set(directLoaded);
+        for (const id of Array.from(this.loadedViewerIds)) {
+          if (keep.has(id) && liveIds.has(id)) continue;
+          await v.removeObject(id);
+          this.loadedViewerIds.delete(id);
+          this.viewerSignatures.delete(id);
+        }
+      }
       this.log('info', `Opened project '${project.projectName}'.`);
       this.publish();
       if (this.viewer && project.camera !== undefined) {
@@ -2231,27 +2342,27 @@ export class StudioSession implements StudioApi {
       const message = errorMessage(error);
       this.log('error', message);
       this.publish();
-      if (this.viewer) await this.recoverViewerAfterProjectFailure(this.viewer);
+      if (v && this.viewer === v) {
+        for (const id of directLoaded) {
+          try {
+            await v.removeObject(id);
+          } catch {
+            // Best effort: the sync below reloads whatever is missing.
+          }
+          this.loadedViewerIds.delete(id);
+          this.viewerSignatures.delete(id);
+        }
+        if (hasCameraBefore) {
+          try {
+            v.setCameraSnapshot(cameraBefore);
+          } catch {
+            // Camera rollback is best-effort.
+          }
+        }
+        void this.requestViewerSync(this.domain);
+      }
       throw error instanceof Error ? error : new Error(message);
     }
-  }
-
-  /**
-   * Rebuild the committed (previous) domain in the viewer after a failed
-   * project open. The viewer was already cleared and parsing the rejected
-   * project may have loaded cells or added ids to `loadedViewerIds`; clear
-   * the bookkeeping so the forced sync reloads every committed object.
-   */
-  private async recoverViewerAfterProjectFailure(viewer: ViewerPort): Promise<void> {
-    try {
-      await viewer.clearObjects();
-    } catch {
-      // Best effort: clearing the bookkeeping below still forces a reload.
-    }
-    if (this.viewer !== viewer) return;
-    this.loadedViewerIds.clear();
-      this.viewerSignatures.clear();
-    void this.requestViewerSync(this.domain);
   }
 
   async saveProject(): Promise<void> {

@@ -37,6 +37,8 @@ export interface SuperposeMatchResult {
   rejected: number;
   alignedResidues: number;
   chainPair?: [string, string];
+  /** Chain pairs that scored identically to the chosen one (includes it). */
+  ambiguousChainPairs?: [string, string][];
 }
 
 const BACKBONE = ['N', 'CA', 'C', 'O'];
@@ -178,6 +180,7 @@ export function matchSequencePairs(
     chainPair: [string, string];
     key: string;
   } | null = null;
+  let tied: [string, string][] = [];
 
   for (const [mChain, mResidues] of mobileChains) {
     for (const [rChain, rResidues] of refChains) {
@@ -209,6 +212,16 @@ export function matchSequencePairs(
         (key === best.key && pairs.length > best.pairs.length)
       ) {
         best = { pairs, alignedResidues, rejected, chainPair: [mChain, rChain], key };
+        tied = [];
+      } else if (
+        key === best.key &&
+        pairs.length === best.pairs.length &&
+        (mChain !== best.chainPair[0] || rChain !== best.chainPair[1])
+      ) {
+        // Identical score: the first chain pair still wins deterministically,
+        // but the tie is surfaced so callers can warn about the ambiguity.
+        if (tied.length === 0) tied.push(best.chainPair);
+        tied.push([mChain, rChain]);
       }
     }
   }
@@ -222,6 +235,7 @@ export function matchSequencePairs(
     rejected: best.rejected,
     alignedResidues: best.alignedResidues,
     chainPair: best.chainPair,
+    ...(tied.length > 0 ? { ambiguousChainPairs: tied } : {}),
   };
 }
 
