@@ -1216,7 +1216,15 @@ export class StudioSession implements StudioApi {
     const token = ++this.mountToken;
     try {
       const adapter = await this.createViewer();
-      if (token !== this.mountToken) return;
+      if (token !== this.mountToken) {
+        // A newer mount/unmount superseded this attempt: dispose the orphan.
+        try {
+          await adapter.unmount();
+        } catch {
+          // ignore
+        }
+        return;
+      }
       await adapter.mount(container, this.makeViewerCallbacks());
       if (token !== this.mountToken) {
         try {
@@ -2734,9 +2742,10 @@ export class StudioSession implements StudioApi {
   }
 
   async applySuperpose(params: SuperposeParams): Promise<SuperposeOutcome> {
-    let outcome: SuperposeOutcome = previewFromPlan(buildSuperposePlan(this.domain, params));
+    const plan = buildSuperposePlan(this.domain, params);
+    let outcome: SuperposeOutcome = previewFromPlan(plan);
     this.runDomainMutation((work) => {
-      const next = applySuperposeToState(work, params);
+      const next = applySuperposeToState(work, params, plan);
       outcome = next;
       return next.ok;
     }, true);

@@ -56,6 +56,15 @@ export const PML_NON_REPLAYABLE = new Set([
   'cealign',
 ]);
 
+/** Whitelisted commands that are MolStudio extensions, not valid PyMOL syntax. */
+export const PML_EXTENSION_COMMANDS = new Set([
+  'deselect',
+  'pocket',
+  'interactions',
+  'style',
+  'superpose',
+]);
+
 const FORBIDDEN_DIRECTIVES = new Set([
   'python',
   'python_script',
@@ -149,15 +158,25 @@ function describeEntry(entry: CommandEventLogEntry): string {
 }
 
 /**
- * Build a `.pml` compatible-subset document from the session Script lines and
- * event log. Lines that cannot be replayed safely (file/network I/O, undo,
- * unsupported commands) and non-exact events are emitted as comments so the
- * export never pretends to reproduce them elsewhere.
+ * Build a `.pml` document from the session Script lines and event log. The
+ * replayable subset is a MolStudio superset of PyMOL: MolStudio extension
+ * commands (pocket, superpose, ...) are kept executable for MolStudio replay
+ * but are listed in the header so the file never pretends to be pure PyMOL.
+ * Lines that cannot be replayed safely (file/network I/O, undo, unsupported
+ * commands) and non-exact events are emitted as comments.
  */
 export function buildPmlDocument(lines: string[], events: CommandEventLogEntry[]): string {
   const out: string[] = [];
-  out.push('# MolStudio P1 PML export — compatible command subset');
+  out.push('# MolStudio P1 PML export — replayable in MolStudio (PyMOL-compatible subset + MolStudio extensions)');
   out.push('# File/network I/O and unsupported commands are emitted as comments.');
+  const extensionsUsed = new Set<string>();
+  for (const raw of lines) {
+    const name = commandNameOf(raw);
+    if (PML_EXTENSION_COMMANDS.has(name)) extensionsUsed.add(name);
+  }
+  if (extensionsUsed.size > 0) {
+    out.push(`# MolStudio extension commands in this file (NOT valid PyMOL): ${[...extensionsUsed].sort().join(', ')}`);
+  }
   out.push('');
   const omitted: string[] = [];
   for (const raw of lines) {

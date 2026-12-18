@@ -44,7 +44,10 @@ const COVALENT_RADII: Record<string, number> = {
 
 /** PyMOL-compatible tolerance: C–C reaches ~2.075 Å, C–N/C–O ~1.975 Å. */
 const BOND_TOLERANCE = 0.52;
-const GRID_CELL = 2.4;
+// Cell size must cover the largest possible bond cutoff (I–I ≈ 3.30 Å),
+// otherwise heavy-element pairs more than one cell apart would be missed
+// by the ±1 neighbourhood scan.
+const GRID_CELL = 3.4;
 
 /**
  * Infer covalent bonds from coordinates. Elements without a covalent radius

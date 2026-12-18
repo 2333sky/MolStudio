@@ -755,3 +755,41 @@ BUILD_EXIT:0
 
 - E2E 第 26 条为阶段 8 新增回归：`superpose rewrites real viewer coordinates for a non-identity fit and rejects multi-model PDB/mmCIF without mutation`（16.3s），覆盖非恒等拟合后真实 viewer 坐标与 Domain 一致、多模型 PDB/mmCIF 拒绝且 Domain/结果/事件/viewer 坐标不变、携带 Superpose 元数据的旧多模型项目加载 toast 文案与项目/viewer 不变；该用例不含 Undo/Redo 断言，Superpose 撤销/重做恢复由同 spec 第 1 条覆盖。
 - 文档提交后另在最终 HEAD 上复跑 `pnpm typecheck` 与 `pnpm test -- --run` 作为文档-only diff 的快速复核，输出记录在 PR 正文；全量 E2E 不因文档改动重跑。最终 HEAD SHA、`git status` 与四项状态在 PR 正文和群里给出。
+
+## 深度 Review 修复批次（qoder/general-session-4qdo7a）
+
+对象：`feat/align-final` 单提交 `b892a1e`（基线 `f3fb4f1`）的深度审查发现；修复提交在 outcome 分支 `qoder/general-session-4qdo7a` 上，由维护者合并进 PR。
+
+### 修复清单
+
+- **H1 lockfile**：`package-lock.json` 中 544 处 `resolved` 由私有镜像 `http://mirrors.tencentyun.com/npm/` 改写为 `https://registry.npmjs.org/`（版本与 integrity 不变）；改写后 `npm ci` exit 0 实测通过。
+- **性能**：
+  1. `cloneDomain`（`src/domain/state.ts`）改为结构共享：atoms/byKey/bonds/chains/ligandInstances 视为不可变直接共享，仅克隆 superpose.transform 与对象包装；配合 `applyTransformToAtoms`（`src/domain/rigid.ts`）改为 copy-on-write（返回新数组，不再原地改坐标），undo 历史不再每步深拷贝全部原子。
+  2. `structureSignature` 增加以 atoms 数组引用为键的 WeakMap 缓存（bonds 引用复核），避免 stale 判定重复哈希。
+  3. `groupPolymerResidues`（`src/domain/superpose.ts`）由 O(n²) 改单遍 O(n)，altloc 偏好语义不变。
+  4. `maxCrossSection`（`src/domain/rigid.ts`）n≤32 保留精确三重循环，n>32 用 O(n) 最远点启发式（共线判定仍正确）。
+  5. `distance` 多原子最近对（`src/commands/handlers/analysis.ts` `closestPairBetween`）由 O(n×m) 暴力改空间网格 + 扩环搜索，含稀疏网格回退；单测对拍随机点集与暴力最小距离一致。
+  6. Mol* adapter（`src/engine/molstarAdapter.ts`）：对象节点改逐表示（per-kind）签名 diff，mask/颜色变化只重建受影响表示；加载时预建 `structureKeyIndex`（base key → unit/element），`lociForStructure` 走索引快路径；overlay 定时器在 `document.hidden` 时跳过重投影。
+  7. 键推断网格 `GRID_CELL` 2.4→3.4（`src/domain/bonds.ts`），覆盖 I–I 最大键长阈值 3.30 Å，修复重元素跨胞漏键。
+- **语义**：
+  1. 选择算子 `protein` 不再等价 `polymer`：polymer 残基含 CA 原子视为蛋白残基（CA 启发式真子集），新增 AST/format/求值与单测（合成蛋白+核酸 fixture）；support-matrix 标 approximate（oracle 无核酸 fixture，未做 PyMOL 对照）。
+  2. `resi` 负数区间（如 `resi -5--1`）解析修复；原“负数区间报错”单测断言更新为支持。
+  3. `delete <命名选择>` 大小写不敏感解析（与 `select` 一致，精确匹配优先）。
+  4. `label` 模板替换改函数 replacer，字段值中的 `$&` 等不再被 String.replace 展开。
+  5. `parsePdbSegi` 只扫首模型，重复 serial 保留首个（与首模型加载语义一致）。
+  6. 测量 overlay 标签按当前坐标实时重算（`src/stores/derive.ts`），superpose 等变换后不再显示过期数值；原子缺失/几何退化回退存储值。
+  7. PML 导出头部改为 MolStudio 超集声明，含扩展命令时列出 `NOT valid PyMOL` 提示行；命令行本身不变，MolStudio 内回放与 E2E 断言保持。
+- **小项**：删除无引用的 `inferElement` 与 `currentSelectionOrError` 死代码；`mountViewer` 首个 stale-token 分支 best-effort 释放孤儿 adapter；场景 checksum 错误文案收敛（FNV 防损坏不防篡改）；`stripDuplicateSuffix` 重复键局限注释文档化。
+
+### 门禁（修复后全量重跑）
+
+| 命令 | 结果 | 日志 |
+| --- | --- | --- |
+| `npm ci`（lockfile 改写后） | exit 0 | `/tmp/npmci-verify.log` |
+| `npm run typecheck` | exit 0，`tsc --noEmit` 无错误 | 会话输出 |
+| `npx vitest run` | exit 0，`Test Files 20 passed (20)`、`Tests 213 passed (213)`（基线 205 + 新增 8） | `/tmp/vitest3.log` |
+| `npm run build` | exit 0，`built in 10.94s`（仅既有 chunk >2500 kB 提示） | `/tmp/build2.log` |
+| `npx playwright test` | exit 0，`26 passed (14.7m)`（1 worker，真实 Chromium + Mol*） | `/tmp/e2e2.log` |
+
+- 新增单测 `src/tests/unit/review-fixes.test.ts`（8 项）：protein 真子集、segi 首模型、closestPairBetween 与暴力对拍及边界、测量标签实时重算/回退、delete 大小写、label `$&` 字面量；`p1-session.test.ts` PML 用例补充头部/扩展提示断言。
+- 已知边界：`protein` 为 CA 启发式（无 CA 的残基不识别，如仅骨架 N/C 的截断残基）；`polymer.protein`/`polymer.nucleic` 仍 unsupported；closestPairBetween 在精确浮点并列时可能选不同原子对（fixture 无此情形）；AtomKey `#N` 重复后缀在 Mol* 侧仍折叠到首个匹配（已注释文档化，未改键格式）。

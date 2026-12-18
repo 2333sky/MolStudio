@@ -283,7 +283,13 @@ describe('selection parsing and evaluation semantics', () => {
     }
     const state = stateForFixture('dist3', 'tests/fixtures/selection/dist3.pdb');
     expect(() => evaluateSelectionText('bound_to_other', ctxFor(state))).toThrowError(SelectionError);
-    expect(() => parseSelection('resi -5--1')).toThrowError(/Invalid residue identifier/);
+    // Negative residue ranges are supported (PyMOL allows negative resi).
+    expect(parseResiTerm('-5--1')).toEqual({
+      kind: 'range',
+      start: { seq: -5, ins: undefined },
+      end: { seq: -1, ins: undefined },
+    });
+    expect(() => parseSelection('resi 1-2-3')).toThrowError(/Invalid residue identifier/);
     expect(() => parseSelection('within 5 (resi 1)')).toThrowError(/Expected 'of'/);
     expect(() => parseSelection('')).toThrowError(/Empty selection expression/);
     expect(parseResiTerm('2A-3')).toEqual({

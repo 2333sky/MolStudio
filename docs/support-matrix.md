@@ -67,8 +67,9 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | --- | --- | --- | --- | --- |
 | `all` | `all` | exact | 全 6 个 fixture 查询（含 multimodel） | — |
 | `polymer` / `organic` / `solvent` | 单独使用或与其他条件布尔组合 | exact | 1hsg/1ubq/4hhb/multimodel 查询 | 分类基于 PDB/MMCIF 记录与拓扑 |
+| `protein` | 单独使用或与其他条件布尔组合 | approximate | 单元测试（合成蛋白+核酸 fixture，真子集断言） | CA 启发式：polymer 残基含 `CA` 原子视为蛋白残基；oracle fixture 无核酸结构，未做 PyMOL 状态对照，故不标 exact |
 | `chain` / `segi` / `alt` / `ss` | `chain A`、`segi A`、`alt A`、`alt ""`、`ss H` 等 | exact | 1hsg/1ubq/4hhb/altins 查询 | 值大小写敏感；`alt ""`/`ss ""` 为无值 |
-| `resi` | 单值、插入码 `resi 2A`、区间 `resi 10-20` | exact | 1hsg/altins/4hhb/1ubq 查询 | 插入码严格匹配；`resi 2` 不命中 `2A` |
+| `resi` | 单值、插入码 `resi 2A`、区间 `resi 10-20`（支持负数如 `resi -5-10`） | exact | 1hsg/altins/4hhb/1ubq 查询 | 插入码严格匹配；`resi 2` 不命中 `2A`；负数区间为解析器修复（单元测试覆盖），未单独 oracle 对照 |
 | `resn` / `name` / `elem` | 单值、`+` 列表、空格分隔列表 | exact | 1hsg/1ubq/4hhb 查询（`name CA+CB`、`resn HOH` 等） | 值大小写敏感；`name CA name CB` 隐式 OR |
 | `id` | `id 2`、`id 1-10` | exact | 1hsg/1ubq/altins 查询 | 使用原始原子 ID |
 | `b` / `q` 比较 | `b > 15`、`b >= 15`、`b < 15`、`b <= 15`、`b = 15`、`q = 1`、`q > 1`、`q >= 1`、`q < 1`、`q <= 1` | exact | 1hsg 全部 10 种形式查询；其余 fixture 覆盖 `b > 15`、`q = 1` | — |

@@ -514,7 +514,13 @@ export const deleteHandler: CommandHandler = (ctx, args) => {
     ctx.markChanged();
     return { status: 'ok', message: `Deleted object '${name}' (${atomCount} atoms).` };
   }
-  const selIndex = state.selections.findIndex((s) => s.name === cleaned);
+  // Named selections resolve case-insensitively (same as `select`); prefer an
+  // exact-case match when both exist.
+  let selIndex = state.selections.findIndex((s) => s.name === cleaned);
+  if (selIndex < 0) {
+    const lower = cleaned.toLowerCase();
+    selIndex = state.selections.findIndex((s) => s.name.toLowerCase() === lower);
+  }
   if (selIndex >= 0) {
     const sel = state.selections[selIndex];
     state.selections.splice(selIndex, 1);
@@ -688,7 +694,8 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
         let out = joined;
         fields.forEach((f, idx) => {
           const value = labelFieldValue(f, atom, objectName);
-          out = out.replace(new RegExp(`%[sdifg]\\u0000${idx}\\u0000`, 'g'), value);
+          // Function replacer: field values must not be interpreted as `$&` etc.
+          out = out.replace(new RegExp(`%[sdifg]\\u0000${idx}\\u0000`, 'g'), () => value);
           out = out.replace(new RegExp(`\\u0000${idx}\\u0000`, 'g'), '');
         });
         return out;

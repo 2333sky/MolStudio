@@ -244,25 +244,22 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
 
 export function cloneDomain(s: DomainState): DomainState {
   return {
-    objects: s.objects.map((o) => {
-      const atoms = o.atoms.map((atom) => ({ ...atom }));
-      return {
-        ...o,
-        atoms,
-        byKey: new Map(atoms.map((atom) => [atom.key, atom])),
-        chains: [...o.chains],
-        ligandInstances: o.ligandInstances.map((ligand) => ({ ...ligand })),
-        superpose: o.superpose
-          ? {
-              ...o.superpose,
-              transform: {
-                rotation: [...o.superpose.transform.rotation] as typeof o.superpose.transform.rotation,
-                translation: [...o.superpose.transform.translation] as typeof o.superpose.transform.translation,
-              },
-            }
-          : undefined,
-      };
-    }),
+    // Atom arrays, byKey indexes, bond graphs, chains and ligand instances are
+    // treated as immutable: coordinate changes replace the array (copy-on-write,
+    // see applyTransformToAtoms), so snapshots can share them. This keeps undo
+    // history cheap in both time and memory for large structures.
+    objects: s.objects.map((o) => ({
+      ...o,
+      superpose: o.superpose
+        ? {
+            ...o.superpose,
+            transform: {
+              rotation: [...o.superpose.transform.rotation] as typeof o.superpose.transform.rotation,
+              translation: [...o.superpose.transform.translation] as typeof o.superpose.transform.translation,
+            },
+          }
+        : undefined,
+    })),
     selections: s.selections.map((sel) => ({
       ...sel,
       members: cloneSelection(sel.members),
@@ -410,20 +407,34 @@ function fnv1a32(input: string, seed: number): number {
 }
 
 /**
+ * Cache keyed by atom-array identity. Coordinate/topology changes replace the
+ * atoms array (copy-on-write), so a cached signature stays valid for as long
+ * as the array reference is alive; the bonds reference is re-checked because
+ * the bond graph can be rebuilt independently of the atoms array.
+ */
+const signatureCache = new WeakMap<AtomRecord[], { bonds: ReadonlyArray<AtomBond>; signature: string }>();
+const NO_BONDS: ReadonlyArray<AtomBond> = [];
+
+/**
  * Deterministic fingerprint of an object's coordinates and covalent topology.
  * Two structures with the same signature produce the same analysis inputs.
  */
 export function structureSignature(obj: Pick<DomainObject, 'atoms' | 'bonds'>): string {
+  const bonds = obj.bonds ?? NO_BONDS;
+  const cached = signatureCache.get(obj.atoms);
+  if (cached && cached.bonds === bonds) return cached.signature;
   const atomLines = obj.atoms
     .map((a) =>
       [a.key, a.name, a.elem, a.resn, a.chain, a.resi, a.altloc, a.x, a.y, a.z].join('\t'),
     )
     .sort();
-  const bondLines = (obj.bonds ?? [])
+  const bondLines = bonds
     .map((b) => (b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`))
     .sort();
   const payload = `${atomLines.join('\n')}\n--\n${bondLines.join('\n')}`;
-  return SIGNATURE_SEEDS.map((seed) => fnv1a32(payload, seed).toString(16).padStart(8, '0')).join('');
+  const signature = SIGNATURE_SEEDS.map((seed) => fnv1a32(payload, seed).toString(16).padStart(8, '0')).join('');
+  signatureCache.set(obj.atoms, { bonds, signature });
+  return signature;
 }
 
 /** Mark an object's coordinates or topology as changed so dependent results go stale. */

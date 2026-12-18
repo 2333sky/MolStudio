@@ -160,8 +160,11 @@ export function previewFromPlan(plan: SuperposePlan): SuperposePreview {
  * record cumulative transform metadata, append a provenance-rich result and
  * a superpose overlay. Returns `{ok:false}` without mutating when planning fails.
  */
-export function applySuperposeToState(state: DomainState, params: SuperposeParams): SuperposeOutcome {
-  const plan = buildSuperposePlan(state, params);
+export function applySuperposeToState(
+  state: DomainState,
+  params: SuperposeParams,
+  plan: SuperposePlan = buildSuperposePlan(state, params),
+): SuperposeOutcome {
   const preview = previewFromPlan(plan);
   if (!plan.ok || !plan.pairs || !plan.fit) return preview;
   const pairs = plan.pairs;
@@ -193,9 +196,9 @@ export function applySuperposeToState(state: DomainState, params: SuperposeParam
     mobileMembers.add(m.key);
     referenceMembers.add(r.key);
   }
-  // Apply the fit to every atom of the mobile structure, keeping atoms and
-  // byKey in sync, and accumulate the transform from the original source.
-  applyTransformToAtoms(mobile.atoms, fit);
+  // Apply the fit to every atom of the mobile structure (copy-on-write so
+  // undo snapshots keep the pre-fit array), keeping atoms and byKey in sync.
+  mobile.atoms = applyTransformToAtoms(mobile.atoms, fit);
   mobile.byKey = new Map(mobile.atoms.map((atom) => [atom.key, atom]));
   const previous: RigidTransform = mobile.superpose?.transform ?? identityTransform();
   const cumulative = composeTransforms(previous, fit);
@@ -271,7 +274,7 @@ export function restoreObjectCoordinates(state: DomainState, objectId: string): 
   const obj = findObject(state, objectId);
   if (!obj) throw new Error(`Structure '${objectId}' was not found.`);
   if (!obj.superpose) throw new Error(`Structure '${obj.name}' has no superposed coordinates to restore.`);
-  applyTransformToAtoms(obj.atoms, invertTransform(obj.superpose.transform));
+  obj.atoms = applyTransformToAtoms(obj.atoms, invertTransform(obj.superpose.transform));
   obj.byKey = new Map(obj.atoms.map((atom) => [atom.key, atom]));
   delete obj.superpose;
   markStructureChanged(state, obj.id);

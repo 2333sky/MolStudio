@@ -26,6 +26,7 @@ export type ComparisonOp = '<' | '<=' | '>' | '>=' | '=';
 export type SelectionExpr =
   | { kind: 'all' }
   | { kind: 'polymer' }
+  | { kind: 'protein' }
   | { kind: 'organic' }
   | { kind: 'solvent' }
   | { kind: 'chain'; values: string[] }
@@ -512,7 +513,8 @@ class Parser {
     if (UNSUPPORTED_TOKENS.has(lower) || lower.startsWith('p.')) this.unsupported(tok);
     if (tok.value.startsWith('/')) return this.parsePath(tok);
     if (lower === 'all' || tok.value === '*') return { kind: 'all' };
-    if (lower === 'polymer' || lower === 'protein') return { kind: 'polymer' };
+    if (lower === 'polymer') return { kind: 'polymer' };
+    if (lower === 'protein') return { kind: 'protein' };
     if (lower === 'organic') return { kind: 'organic' };
     if (lower === 'solvent') return { kind: 'solvent' };
     if (lower === 'none') return { kind: 'not', expr: { kind: 'all' } };
@@ -544,7 +546,7 @@ function parsePoint(v: string): ResiPoint | null {
 }
 
 export function parseResiTerm(value: string): ResiTerm | null {
-  const range = /^(\d+)([A-Za-z])?-(\d+)([A-Za-z])?$/.exec(value);
+  const range = /^(-?\d+)([A-Za-z])?-(-?\d+)([A-Za-z])?$/.exec(value);
   if (range) {
     const start = parsePoint(range[1] + (range[2] ?? ''));
     const end = parsePoint(range[3] + (range[4] ?? ''));
@@ -583,6 +585,7 @@ export function formatSelection(expr: SelectionExpr): string {
   switch (expr.kind) {
     case 'all': return 'all';
     case 'polymer': return 'polymer';
+    case 'protein': return 'protein';
     case 'organic': return 'organic';
     case 'solvent': return 'solvent';
     case 'chain': return `chain ${formatValueList(expr.values)}`;

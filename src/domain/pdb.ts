@@ -145,15 +145,25 @@ export function parsePdbSecondaryStructure(text: string): Map<string, SecondaryS
   return out;
 }
 
-/** Pure SEGID extractor keyed by PDB atom serial. */
+/** Pure SEGID extractor keyed by PDB atom serial (first model only). */
 export function parsePdbSegi(text: string): Map<number, string> {
   const out = new Map<number, string>();
+  let modelsSeen = 0;
   for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith('MODEL ')) {
+      modelsSeen += 1;
+      if (modelsSeen > 1) break;
+      continue;
+    }
+    // Only the first model is loaded; later models must not overwrite segids
+    // when serials repeat across models.
+    if (line.startsWith('ENDMDL')) break;
     const rec = line.slice(0, 6);
     if (rec !== 'ATOM  ' && rec !== 'HETATM') continue;
     if (line.length < 54) continue;
     const serial = Number.parseInt(line.slice(6, 11).trim(), 10);
     if (!Number.isFinite(serial)) continue;
+    if (out.has(serial)) continue;
     const segi = line.length >= 76 ? line.slice(72, 76).trim() : '';
     out.set(serial, segi);
   }

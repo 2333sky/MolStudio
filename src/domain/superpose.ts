@@ -50,33 +50,26 @@ interface ResidueGroup {
 
 function groupPolymerResidues(obj: DomainObject): Map<string, ResidueGroup[]> {
   const chains = new Map<string, ResidueGroup[]>();
-  const seen = new Set<string>();
-  for (const atom of obj.atoms) {
-    if (!atom.isPolymer || atom.isHydrogen) continue;
-    const residueKey = `${atom.chain}|${atom.resi}|${atom.resn}`;
-    if (seen.has(residueKey)) continue;
-    seen.add(residueKey);
-    const group: ResidueGroup = {
-      chain: atom.chain,
-      resi: atom.resi,
-      resn: atom.resn,
-      byName: new Map(),
-    };
-    for (const a of obj.atoms) {
-      if (!a.isPolymer || a.isHydrogen) continue;
-      if (a.chain !== atom.chain || a.resi !== atom.resi || a.resn !== atom.resn) continue;
-      const prior = group.byName.get(a.name);
-      // Prefer the blank altloc (or 'A') when a residue is disordered.
-      if (!prior || (prior.altloc !== '' && (a.altloc === '' || a.altloc === 'A'))) {
-        group.byName.set(a.name, a);
+  const groups = new Map<string, ResidueGroup>();
+  for (const a of obj.atoms) {
+    if (!a.isPolymer || a.isHydrogen) continue;
+    const residueKey = `${a.chain}|${a.resi}|${a.resn}`;
+    let group = groups.get(residueKey);
+    if (!group) {
+      group = { chain: a.chain, resi: a.resi, resn: a.resn, byName: new Map() };
+      groups.set(residueKey, group);
+      let list = chains.get(a.chain);
+      if (!list) {
+        list = [];
+        chains.set(a.chain, list);
       }
+      list.push(group);
     }
-    let list = chains.get(atom.chain);
-    if (!list) {
-      list = [];
-      chains.set(atom.chain, list);
+    const prior = group.byName.get(a.name);
+    // Prefer the blank altloc (or 'A') when a residue is disordered.
+    if (!prior || (prior.altloc !== '' && (a.altloc === '' || a.altloc === 'A'))) {
+      group.byName.set(a.name, a);
     }
-    list.push(group);
   }
   return chains;
 }

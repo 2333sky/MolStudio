@@ -37,6 +37,7 @@ import type {
   ToolId,
 } from '../domain/types';
 import { countSelectionResidues } from '../selection/evaluate';
+import { computeMeasurement } from '../tools/geometry';
 import { listRecipes } from '../tools/recipes';
 import type {
   ViewerOverlayMarker,
@@ -424,12 +425,33 @@ function atomsOfSelection(domain: DomainState, selection: AtomSelection): { obje
   return out;
 }
 
+// Measurement labels are recomputed from current atom coordinates so that
+// transforms (e.g. superpose) keep the displayed value in sync with geometry.
+// Falls back to the stored value when atoms are gone or geometry is degenerate.
+function measurementLabel(domain: DomainState, m: DomainState['measurements'][number]): string {
+  let value = m.value;
+  let unit = m.unit;
+  try {
+    const points = m.atoms.map((ref) => {
+      const atom = findObject(domain, ref.objectId)?.byKey.get(ref.key);
+      if (!atom) throw new Error('atom missing');
+      return { x: atom.x, y: atom.y, z: atom.z };
+    });
+    const live = computeMeasurement(m.kind, points);
+    value = live.value;
+    unit = live.unit;
+  } catch {
+    // keep stored value
+  }
+  return `${value.toFixed(2)}${unit === '°' ? '°' : ' Å'}`;
+}
+
 function overlaySegments(domain: DomainState, overlayId: string): ViewerOverlaySegment[] {
   const segments: ViewerOverlaySegment[] = [];
   const measurements = domain.measurements.filter((m) => m.overlayId === overlayId);
   for (const m of measurements) {
     if (m.atoms.length < 2) continue;
-    const label = `${m.value.toFixed(2)}${m.unit === '°' ? '°' : ' Å'}`;
+    const label = measurementLabel(domain, m);
     if (m.kind === 'dihedral' && m.atoms.length >= 4) {
       segments.push({ from: { objectId: m.atoms[0].objectId, key: m.atoms[0].key }, to: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, dashed: true });
       segments.push({ from: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, to: { objectId: m.atoms[2].objectId, key: m.atoms[2].key }, label, dashed: false });
