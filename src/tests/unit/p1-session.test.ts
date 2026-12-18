@@ -597,6 +597,8 @@ describe('P1 PML export / import and event log', () => {
     await session.deleteScene(sceneId);
     await session.importSceneFile(sceneFile);
     const pml = session.exportPml();
+    expect(pml.startsWith('# MolStudio P1 PML export')).toBe(true);
+    expect(pml).toMatch(/# MolStudio extension commands in this file \(NOT valid PyMOL\): .*pocket/);
     expect(pml).toContain('select mobile, chain A');
     expect(pml).toContain('pocket mobile');
     expect(pml).toMatch(/# \[extension\] pocket/);

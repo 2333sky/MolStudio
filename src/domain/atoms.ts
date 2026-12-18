@@ -328,11 +328,3 @@ export function atomSetsToSelection(
   for (const s of sets) addKeys(sel, s.objectId, s.keys);
   return sel;
 }
-
-/** Element lookup used by the PDB parser when the element column is blank. */
-export function inferElement(atomName: string): string {
-  const letters = atomName.replace(/[^A-Za-z]/g, '');
-  if (!letters) return '';
-  // PDB convention: element symbol is right-justified in columns 13-14.
-  return letters[0].toUpperCase();
-}

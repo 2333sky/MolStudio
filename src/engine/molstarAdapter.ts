@@ -78,12 +78,28 @@ interface AdapterRecord {
   atomsByUnit: Map<Unit, string[]>;
 }
 
-interface ObjectNodes {
+interface KindNodes {
   /** Refs in deletion order (children first, parent last). */
   refs: string[];
   signature: string;
 }
 
+interface ObjectNodes {
+  /** Per-representation nodes so a mask/color change only rebuilds affected reps. */
+  kinds: Partial<Record<RepKind, KindNodes>>;
+  visible: boolean;
+}
+
+function objectNodeRefs(nodes: ObjectNodes): string[] {
+  const refs: string[] = [];
+  for (const kind of REP_KINDS) refs.push(...(nodes.kinds[kind]?.refs ?? []));
+  return refs;
+}
+
+// Maps a domain key back to the Mol* atom identity. Known limitation: domain
+// keys made unique with a "#N" suffix (duplicate PDB atoms sharing chain/resi/
+// resn/name/altloc) all collapse to the same base key here, so Mol*-side
+// lookups cannot distinguish those duplicates and resolve to the first match.
 function stripDuplicateSuffix(key: string): string {
   return key.replace(/#\d+$/, '');
 }
@@ -142,6 +158,8 @@ export class MolstarAdapter implements ViewerPort {
 
   private records = new Map<string, AdapterRecord>();
   private objectNodes = new Map<string, ObjectNodes>();
+  /** Per-structure base-key → element positions index (built once at load). */
+  private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
   private latestProjection: ViewerProjection | null = null;
   private objectVisible = new Map<string, boolean>();
   private pendingProjection: ViewerProjection | null = null;
@@ -340,7 +358,12 @@ export class MolstarAdapter implements ViewerPort {
     this.attachNavigation();
     this.applyViewSettings();
     this.syncFocusBehavior();
-    this.overlayTimer = window.setInterval(() => this.renderOverlay(), 120);
+    this.overlayTimer = window.setInterval(() => {
+      // Skip overlay reprojection while the tab is hidden; it resumes on the
+      // next tick after the tab becomes visible again.
+      if (document.hidden) return;
+      this.renderOverlay();
+    }, 120);
   }
 
   async unmount(): Promise<void> {
@@ -911,6 +934,16 @@ export class MolstarAdapter implements ViewerPort {
           table.atoms.slice(range.start, range.start + range.length).map((atom) => atom.key),
         );
       }
+      const keyIndex = new Map<string, { unit: Unit; element: number }[]>();
+      for (const [unit, unitKeys] of atomsByUnit) {
+        for (let i = 0; i < unitKeys.length; i++) {
+          const base = stripDuplicateSuffix(unitKeys[i]);
+          const list = keyIndex.get(base);
+          if (list) list.push({ unit, element: i });
+          else keyIndex.set(base, [{ unit, element: i }]);
+        }
+      }
+      this.structureKeyIndex.set(structure, keyIndex);
       this.records.set(objectId, {
         objectId,
         name: params.name,
@@ -1071,7 +1104,7 @@ export class MolstarAdapter implements ViewerPort {
     }
     const nodes = this.objectNodes.get(objectId);
     this.objectNodes.delete(objectId);
-    const refs = nodes ? [...nodes.refs] : [];
+    const refs = nodes ? objectNodeRefs(nodes) : [];
     refs.push(record.rootRef);
     // Include the source-data/model cells too: deleting only the structure
     // cell leaves orphaned raw-data/trajectory/model nodes behind.
@@ -1146,17 +1179,13 @@ export class MolstarAdapter implements ViewerPort {
     this.renderOverlay();
   }
 
-  private objectSignature(obj: ViewerProjectionObject): string {
-    const masks: Record<string, string[]> = {};
-    for (const kind of REP_KINDS) {
-      masks[kind] = [...(obj.masks[kind] ?? [])].sort();
-    }
+  private kindSignature(obj: ViewerProjectionObject, kind: RepKind): string {
+    const mask = [...(obj.masks[kind] ?? [])].sort();
     const colors = [...obj.colors.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     return JSON.stringify({
-      visible: obj.visible,
-      masks,
+      mask,
       colors,
-      stickRadius: (obj.masks.sticks?.size ?? 0) > 0 ? this.stickRadius : 0,
+      ...(kind === 'sticks' ? { stickRadius: this.stickRadius } : {}),
     });
   }
 
@@ -1164,130 +1193,149 @@ export class MolstarAdapter implements ViewerPort {
     const plugin = this.plugin;
     if (!plugin) return;
     const byId = new Map(projection.objects.map((o) => [o.objectId, o]));
-    const stale: string[] = [];
-    for (const objId of this.objectNodes.keys()) {
-      const record = this.records.get(objId);
-      const obj = byId.get(objId);
-      if (!record || !obj || this.objectSignature(obj) !== this.objectNodes.get(objId)?.signature) {
-        stale.push(objId);
-      }
-    }
-    // Delete stale projections (leaf-first order, then root-level rep refs).
+    // Objects removed from the projection: delete all their rep nodes.
     const staleRefs: string[] = [];
-    for (const objId of stale) {
-      const nodes = this.objectNodes.get(objId);
-      if (nodes) staleRefs.push(...nodes.refs);
-      this.objectNodes.delete(objId);
+    for (const objId of this.objectNodes.keys()) {
+      if (!this.records.get(objId) || !byId.get(objId)) {
+        const nodes = this.objectNodes.get(objId)!;
+        staleRefs.push(...objectNodeRefs(nodes));
+        this.objectNodes.delete(objId);
+      }
     }
     if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
 
     for (const obj of projection.objects) {
       const record = this.records.get(obj.objectId);
       if (!record) continue;
-      const signature = this.objectSignature(obj);
-      if (this.objectNodes.get(obj.objectId)?.signature === signature) continue;
+      let nodes = this.objectNodes.get(obj.objectId);
+      if (!nodes) {
+        nodes = { kinds: {}, visible: obj.visible };
+        this.objectNodes.set(obj.objectId, nodes);
+      }
       if (!obj.visible) {
-        this.objectNodes.set(obj.objectId, { refs: [], signature });
+        const refs = objectNodeRefs(nodes);
+        if (refs.length > 0) await this.deleteRefs(refs);
+        nodes.kinds = {};
+        nodes.visible = false;
         continue;
       }
-      try {
-        const refs = await this.rebuildObject(obj, record);
-        this.objectNodes.set(obj.objectId, { refs, signature });
-      } catch (err) {
-        this.reportError(`Failed to render ${record.name}: ${errMessage(err)}`);
+      if (!nodes.visible) {
+        nodes.kinds = {};
+        nodes.visible = true;
+      }
+      // Fine-grained diff: only representations whose mask/colors (or stick
+      // radius for sticks) changed are deleted and rebuilt.
+      for (const kind of REP_KINDS) {
+        const maskKeys = obj.masks[kind];
+        const wanted = maskKeys && maskKeys.size > 0 ? this.kindSignature(obj, kind) : null;
+        const existing = nodes.kinds[kind];
+        if (existing && existing.signature === wanted) continue;
+        if (existing) {
+          await this.deleteRefs(existing.refs);
+          delete nodes.kinds[kind];
+        }
+        if (wanted === null) continue;
+        try {
+          const refs = await this.rebuildKind(obj, record, kind);
+          nodes.kinds[kind] = { refs, signature: wanted };
+        } catch (err) {
+          this.reportError(`Failed to render ${record.name}: ${errMessage(err)}`);
+        }
       }
     }
   }
 
-  private async rebuildObject(obj: ViewerProjectionObject, record: AdapterRecord): Promise<string[]> {
+  private async rebuildKind(
+    obj: ViewerProjectionObject,
+    record: AdapterRecord,
+    kind: RepKind,
+  ): Promise<string[]> {
     const plugin = this.requirePlugin();
     const refs: string[] = [];
-    for (const kind of REP_KINDS) {
-      const maskKeys = obj.masks[kind];
-      if (!maskKeys || maskKeys.size === 0) continue;
-      const repType = REP_TRANSFORM[kind];
-      const repParams = createStructureRepresentationParams(plugin, undefined, {
-        type: repType as any,
-        ...(kind === 'sticks' ? { typeParams: { sizeFactor: this.stickRadius } } : {}),
-      } as any);
-      if (kind === 'surface') {
-        const bundle = this.bundleForStructure(record.structure, maskKeys);
-        if (!bundle) continue;
-        const repRef = `ms/proj/${record.objectId}/surface/rep`;
-        const b = plugin.state.data.build();
-        b.to(record.rootRef).apply(
-          StateTransforms.Representation.StructureRepresentation3D as any,
-          repParams as any,
-          { ref: repRef },
-        );
-        const maskBase = new Set([...maskKeys].map(stripDuplicateSuffix));
-        const complement = new Set<string>();
-        for (const atom of record.atoms) {
-          const base = stripDuplicateSuffix(atom.key);
-          if (!maskBase.has(base)) complement.add(base);
-        }
-        if (complement.size > 0) {
-          const compBundle = this.bundleForStructure(record.structure, complement);
-          if (compBundle) {
-            const transRef = `ms/proj/${record.objectId}/surface/transparency`;
-            b.to(repRef).apply(
-              StateTransforms.Representation.TransparencyStructureRepresentation3DFromBundle as any,
-              { layers: [{ bundle: compBundle, value: 1 }] } as any,
-              { ref: transRef },
-            );
-            refs.unshift(transRef);
-          }
-        }
-        const layers = this.colorLayers(record.structure, obj.colors, null);
-        if (layers.length > 0) {
-          const overRef = `ms/proj/${record.objectId}/surface/overpaint`;
+    const maskKeys = obj.masks[kind];
+    if (!maskKeys || maskKeys.size === 0) return refs;
+    const repType = REP_TRANSFORM[kind];
+    const repParams = createStructureRepresentationParams(plugin, undefined, {
+      type: repType as any,
+      ...(kind === 'sticks' ? { typeParams: { sizeFactor: this.stickRadius } } : {}),
+    } as any);
+    if (kind === 'surface') {
+      const bundle = this.bundleForStructure(record.structure, maskKeys);
+      if (!bundle) return refs;
+      const repRef = `ms/proj/${record.objectId}/surface/rep`;
+      const b = plugin.state.data.build();
+      b.to(record.rootRef).apply(
+        StateTransforms.Representation.StructureRepresentation3D as any,
+        repParams as any,
+        { ref: repRef },
+      );
+      const maskBase = new Set([...maskKeys].map(stripDuplicateSuffix));
+      const complement = new Set<string>();
+      for (const atom of record.atoms) {
+        const base = stripDuplicateSuffix(atom.key);
+        if (!maskBase.has(base)) complement.add(base);
+      }
+      if (complement.size > 0) {
+        const compBundle = this.bundleForStructure(record.structure, complement);
+        if (compBundle) {
+          const transRef = `ms/proj/${record.objectId}/surface/transparency`;
           b.to(repRef).apply(
-            StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
-            { layers } as any,
-            { ref: overRef },
+            StateTransforms.Representation.TransparencyStructureRepresentation3DFromBundle as any,
+            { layers: [{ bundle: compBundle, value: 1 }] } as any,
+            { ref: transRef },
           );
-          refs.unshift(overRef);
+          refs.unshift(transRef);
         }
-        await b.commit();
-        refs.push(repRef);
-      } else {
-        const bundle = this.bundleForStructure(record.structure, maskKeys);
-        if (!bundle) continue;
-        const compRef = `ms/proj/${record.objectId}/${kind}/comp`;
-        const repRef = `ms/proj/${record.objectId}/${kind}/rep`;
-        const b = plugin.state.data.build();
-        b.to(record.rootRef).apply(
-          StateTransforms.Model.StructureComponent as any,
-          {
-            type: { name: 'bundle', params: bundle },
-            nullIfEmpty: undefined,
-            label: `${record.name} ${kind}`,
-          } as any,
-          { ref: compRef },
+      }
+      const layers = this.colorLayers(record.structure, obj.colors, null);
+      if (layers.length > 0) {
+        const overRef = `ms/proj/${record.objectId}/surface/overpaint`;
+        b.to(repRef).apply(
+          StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
+          { layers } as any,
+          { ref: overRef },
         );
-        b.to(compRef).apply(
-          StateTransforms.Representation.StructureRepresentation3D as any,
-          repParams as any,
-          { ref: repRef },
+        refs.unshift(overRef);
+      }
+      await b.commit();
+      refs.push(repRef);
+    } else {
+      const bundle = this.bundleForStructure(record.structure, maskKeys);
+      if (!bundle) return refs;
+      const compRef = `ms/proj/${record.objectId}/${kind}/comp`;
+      const repRef = `ms/proj/${record.objectId}/${kind}/rep`;
+      const b = plugin.state.data.build();
+      b.to(record.rootRef).apply(
+        StateTransforms.Model.StructureComponent as any,
+        {
+          type: { name: 'bundle', params: bundle },
+          nullIfEmpty: undefined,
+          label: `${record.name} ${kind}`,
+        } as any,
+        { ref: compRef },
+      );
+      b.to(compRef).apply(
+        StateTransforms.Representation.StructureRepresentation3D as any,
+        repParams as any,
+        { ref: repRef },
+      );
+      await b.commit();
+      refs.push(repRef, compRef);
+      // Overpaint bundles are resolved against the root structure by the
+      // overpaint transform, so build them from the root structure as well
+      // (matching the surface branch). Building from the component
+      // sub-structure would mix hash/unit ids and only paint some atoms.
+      const layers = this.colorLayers(record.structure, obj.colors, maskKeys);
+      if (layers.length > 0) {
+        const overRef = `ms/proj/${record.objectId}/${kind}/overpaint`;
+        const b2 = plugin.state.data.build();
+        b2.to(repRef).apply(
+          StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
+          { layers } as any,
+          { ref: overRef },
         );
-        await b.commit();
-        refs.push(repRef, compRef);
-        // Overpaint bundles are resolved against the root structure by the
-        // overpaint transform, so build them from the root structure as well
-        // (matching the surface branch). Building from the component
-        // sub-structure would mix hash/unit ids and only paint some atoms.
-        const layers = this.colorLayers(record.structure, obj.colors, maskKeys);
-        if (layers.length > 0) {
-          const overRef = `ms/proj/${record.objectId}/${kind}/overpaint`;
-          const b2 = plugin.state.data.build();
-          b2.to(repRef).apply(
-            StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
-            { layers } as any,
-            { ref: overRef },
-          );
-          await b2.commit();
-          refs.unshift(overRef);
-        }
+        await b2.commit();
+        refs.unshift(overRef);
       }
     }
     // Deletion order: refs were built with children unshifted and parents pushed,
@@ -1315,15 +1363,33 @@ export class MolstarAdapter implements ViewerPort {
     for (const key of keys) desired.add(stripDuplicateSuffix(key));
     if (desired.size === 0) return undefined;
     const groups: { unit: Unit; indices: number[] }[] = [];
-    for (const unit of structure.units) {
-      if (!Unit.isAtomic(unit)) continue;
-      const elements = unit.elements;
-      const indices: number[] = [];
-      for (let i = 0; i < elements.length; i++) {
-        const key = stripDuplicateSuffix(this.keyAtLocation(structure, unit, elements[i]));
-        if (desired.has(key)) indices.push(i);
+    const indexed = this.structureKeyIndex.get(structure);
+    if (indexed) {
+      // Fast path: prebuilt key index avoids recomputing per-atom key strings.
+      const perUnit = new Map<Unit, number[]>();
+      for (const key of desired) {
+        const hits = indexed.get(key);
+        if (!hits) continue;
+        for (const hit of hits) {
+          const list = perUnit.get(hit.unit);
+          if (list) list.push(hit.element);
+          else perUnit.set(hit.unit, [hit.element]);
+        }
       }
-      if (indices.length > 0) groups.push({ unit, indices });
+      for (const [unit, indices] of perUnit) {
+        groups.push({ unit, indices: indices.sort((a, b) => a - b) });
+      }
+    } else {
+      for (const unit of structure.units) {
+        if (!Unit.isAtomic(unit)) continue;
+        const elements = unit.elements;
+        const indices: number[] = [];
+        for (let i = 0; i < elements.length; i++) {
+          const key = stripDuplicateSuffix(this.keyAtLocation(structure, unit, elements[i]));
+          if (desired.has(key)) indices.push(i);
+        }
+        if (indices.length > 0) groups.push({ unit, indices });
+      }
     }
     if (groups.length === 0) return undefined;
     try {

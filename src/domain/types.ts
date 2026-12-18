@@ -345,6 +345,7 @@ export interface SuperposePreview {
   chainPair?: [string, string];
   matchedPairs: { mobileKey: string; referenceKey: string }[];
   transform?: { rotation: number[]; translation: [number, number, number] };
+  warnings?: string[];
 }
 
 export interface SuperposeOutcome extends SuperposePreview {

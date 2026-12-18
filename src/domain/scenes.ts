@@ -282,7 +282,7 @@ export function parseSceneFile(text: string): SceneFilePayload {
   });
   const payload: SceneFilePayload = { format: 'molstudio-scene', version: 1, exportedAt: file.exportedAt, scene, objects };
   if (sceneFileChecksum(payload) !== file.checksum) {
-    throw new Error('Scene file checksum mismatch; the file may be corrupted or edited.');
+    throw new Error('Scene file checksum mismatch; the file may have been corrupted or edited since export.');
   }
   return payload;
 }

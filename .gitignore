@@ -8,3 +8,4 @@ blob-report/
 .DS_Store
 .pnpm-store/
 coverage/
+test-results-bench/

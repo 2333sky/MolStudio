@@ -291,6 +291,12 @@ export function SuperposePanel() {
           </div>
         ) : null}
 
+        {preview?.warnings?.length ? (
+          <p className="ms-recipe__reason" role="status" data-testid="superpose-preview-warnings">
+            <CircleAlert size={16} /> {preview.warnings.join(' ')}
+          </p>
+        ) : null}
+
         {preview && preview.matchedPairs.length > 0 ? (
           <div className="ms-p1-pairs" data-testid="superpose-pair-list">
             <span className="ms-field__label">

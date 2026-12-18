@@ -271,6 +271,23 @@ function evaluate(expr: SelectionExpr, ctx: EvalContext): AtomSelection {
       return allAtoms(ctx.objects, () => true);
     case 'polymer':
       return allAtoms(ctx.objects, (a) => a.isPolymer);
+    case 'protein': {
+      // PyMOL `protein` = polymer.protein: only amino-acid residues, not the
+      // whole polymer. Detect peptide residues by the backbone CA atom.
+      const out: AtomSelection = new Map();
+      for (const obj of ctx.objects) {
+        const proteinResidues = new Set<string>();
+        for (const a of obj.atoms) {
+          if (a.isPolymer && a.name === 'CA') proteinResidues.add(a.residueKey);
+        }
+        const keys = new Set<string>();
+        for (const a of obj.atoms) {
+          if (a.isPolymer && proteinResidues.has(a.residueKey)) keys.add(a.key);
+        }
+        if (keys.size > 0) out.set(obj.id, keys);
+      }
+      return out;
+    }
     case 'organic':
       return allAtoms(ctx.objects, (a) => a.isOrganic);
     case 'solvent':

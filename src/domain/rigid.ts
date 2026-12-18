@@ -161,26 +161,53 @@ export function fitRigid(pairs: PointPair[]): RigidFitResult {
 }
 
 function maxCrossSection(pairs: PointPair[], side: 'mobile' | 'reference'): number {
-  let best = 0;
-  for (let i = 0; i < pairs.length; i++) {
-    for (let j = i + 1; j < pairs.length; j++) {
-      for (let k = j + 1; k < pairs.length; k++) {
-        const a = pairs[i][side];
-        const b = pairs[j][side];
-        const c = pairs[k][side];
-        const ab: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        const ac: Vec3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        const cross: Vec3 = [
-          ab[1] * ac[2] - ab[2] * ac[1],
-          ab[2] * ac[0] - ab[0] * ac[2],
-          ab[0] * ac[1] - ab[1] * ac[0],
-        ];
-        best = Math.max(best, Math.hypot(...cross) / 2);
-        if (pairs.length > 12 && best > 1e-3) return best;
+  const n = pairs.length;
+  if (n <= 32) {
+    let best = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        for (let k = j + 1; k < n; k++) {
+          best = Math.max(best, triangleArea(pairs[i][side], pairs[j][side], pairs[k][side]));
+          if (n > 12 && best > 1e-3) return best;
+        }
       }
     }
+    return best;
+  }
+  // Large point sets: exhaustive O(n³) search can stall the UI on genuinely
+  // (near-)collinear input. Use an O(n) farthest-point heuristic instead:
+  // anchor a, farthest point b from a, then the point farthest from line ab.
+  // A zero area here means every point lies on line ab (collinear); a
+  // positive area proves non-collinearity, which is all fitRigid needs.
+  const a = pairs[0][side];
+  let bIdx = 1;
+  let bestDist = -1;
+  for (let i = 1; i < n; i++) {
+    const p = pairs[i][side];
+    const d = (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2 + (p[2] - a[2]) ** 2;
+    if (d > bestDist) {
+      bestDist = d;
+      bIdx = i;
+    }
+  }
+  const b = pairs[bIdx][side];
+  let best = 0;
+  for (let k = 0; k < n; k++) {
+    if (k === 0 || k === bIdx) continue;
+    best = Math.max(best, triangleArea(a, b, pairs[k][side]));
   }
   return best;
+}
+
+function triangleArea(a: Vec3, b: Vec3, c: Vec3): number {
+  const ab: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ac: Vec3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const cross: Vec3 = [
+    ab[1] * ac[2] - ab[2] * ac[1],
+    ab[2] * ac[0] - ab[0] * ac[2],
+    ab[0] * ac[1] - ab[1] * ac[0],
+  ];
+  return Math.hypot(...cross) / 2;
 }
 
 function largestEigenvector4(matrix: number[][]): { value: number; vector: number[] } {
@@ -239,13 +266,16 @@ export function atomPosition(atom: AtomRecord): Vec3 {
   return [atom.x, atom.y, atom.z];
 }
 
-export function applyTransformToAtoms(atoms: AtomRecord[], transform: RigidTransform): void {
-  for (const atom of atoms) {
+/**
+ * Copy-on-write coordinate transform: returns a new atom array with new
+ * records, leaving the input array and records untouched so undo snapshots
+ * can safely share them.
+ */
+export function applyTransformToAtoms(atoms: AtomRecord[], transform: RigidTransform): AtomRecord[] {
+  return atoms.map((atom) => {
     const p = transformPoint(transform, [atom.x, atom.y, atom.z]);
-    atom.x = p[0];
-    atom.y = p[1];
-    atom.z = p[2];
-  }
+    return { ...atom, x: p[0], y: p[1], z: p[2] };
+  });
 }
 
 export function posKey(x: number, y: number, z: number): string {
