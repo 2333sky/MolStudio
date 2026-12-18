@@ -212,13 +212,12 @@ describe('review fixes: measurement labels follow current coordinates', () => {
 
   it('recomputes the label from live atom positions instead of the stored value', () => {
     const projection = deriveProjection(measurementState(99));
-    const segment = projection.overlays[0].segments[0];
-    expect(segment.label).toBe('5.00 Å');
+    expect(projection.measurements[0].label).toBe('5.00 Å');
   });
 
   it('falls back to the stored value when a referenced atom is gone', () => {
     const projection = deriveProjection(measurementState(99, true));
-    expect(projection.overlays[0].segments[0].label).toBe('99.00 Å');
+    expect(projection.measurements[0].label).toBe('99.00 Å');
   });
 });
 

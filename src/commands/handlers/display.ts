@@ -20,6 +20,10 @@ import {
   type DomainState,
 } from '../../domain/state';
 import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
+import { hashText } from '../../domain/hash';
+import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint } from '../../domain/rigid';
+import { addHydrogensToSource } from '../../domain/sourceTransform';
+import { computeHydrogens } from '../../tools/hydrogens';
 import { countSelectionResidues } from '../../selection/evaluate';
 import { applyThemeColors, isColorTheme } from '../../tools/colorThemes';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
@@ -488,7 +492,7 @@ export const enableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx
 export const disableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx, args, false);
 
 export const deleteHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 1, 1, 'delete <object|named selection>');
+  guardArgs(args, 1, 1, 'delete <object|named selection|measurement>');
   const state = ctx.state;
   const cleaned = argText(args[0]);
   if (!cleaned) throw new Error('Usage: delete <object|named selection>');
@@ -526,6 +530,18 @@ export const deleteHandler: CommandHandler = (ctx, args) => {
     state.selections.splice(selIndex, 1);
     ctx.markChanged();
     return { status: 'ok', message: `Deleted selection '${sel.name}'.` };
+  }
+  // Measurements are deletable by name (e.g. `delete "distance 1"` or the
+  // auto name), mirroring PyMOL's `delete dist01` for distance objects.
+  const lowerName = cleaned.toLowerCase();
+  const measIndex = state.measurements.findIndex((m) => m.name.toLowerCase() === lowerName);
+  if (measIndex >= 0) {
+    const meas = state.measurements[measIndex];
+    state.measurements.splice(measIndex, 1);
+    state.overlays = state.overlays.filter((o) => o.id !== meas.overlayId);
+    state.results = state.results.filter((r) => r.id !== meas.resultId);
+    ctx.markChanged();
+    return { status: 'ok', message: `Deleted measurement '${meas.name}'.` };
   }
   throw new Error(`Nothing named '${cleaned}' found to delete.`);
 };
@@ -797,5 +813,72 @@ export function formatLabelForAtom(atom: AtomRecord, objectName: string, templat
   const parsed = parseLabelFormat(template);
   return parsed.clear ? '' : parsed.format(atom, objectName);
 }
+
+export const hAddHandler: CommandHandler = async (ctx, args) => {
+  guardArgs(args, 0, 1, 'h_add [selection]');
+  const expr = args.length ? argText(args[0]) : 'all';
+  const members = ctx.resolveSelection(expr || 'all');
+  const state = ctx.state;
+  const targets = state.objects.filter((obj) => (members.get(obj.id)?.size ?? 0) > 0);
+  if (targets.length === 0) {
+    return { status: 'noop', message: 'h_add: selection matched no atoms.' };
+  }
+  let total = 0;
+  const touched: string[] = [];
+  const warnings: string[] = [];
+  for (const obj of targets) {
+    if (obj.format === 'unknown') {
+      warnings.push(`Skipped '${obj.name}': hydrogen addition supports PDB and mmCIF structures only.`);
+      continue;
+    }
+    const filter = members.get(obj.id)!;
+    // Protonate in the source's original frame so the appended rows stay
+    // consistent with sourceText; re-apply the superpose transform afterwards.
+    const inv = obj.superpose ? invertTransform(obj.superpose.transform) : null;
+    const frameAtoms = inv
+      ? obj.atoms.map((atom) => {
+          const p = transformPoint(inv, atomPosition(atom));
+          return { ...atom, x: p[0], y: p[1], z: p[2] };
+        })
+      : obj.atoms;
+    const placements = computeHydrogens(frameAtoms, obj.bonds, filter);
+    if (placements.length === 0) continue;
+    const appended = addHydrogensToSource(obj.format, obj.sourceText, placements);
+    const parsed = await ctx.parseStructure({
+      objectId: obj.id,
+      name: obj.name,
+      format: obj.format,
+      sourceText: appended.text,
+      sourceUrl: obj.sourceUrl,
+      sourceHash: hashText(appended.text),
+      revision: obj.revision + 1,
+    });
+    const nextObject = parsed.object;
+    if (obj.superpose) {
+      nextObject.atoms = applyTransformToAtoms(nextObject.atoms, obj.superpose.transform);
+      nextObject.byKey = new Map(nextObject.atoms.map((atom) => [atom.key, atom]));
+      nextObject.superpose = obj.superpose;
+    }
+    const idx = state.objects.findIndex((o) => o.id === obj.id);
+    if (idx < 0) throw new Error(`Object '${obj.name}' disappeared while adding hydrogens.`);
+    state.objects[idx] = nextObject;
+    total += appended.added;
+    touched.push(`'${obj.name}' (+${appended.added})`);
+    for (const warning of parsed.warnings) warnings.push(warning);
+  }
+  if (total === 0) {
+    return {
+      status: 'noop',
+      message: 'h_add: no hydrogens to add (already protonated, or no eligible C/N/O/S atoms).',
+      warnings: warnings.length ? warnings : undefined,
+    };
+  }
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message: `Added ${total} hydrogen atoms: ${touched.join(', ')}.`,
+    warnings: warnings.length ? warnings : undefined,
+  };
+};
 
 export { formatAtomRef };

@@ -48,6 +48,7 @@ import type {
   ViewerLoadParams,
   ViewerFindAtomRequest,
   ViewerLoadedObject,
+  ViewerMeasurement,
   ViewerNativeInteraction,
   ViewerPointerInfo,
   ViewerPointerIntent,
@@ -170,6 +171,8 @@ export class MolstarAdapter implements ViewerPort {
   private objectNodes = new Map<string, ObjectNodes>();
   /** Native annotation shapes (labels / lines / markers) keyed by node id. */
   private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
+  /** Mol* native measurement visuals (distance/angle/dihedral) keyed by measurement id. */
+  private measurementNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Per-structure base-key → element positions index (built once at load). */
   private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
   private latestProjection: ViewerProjection | null = null;
@@ -449,6 +452,7 @@ export class MolstarAdapter implements ViewerPort {
     this.pendingProjection = null;
     this.syncing = false;
     this.annotationNodes.clear();
+    this.measurementNodes.clear();
     if (this.container) {
       this.container.classList.remove('molstudio-viewport-host');
       this.container.style.background = '';
@@ -1273,6 +1277,7 @@ export class MolstarAdapter implements ViewerPort {
       }
     }
     await this.syncAnnotations(projection);
+    await this.syncMeasurements(projection);
   }
 
   private async rebuildKind(
@@ -2447,6 +2452,115 @@ export class MolstarAdapter implements ViewerPort {
       // Roll back bookkeeping so the next sync retries the failed shapes.
       for (const [id] of toBuild) this.annotationNodes.delete(id);
       this.reportError(`Failed to render annotations: ${errMessage(err)}`);
+    }
+  }
+
+  /**
+   * Measurements use Mol*'s native measurement visuals (dashed depth-aware
+   * lines / arcs / sectors with a value label), created through the structure
+   * measurement manager so they behave exactly like the viewer's own
+   * distance/angle/dihedral objects and disappear cleanly when deleted.
+   */
+  private measurementStructureToken = new WeakMap<Structure, number>();
+  private measurementTokenSeq = 0;
+
+  private async syncMeasurements(projection: ViewerProjection): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    const manager = plugin.managers.structure.measurement;
+
+    interface MeasSpec {
+      signature: string;
+      kind: ViewerMeasurement['kind'];
+      loci: StructureElement.Loci[];
+      label: string;
+      color: Color;
+    }
+    const specs = new Map<string, MeasSpec>();
+    for (const m of projection.measurements) {
+      const needed = m.kind === 'distance' ? 2 : m.kind === 'angle' ? 3 : 4;
+      if (m.atoms.length < needed) continue;
+      const loci: StructureElement.Loci[] = [];
+      const tokens: number[] = [];
+      let complete = true;
+      for (const ref of m.atoms.slice(0, needed)) {
+        const record = this.records.get(ref.objectId);
+        const lociOne = record
+          ? this.lociForStructure(record.structure, new Set([ref.key]))
+          : undefined;
+        if (!record || !lociOne || Loci.isEmpty(lociOne)) {
+          complete = false;
+          break;
+        }
+        let token = this.measurementStructureToken.get(record.structure);
+        if (token === undefined) {
+          token = ++this.measurementTokenSeq;
+          this.measurementStructureToken.set(record.structure, token);
+        }
+        tokens.push(token);
+        loci.push(lociOne);
+      }
+      if (!complete) continue;
+      specs.set(m.id, {
+        // Structure tokens force a rebuild when a structure is reloaded under
+        // the same object id (the old visual's dependsOn cell is gone).
+        signature: JSON.stringify([m.kind, m.atoms, m.label, m.color, tokens]),
+        kind: m.kind,
+        loci,
+        label: m.label,
+        color: parseHexColor(m.color),
+      });
+    }
+
+    const staleRefs: string[] = [];
+    for (const [id, node] of this.measurementNodes) {
+      const spec = specs.get(id);
+      if (!spec || spec.signature !== node.signature) {
+        staleRefs.push(...node.refs);
+        this.measurementNodes.delete(id);
+      }
+    }
+    if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
+
+    for (const [id, spec] of specs) {
+      if (this.measurementNodes.has(id)) continue;
+      const labelParams = {
+        textColor: spec.color,
+        textSize: 1.4,
+        background: true,
+        backgroundColor: Color(0xffffff),
+        backgroundOpacity: 0.85,
+        borderWidth: 0.06,
+        borderColor: Color(0xffffff),
+      };
+      try {
+        const added =
+          spec.kind === 'distance'
+            ? await manager.addDistance(spec.loci[0], spec.loci[1], {
+                customText: spec.label,
+                labelParams,
+                visualParams: { linesColor: spec.color, dashLength: 0.2, linesSize: 0.12 },
+              })
+            : spec.kind === 'angle'
+              ? await manager.addAngle(spec.loci[0], spec.loci[1], spec.loci[2], {
+                  customText: spec.label,
+                  labelParams,
+                  visualParams: { color: spec.color, linesSize: 0.1 },
+                })
+              : await manager.addDihedral(spec.loci[0], spec.loci[1], spec.loci[2], spec.loci[3], {
+                  customText: spec.label,
+                  labelParams,
+                  visualParams: { color: spec.color, linesSize: 0.1 },
+                });
+        if (added) {
+          this.measurementNodes.set(id, {
+            refs: [added.representation.ref, added.selection.ref],
+            signature: spec.signature,
+          });
+        }
+      } catch (err) {
+        this.reportError(`Failed to render measurement: ${errMessage(err)}`);
+      }
     }
   }
 }

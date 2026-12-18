@@ -23,14 +23,20 @@ const CHAIN_PALETTE = [
   '#e879f9',
 ];
 
+/**
+ * PyMOL's default per-element colors (AtomInfoPrimeColors → named colors in
+ * layer1/Color.cpp), quantized to 8-bit exactly like PyMOL's own palette.
+ * Carbon is PyMOL green, not the Jmol/CPK gray used by many other viewers.
+ */
 const ELEMENT_COLORS: Record<string, string> = {
-  C: '#cccccc',
-  N: '#3050f8',
-  O: '#ff0d0d',
-  S: '#ffff30',
+  H: '#e6e6e6',
+  D: '#e6e6e6',
+  C: '#33ff33',
+  N: '#3333ff',
+  O: '#ff4d4d',
+  S: '#e6c640',
   P: '#ff8000',
-  H: '#ffffff',
-  F: '#90e050',
+  F: '#b3ffff',
   CL: '#1ff01f',
   BR: '#a62929',
   I: '#940094',
@@ -39,6 +45,10 @@ const ELEMENT_COLORS: Record<string, string> = {
   CA: '#3dff00',
   ZN: '#7d80b0',
   SE: '#ffa100',
+  MN: '#9c7ac7',
+  NA: '#ab5cf2',
+  K: '#8f40d4',
+  CU: '#c88033',
 };
 
 const BFACTOR_STOPS = ['#3b82f6', '#22d3ee', '#22c55e', '#facc15', '#ef4444'];

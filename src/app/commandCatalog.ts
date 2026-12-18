@@ -47,7 +47,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { name: 'bg_color', stage: 'P0', summary: 'Set the viewport background color', args: ['bgcolor'] },
   { name: 'enable', stage: 'P0', summary: 'Enable visibility of a target', args: ['selection'] },
   { name: 'disable', stage: 'P0', summary: 'Disable visibility of a target', args: ['selection'] },
-  { name: 'delete', stage: 'P0', summary: 'Delete an object, selection or overlay', args: ['selection'] },
+  { name: 'delete', stage: 'P0', summary: 'Delete an object, selection, measurement or overlay', args: ['selection'] },
   { name: 'set_name', stage: 'P0', summary: 'Rename a selection', args: ['name', 'selection'] },
   { name: 'label', stage: 'P0', summary: 'Show or clear labels on a selection', args: ['selection', 'name'] },
   { name: 'distance', stage: 'P0', summary: 'Create a distance measurement', args: ['name', 'selection', 'selection'] },
@@ -69,6 +69,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { name: 'interactions', stage: 'EXT', summary: 'Analyze ligand interactions (MolStudio extension)', args: ['selection'] },
   { name: 'pocket', stage: 'EXT', summary: 'Compute a binding pocket around a selection (MolStudio extension)', args: ['selection'] },
   { name: 'style', stage: 'EXT', summary: 'Apply a scene style preset (MolStudio extension)', args: [] },
+  { name: 'h_add', stage: 'EXT', summary: 'Add hydrogens (pH 7 templates + valence rules, MolStudio extension)', args: ['selection'] },
 ];
 
 const SPEC_BY_NAME = new Map(COMMAND_SPECS.map((spec) => [spec.name, spec]));

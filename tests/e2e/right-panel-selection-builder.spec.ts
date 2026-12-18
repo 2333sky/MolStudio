@@ -117,19 +117,15 @@ test.describe('stage 3 right panel and selection builder', () => {
     await expect(apply).toBeEnabled();
     await expect(save).toBeEnabled();
 
-    // Apply produces one undoable change and syncs HUD, outliner, sequence and chain chips.
+    // Apply produces one undoable change and syncs outliner, sequence and chain chips.
     await apply.click();
     await expect.poll(async () => (await getState(page)).selection).toEqual({
       atomCount: 45,
       residueCount: 1,
     });
-    const hud = page.getByTestId('selection-hud');
-    await expect(hud).toBeVisible();
-    await expect(hud).toContainText('1 res');
-    await expect(hud).toContainText('45 atoms');
-    await expect(hud.locator('.ms-hud__live')).toHaveText('Selection: 1 residues, 45 atoms.');
-
     const outlinerSelection = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+    await expect(outlinerSelection).toBeVisible();
+    await expect(outlinerSelection.getByTestId('sele-count')).toHaveText('1 res · 45 atoms');
     await expect(outlinerSelection).toHaveClass(/is-selected/);
     await expect(outlinerSelection).toContainText('(sele)');
 
@@ -148,14 +144,13 @@ test.describe('stage 3 right panel and selection builder', () => {
     // One undo reverts the whole apply.
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-    await expect(hud).toBeHidden();
     await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
     await expect(chainB).toHaveAttribute('aria-pressed', 'false');
     await expect(seqBar.locator('.ms-seq__selection')).toHaveCount(0);
 
     // Undo is an outside click, so the pinned builder panel closes (§4.2) and
-    // reopens with a fresh draft. Clearing from the HUD by keyboard keeps it
-    // open so the filled clauses and preview survive the selection change.
+    // reopens with a fresh draft. Clearing from the pick panel's own button
+    // keeps it open so the filled clauses and preview survive the change.
     await expect(page.getByTestId('tool-panel-host')).toBeHidden();
     await openPanel(page, 'pick');
     await expect(builder(page)).toBeVisible();
@@ -163,10 +158,8 @@ test.describe('stage 3 right panel and selection builder', () => {
     await expect(preview).toContainText('1 res · 45 atoms');
     await apply.click();
     await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(45);
-    await page.locator('[data-hud-clear]').focus();
-    await page.keyboard.press('Enter');
+    await page.getByTestId('tool-panel-host').getByRole('button', { name: 'Clear selection' }).click();
     await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-    await expect(hud).toBeHidden();
     await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
     await expect(chainB).toHaveAttribute('aria-pressed', 'false');
     await expect(seqBar.locator('.ms-seq__selection')).toHaveCount(0);
@@ -279,11 +272,11 @@ test.describe('stage 3 responsive touch layout', () => {
     const chipBox = (await chainB.boundingBox())!;
     expect(chipBox.height).toBeGreaterThanOrEqual(40);
     expect(chipBox.width).toBeGreaterThanOrEqual(40);
-    await expect(page.getByTestId('selection-hud')).toBeVisible();
 
     // The right panel starts collapsed at narrow widths; open it to inspect rows.
     await page.getByRole('button', { name: 'Expand Objects & overlays panel' }).click();
     await expect(page.getByTestId('right-panel')).toBeVisible();
+    await expect(page.getByTestId('sele-count')).toHaveText(/\d+ res · \d+ atoms/);
 
     // Touch letter targets are 40×40 and wrap onto their own row.
     const objectRow = page.locator('[data-testid="outliner-row"][data-row-id="obj:1hsg"]');

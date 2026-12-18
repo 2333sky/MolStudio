@@ -45,6 +45,7 @@
 | `pocket` | extension | extension | `pocket ...` | MolStudio 口袋分析扩展（5 Å heavy-atom/byres 几何启发式） |
 | `interactions` | extension | extension | `interactions ...` | MolStudio 相互作用分析扩展（heavy-atom 几何启发式，无氢原子时警告） |
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
+| `h_add` | extension | extension | `h_add [selection]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 价键规则）；PyMOL `h_add` 的近似实现，非同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
 | `set` | p1 | approximate | `set <setting>, <value>` | 白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；拒绝其他 setting 与选区作用域 |
 | `unset` | p1 | approximate | `unset <setting>` | 恢复白名单默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]） |
@@ -146,6 +147,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `pocket` | `pocket [selection]` 等参数 | extension | 单元测试/E2E/验证记录 | 口袋几何启发式，详见 `docs/verification.md` |
 | `interactions` | `interactions [selection][, distance]` | extension | 单元测试/E2E/验证记录 | 相互作用几何启发式，无氢时警告 |
 | `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white` |
+| `h_add` | `h_add [selection]` | extension | 单元测试（模板计数/几何/命名、PDB/mmCIF 源追加、undo、noop、选区过滤） | 20 种标准氨基酸 pH 7 模板（LYS/ARG/N 端带正电，ASP/GLU/C 端中性，HIS 质子化在 NE2），水 2 个氢；其余 C/N/O/S 按键长估键级的价键规则，金属跳过；新原子追加进源文本并经正常加载路径重建，表示/颜色/选择保留；已饱和时 noop |
 | `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |
 | `set` | `set orthoscopic, on 或 off` | approximate | 单元测试 | 映射到 Mol* 透视/正交相机模式；不是 PyMOL `orthoscopic` 数值等价 |
 | `set` | `set bg_rgb, [r, g, b]` | approximate | 单元测试 | 每分量 0..1，转 hex 写入浅色主题背景；不改变主题明暗 |

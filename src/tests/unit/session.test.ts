@@ -766,25 +766,25 @@ describe('StudioSession core', () => {
     session.setProfile({ mousePreset: 'pymol' });
     const callbacks = viewer.callbacks!;
 
-    // Blank click leaves (sele) untouched.
+    // Blank click clears (sele) like PyMOL.
     callbacks.onClick(pointerInfo({ hit: hitFor('1hsg', 'A:1:ALA:CA') }));
     await settle();
     expect(session.getView().selection.atomCount).toBe(5);
     callbacks.onClick(pointerInfo());
     await settle();
-    expect(session.getView().selection.atomCount).toBe(5);
+    expect(session.getView().selection.atomCount).toBe(0);
 
     // Different target within the window commits the pending click and toggles.
     callbacks.onClick(pointerInfo({ hit: hitFor('1hsg', 'B:1:MK1:C1') }));
     await settle();
-    expect(session.getView().selection.atomCount).toBe(8);
+    expect(session.getView().selection.atomCount).toBe(3);
 
     // Switching preset commits the pending click instead of rolling it back.
     callbacks.onClick(pointerInfo({ hit: hitFor('1hsg', 'A:1:ALA:CA') }));
     await settle();
-    expect(session.getView().selection.atomCount).toBe(3);
+    expect(session.getView().selection.atomCount).toBe(8);
     session.setProfile({ mousePreset: 'modern' });
-    expect(session.getView().selection.atomCount).toBe(3);
+    expect(session.getView().selection.atomCount).toBe(8);
     expect(viewer.mousePresets.at(-1)).toBe('modern');
     expect(viewer.focused.length).toBe(0);
 
@@ -813,7 +813,7 @@ describe('StudioSession core', () => {
     expect(session.getView().selection.atomCount).toBe(8);
   });
 
-  it('commits a pending PyMOL click when the blank viewport is clicked', async () => {
+  it('clears (sele) and commits the pending PyMOL click when the blank viewport is clicked', async () => {
     const viewer = new FakeViewer();
     const session = new StudioSession({ createViewer: async () => viewer });
     await session.mountViewer({} as HTMLElement);
@@ -828,19 +828,20 @@ describe('StudioSession core', () => {
     const depthAfterFirstClick = (session as any).undoStack.length;
     expect((session as any).pendingPyMol).not.toBeNull();
 
-    // Empty click keeps (sele) but commits the pending click window.
+    // Blank click commits the pending window and clears (sele) in one extra
+    // undo step, like clicking empty space in PyMOL.
     callbacks.onClick(pointerInfo());
     await settle();
-    expect(session.getView().selection.atomCount).toBe(5);
+    expect(session.getView().selection.atomCount).toBe(0);
     expect((session as any).pendingPyMol).toBeNull();
-    expect((session as any).undoStack.length).toBe(depthAfterFirstClick);
+    expect((session as any).undoStack.length).toBe(depthAfterFirstClick + 1);
 
-    // Same target right after the blank click toggles normally: no rollback
-    // and no focus, and this second click has its own undo entry.
+    // Same target right after the blank click toggles back in normally: no
+    // rollback and no focus, and this click has its own undo entry.
     callbacks.onClick(pointerInfo({ hit: hitFor('1hsg', 'A:1:ALA:CA') }));
     await settle();
-    expect(session.getView().selection.atomCount).toBe(0);
-    expect((session as any).undoStack.length).toBe(depthAfterFirstClick + 1);
+    expect(session.getView().selection.atomCount).toBe(5);
+    expect((session as any).undoStack.length).toBe(depthAfterFirstClick + 2);
     expect(viewer.focused.length).toBe(0);
   });
 

@@ -1764,10 +1764,17 @@ export class StudioSession implements StudioApi {
 
     if (this.profile.mousePreset === 'pymol') {
       if (!hit) {
-        // PyMOL leaves (sele) untouched on a blank click, but the click still
-        // ends any pending single-click window so a later click on the same
-        // target toggles normally instead of rolling the earlier click back.
+        // PyMOL-style blank click clears (sele), like clicking empty space in
+        // the PyMOL viewer; it also ends any pending single-click window so a
+        // later click on the same target toggles normally.
         this.commitPendingPyMolClick();
+        if (selectionSize(this.domain.currentSelection) > 0) {
+          this.runDomainMutation((work) => {
+            work.currentSelection = new Map();
+            return true;
+          }, true);
+          return;
+        }
         if (hadOverlay) this.publish();
         return;
       }
@@ -2811,6 +2818,12 @@ export class StudioSession implements StudioApi {
     this.publish();
   }
 
+  async addHydrogens(objectId: string): Promise<void> {
+    const obj = findObject(this.domain, objectId);
+    if (!obj) return;
+    await this.executeCommand(`h_add ${quoteWord(obj.name)}`, 'gui');
+  }
+
   // ---------------------------------------------------------------------------
   // StudioApi: tools & layout
   // ---------------------------------------------------------------------------
@@ -3309,10 +3322,21 @@ export class StudioSession implements StudioApi {
     this.runDomainMutation((work) => {
       const idx = work.results.findIndex((item) => item.id === resultId);
       if (idx < 0) return false;
+      const result = work.results[idx];
       work.results.splice(idx, 1);
+      // Deleting a measurement result removes its 3D annotation too (PyMOL
+      // `delete dist01` semantics). Analysis overlays (interactions, pockets)
+      // stay independent of their result table.
+      const overlayId = result.overlayId;
+      const linkedOverlay = overlayId ? work.overlays.find((o) => o.id === overlayId) : undefined;
+      if (overlayId && linkedOverlay?.kind === 'measurement') {
+        work.overlays = work.overlays.filter((o) => o.id !== overlayId);
+        work.measurements = work.measurements.filter((m) => m.overlayId !== overlayId);
+      }
       for (const overlay of work.overlays) {
         if (overlay.resultId === resultId) delete overlay.resultId;
       }
+      if (this.activeResultId === resultId) this.activeResultId = null;
       return true;
     }, true);
   }

@@ -15,6 +15,7 @@ import {
   deselectHandler,
   disableHandler,
   enableHandler,
+  hAddHandler,
   hideHandler,
   labelHandler,
   resetHandler,
@@ -198,8 +199,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'delete',
-    usage: 'delete <object|named selection>',
-    summary: 'Delete an object (with its masks, colors, labels, measurements and dependent results) or a named selection definition.',
+    usage: 'delete <object|named selection|measurement>',
+    summary: 'Delete an object (with its masks, colors, labels and dependent results), a named selection definition, or a measurement by name (removes its 3D annotation and result).',
     compatibility: 'approximate',
     phase: 'p0',
     handler: deleteHandler,
@@ -302,6 +303,16 @@ export const COMMAND_SPECS: CommandSpec[] = [
     compatibility: 'extension',
     phase: 'extension',
     handler: styleHandler,
+  },
+  {
+    name: 'h_add',
+    usage: 'h_add [selection]',
+    summary: 'Add hydrogen atoms (standard amino acids at pH 7, water, and valence rules for ligands; metals skipped).',
+    compatibility: 'extension',
+    phase: 'extension',
+    details:
+      'Protonates the heavy atoms matched by the selection (default all) in whole objects: template protonation for the 20 standard amino acids (charged LYS/ARG/N-terminus, neutral ASP/GLU/C-terminus, HIS on NE2), two hydrogens per water, and distance-based valence rules for other C/N/O/S atoms. New atoms are appended to the stored source and reloaded, so representations, colors and selections survive.',
+    handler: hAddHandler,
   },
   {
     name: 'set',

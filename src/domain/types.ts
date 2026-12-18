@@ -408,6 +408,7 @@ export interface StudioApi {
   deleteTarget(target: TargetRef): Promise<void>;
   copyObject(objectId: ObjectId): Promise<void>;
   removeHydrogens(objectId: ObjectId): Promise<void>;
+  addHydrogens(objectId: ObjectId): Promise<void>;
   renameSelection(selectionId: string, name: string): Promise<void>;
   toggleSelectionHighlight(selectionId: string): void;
   deleteSelection(selectionId: string): Promise<void>;

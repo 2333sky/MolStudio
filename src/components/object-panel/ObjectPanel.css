@@ -202,6 +202,15 @@
   color: var(--ms-accent-strong);
   font-weight: var(--ms-fw-medium);
 }
+
+.ms-outliner__count {
+  flex: none;
+  padding: 0 4px;
+  color: var(--ms-text-3);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  white-space: nowrap;
+}
 @media (hover: hover) and (pointer: fine) {
   .ms-outliner__label:hover {
   color: var(--ms-accent-strong);

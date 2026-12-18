@@ -352,7 +352,7 @@ test('Modern preset selects the residue natively, focuses, clears on blank and a
   expect(pageErrors).toEqual([]);
 });
 
-test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, and leaves blank clicks alone', async ({
+test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, and clears (sele) on blank clicks', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -384,26 +384,33 @@ test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, a
   // same atom, otherwise it merges into a double-click and rolls back.
   await page.waitForTimeout(320);
 
-  // A blank click while a selection exists leaves (sele) and the camera alone.
+  // A blank click while a selection exists clears (sele) like PyMOL, and
+  // leaves the camera alone.
   await page.mouse.click(atom.x, atom.y);
   await expect
     .poll(async () => (await getState(page)).selection.atomCount)
     .toBe(firstSelection.atomCount);
   const beforeBlankCamera = await cameraSnapshot(page);
   await page.mouse.click(blank.x, blank.y);
-  await page.waitForTimeout(60);
-  expect((await getState(page)).selection).toEqual(firstSelection);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
   expect(cameraDelta(await cameraSnapshot(page), beforeBlankCamera)).toBeLessThan(0.05);
   await page.waitForTimeout(320);
-  expect((await getState(page)).selection).toEqual(firstSelection);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
   expect(cameraDelta(await cameraSnapshot(page), beforeBlankCamera)).toBeLessThan(0.05);
-  // Toggle it back out after the pending click has committed.
+  // The blank click ended the pending window: clicking the same atom toggles
+  // it back in, and a later click toggles it out again.
+  await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => (await getState(page)).selection.atomCount)
+    .toBe(firstSelection.atomCount);
+  await page.waitForTimeout(320);
   await page.mouse.click(atom.x, atom.y);
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
   await page.waitForTimeout(320);
 
-  // A blank click commits a pending click: clicking the same atom right after
-  // toggles it back out normally instead of rolling it back as a double-click.
+  // A blank click commits a pending click and then clears (sele): clicking the
+  // same atom right after toggles it back in normally instead of rolling it
+  // back as a double-click.
   const depthBeforeBlankCommit = await undoDepth(page);
   const cameraBeforeBlankCommit = await cameraSnapshot(page);
   await page.mouse.click(atom.x, atom.y);
@@ -411,11 +418,19 @@ test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, a
     .poll(async () => (await getState(page)).selection.atomCount)
     .toBe(firstSelection.atomCount);
   await page.mouse.click(blank.x, blank.y);
-  await page.mouse.click(atom.x, atom.y);
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-  expect(await undoDepth(page)).toBe(depthBeforeBlankCommit + 2);
+  await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => (await getState(page)).selection.atomCount)
+    .toBe(firstSelection.atomCount);
+  // Atom toggle + blank clear + atom toggle = three undo entries.
+  expect(await undoDepth(page)).toBe(depthBeforeBlankCommit + 3);
   await page.waitForTimeout(120);
   expect(cameraDelta(await cameraSnapshot(page), cameraBeforeBlankCommit)).toBeLessThan(0.05);
+  await page.waitForTimeout(320);
+  // Toggle back out so the double-click section starts from an empty (sele).
+  await page.mouse.click(atom.x, atom.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
   await page.waitForTimeout(320);
 
   // Two clicks within 250 ms are a double-click: the first toggle is rolled

@@ -1,0 +1,329 @@
+/**
+ * Template + valence protonation engine (PyMOL-style `h_add`).
+ *
+ * Standard amino acids at pH 7 use fixed protonation templates (charged
+ * LYS/ARG, neutral ASP/GLU, HIS protonated on NE2); water gets two hydrogens.
+ * Everything else (ligands, ions with covalent chemistry) falls back to a
+ * valence rule with distance-estimated bond orders. Metals and elements
+ * without a reliable valence are skipped.
+ *
+ * Geometry: sp/sp2/sp3 hybridization is inferred from bond orders and
+ * coordination; new N–H/C–H/O–H/S–H bonds use standard lengths and ideal
+ * tetrahedral/trigonal/linear directions completed from the existing heavy
+ * neighbor frame.
+ */
+import type { AtomBond, AtomRecord } from '../domain/atoms';
+import { SOLVENT_RESN } from '../domain/atoms';
+import type { Vec3 } from '../domain/rigid';
+
+export interface HydrogenPlacement {
+  parentKey: string;
+  /** Parent atom serial (`_atom_site.id`), 0 when absent. */
+  parentId: number;
+  parentName: string;
+  chain: string;
+  resSeq: number;
+  insCode: string;
+  resn: string;
+  segi: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  polymer: boolean;
+  solvent: boolean;
+}
+
+/** Standard amino-acid protonation at pH 7 (atom name → hydrogen count). */
+const AA_TEMPLATE: Record<string, Record<string, number>> = {
+  ALA: { N: 1, CA: 1, CB: 3 },
+  ARG: { N: 1, CA: 1, CB: 2, CG: 2, CD: 2, NE: 1, NH1: 2, NH2: 2 },
+  ASN: { N: 1, CA: 1, CB: 2, ND2: 2 },
+  ASP: { N: 1, CA: 1, CB: 2 },
+  CYS: { N: 1, CA: 1, CB: 2, SG: 1 },
+  GLN: { N: 1, CA: 1, CB: 2, CG: 2, NE2: 2 },
+  GLU: { N: 1, CA: 1, CB: 2, CG: 2 },
+  GLY: { N: 1, CA: 2 },
+  HIS: { N: 1, CA: 1, CB: 2, CD2: 1, CE1: 1, NE2: 1 },
+  ILE: { N: 1, CA: 1, CB: 1, CG1: 2, CG2: 3, CD1: 3 },
+  LEU: { N: 1, CA: 1, CB: 2, CG: 1, CD1: 3, CD2: 3 },
+  LYS: { N: 1, CA: 1, CB: 2, CG: 2, CD: 2, CE: 2, NZ: 3 },
+  MET: { N: 1, CA: 1, CB: 2, CG: 2, CE: 3 },
+  PHE: { N: 1, CA: 1, CB: 2, CG: 1, CD1: 1, CD2: 1, CE1: 1, CE2: 1, CZ: 1 },
+  PRO: { N: 0, CA: 1, CB: 2, CG: 2, CD: 2 },
+  SER: { N: 1, CA: 1, CB: 2, OG: 1 },
+  THR: { N: 1, CA: 1, CB: 1, OG1: 1, CG2: 3 },
+  TRP: { N: 1, CA: 1, CB: 2, CD1: 1, NE1: 1, CE3: 1, CZ2: 1, CZ3: 1, CH2: 1 },
+  TYR: { N: 1, CA: 1, CB: 2, CG: 1, CD1: 1, CD2: 1, CE1: 1, CE2: 1, OH: 1 },
+  VAL: { N: 1, CA: 1, CB: 1, CG1: 3, CG2: 3 },
+};
+
+const VALENCE: Record<string, number> = { C: 4, N: 3, O: 2, S: 2 };
+const H_LENGTH: Record<string, number> = { C: 1.09, N: 1.01, O: 0.97, S: 1.34 };
+/** Typical single-bond lengths for bond-order estimation (Å). */
+const SINGLE_LENGTH: Record<string, number> = {
+  CC: 1.54, CN: 1.47, CO: 1.43, CS: 1.82,
+  NN: 1.45, NO: 1.4, OO: 1.48, OS: 1.65, SS: 2.05,
+};
+
+function isHeavy(a: AtomRecord): boolean {
+  return a.elem !== 'H' && a.elem !== 'D';
+}
+
+function sub(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+function add(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+}
+function scale(a: Vec3, s: number): Vec3 {
+  return [a[0] * s, a[1] * s, a[2] * s];
+}
+function dot(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+function cross(a: Vec3, b: Vec3): Vec3 {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+function norm(a: Vec3): number {
+  return Math.sqrt(dot(a, a));
+}
+function unit(a: Vec3): Vec3 {
+  const n = norm(a);
+  return n < 1e-9 ? [1, 0, 0] : scale(a, 1 / n);
+}
+function pos(a: AtomRecord): Vec3 {
+  return [a.x, a.y, a.z];
+}
+function dist(a: AtomRecord, b: AtomRecord): number {
+  return norm(sub(pos(a), pos(b)));
+}
+
+/** Distance-based bond order: 3 / 2 / 1.5 (aromatic) / 1. */
+function bondOrder(a: AtomRecord, b: AtomRecord): number {
+  const pair = [a.elem.toUpperCase(), b.elem.toUpperCase()].sort().join('');
+  const single = SINGLE_LENGTH[pair];
+  if (!single) return 1;
+  const r = dist(a, b) / single;
+  if (r < 0.82) return 3;
+  if (r < 0.88) return 2;
+  if (r < 0.96) return 1.5;
+  return 1;
+}
+
+/** A perpendicular frame around a unit direction. */
+function perpendicular(u: Vec3): { p: Vec3; q: Vec3 } {
+  const helper: Vec3 = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const p = unit(cross(u, helper));
+  const q = unit(cross(u, p));
+  return { p, q };
+}
+
+const TET = Math.acos(-1 / 3); // 109.47°
+
+/**
+ * Directions for `k` new hydrogens around a center with existing heavy
+ * neighbor unit directions `dirs`, honoring the hybridization geometry.
+ */
+function hydrogenDirections(
+  dirs: Vec3[],
+  k: number,
+  geometry: 'linear' | 'trigonal' | 'tetrahedral',
+  waterAngle: boolean,
+): Vec3[] {
+  if (k <= 0) return [];
+  const m = dirs.length;
+  if (m === 0) {
+    if (k === 1) return [[1, 0, 0]];
+    if (k === 2) {
+      const angle = waterAngle ? (104.5 * Math.PI) / 180 : geometry === 'trigonal' ? (2 * Math.PI) / 3 : TET;
+      const c = Math.cos(angle / 2);
+      const s = Math.sin(angle / 2);
+      return [
+        [c, s, 0],
+        [c, -s, 0],
+      ];
+    }
+    const t = 1 / Math.sqrt(3);
+    const tetra: Vec3[] = [
+      [t, t, t],
+      [t, -t, -t],
+      [-t, t, -t],
+      [-t, -t, t],
+    ];
+    return tetra.slice(0, k);
+  }
+  if (m === 1) {
+    const u = dirs[0];
+    if (geometry === 'linear') return [scale(u, -1)];
+    const { p, q } = perpendicular(u);
+    if (geometry === 'trigonal') {
+      const c = Math.cos((2 * Math.PI) / 3);
+      const s = Math.sin((2 * Math.PI) / 3);
+      const out: Vec3[] = [];
+      for (let i = 0; i < k; i++) {
+        const sign = i === 1 ? -1 : 1;
+        out.push(add(scale(u, c), scale(p, s * sign)));
+      }
+      return out;
+    }
+    // Tetrahedral cone at 109.47° from u, azimuths 120° apart.
+    const c = -1 / 3;
+    const r = Math.sqrt(8) / 3;
+    const out: Vec3[] = [];
+    for (let i = 0; i < k; i++) {
+      const theta = (i * 2 * Math.PI) / 3;
+      out.push(add(scale(u, c), add(scale(p, r * Math.cos(theta)), scale(q, r * Math.sin(theta)))));
+    }
+    return out;
+  }
+  if (m === 2) {
+    const [u1, u2] = dirs;
+    const sum = add(u1, u2);
+    const bisector = norm(sum) < 1e-6 ? perpendicular(u1).p : scale(unit(sum), -1);
+    if (geometry === 'trigonal' || geometry === 'linear') return [bisector];
+    const crossVec = cross(u1, u2);
+    const n = norm(crossVec) < 1e-6 ? perpendicular(u1).p : unit(crossVec);
+    const half = Math.acos(Math.min(1, Math.max(-1, dot(u1, u2)))) / 2;
+    const a = Math.min(1, 1 / (3 * Math.cos(half)));
+    const b = Math.sqrt(Math.max(0, 1 - a * a));
+    if (k === 1) return [add(scale(bisector, a), scale(n, b))];
+    return [add(scale(bisector, a), scale(n, b)), add(scale(bisector, a), scale(n, -b))];
+  }
+  if (m === 3 && k >= 1) {
+    return [scale(unit(add(add(dirs[0], dirs[1]), dirs[2])), -1)];
+  }
+  return [];
+}
+
+function geometryOf(orders: number[], total: number): 'linear' | 'trigonal' | 'tetrahedral' {
+  if (orders.some((o) => o >= 2.5) || total === 2) return 'linear';
+  if (orders.some((o) => o >= 1.5) || total === 3) return 'trigonal';
+  return 'tetrahedral';
+}
+
+/** PDB-style hydrogen names for a heavy parent, unique within its residue. */
+function hydrogenNames(parent: AtomRecord, k: number, terminal: boolean, used: Set<string>): string[] {
+  const out: string[] = [];
+  const claim = (name: string): string => {
+    let candidate = name;
+    let suffix = 2;
+    while (used.has(candidate)) candidate = `${name}${suffix++}`;
+    used.add(candidate);
+    return candidate;
+  };
+  if (parent.isPolymer && parent.name === 'N' && AA_TEMPLATE[parent.resn]) {
+    if (terminal) {
+      for (let i = 1; i <= k; i++) out.push(claim(`H${i}`));
+    } else {
+      out.push(claim('H'));
+    }
+    return out;
+  }
+  if (parent.isSolvent) {
+    for (let i = 1; i <= k; i++) out.push(claim(`H${i}`));
+    return out;
+  }
+  const base = 'H' + parent.name.replace(/^\d+/, '').slice(1);
+  if (k === 1) out.push(claim(base));
+  else if (k === 2) {
+    out.push(claim(`${base}2`));
+    out.push(claim(`${base}3`));
+  } else {
+    for (let i = 1; i <= k; i++) out.push(claim(`${base}${i}`));
+  }
+  return out;
+}
+
+/**
+ * Compute hydrogen placements for an object's atoms (coordinates may already
+ * be transformed into any frame; placements come back in the same frame).
+ * When `filter` is given only those heavy atoms are protonated.
+ */
+export function computeHydrogens(
+  atoms: ReadonlyArray<AtomRecord>,
+  bonds: ReadonlyArray<AtomBond>,
+  filter?: ReadonlySet<string>,
+): HydrogenPlacement[] {
+  const byKey = new Map(atoms.map((a) => [a.key, a]));
+  const neighbors = new Map<string, AtomRecord[]>();
+  for (const bond of bonds) {
+    const a = byKey.get(bond.a);
+    const b = byKey.get(bond.b);
+    if (!a || !b) continue;
+    if (!neighbors.has(a.key)) neighbors.set(a.key, []);
+    if (!neighbors.has(b.key)) neighbors.set(b.key, []);
+    neighbors.get(a.key)!.push(b);
+    neighbors.get(b.key)!.push(a);
+  }
+  const residueNames = new Map<string, Set<string>>();
+  for (const a of atoms) {
+    if (!residueNames.has(a.residueKey)) residueNames.set(a.residueKey, new Set());
+    residueNames.get(a.residueKey)!.add(a.name.toUpperCase());
+  }
+
+  const out: HydrogenPlacement[] = [];
+  for (const atom of atoms) {
+    if (!isHeavy(atom)) continue;
+    if (filter && !filter.has(atom.key)) continue;
+    const elem = atom.elem.toUpperCase();
+    if (!(elem in VALENCE)) continue; // metals / P / halogens: skip
+    const all = neighbors.get(atom.key) ?? [];
+    const heavy = all.filter(isHeavy);
+    const existingH = all.length - heavy.length;
+    const orders = heavy.map((n) => bondOrder(atom, n));
+
+    let k = 0;
+    let terminal = false;
+    const template = atom.isPolymer ? AA_TEMPLATE[atom.resn] : undefined;
+    if (template && atom.name in template) {
+      let valence = VALENCE[elem];
+      let target = template[atom.name];
+      if (atom.name === 'N') {
+        terminal = heavy.every((n) => n.residueKey === atom.residueKey);
+        if (terminal) {
+          valence = 4; // charged N-terminus (PRO: secondary amine)
+          target = atom.resn === 'PRO' ? 2 : 3;
+        }
+      }
+      if (atom.resn === 'LYS' && atom.name === 'NZ') valence = 4;
+      k = Math.min(target, Math.max(0, valence - heavy.length));
+    } else if (atom.isSolvent && SOLVENT_RESN.has(atom.resn) && elem === 'O') {
+      k = Math.max(0, 2 - heavy.length);
+    } else if (!atom.isPolymer) {
+      const orderSum = orders.reduce((s, o) => s + o, 0);
+      k = Math.max(0, VALENCE[elem] - Math.round(orderSum));
+    } else {
+      continue; // non-standard polymer atom without a template
+    }
+    k = Math.max(0, Math.min(4, k - existingH));
+    if (k === 0) continue;
+
+    const geometry = geometryOf(orders, heavy.length + k);
+    const waterAngle = atom.isSolvent && heavy.length === 0;
+    const dirs = hydrogenDirections(heavy.map((n) => unit(sub(pos(n), pos(atom)))), k, geometry, waterAngle);
+    const length = H_LENGTH[elem];
+    const used = residueNames.get(atom.residueKey)!;
+    const names = hydrogenNames(atom, dirs.length, terminal, used);
+    for (let i = 0; i < dirs.length; i++) {
+      const p = add(pos(atom), scale(unit(dirs[i]), length));
+      out.push({
+        parentKey: atom.key,
+        parentId: atom.id,
+        parentName: atom.name,
+        chain: atom.chain,
+        resSeq: atom.resSeq,
+        insCode: atom.insCode,
+        resn: atom.resn,
+        segi: atom.segi,
+        name: names[i],
+        x: p[0],
+        y: p[1],
+        z: p[2],
+        polymer: atom.isPolymer,
+        solvent: atom.isSolvent,
+      });
+    }
+  }
+  return out;
+}

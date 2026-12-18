@@ -18,7 +18,6 @@ import { classNames, formatPercent, HEX_COLOR_RE, normalizeBackground } from '@/
 import { safeCall } from '@/app/actions';
 import { useEscapeLayer } from '@/app/escapeStack';
 import { Popover } from '@/components/common/Popover';
-import { SelectionHud } from './SelectionHud';
 import { SceneContextMenu } from './SceneContextMenu';
 import { NoRepsHint } from './NoRepsHint';
 import './Viewport.css';
@@ -45,7 +44,7 @@ const MEASURE_KINDS: readonly MeasurementKind[] = ['distance', 'angle', 'dihedra
 
 const MOUSE_PRESET_DETAIL: Record<MousePreset, string> = {
   modern: 'Click selects residue (sele) + native focus/interactions · blank click clears · Shift+click adds',
-  pymol: 'Click toggles (sele) · double-click (250 ms) rolls back and focuses',
+  pymol: 'Click toggles (sele) · blank click clears · double-click (250 ms) rolls back and focuses',
 };
 
 function snapText(label: string): string {
@@ -74,7 +73,6 @@ export function Viewport() {
   const measurePicks = useStudio((state) => state.measurePicks);
   const snap = useStudio((state) => state.snap);
   const xrayPeek = useStudio((state) => state.xrayPeek);
-  const selection = useStudio((state) => state.selection);
   const profile = useStudio((state) => state.profile);
   const lighting = useStudio((state) => state.lighting);
   const contextMenu = useStudio((state) => state.contextMenu);
@@ -146,18 +144,7 @@ export function Viewport() {
 
   const requiredPicks = MEASURE_REQUIRED[measureKind] ?? 2;
   const selectedColor = backgroundStyle(lighting.background);
-  const showHud = selection.atomCount > 0 && activeTool !== 'measure';
-  const showHudRef = useRef(showHud);
-  useEffect(() => {
-    const wasShown = showHudRef.current;
-    showHudRef.current = showHud;
-    if (!wasShown || showHud) return;
-    const active = document.activeElement;
-    if (!active || active === document.body) {
-      viewportRef.current?.focus();
-    }
-  }, [showHud]);
-  const showHint = !showHud && activeTool !== 'measure' && activeTool !== 'pick';
+  const showHint = activeTool !== 'measure' && activeTool !== 'pick';
   const showWaiting = !viewerReady;
   const showEmpty = viewerReady && objects.length === 0;
 
@@ -329,8 +316,6 @@ export function Viewport() {
           </div>
         </div>
       ) : null}
-
-      {showHud ? <SelectionHud /> : null}
 
       <NoRepsHint />
 

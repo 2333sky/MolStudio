@@ -379,61 +379,7 @@
   margin-top: 8px;
 }
 
-/* Selection HUD ----------------------------------------------------------- */
-.ms-hud {
-  position: absolute;
-  left: 50%;
-  bottom: var(--ms-hud-bottom);
-  z-index: var(--ms-z-hud);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  max-width: calc(100% - 24px);
-  height: var(--ms-hud-height);
-  padding: 0 8px;
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-float);
-  backdrop-filter: blur(12px);
-  transform: translateX(-50%);
-}
-
-
-.ms-hud__lead {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  color: var(--ms-selection);
-  font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-sm);
-  font-weight: var(--ms-fw-medium);
-  white-space: nowrap;
-}
-
-.ms-hud__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ms-selection);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ms-selection) 16%, transparent);
-}
-
-.ms-hud__counts {
-  padding: 0 2px;
-  color: var(--ms-text-2);
-  font-size: var(--ms-fs-xs);
-  white-space: nowrap;
-}
-
-.ms-hud__sep {
-  flex: none;
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--ms-border-2);
-}
-
+/* Shared small button / popover note styles (measure strip close, mouse menu) */
 .ms-hud__btn {
   display: inline-flex;
   align-items: center;
@@ -448,22 +394,11 @@
   white-space: nowrap;
   transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
 }
-
-.ms-hud__btn.is-open {
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-1);
-}
 @media (hover: hover) and (pointer: fine) {
   .ms-hud__btn:hover {
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-1);
-}
-}
-
-
-.ms-hud__btn.is-open {
-  background: var(--ms-bg-accent-soft);
-  color: var(--ms-accent-strong);
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+  }
 }
 
 .ms-hud__btn--close {
@@ -472,14 +407,9 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .ms-hud__btn--close:hover {
-  background: var(--ms-bg-danger-soft);
-  color: var(--ms-danger-strong);
-}
-}
-
-
-.ms-hud__chevron {
-  opacity: 0.55;
+    background: var(--ms-bg-danger-soft);
+    color: var(--ms-danger-strong);
+  }
 }
 
 .ms-hud__menu-note {
@@ -643,26 +573,6 @@
 }
 
 /* Responsive -------------------------------------------------------------- */
-/* The HUD and the bottom-right view controls both sit inside the viewport;
- * collapse the HUD labels when the viewport itself is too narrow for both
- * (e.g. 1440px window with the 372px right panel open leaves ~1020px). */
-@container ms-viewport (max-width: 1120px) {
-  .ms-hud__btn-label,
-  .ms-hud__chevron {
-    display: none;
-  }
-
-  .ms-hud__btn {
-    padding: 0 8px;
-  }
-}
-
-@media (max-width: 1170px) {
-  .ms-hud__counts {
-    display: none;
-  }
-}
-
 @media (max-width: 700px) {
   .ms-viewport__controls {
     flex-direction: row;
@@ -684,21 +594,6 @@
     display: none;
   }
 
-  .ms-hud {
-    bottom: 8px;
-    height: 36px;
-    padding: 0 4px;
-  }
-
-  .ms-hud__lead {
-    padding: 0 4px;
-    font-size: var(--ms-fs-xs);
-  }
-
-  .ms-hud__sep {
-    margin: 0 2px;
-  }
-
   .ms-axis {
     right: 8px;
     bottom: 96px;
@@ -717,14 +612,6 @@
 }
 
 @media (max-width: 460px) {
-  .ms-hud__lead {
-    display: none;
-  }
-
-  .ms-hud__btn {
-    padding: 0 4px;
-  }
-
   .ms-measure-strip {
     max-width: calc(100vw - 70px);
     gap: 4px;
@@ -752,11 +639,5 @@
 
   .ms-measure-kind__seg {
     padding: 0 4px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ms-hud {
-    animation: none;
   }
 }

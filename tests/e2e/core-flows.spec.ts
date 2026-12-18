@@ -51,10 +51,9 @@ test('loads local PDB/mmCIF and runs the §13.1 script against real Mol*', async
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 236, residueCount: 33 });
 
-  const hud = page.getByTestId('selection-hud');
-  await expect(hud).toBeVisible();
-  await expect(hud).toContainText('33 res');
-  await expect(hud).toContainText('236 atoms');
+  const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+  await expect(seleRow).toBeVisible();
+  await expect(seleRow.getByTestId('sele-count')).toHaveText('33 res · 236 atoms');
 
   // The count output is recorded in the console log; the replayable script keeps
   // every committed command line (Console/Script drawers were retired).
@@ -90,7 +89,8 @@ test('CLI completion, history, ghost echo and failed commands never commit', asy
   const input = page.locator('#ms-cmd-input');
 
   // A GUI action produces the ghost echo; clicking it fills the input without executing.
-  await page.getByRole('button', { name: 'Show selection as' }).click();
+  const seleRowForGhost = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+  await seleRowForGhost.locator('button[aria-label="Show representation for (sele)"]').click();
   await page.getByRole('menuitem', { name: /^Spheres/ }).click();
   await expect.poll(async () => (await getState(page)).ghostEcho).toContain('show spheres');
   const ghostEcho = (await getState(page)).ghostEcho!;
@@ -156,7 +156,7 @@ test('CLI completion, history, ghost echo and failed commands never commit', asy
   expect(afterFailure.canUndo).toBe(before.canUndo);
 });
 
-test('sequence/3D selection, HUD, ASHLC and named selection editing share one AtomSet', async ({
+test('sequence/3D selection, outliner, ASHLC and named selection editing share one AtomSet', async ({
   page,
 }) => {
   await openApp(page);
@@ -169,8 +169,7 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
   await expect
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 885, residueCount: 183 });
-  await expect(page.getByTestId('selection-hud')).toBeVisible();
-  await expect(page.getByTestId('selection-hud')).toContainText('183 res');
+  await expect(page.getByTestId('sele-count')).toHaveText('183 res · 885 atoms');
   await expect(sequence).toContainText('(sele) 183 res · 885 atoms');
 
   await runCommand(page, 'select testB, chain B');
@@ -183,7 +182,7 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
 
   await runCommand(page, 'deselect');
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-  await expect(page.getByTestId('selection-hud')).toHaveCount(0);
+  await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
   await expect(sequence).not.toContainText('(sele)');
 
   // Named selection nesting, rename and delete in the outliner.
@@ -222,10 +221,11 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 16, residueCount: 2 });
 
-  // HUD show/color actions produce the same reps/colors shown in the right panel.
+  // Outliner S/C actions on (sele) produce the same reps/colors as the CLI.
   await runCommand(page, 'select resn MK1');
-  await expect(page.getByTestId('selection-hud')).toContainText('45 atoms');
-  await page.getByRole('button', { name: 'Show selection as' }).click();
+  const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+  await expect(seleRow.getByTestId('sele-count')).toHaveText('1 res · 45 atoms');
+  await seleRow.locator('button[aria-label="Show representation for (sele)"]').click();
   await page.getByRole('menuitem', { name: /^Spheres/ }).click();
   await expect
     .poll(async () => (await getState(page)).scriptLines.at(-1))
@@ -233,22 +233,22 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
   state = await getState(page);
   expect(state.outliner.some((row) => row.activeReps.includes('spheres'))).toBe(true);
 
-  await page.getByRole('button', { name: 'Color selection' }).click();
+  await seleRow.locator('button[aria-label="Color for (sele)"]').click();
   await page.getByRole('menuitem', { name: 'Color Red' }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#ff0000');
 
-  const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
   await seleRow.locator('button[aria-label="Color for (sele)"]').click();
   await page.getByRole('menuitem', { name: 'Color Green' }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#00ff00');
 
-  await page.locator('[data-hud-clear]').click();
+  await seleRow.locator('button[aria-label="Action for (sele)"]').click();
+  await page.getByRole('menuitem', { name: /Clear selection/ }).click();
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-  await expect(page.getByTestId('selection-hud')).toHaveCount(0);
+  await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
 
   // disable/enable keeps representations and named selections.
   await runCommand(page, 'disable 1hsg');

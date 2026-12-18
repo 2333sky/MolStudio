@@ -380,6 +380,12 @@ export function ObjectPanel() {
                     {displayLabel(row)}
                   </button>
 
+                  {row.kind === 'selection' && row.atomCount ? (
+                    <span className='ms-outliner__count' data-testid='sele-count'>
+                      {row.residueCount} res · {row.atomCount} atoms
+                    </span>
+                  ) : null}
+
                   <span className={classNames('ms-outliner__letters', lettersDisabled && 'is-disabled')}>
                     {LETTERS.map(({ kind, label }) => (
                       <button
@@ -790,10 +796,12 @@ function RowPopoverContent({
         <MenuButton
           icon={<Atom size={16} />}
           label='Add hydrogens'
-          detail='P2'
-          disabled
-          title='Adding hydrogens requires a protonation engine (planned for P2); Mol* does not provide one.'
-          onClick={() => {}}
+          detail='h_add'
+          title='Protonate at pH 7: amino-acid templates, water, and valence rules for ligands'
+          onClick={() => {
+            onClose();
+            void safeCall(() => studioApi.addHydrogens(objectTarget.objectId));
+          }}
         />
       )}
       <div className='ms-menu__divider' role='separator' />

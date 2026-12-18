@@ -44,6 +44,16 @@ export interface ViewerOverlayMarker {
   color: string;
 }
 
+/** A distance/angle/dihedral rendered by Mol*'s native measurement visuals. */
+export interface ViewerMeasurement {
+  id: string;
+  kind: 'distance' | 'angle' | 'dihedral';
+  atoms: ViewerAtomRef[];
+  /** Live value text, e.g. "3.42 Å" or "109.5°". */
+  label: string;
+  color: string;
+}
+
 export interface ViewerProjectionOverlay {
   id: string;
   kind: string;
@@ -57,6 +67,7 @@ export interface ViewerProjectionOverlay {
 export interface ViewerProjection {
   objects: ViewerProjectionObject[];
   overlays: ViewerProjectionOverlay[];
+  measurements: ViewerMeasurement[];
   background: string;
   lighting: string;
   clipping: import('../domain/types').ClippingSettings;
