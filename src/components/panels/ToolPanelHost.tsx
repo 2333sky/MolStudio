@@ -1,16 +1,37 @@
-import type { ReactNode } from 'react';
-import { useStudio } from '@/stores/studioStore';
-import { ComingSoonPanel } from './ComingSoonPanel';
+import { useEffect, type ReactNode } from 'react';
+import { useEscapeLayer } from '@/app/escapeStack';
+import { studioApi, useStudio } from '@/stores/studioStore';
 import { InteractionsPanel } from './InteractionsPanel';
 import { LightingPanel } from './LightingPanel';
 import { MorePanel } from './MorePanel';
 import { PickPanel } from './PickPanel';
 import { PocketPanel } from './PocketPanel';
 import { RecipesPanel } from './RecipesPanel';
+import { ScenesPanel } from './ScenesPanel';
+import { ClippingPanel } from './ClippingPanel';
+import { SuperposePanel } from './SuperposePanel';
 import './panels.css';
 
 export function ToolPanelHost() {
   const toolPanel = useStudio((state) => state.toolPanel);
+  // Escape closes the pinned popover as its own layer (plan §4.2); mouseleave
+  // never closes it, so editing parameters cannot lose the panel.
+  useEscapeLayer(toolPanel !== null, () => studioApi.openToolPanel(null));
+
+  useEffect(() => {
+    if (toolPanel === null) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('[data-tool-panel]')) return;
+      if (target.closest('[data-testid="left-rail"]')) return;
+      if (target.closest('.ms-context-menu')) return;
+      studioApi.openToolPanel(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [toolPanel]);
+
   if (!toolPanel) return null;
 
   let content: ReactNode = null;
@@ -34,9 +55,13 @@ export function ToolPanelHost() {
       content = <MorePanel />;
       break;
     case 'superpose':
+      content = <SuperposePanel />;
+      break;
     case 'clipping':
+      content = <ClippingPanel />;
+      break;
     case 'scenes':
-      content = <ComingSoonPanel toolId={toolPanel} />;
+      content = <ScenesPanel />;
       break;
     default:
       // ToolIds outside the switch have no panel of their own (e.g. `sasa`).

@@ -12,6 +12,7 @@ export interface E2EState {
     atomCount: number;
     residueCount: number;
     chains: string[];
+    superposed: boolean;
   }>;
   selection: { atomCount: number; residueCount: number };
   namedSelections: Array<{
@@ -48,6 +49,16 @@ export interface E2EState {
   ghostEcho: string | null;
   profile: Record<string, unknown>;
   lighting: Record<string, unknown>;
+  clipping: { enabled: boolean; mode: string; near: number; far: number };
+  cameraMode: string;
+  stickRadius: number;
+  scenes: Array<{
+    id: string;
+    name: string;
+    hasCamera: boolean;
+    clipping: { enabled: boolean; mode: string; near: number; far: number };
+  }>;
+  events: Array<{ command: string; compatibility: string; message: string; source: string }>;
   drawer: { open: boolean; tab: string };
   activeTool: string | null;
   toolPanel: string | null;
@@ -76,6 +87,7 @@ export async function getState(page: Page): Promise<E2EState> {
         atomCount: o.atomCount,
         residueCount: o.residueCount,
         chains: [...(o.chains ?? [])],
+        superposed: Boolean(o.superposed),
       })),
       selection: {
         atomCount: s.selection?.atomCount ?? 0,
@@ -115,6 +127,31 @@ export async function getState(page: Page): Promise<E2EState> {
       ghostEcho: s.ghostEcho ?? null,
       profile: { mousePreset: s.profile?.mousePreset },
       lighting: { preset: s.lighting?.preset, background: s.lighting?.background },
+      clipping: {
+        enabled: Boolean(s.clipping?.enabled),
+        mode: s.clipping?.mode ?? 'slab',
+        near: s.clipping?.near ?? 0,
+        far: s.clipping?.far ?? 0,
+      },
+      cameraMode: s.cameraMode ?? 'perspective',
+      stickRadius: s.stickRadius ?? 0.2,
+      scenes: (s.scenes ?? []).map((scene: any) => ({
+        id: scene.id,
+        name: scene.name,
+        hasCamera: Boolean(scene.hasCamera),
+        clipping: {
+          enabled: Boolean(scene.clipping?.enabled),
+          mode: scene.clipping?.mode ?? 'slab',
+          near: scene.clipping?.near ?? 0,
+          far: scene.clipping?.far ?? 0,
+        },
+      })),
+      events: (s.events ?? []).map((event: any) => ({
+        command: event.command,
+        compatibility: event.compatibility,
+        message: event.message,
+        source: event.source,
+      })),
       drawer: { open: Boolean(s.drawer?.open), tab: s.drawer?.tab ?? '' },
       activeTool: s.activeTool ?? null,
       toolPanel: s.toolPanel ?? null,
@@ -303,7 +340,17 @@ export async function findContextPoint(
 
 export async function openPanel(
   page: Page,
-  tool: 'pick' | 'measure' | 'pocket' | 'interactions' | 'lighting' | 'recipes' | 'more',
+  tool:
+    | 'pick'
+    | 'measure'
+    | 'pocket'
+    | 'interactions'
+    | 'superpose'
+    | 'clipping'
+    | 'lighting'
+    | 'scenes'
+    | 'recipes'
+    | 'more',
 ): Promise<void> {
   await page.locator(`[data-rail-tool="${tool}"]`).click();
   await expect(page.getByTestId('tool-panel-host')).toBeVisible();

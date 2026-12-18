@@ -1,0 +1,509 @@
+[
+  {
+    "name": "load-1ubq",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [],
+    "compare": [
+      "objects",
+      "atoms"
+    ]
+  },
+  {
+    "name": "load-altins",
+    "fixture": "alt_ins.pdb",
+    "objectName": "altins",
+    "commands": [],
+    "compare": [
+      "objects",
+      "atoms"
+    ]
+  },
+  {
+    "name": "load-4hhb",
+    "fixture": "4hhb.pdb",
+    "objectName": "4hhb",
+    "commands": [],
+    "compare": [
+      "objects",
+      "atoms"
+    ]
+  },
+  {
+    "name": "load-dist3",
+    "fixture": "dist3.pdb",
+    "objectName": "dist3",
+    "commands": [],
+    "compare": [
+      "objects",
+      "atoms"
+    ]
+  },
+  {
+    "name": "load-multimodel",
+    "fixture": "multimodel.pdb",
+    "objectName": "multimodel",
+    "commands": [],
+    "compare": [
+      "objects",
+      "atoms"
+    ]
+  },
+  {
+    "name": "select-current",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "select chain A and name CA"
+    ],
+    "compare": [
+      "currentSelection",
+      "namedSelections",
+      "atoms",
+      "objects"
+    ]
+  },
+  {
+    "name": "select-named",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "select foo, chain A and name CA"
+    ],
+    "compare": [
+      "currentSelection",
+      "namedSelections"
+    ]
+  },
+  {
+    "name": "select-named-and-use",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "select foo, chain A and name CA",
+      "select bar, foo and resi 1"
+    ],
+    "compare": [
+      "currentSelection",
+      "namedSelections"
+    ]
+  },
+  {
+    "name": "select-sele-name",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "select sele, chain A and name CA"
+    ],
+    "compare": [
+      "currentSelection",
+      "namedSelections"
+    ]
+  },
+  {
+    "name": "count-atoms-all",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "count_atoms"
+    ],
+    "count": "all",
+    "compare": [
+      "count",
+      "currentSelection"
+    ]
+  },
+  {
+    "name": "count-atoms-selection",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "select foo, chain A and name CA",
+      "count_atoms foo"
+    ],
+    "count": "foo",
+    "compare": [
+      "count",
+      "namedSelections"
+    ]
+  },
+  {
+    "name": "show-sticks-default",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "show sticks"
+    ],
+    "compare": [
+      "reps",
+      "atoms",
+      "objects"
+    ]
+  },
+  {
+    "name": "show-sticks-chainA",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "show sticks, chain A"
+    ],
+    "compare": [
+      "reps"
+    ]
+  },
+  {
+    "name": "show-cartoon-all",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "show cartoon, all"
+    ],
+    "compare": [
+      "reps"
+    ]
+  },
+  {
+    "name": "show-as-lines-chainA",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "show cartoon, all",
+      "show sticks, chain A",
+      "show_as lines, chain A"
+    ],
+    "compare": [
+      "reps"
+    ]
+  },
+  {
+    "name": "as-lines-chainA",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "show cartoon, all",
+      "show sticks, chain A",
+      "as lines, chain A"
+    ],
+    "compare": [
+      "reps"
+    ]
+  },
+  {
+    "name": "hide-sticks-chainA",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "show sticks, all",
+      "show cartoon, all",
+      "hide sticks, chain A"
+    ],
+    "compare": [
+      "reps"
+    ]
+  },
+  {
+    "name": "hide-everything",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "show sticks, all",
+      "hide everything"
+    ],
+    "compare": [
+      "reps"
+    ]
+  },
+  {
+    "name": "color-red-all",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "color red"
+    ],
+    "compare": [
+      "colors",
+      "reps",
+      "atoms"
+    ]
+  },
+  {
+    "name": "color-chainA-ca-yellow",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "color yellow, chain A and name CA"
+    ],
+    "compare": [
+      "colors"
+    ]
+  },
+  {
+    "name": "color-resn-salmon",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "color salmon, resn LYS"
+    ],
+    "compare": [
+      "colors"
+    ]
+  },
+  {
+    "name": "color-set-color",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "set_color oracleblue, [0.25, 0.5, 0.75]",
+      "color oracleblue, chain A and name CA"
+    ],
+    "compare": [
+      "colors"
+    ]
+  },
+  {
+    "name": "bg-color-teal",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "bg_color teal"
+    ],
+    "background": true,
+    "compare": [
+      "background",
+      "colors"
+    ]
+  },
+  {
+    "name": "bg-color-red",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "bg_color red"
+    ],
+    "background": true,
+    "compare": [
+      "background",
+      "colors"
+    ]
+  },
+  {
+    "name": "disable-object",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "disable 1ubq"
+    ],
+    "compare": [
+      "objects",
+      "reps"
+    ]
+  },
+  {
+    "name": "enable-object",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "disable 1ubq",
+      "enable 1ubq"
+    ],
+    "compare": [
+      "objects",
+      "reps"
+    ]
+  },
+  {
+    "name": "delete-object",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "select foo, name CA",
+      "delete 1ubq"
+    ],
+    "compare": [
+      "objects",
+      "atoms",
+      "namedSelections",
+      "currentSelection"
+    ]
+  },
+  {
+    "name": "set-name-object",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "set_name 1ubq, renamed"
+    ],
+    "compare": [
+      "displayNames"
+    ]
+  },
+  {
+    "name": "distance-single",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "distance d1, name CA and resi 1, name CA and resi 2"
+    ],
+    "measure": [
+      {
+        "name": "d1",
+        "kind": "distance",
+        "selections": [
+          "name CA and resi 1",
+          "name CA and resi 2"
+        ]
+      }
+    ],
+    "compare": [
+      "measurements",
+      "atoms"
+    ]
+  },
+  {
+    "name": "distance-multi",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "distance d1, chain A and name CA, chain A and name N"
+    ],
+    "measure": [
+      {
+        "name": "d1",
+        "kind": "distance",
+        "selections": [
+          "chain A and name CA",
+          "chain A and name N"
+        ]
+      }
+    ],
+    "compare": [
+      "measurements"
+    ]
+  },
+  {
+    "name": "angle-single",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "angle a1, name CA and resi 1, name CA and resi 2, name CA and resi 3"
+    ],
+    "measure": [
+      {
+        "name": "a1",
+        "kind": "angle",
+        "selections": [
+          "name CA and resi 1",
+          "name CA and resi 2",
+          "name CA and resi 3"
+        ]
+      }
+    ],
+    "compare": [
+      "measurements"
+    ]
+  },
+  {
+    "name": "dihedral-single",
+    "fixture": "1ubq.pdb",
+    "objectName": "1ubq",
+    "commands": [
+      "hide everything",
+      "color white, all",
+      "bg_color white",
+      "dihedral dh1, name CA and resi 1, name CA and resi 2, name CA and resi 3, name CA and resi 4"
+    ],
+    "measure": [
+      {
+        "name": "dh1",
+        "kind": "dihedral",
+        "selections": [
+          "name CA and resi 1",
+          "name CA and resi 2",
+          "name CA and resi 3",
+          "name CA and resi 4"
+        ]
+      }
+    ],
+    "compare": [
+      "measurements"
+    ]
+  }
+]

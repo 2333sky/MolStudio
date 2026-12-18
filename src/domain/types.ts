@@ -15,6 +15,29 @@ export type MeasurementKind = 'distance' | 'angle' | 'dihedral';
 export type SelectMode = 'replace' | 'add' | 'subtract' | 'toggle';
 export type PickGranularity = 'atom' | 'residue' | 'chain' | 'object';
 export type LightingPreset = 'classic' | 'flat' | 'outline' | 'soft-shadows' | 'publication';
+export type ClippingMode = 'near' | 'far' | 'slab';
+export type CameraProjectionMode = 'perspective' | 'orthographic';
+
+/**
+ * View clipping in angstrom along the camera view axis, measured around the
+ * camera target: `near` is the distance in front of the target toward the
+ * camera, `far` is the distance behind the target. `enabled=false` means off.
+ * Clipping never changes atom sets; it is persisted per project/scene.
+ */
+export interface ClippingSettings {
+  enabled: boolean;
+  mode: ClippingMode;
+  near: number;
+  far: number;
+}
+
+export interface SceneView {
+  id: string;
+  name: string;
+  createdAt: string;
+  hasCamera: boolean;
+  clipping: ClippingSettings;
+}
 
 export type ToolId =
   | 'pick'
@@ -34,10 +57,35 @@ export type TargetRef =
   | { kind: 'all' }
   | { kind: 'current-selection' }
   | { kind: 'object'; objectId: ObjectId }
-  | { kind: 'chain'; objectId: ObjectId; chain: string }
-  | { kind: 'ligand'; objectId: ObjectId; ligandId: string; label: string }
   | { kind: 'named-selection'; selectionId: string }
+  | { kind: 'expression'; expression: string; label?: string }
   | { kind: 'result-row'; resultId: string; rowId: string };
+
+export type OutlinerRowKind = 'all' | 'object' | 'selection' | 'named-selection';
+
+export interface ChainSummary {
+  objectId: ObjectId;
+  chain: string;
+  atomCount: number;
+  selectedAtomCount: number;
+}
+
+export interface SelectionClauseInput {
+  objectId?: string;
+  chain?: string;
+  resi?: string;
+  resn?: string;
+  name?: string;
+  elem?: string;
+  connector: 'and' | 'or';
+  negate: boolean;
+}
+
+export interface SelectionPreview {
+  atomCount: number;
+  residueCount: number;
+  objectCount: number;
+}
 
 /** Serialized atom set: stable atom keys scoped to one structure revision. */
 export interface AtomSet {
@@ -53,18 +101,27 @@ export interface StudioObject {
   atomCount: number;
   residueCount: number;
   chains: string[];
+  ligandInstances: {
+    id: string;
+    label: string;
+    chain: string;
+    resi: string;
+    resn: string;
+  }[];
   sourceUrl?: string;
   sourceHash?: string;
   revision: number;
   hasLigand: boolean;
   hasPlddt: boolean;
+  /** True when a rigid Superpose transform is applied to this object's coordinates. */
+  superposed: boolean;
 }
 
 export interface OutlinerRow {
   id: string;
-  kind: 'all' | 'object' | 'chain' | 'ligand' | 'selection' | 'named-selection';
+  kind: OutlinerRowKind;
   label: string;
-  depth: number;
+  depth: 0;
   target: TargetRef;
   visible: boolean;
   /** Hex color for the row's C dot (e.g. "#00ffff"); null means no dot. */
@@ -73,6 +130,7 @@ export interface OutlinerRow {
   activeReps: RepKind[];
   selectionActive: boolean;
   atomCount?: number;
+  residueCount?: number;
   expression?: string;
   /** Named selections can be shown/highlighted independently of molecule visibility. */
   highlighted?: boolean;
@@ -143,6 +201,23 @@ export interface CommandOutcomeView {
   compatibility: Compatibility;
   message: string;
   warnings: string[];
+  /** 1-based script line / column where a script or parse error occurred. */
+  line?: number;
+  column?: number;
+}
+
+/** JSON event log entry for successful operations that have no exact PML equivalent. */
+export interface CommandEventLogEntry {
+  id: string;
+  timestamp: string;
+  source: CommandSource;
+  command: string;
+  compatibility: Compatibility;
+  message: string;
+  /** The recorded script line, when one was produced. */
+  scriptLine?: string;
+  /** Reason this operation cannot be reproduced exactly by a PML round-trip. */
+  note: string;
 }
 
 export interface ContextAction {
@@ -204,6 +279,7 @@ export interface StudioViewState {
 
   objects: StudioObject[];
   outliner: OutlinerRow[];
+  chains: ChainSummary[];
   namedSelections: NamedSelectionView[];
   selection: SelectionSummary;
   results: AnalysisResultView[];
@@ -213,6 +289,8 @@ export interface StudioViewState {
   consoleLog: ConsoleEntry[];
   scriptLines: string[];
   commandHistory: string[];
+  /** Successful non-exact operations that need a JSON event log note. */
+  events: CommandEventLogEntry[];
   /** Last committed GUI/recipe command echoed next to the PyMOL prompt. */
   ghostEcho: string | null;
 
@@ -229,6 +307,10 @@ export interface StudioViewState {
 
   profile: InteractionProfile;
   lighting: LightingSettings;
+  clipping: ClippingSettings;
+  cameraMode: CameraProjectionMode;
+  stickRadius: number;
+  scenes: SceneView[];
   drawer: { open: boolean; tab: DrawerTab };
   rightCollapsed: boolean;
   sequenceVisible: boolean;
@@ -240,6 +322,34 @@ export interface StudioViewState {
   recipes: RecipeInfo[];
   project: { name: string; dirty: boolean };
   stats: { atoms: number; residues: number; objects: number };
+}
+
+export interface SuperposeParams {
+  mobileId: ObjectId;
+  referenceId: ObjectId;
+  /** `sequence` aligns identical residue names per chain; `explicit` uses atom pair expressions. */
+  method: 'sequence' | 'explicit';
+  fitAtoms: 'backbone' | 'ca';
+  /** Explicit atom pairs: each expression must resolve to exactly one atom. */
+  explicitPairs?: { mobile: string; reference: string }[];
+}
+
+export interface SuperposePreview {
+  ok: boolean;
+  error?: string;
+  pairCount: number;
+  rejected: number;
+  rmsdBefore: number;
+  rmsdAfter: number;
+  alignedResidues: number;
+  chainPair?: [string, string];
+  matchedPairs: { mobileKey: string; referenceKey: string }[];
+  transform?: { rotation: number[]; translation: [number, number, number] };
+}
+
+export interface SuperposeOutcome extends SuperposePreview {
+  resultId?: string;
+  overlayId?: string;
 }
 
 export interface StudioApi {
@@ -254,12 +364,15 @@ export interface StudioApi {
 
   // Command console / scripts
   executeCommand(line: string, source?: CommandSource): Promise<CommandOutcomeView>;
-  executeScript(text: string): Promise<CommandOutcomeView[]>;
+  executeScript(text: string, options?: { atomic?: boolean }): Promise<CommandOutcomeView[]>;
 
   // Selection & targeting
   selectTarget(target: TargetRef, mode?: SelectMode): Promise<void>;
   clearSelection(): Promise<void>;
   saveSelectionAs(name: string): Promise<void>;
+  getSelectionPreview(expression: string): SelectionPreview;
+  applySelectionExpression(expression: string): Promise<void>;
+  saveSelectionExpression(name: string, expression: string): Promise<void>;
   focusTarget(target: TargetRef): Promise<void>;
   highlightTarget(target: TargetRef, on: boolean): void;
 
@@ -303,6 +416,22 @@ export interface StudioApi {
   runRecipe(id: string): Promise<void>;
   runPocket(options?: { cutoff?: number; reference?: TargetRef }): Promise<void>;
   runInteractions(options?: { cutoff?: number }): Promise<void>;
+
+  // P1: Superpose, Clipping, Scenes, PML
+  previewSuperpose(params: SuperposeParams): SuperposePreview;
+  applySuperpose(params: SuperposeParams): Promise<SuperposeOutcome>;
+  restoreCoordinates(objectId: ObjectId): Promise<void>;
+  setClipping(settings: ClippingSettings): Promise<void>;
+  fitClippingToSelection(): Promise<void>;
+  captureScene(name: string): Promise<string>;
+  recallScene(sceneId: string): Promise<void>;
+  renameScene(sceneId: string, name: string): Promise<void>;
+  deleteScene(sceneId: string): Promise<void>;
+  exportSceneFile(sceneId: string): string;
+  importSceneFile(text: string): Promise<string>;
+  exportPml(): string;
+  exportEventLog(): string;
+  importPml(text: string, options?: { atomic?: boolean }): Promise<CommandOutcomeView[]>;
 
   // Results & overlays
   toggleOverlay(overlayId: string): void;

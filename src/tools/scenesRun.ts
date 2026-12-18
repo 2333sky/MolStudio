@@ -1,0 +1,85 @@
+import type { DomainState } from '../domain/state';
+import {
+  cloneCameraSnapshot,
+  cloneScene,
+  isCameraSnapshot,
+  type SceneObjectStyle,
+  type SceneRecord,
+} from '../domain/scenes';
+import { findObject, nextId, REP_KINDS } from '../domain/state';
+import type { RepKind } from '../domain/types';
+
+/** Build a complete scene snapshot of the visual domain state plus a live camera (if available). */
+export function snapshotScene(state: DomainState, name: string, rawCamera: unknown): SceneRecord {
+  const objects: Record<string, SceneObjectStyle> = {};
+  for (const obj of state.objects) {
+    const masks: Record<RepKind, string[]> = { cartoon: [], sticks: [], spheres: [], surface: [], lines: [] };
+    const mask = state.masks.get(obj.id);
+    if (mask) {
+      for (const kind of REP_KINDS) masks[kind] = [...(mask[kind] ?? [])].sort();
+    }
+    objects[obj.id] = {
+      visible: state.objectVisible.get(obj.id) ?? true,
+      masks,
+      colors: Object.fromEntries(state.colors.get(obj.id) ?? []),
+      labels: Object.fromEntries(state.labels.get(obj.id) ?? []),
+    };
+  }
+  return {
+    id: nextId(state, 'scene'),
+    name,
+    createdAt: new Date().toISOString(),
+    camera: isCameraSnapshot(rawCamera) ? cloneCameraSnapshot(rawCamera) : null,
+    cameraMode: state.cameraMode,
+    clipping: { ...state.clipping },
+    stickRadius: state.stickRadius,
+    lighting: { ...state.lighting },
+    objects,
+  };
+}
+
+export function findSceneByName(state: DomainState, name: string): SceneRecord | undefined {
+  return state.scenes.find((scene) => scene.name === name);
+}
+
+export function requireSceneByName(state: DomainState, name: string): SceneRecord {
+  const scene = findSceneByName(state, name);
+  if (!scene) throw new Error(`Scene '${name}' was not found.`);
+  return scene;
+}
+
+export function requireSceneById(state: DomainState, sceneId: string): SceneRecord {
+  const scene = state.scenes.find((item) => item.id === sceneId);
+  if (!scene) throw new Error(`Scene '${sceneId}' was not found.`);
+  return scene;
+}
+
+/**
+ * Apply a scene's visual snapshot to `state` in place (clipping, camera mode,
+ * stick radius, lighting, object visibility / representations / colors / labels).
+ */
+export function applySceneToState(state: DomainState, scene: SceneRecord): void {
+  const source = cloneScene(scene);
+  state.clipping = { ...source.clipping };
+  state.cameraMode = source.cameraMode;
+  state.stickRadius = source.stickRadius;
+  state.lighting = { ...source.lighting };
+  for (const [objectId, style] of Object.entries(source.objects)) {
+    const live = findObject(state, objectId);
+    if (!live) continue;
+    state.objectVisible.set(objectId, style.visible);
+    const masks = {} as Record<RepKind, Set<string>>;
+    for (const kind of REP_KINDS) {
+      masks[kind] = new Set((style.masks[kind] ?? []).filter((key) => live.byKey.has(key)));
+    }
+    state.masks.set(objectId, masks);
+    const colors = new Map<string, string>();
+    for (const [key, value] of Object.entries(style.colors)) if (live.byKey.has(key)) colors.set(key, value);
+    if (colors.size) state.colors.set(objectId, colors);
+    else state.colors.delete(objectId);
+    const labels = new Map<string, string>();
+    for (const [key, value] of Object.entries(style.labels)) if (live.byKey.has(key)) labels.set(key, value);
+    if (labels.size) state.labels.set(objectId, labels);
+    else state.labels.delete(objectId);
+  }
+}

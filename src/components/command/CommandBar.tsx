@@ -335,7 +335,13 @@ export function CommandBar() {
           type='button'
           className='ms-cmd__btn ms-cmd__btn--run'
           disabled={running || draft.trim().length === 0}
-          title='Run command (Enter)'
+          title={
+            running
+              ? 'A command is already running…'
+              : draft.trim().length === 0
+                ? 'Type a command to run'
+                : 'Run command (Enter)'
+          }
           onClick={() => void execute()}
         >
           <Play size={16} />

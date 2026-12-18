@@ -1,6 +1,6 @@
-# MolStudio 集成验证记录（MOL-04 / MOL-04b / MOL-07 / MOL-07b / feat/integration / MOL-15–17、MOL-20–22 浅色 UI）
+# MolStudio 集成验证记录（MOL-04 / MOL-04b / MOL-07 / MOL-07b / feat/integration / MOL-15–17、MOL-20–22 浅色 UI / MOL-24-5 阶段 5 / MOL-24-6 阶段 6 / MOL-24-7 阶段 7 / MOL-24-8 最终收尾）
 
-> 当前代码状态（MOL-15/16/17 浅色 UI 重设计，合并基线 `deb822807c44f5ae6aea589eb440d658adbca9d9`）的完整验证见文末「Light UI 重设计（MOL-15/16/17）」。下文 MOL-04/07/07b 的命令与数字是当时提交上的历史记录；标注为已由 MOL-15/17 替代的 dark 断言仅保留作沿革参考。
+> 最新代码状态为 MOL-24-8-FINAL 最终收尾（分支 `feat/align-final`，代码/测试候选 `bb031c2ee8c8c49e8daf83d59f2a1ba4bb1c7ef9`，基线 `7091e42d194e5d9d496119da748f2b01c0b73d34`）：最终范围、阶段 1–7 交付总览、T01–T27 最终状态表、§19.2 11 条硬门禁最终对照、性能/内存/发布边界与最终门禁记录见文末「MOL-24-8-FINAL：阶段 8 最终收尾验证记录」。阶段 5/6/7 章节保留为各自代码候选上的阶段快照；未在最终表重述的既有限制仍然适用。下文 MOL-04/07/07b 与 Light UI 的命令、数字、T01–T27 表和已知缺口是当时提交上的历史快照，已被后续阶段取代；dark 断言仅保留作沿革参考。
 
 ## 范围与基线
 
@@ -195,7 +195,9 @@ exit=0 elapsed=489s end_utc=2026-12-16T13:18:04Z
 
 开发服务器由 Playwright webServer 启动（`npm run dev -- --port 5200 --strictPort`，真实 Mol*，无 mock/demo 分支）。两次运行都在 `aa2e1d2` 上进行，中间未修改任何代码/测试/文档。
 
-## T01–T27 逐项对照
+## T01–T27 逐项对照（MOL-07c 历史快照）
+
+> 本节为 MOL-07c 当时的状态；阶段 2–5 后的最新对照见文末「MOL-24-5」一节。
 
 状态说明：✅ 已由集成 E2E/单元/真实截图验证；◐ 部分验证或仅单元/代理验证（详见备注）；✗ 未验证或有明确缺口。
 
@@ -234,7 +236,9 @@ exit=0 elapsed=489s end_utc=2026-12-16T13:18:04Z
 | — 新增：3D overlay 标签碰撞避让（MOL-07） | ◐（单测 + 真实浏览器探针） | 单测 `overlayLayout.test.ts` 12 项覆盖优先级/边界/确定性；真实 1HSG 场景改前→改后：Pocket+Interactions 可见标签 59→20、重叠对 98→0，加 Measure 60→21、98→0（`mol07-before/after-*.png`）；原子标签在 1HSG 场景为 0，仅单测覆盖；390px overlay 未单独截图 |
 | — 新增：390 空态换行 / 无表示提示 / Measure 分段（MOL-07b） | ◐（真实浏览器探针 + 实拍） | 探针覆盖 7 断点、390 空态 `sw=cw=231` 两行、提示卡片避让与 `<900px` 隐藏、点击 `Show cartoon` 后 hint 消失、Recipe/hide/delete 切换、Measure 类型切换清空 picks/方向键/`s` 不触发/焦点环；30 张 `mol07b-*.png`；**MOL-07b 时未加入 8 条 E2E 断言；MOL-17 后为 10 条，仍未加入 E2E 断言**，提示失败 toast 分支未在浏览器中显式触发 |
 
-## 已知缺口与未验证项（必须如实告知）
+## 已知缺口与未验证项（MOL-07c 历史快照）
+
+> 以下为 MOL-07c 当时的缺口记录；阶段 2–5 已关闭或调整的项见文末「MOL-24-5」一节的当前对照与已知限制。
 
 1. **T23 PyMOL 预设切换/双击**：仅单元测试，集成 E2E 只覆盖默认 `modern` 预设；未做真实浏览器 PyMOL 预设切换与双击验证。
 2. **T25 的 26 行与 CA 回退**：E2E 未断言 Interactions 26 行；48 px CA 回退仅单测覆盖；X-Ray 只覆盖契约单测。
@@ -432,3 +436,322 @@ BUILD_EXIT:0
 - 其他既有缺口不因本次浅色 UI 改变：T13 交互 Measure 仅默认 Distance 有 E2E；Pocket/Interactions 启发式未与外部实现逐项对拍；T19 stale、T23 PyMOL 预设双击、T20 PML 导出/导入等仍缺（见上文 T01–T27 表与「已知缺口」）。
 - 命令行输入中 `#` 被 PyMOL 风格 lexer 当注释，自定义背景 hex 必须用引号：`bg_color "#e2e8f0"`。
 - 本记录最新状态位于 `feat/light-ui-pr` 的 MOL-22 本地 docs 提交中；不 push，不合并 main；PR 证据/截图由 Chief 统一发布。
+
+## MOL-24-5：阶段 5（P0 硬门禁与 PyMOL oracle）验证记录
+
+### 基线、环境与范围
+
+> 本节是阶段 5 的验证记录（后续阶段 6/7/8 见文末），替代上文 MOL-07c 的 T01–T27 对照与旧「已知缺口」中已修复的项；未在本节重述的既有限制仍适用。
+
+- 仓库 `/home/agentuser/.dsh/bot/workspace/MolStudio-align-p0`，分支 `feat/align-p0`，基线 `2333sky/MolStudio` main `f3fb4f106f976a79e88db607bc43ff64fe293b3c`。
+- 本轮代码/测试提交 `e6abc16f59d28dee755b762317f274b89c133318`（下称“代码候选”）；本节文档追加提交之后不再改代码。未 push、未开 PR、未合并。
+- 环境：2 核 CPU，Chromium 1440×900 DPR 1 + SwiftShader 软件 WebGL（Playwright `workers: 1`），Vitest 2.1.9 / Node 22。所有耗时均为本机 SwiftShader 测量，不是通用性能承诺。
+- 范围：P0 硬门禁、固定 PyMOL oracle 对照、fixtures、E2E 边界、独立几何计算、X-Ray/Results/CLI 边界、T22 生命周期基准、兼容矩阵与文档；Superpose/Clipping/Scenes/PML 属阶段 6（P1），不在本轮实现。
+
+### 固定 PyMOL oracle 与兼容矩阵
+
+- 固定版本 PyMOL **3.2.0a（build 1794565746，commit `3250e7a3029ed734023c2c01890b0ca76f5579f6`）**，安装来源、wheel 与复现命令见 `tests/oracle/README.md`。
+- 选择 oracle：`tests/oracle/selection_oracle.py` 生成 `selection-oracle.json`，覆盖 6 个 fixture 共 **125 条查询**（1hsg 56、1ubq 22、4hhb 26、altins 11、dist3 8、multimodel 2）；`selection-molstar-oracle.test.ts` 走真实 `loadTextInternal` 加载路径和 Mol* 键感知，125 条查询全部 Jaccard=1 且无缺失/多余（`neighbor`/`bound_to` 虽在真实 Mol* 路径匹配 20 个配位 N，仍按矩阵标 approximate）；key 格式统一为 `segi|chain|resi|name|altloc|elem|id`；`altins` 对象名由真实加载得到并断言真实 objectId 为 `altins`、`/altins/...` 路径命中一致。
+- 命令 oracle：`tests/oracle/command_oracle.py` 生成 `command-oracle.json`，覆盖 **32 个场景 / 120 条命令**（5 个 fixture）；`command-oracle.test.ts` 逐场景比较 objects/atoms/reps/colors/labels/named selections/current selection/background/measurements 的计数与 SHA-256 快照，共 33 条测试（含版本与 fixture 哈希校验）。
+- 参数级兼容矩阵：`docs/support-matrix.md`，四等级 exact / approximate / extension / unsupported，覆盖全部注册命令；`support-matrix.test.ts` 校验每条注册命令都有与 registry 一致的 phase/compat tag、只使用四等级、容错语法单列 extension、`beyond` 为 unsupported 显式报错。
+- 已知差异：`neighbor`/`bound_to` 为 approximate，依赖解析到的共价键图，不推断金属配位。**4HHB HEM FE–N** 已知差异：PyMOL 返回 20 个配位 N（4 heme FE × 4 porphyrin N + proximal HIS NE2）；纯 headless PDB fallback 无金属配位推断返回 0，`selection.test.ts` 的 `KNOWN_DIVERGENCES` 固定 20 vs 0；真实 Mol* 路径当前得到并逐键匹配 20 个，但依赖 Mol* 键感知，因此不作 exact 声明，并在 oracle 负样本与文档中记录。
+- 容错语法单列为 extension，不冒充 PyMOL exact：独立 `within 5 of (...)`、`<sel> near_to <Å> of <sel>`、4 段斜杠路径 `/obj/chain/resi/name`；`beyond ...` 为 unsupported 并显式报错。
+
+### Fixtures（`tests/fixtures/selection/`）
+
+| 文件 | 用途 | 事实 |
+| --- | --- | --- |
+| `1ubq.pdb` | 真实泛素对照 | 660 atoms；来源与 SHA-256 见 fixtures README |
+| `4hhb.pdb` | 多链/血红素/金属配位已知差异 | 4779 atoms；chains A–D；`resn HEM` 172 atoms；FE–N 差异见上 |
+| `alt_ins.pdb` | 人工 altloc + insertion code | 真实加载 objectId `altins`；alt A 选中 1 atom；`resi 2A` 2 atoms；`/altins/A/2A/CA` 1 atom |
+| `dist3.pdb` | 3 点独立距离/角度/二面角对照 | oracle 命令快照 |
+| `multimodel.pdb` / `multimodel.cif` | 多模型边界 | 只加载第一个模型并输出显式警告 `Multi-model file: only the first model is loaded (trajectory support is P2).` |
+
+### 实际执行的命令与结果
+
+在代码候选 `e6abc16f59d28dee755b762317f274b89c133318` 上（日志 `/tmp/mol24-stage5/`）：
+
+- `npm run typecheck`：exit 0（无输出，`tsc --noEmit`；日志 `typecheck-final.log`）。
+- `npm test`：exit 0，**15 files / 159 tests passed**，Duration 16.85s；其中 session 29、selection 19、selection-molstar-oracle 3、command-oracle 33、support-matrix 4、geometry 4、selection-hud.dom 8、adapter-mouse 12、adapter-picking-capture 11、overlayLayout 12、display-commands 3、lighting 3、navigation.dom 6、adapter-pointer.dom 5、adapter-camera 7（日志 `unit-final.log`）。
+- `npm run build`：exit 0，3142 modules，built in 8.73s，仅 chunk >2500 kB 警告（日志 `build-final.log`）。
+- `E2E_PORT=5289 npx playwright test --reporter=list`：exit 0，**20 passed (13.8m)**，20 条 / 7 个 spec，日志 `e2e-final.log`。新增/扩展的浏览器用例：
+  - `stage5-fixtures-and-boundaries.spec.ts`（2 条）：1ubq/4hhb/altins/multimodel 真实加载与选择、altloc/inscode/多模型警告；T19 保存项目→改坐标→新建→重开项目后结果变为 `stale` 且 Results 显示 `Stale` 与重跑提示。
+  - `core-flows.spec.ts` 交互 Measure 用例扩展 3 点 Angle、4 点 Dihedral 真实点击拾取，校验 measurePickCount、结果标题与带 `°` 的 overlay，并覆盖类型切换清空 picks。
+  - 既有 T23 双鼠标预设/X-Ray、T25 右键菜单/磁吸、T26 并行 ASHLC 用例继续通过。
+- 调色板对齐的视觉影响（改前/改后实拍）：`COLOR_PALETTE` 的 19 个 swatch hex 从旧值改为 PyMOL 3.2 的 8-bit 量化值（如 gray80 `#cccccc→#cecece`、blue `#0000cc→#0000ff`、orange `#ff8800→#ff8000`），配方里的 `color gray80, polymer` 随之变为 `#cecece`。同一 `1hsg.pdb`、同一 1440×900 / DPR 1 视口与同一 `Color for 1hsg` 菜单的改前（`298524e`，基线 worktree）与改后（代码候选）实拍见 `docs/screenshots/mol24-5-palette-before-page.png` / `mol24-5-palette-after-page.png` 与 `...-before-menu.png` / `...-after-menu.png`；采集使用 `/tmp/mol24-stage5/capture-palette.cjs`，两侧均输出 26 个 swatch 的 computed backgroundColor，共 19 项变化（gray80 `rgb(204,204,204)→rgb(206,206,206)`、blue `rgb(0,0,204)→rgb(0,0,255)`、orange `rgb(255,136,0)→rgb(255,128,0)`、lime `rgb(191,255,0)→rgb(128,255,128)`、teal `rgb(0,128,128)→rgb(0,191,191)`、lightblue `rgb(173,216,230)→rgb(191,191,255)`、marine、slate、purple、pink、salmon、wheat、brown、olive、forest、tv_green、hotpink、gold，日志 `palette-before.log` / `palette-after.log`）。
+- T22 生命周期基准：`npx playwright test --config=playwright.bench.config.ts`（日志 `/tmp/mol24-bench/bench.log`）：exit 0，1 passed (52.2s)。5 轮 4HHB 4779-atom 加载/删除：load 201–2133 ms、delete 175–4051 ms（首轮 322/3911 ms）；空场景 canvas 恒为 1（viewer 自身的 WebGL canvas，不是泄漏的对象画布）；循环后 JS heap 32.96→41.01 MB（Δ+8.06 MB，含 undo 历史保留的域快照）；`newProject` 后 35.91 MB（Δ+2.96 MB）。四对象同时加载（1hsg+1hsg.cif+1ubq+4hhb，8811 atoms）deleteAll 692 ms 后空场景 heap 38.60 MB、canvas 1；viewer unmount/remount 两轮（unmount 860/201 ms，remount 6106/6296 ms）：unmount 后 canvas 0，remount 后 canvas 1、对象恢复 1，pageErrors 为空。该方法测 JS heap（CDP `collectGarbage` + `Runtime.getHeapUsage`），不提供 GPU 显存指标。
+- 未运行项：无 CI（仓库无 CI 配置）；无 GPU 硬件路径、无 4× PNG E2E、无跨浏览器（Safari/Firefox）验证；这些仍是有意保留的边界，不声称通过。
+
+#### T18/T21 收尾补充（测试候选 `437219269a9b8ed1c293a3edcd9276cc963a3656`）
+
+- 范围：`tests/oracle/pocket_interactions_oracle.py`、`tests/oracle/pocket-interactions-oracle.json`、`tests/oracle/README.md`、`src/tests/unit/pocket-interactions-oracle.test.ts`（新增测试），以及本记录/README 的文档补充；**不改生产代码**。`git diff --name-status e6abc16..437219269a9b8ed1c293a3edcd9276cc963a3656 -- src` 输出仅为 `A src/tests/unit/pocket-interactions-oracle.test.ts`（+232 行，全部为测试代码），`src/app`、`src/components`、`src/domain`、`src/stores`、`src/tools`、`src/viewer` 等生产源码无 diff；其后的文档提交也不改代码。全量 E2E `20 passed (13.8m)` 对应代码候选 `e6abc16`，本轮按 Chief 要求未重跑全量 E2E。
+- 独立重算命令：
+  ```sh
+  python3 tests/oracle/pocket_interactions_oracle.py \
+    --pdb tests/e2e/fixtures/1hsg.pdb --object-name 1hsg \
+    --reference-resn MK1 --pocket-cutoff 5 --interaction-cutoff 5 \
+    --out tests/oracle/pocket-interactions-oracle.json
+  ```
+  输出（读取生成的 JSON）：pocket `row_count=33`、`selection_atom_count=236`、首行 `ASP 25 B 2.63`、末行 `LEU 76 B 4.96`；interactions `row_count=26`、`counts={Salt bridge:4, H-bond:2, Hydrophobic:20}`、`overlay_atom_count=45`。重复生成到临时文件后 `cmp` 一致（确定性）。
+- `npm run typecheck`：exit 0（日志 `/tmp/mol24-t18/typecheck.log`）。
+- `npm test`：exit 0，`Test Files 16 passed (16)`、`Tests 161 passed (161)`，Duration 36.64s（日志 `/tmp/mol24-t18/unit.log`）；新增 `pocket-interactions-oracle.test.ts` 2 条（oracle 元数据/固定 fixture SHA-256/原子数；生产命令逐项对拍），总单测从 15 files/159 tests 增至 16 files/161 tests。
+- 本轮未运行项：未重跑 build 与全量 E2E（无 `src/` 改动）；T21 证据来自 `e6abc16` 既有 E2E 断言，无 GPU 硬件边界不变。
+
+### T01–T27 阶段 5 对照
+
+状态：✅ 已验证（E2E/单测/oracle/基准）；◐ 已验证但存在明确环境或方法边界；⏳ 属阶段 6（P1）。
+
+| 编号 | 状态 | 阶段 5 证据与边界 |
+| --- | --- | --- |
+| T01 | ✅ | 既有 E2E Header/⌘K；Header 无传统菜单 |
+| T02 | ✅ | E2E 加载 PDB/mmCIF、稳定对象 ID、多对象删除；新 fixture E2E 覆盖 alt_ins/multimodel |
+| T03 | ✅ | E2E sequence/3D/CLI 选区一致；pick 粒度单测 |
+| T04 | ✅ | E2E 命名选择嵌套、重命名、删除与引用保留 |
+| T05 | ✅ | 固定 PyMOL oracle 125 查询（6 fixtures）真实 Mol* 路径全部 Jaccard=1（20 配位 N 的 neighbor/bound_to 仍按矩阵标 approximate）；容错语法单列 extension，beyond unsupported |
+| T06 | ✅ | `alt_ins.pdb` 真实加载 objectId `altins`、altloc 仅 A 选中 1、`resi 2A` 2；multimodel PDB/mmCIF 仅首模型 + 显式警告 |
+| T07 | ✅ | `display-commands.test.ts`：同目标 show 两次幂等、无重复 undo |
+| T08 | ✅ | `display-commands.test.ts` 重叠选区并/差集；E2E Surface 局部补丁（pocket 33/236，surface active） |
+| T09 | ✅ | 单测与 E2E：color all 后局部覆盖保留最新颜色；PyMOL 调色板值已对齐（19 个 swatch，蓝 #0000ff、gray80 #cecece 等），改前/改后色板实拍见上 |
+| T10 | ✅ | E2E disable 保留表示/命名选择、enable 恢复，与命名高亮无关 |
+| T11 | ✅ | E2E HUD Show/Color 与右栏 ASHLC 一致、无作用域误操作 |
+| T12 | ✅ | `selection-hud.dom.test.tsx` 8 项：hover/focus 预览、Esc、触屏 click-only、ArrowDown 固定、pin；E2E Escape 关闭命令补全/History 与对象 Actions 浮层；工具面板点击外部（如 Undo）关闭后 Pick 模式保留、再点 Pick 重开，builder E2E 验证关闭后草稿重置，而键盘清除选区时面板/草稿保留 |
+| T13 | ✅ | 独立坐标公式单测 4 项 + 会话 T13（2/3/4 picks、取消、切换清空）；真实浏览器 E2E 完成 Distance、3 点 Angle、4 点 Dihedral 并校验结果/overlay（该 E2E 因 9 次磁吸点击设为 240s 超时，实测 2.2m） |
+| T14 | ✅ | E2E 未知命令报错、unsupported 标记且不提交；parser 括号/引号/列表/未知命令单测 |
+| T15 | ✅ | E2E 补全、Esc、History 回填、ArrowUp、ghost echo 点击不执行、输入框内快捷键不触发；DOM 单测覆盖焦点路径 |
+| T16 | ✅ | E2E 异步失败不提交结果/overlay/script/selection；单测失败 partial state；Recipe undo/redo |
+| T17 | ✅ | E2E Pocket/Interactions 工具切换、Results 宽表/CSV/overlay 独立显隐、隐藏 overlay 与删除结果后 overlay/结果相互独立；单测 `focusResultRow` 只调用 viewer.focusSelection 不改 `(sele)` |
+| T18 | ✅ / ⏳ | Pocket/Interactions 参数、单位、几何启发式算法可追溯：独立 Python 标准库脚本 `tests/oracle/pocket_interactions_oracle.py`（不 import `src/`）按 5 Å heavy-atom/byres 与 4.0/3.5/4.0 Å 阈值从 `tests/e2e/fixtures/1hsg.pdb` 重算，冻结为 `tests/oracle/pocket-interactions-oracle.json`；`pocket-interactions-oracle.test.ts` 对生产 `pocket resn MK1, 5` / `interactions resn MK1, 5` 逐行对拍：pocket 33 行/236 原子（首行 `ASP 25 B 2.63`、末行 `LEU 76 B 4.96`），Interactions 26 条（Salt bridge 4 / H-bond 2 / Hydrophobic 20，overlay 45 原子），行顺序、行值、行成员数、provenance/参数/单位/警告与 oracle 完全一致；PyMOL 无同名 pocket 算法，仍标 extension、非 exact；align/Superpose 属阶段 6（P1） |
+| T19 | ✅ | 新增 E2E：保存项目→修改坐标文本→新建→重开，旧结果状态 `stale`、Results 显示 Stale 与重跑提示；单测覆盖 stale 判定 |
+| T20 | ✅ / ⏳ | 项目 JSON 保存/新建/重载往返（E2E/单测，恢复 objects/selections/named/results/overlays/照明/鼠标预设，script 历史不持久化）；**PML 导出/导入属阶段 6 P1，未实现** |
+| T21 | ◐ | Lighting 预设/背景保存重载 E2E；现有 `palette, lighting, project save/new/reopen and PNG capture` 用例断言 Capture PNG 输出为真实 2× PNG（IHDR 宽高 = canvas 尺寸 × 2）、左上角背景像素为白（RGB 三通道均 ≥ 243，捕获前背景设为 `#e2e8f0`，仅输出 PNG 使用 white override）、捕获后视口背景保持 `#e2e8f0`，并校验 PNG 签名与大小 >10 KB、捕获后模态关闭；无“假 ray”承诺；测试环境 SwiftShader，无 GPU 硬件降级路径与高质量 ray 质量对照（环境边界保留） |
+| T22 | ✅ | 新增 T22 生命周期基准（5 轮 4HHB 加载/删除、4 对象 8811 atoms、delete all、viewer unmount/remount 2 轮）：canvas 计数 1→0→1、pageErrors 空、JS heap 数据见上；仅 JS heap，无 GPU 显存指标，SwiftShader 耗时非通用性能 |
+| T23 | ✅ | 真实浏览器 E2E：Modern 单击原生聚焦/高亮不写 sele、空白重置相机、Shift+点击加入；PyMOL 单击切换 sele、250ms 双击回滚且不留多余 Undo；共享导航（左拖旋转/中键或 Shift+左拖平移/滚轮/右键菜单） |
+| T24 | ✅ | E2E 非空选区 HUD 显示 33 res/236 atoms，HUD 操作与右栏一致，清空选择后隐藏 |
+| T25 | ✅ | E2E 右键配体残基 MK1 B:902 打开 Interactions 且不改选区（45 atoms/1 res），右键口袋不改结果；Measure 悬停 Cartoon 磁吸 CA 标签、click 采纳；隐藏原子后无磁吸；X-Ray 预览在 `hide everything` 后立即清除（E2E 断言 xrayRefs=0）；48px CA 回退单测 |
+| T26 | ✅ | E2E Results 抽屉展开时右栏 ASHLC 隐藏 Chain A、移除 Rep Chip、恢复 Cartoon，结果表保持可见且内容不变 |
+| T27 | ✅ | E2E Recipe `ligand-pocket-view` 运行、颜色/选区、Classic/white、ghost echo `bg_color white`、Script 输出、单步 Undo/Redo 与 script 历史不变 |
+
+
+### §19.2 11 条 MVP 硬门禁对照
+
+| # | 闸门（plan §19.2） | 可复核证据 |
+| --- | --- | --- |
+| 1 | 实际加载 PDB 和 mmCIF，不使用静态蛋白质图片替代渲染 | E2E `core-flows` 打开真实 app，`viewerReady` 来自真实 Mol* 挂载，加载 1hsg.pdb（1686 atoms/326 res）与 1hsg.cif 为两个对象并执行 §13.1 脚本；`stage5-fixtures-and-boundaries` 再加载 1ubq/4hhb/alt_ins/multimodel；无静态图替代路径 |
+| 2 | Domain Store 单向投影至 Mol*，无双权威状态同步死锁 | `src/stores/session.ts` 是 `DomainState` 唯一写点，`viewer.project(...)` 单向投影；`session.test.ts` 校验对象同步、失败回滚与 undo/redo 后重新投影；`adapter-mouse/adapter-picking-capture/adapter-pointer` 单测校验 viewer 回调只回传意图由 session 提交；20 条 E2E 全流程无死锁/挂起 |
+| 3 | Selection HUD、右栏 ASHLC、CLI、Recipes、序列、3D 拾取共享同一 AtomSet 与命令系统 | E2E `sequence/3D selection, HUD, ASHLC and named selection editing share one AtomSet`（T03）与 HUD/右栏一致用例；`selection-hud.dom.test.tsx` 8 项；选择 oracle 125 查询；Recipe 单步撤销/重做 E2E |
+| 4 | P0 声明兼容的表达式通过固定 PyMOL 版原子级对照；未通过者降级或禁用 | 固定 PyMOL 3.2.0a：`selection-oracle.json` 6 fixture/125 查询经真实 `loadTextInternal` 路径全部 Jaccard=1；`command-oracle.json` 32 场景/120 命令计数与 SHA-256 对照；`support-matrix.test.ts` 校验参数级四等级。`neighbor/bound_to` 标 approximate（4HHB HEM FE–N 已知差异），容错语法标 extension，`beyond` 标 unsupported 并显式报错 |
+| 5 | show/hide/show_as（含 Surface 局部补丁）、overpaint、enable/disable 的画面与业务状态一致 | `display-commands.test.ts` 校验重复 show 幂等、重叠选区并/差集、Surface 单 mask 局部补丁；E2E `core-flows` §13.1 校验 `show surface, pocket` 后 pocket 行 surface active 与真实场景，`disable/enable` 保留表示与命名选择；`interactions-and-delivery` 校验 surface patch 工具流程。overpaint 由 `molstarAdapter.ts` 投影变换实现；未做逐像素回归采样（见已知限制） |
+| 6 | Modern / PyMOL Classic 鼠标预设切换正常，双击零延迟防冲突通过 E2E | `mouse-presets.spec.ts` 真实浏览器 E2E（T23）：Modern 单击原生聚焦/高亮且不写 sele、空白重置相机、Shift+点击加入；PyMOL 单击按粒度切换 sele、250ms 内双击回滚且无多余 Undo；两预设共享导航 |
+| 7 | CLI 参数级补全、历史、幽灵回显、错误位置、异步顺序与键盘焦点通过 E2E | `core-flows` CLI 用例：参数级补全、History 回填、ArrowUp、ghost echo、未知命令错误且不提交；`shortcuts-and-visibility` 验证输入框内快捷键不触发；CLI E2E 覆盖补全/History 键盘焦点流；解析错误带 `CommandParseError.position`，选择表达式错误单测断言 `at position N`（`selection.test.ts`） |
+| 8 | 磁吸测量结果通过独立计算验证，Results 宽表支持定位、隐藏 overlay 和删除 | `geometry.test.ts` 4 项欧氏距离/夹角/二面角独立公式；`session.test.ts` T13 2/3/4 picks、取消/切换与 `focusResultRow`；E2E `core-flows` 真实磁吸完成 Distance/Angle/Dihedral 并校验结果与 `°` overlay；`interactions-and-delivery` 校验 Results 宽表、CSV、隐藏/恢复 overlay、删除结果后 overlay 独立；`session.test.ts` 校验 `deleteResult` |
+| 9 | 保存、重载、撤销、重做和截图通过回归测试；限制写入文档 | E2E `interactions-and-delivery` 项目保存/新建/重开与 PNG 截图用例；`core-flows` Recipe 单步 undo/redo；`session.test.ts` 项目 round-trip、打开失败回滚、stale；`stage5-fixtures-and-boundaries` T19 stale E2E；限制写入本文件、README 与 `docs/support-matrix.md` |
+| 10 | 在约定浏览器和测试硬件记录性能、内存及资源释放数据 | T22 生命周期基准（`/tmp/mol24-bench/bench.log`）：5 轮 4HHB 加载/删除、4 对象 8811 atoms、delete all、viewer unmount/remount、JS heap、canvas 计数与 pageErrors；全套 E2E 在 Chromium 1440×900 DPR1/SwiftShader 2 核上的实际耗时见上；无 GPU 显存指标（写入已知限制） |
+| 11 | README 包含启动方法、支持矩阵、科学限制、示例脚本及第三方许可说明 | `README.md` 含启动/开发命令、测试说明、兼容矩阵链接 `docs/support-matrix.md`、§13.1 操作示例、科学限制与第三方许可说明；矩阵覆盖全部注册命令并带 PyMOL 版本/oracle 脚本 |
+
+### 已知限制与未验证项（阶段 5）
+
+1. **4HHB HEM FE–N**：PyMOL 20 配位 N vs 纯 headless PDB fallback 0，已作为 oracle 负样本与 `KNOWN_DIVERGENCES` 固定；真实 Mol* 路径依赖 Mol* 键感知得到 20，因此 `neighbor`/`bound_to` 仅标 approximate，不声明 exact。阶段 5 不增加金属配位推断。
+2. **容错扩展**：独立 `within`、`near_to`、4 段斜杠路径是 MolStudio extension，不是 PyMOL exact；`beyond` 为 unsupported 显式报错；兼容矩阵明确标注。
+3. **T18**：Pocket/Interactions 是几何启发式（extension，非 exact），已由独立 stdlib 脚本按公开定义逐项对拍 1HSG（pocket 33 行/236 原子、interactions 26 条）并锁定行值、参数、单位、警告与 provenance；PyMOL 无同名算法可对照，不覆盖其他结构或正式电荷/角度模型；align/Superpose 属阶段 6。
+4. **T21/T22**：T21 的 Capture PNG 已由 E2E 断言 2× 尺寸、左上白像素与捕获后视口背景保持；无 GPU 硬件与 ray 质量对照；T22 无 GPU 显存指标，SwiftShader 墙钟耗时只代表本机 2 核软件渲染。
+5. **阶段 6（P1）**：Superpose、Clipping、Scenes、PML 导出/导入尚未实现，主 UI 不放可点占位；T20 仅项目 JSON 已验证。
+6. **浏览器环境**：E2E 仅 Chromium 1440×900 DPR 1；小屏/触控视觉证据来自前序探针截图；无 Safari/Firefox 跨浏览器验证。4× PNG 截图与旧 dark 背景映射仅有代码/单测，未做 E2E。
+7. **Oracle 复现**：固定 wheel 已记录在 `tests/oracle/README.md`；`neighbor`/`bound_to` 在 oracle JSON 中有 `KNOWN_DIVERGENCES` 说明，不能作为纯 PDB fallback 的 exact 承诺。
+8. **调色板对齐的视觉影响**：为与 PyMOL 3.2 一致，UI 色板与 `color`/`set_color` 命令共用同一组 19 个更新的 hex，属于数据级颜色对齐；改前/改后实拍见上，未重新拍摄其他页面截图。
+9. **画面一致性边界**：§19.2 第 5 条的 show/hide/overpaint/enable/disable 以真实 Mol* E2E 的表示/颜色/可见性状态与既有实拍核对，未做逐像素截图对比或自动像素采样；颜色是经同一 `COLOR_PALETTE` 数据投影到 Mol*。
+
+## MOL-24-6-P1：阶段 6（P1 Superpose / Clipping / Scenes / PML）验证记录
+
+> 本节是阶段 6 的验证记录（后续阶段 7/8 见文末），替代阶段 5 一节中「阶段 6（P1）尚未实现」「T20 PML 未实现」及相关 T01–T27 条目；阶段 5 中未在本节重述的既有边界与证据仍然适用。
+
+### 基线与范围
+
+- 工作树 `/home/agentuser/.dsh/bot/workspace/MolStudio-align-p1`，分支 `feat/align-p1`，基线 `c02a49e93ba8a3f94c573374ef576ea8eb6d366a`（阶段 5 PASS 提交），代码候选 `6c4a3be3adb0db7e43b02827abcfe320c5f5251c`。
+- 实现 P1 四块：Superpose（mobile/reference、序列或显式原子对、Horn 四元数刚体拟合、预览/应用、匹配对表、变换前后 RMSD、过少/共线/重合对拒绝、恢复/撤销、Results `superpose` 结果与 provenance）、Clipping（near/far/slab/off、Fit all、Reset，映射 Mol* 相机裁剪，不改 AtomSet/Domain）、Scenes（capture/recall/rename/delete、场景文件导入导出与校验、相机/裁剪/光照/可见性/表示/背景快照，项目持久化）、PML 白名单子集（多行脚本编辑器、逐行结果、默认遇错停止并提交前缀、Atomic 整体回滚且一次 Undo、导出 `.pml`、省略/近似事件以注释记录、JSON 事件日志、禁止任意 Python）。左栏 Superpose/Clipping/Scenes 的 ComingSoon 占位替换为真实面板；窄屏 640px 以下不再隐藏这三项入口。
+- 命令/兼容矩阵：`superpose`（extension）、`set`/`unset`（approximate，白名单 `stick_radius`/`orthoscopic`/`bg_rgb`）、`clip`（approximate，映射 Mol* near/far/slab）、`scene`（approximate，store/recall/rename/delete/list）、`script` 相关行为；`orient`/`view`/`save`/`align` 为 P1 unsupported（显式报错、不提交）；`super`/`cealign` 仍 P2 未注册（Unknown command）。`src/app/commandCatalog.ts`、`docs/support-matrix.md` 与 registry/handlers 同步，`support-matrix.test.ts` 校验参数级兼容等级。
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 | 日志 |
+| --- | --- | --- |
+| `npm run typecheck` | exit 0 | `/tmp/mol24-6-p1/typecheck-final.log` |
+| `npm test -- --run` | exit 0；`Test Files 18 passed (18)`、`Tests 187 passed (187)`，19.07s（新增 `p1-domain.test.ts` 7 项、`p1-session.test.ts` 18 项，共 25 项 P1 单测） | `/tmp/mol24-6-p1/unit-final.log` |
+| `npm run build` | exit 0；3154 modules，9.37s；仅 chunk 体积提示 | `/tmp/mol24-6-p1/build-final.log` |
+| `E2E_PORT=5290 npx playwright test` | `25 passed，16.0m，exit 0` | `/tmp/mol24-6-p1/e2e-final.log` |
+| 改前/改后实拍采集 | 1440×900 与 390×844 各 6 组（改前 4 组、改后 6 组，共 20 张），脚本断言页面无 WebGL 错误 | `/tmp/mol24-6-p1/capture-before-*.log`、`/tmp/mol24-6-p1/capture-after-*.log` |
+
+### 阶段 6 新增测试覆盖
+
+- **Superpose 独立单测**（`src/tests/unit/p1-domain.test.ts`）：已知旋转/平移数值精度恢复；含噪声部分重叠保留残差 RMSD；镜像目标不产生反射；过少/重合/共线原子对拒绝；刚体变换逆/复合一致；裁剪参数 clamp/默认值；canonical clip 行与设置比较。
+- **Session 单测**（`src/tests/unit/p1-session.test.ts`）：`set`/`unset` 白名单与错误；`clip` 范围校验；场景 store/recall/rename/delete/list；场景文件 round-trip 与篡改/缺对象拒绝；P1 视觉状态与场景随项目保存重载；序列 superpose 已知刚体恢复与 Undo；显式原子对 preview/apply 及过少/歧义拒绝；`superpose` 注册命令记为 extension 事件；场景 capture/recall 相机；PML 导出可重放、遗漏事件注释、导入校验；GUI 操作写入事件与 PML；10 残基截断 mobile 链对齐与拒绝统计；匹配原子不足 3 个显式报错；遇错停止/前缀提交/Atomic 回滚；PML 导入 preflight 与默认前缀/Atomic 回滚；GUI→PML→Domain 等价往返；项目重开恢复 clipping/scenes/camera/styles 并 recall。
+- **真实浏览器 E2E**（`tests/e2e/stage6-p1-tools.spec.ts`，5 项）：Superpose 面板 preview/apply/result/overlay/restore/undo-redo/命令与序列联动；Clipping 面板与 `set`/`unset`/`clip` 驱动真实相机裁剪且不改 Domain；Scenes capture/recall/rename/export/import/delete、序列联动与 PML/事件日志 UI；Script 编辑器逐行结果、遇错停止前缀提交、Atomic 回滚与一次 Undo；Script 抽屉 GUI/CLI PML 导出在干净会话重放后 Domain 等价。
+
+### T01–T27 状态更新（相对阶段 5 表）
+
+- **T20 关闭**：项目 JSON 保存/重载继续通过；PML 导出/导入与脚本编辑器已实现并由单测 + E2E 覆盖，阶段 5 的「PML 未实现」条目作废。
+- **T18 补充**：Superpose 已实现，但为 MolStudio extension（序列对齐或显式原子对 + Horn 四元数刚体拟合，独立合成变换单测验证），不宣称 PyMOL `super`/`cealign`/`align` 等价；`super`/`cealign` 仍 P2 未注册，`align` 显式 unsupported。
+- **T14/T15/T16/T27 扩展**：Script 编辑器提供逐行错误位置、默认遇错停止与已提交前缀、Atomic 整体回滚、一次 Undo、白名单命令拒绝任意 Python；GUI/CLI 成功操作记录为等价 PML 并写入 Script/事件日志；Recipe 既有行为与 E2E 保持通过。
+- **T01–T13、T17、T19、T21–T26**：阶段 5 状态与证据不变；其中项目保存/重载与 Undo/Redo 相关回归由阶段 6 单测/E2E 继续覆盖。
+- **未变的环境边界**：T21 仍无 GPU 硬件/ray 质量对照；T22 仍只有 JS heap、无 GPU 显存；E2E 仍只跑 Chromium 1440×900 DPR 1（另 390×844 为实拍验证）。
+
+### §19.2 11 条硬门禁复核（阶段 6 增量）
+
+阶段 5 的 11 条门禁仍全部满足；本次增量复核：
+
+1. 真实加载与渲染：阶段 6 E2E 继续在真实 Mol* 上执行，Superpose/Clipping/Scenes 均通过真实 viewer 投影与相机/裁剪状态断言。
+2. Domain 单向投影：Clipping/Scenes 不改 AtomSet/Domain；Superpose 通过 session 提交并重新投影，Undo/Redo 与项目重开恢复原始/变换后坐标；25 条 E2E 无死锁/挂起。
+3. 共享 AtomSet/命令系统：P1 命令与 GUI 面板共用 registry/handlers，`set/unset/clip/scene` 与脚本导入导出均经同一命令路径。
+4. 兼容等级：未新增 exact 声明；P1 命令按实测标 approximate/extension/unsupported，`super`/`cealign` 保持未注册，`support-matrix.test.ts` 通过。
+5. 画面/业务状态：Clipping 真实裁剪渲染、Scenes 真实恢复相机/表示、Superpose 匹配对表与 Results 一致，E2E 校验。
+6. 鼠标预设：阶段 5 E2E 继续通过，未改动 Modern/PyMOL 预设语义。
+7. CLI 参数级体验：脚本编辑器逐行结果/错误位置、默认停止与 Atomic 回滚；既有 CLI 补全/历史/ghost echo E2E 继续通过。
+8. 测量独立验证：阶段 5 证据不变。
+9. 保存/重载/撤销/重做/截图：新增 clipping/scenes/camera/styles/superpose 元数据持久化与场景 recall 单测/E2E；PNG 截图沿用既有 Capture 路径并通过回归。
+10. 性能/内存：未改动加载路径；阶段 5 T22 基准与 25 条 E2E 墙钟记录见日志，仍无 GPU 显存指标。
+11. README/支持矩阵/科学限制：`README.md`、`docs/support-matrix.md`、`docs/verification.md`、`docs/screenshots/README.md` 已同步；P1 的 extension/approximate/unsupported 边界与 PML 白名单限制已写明。
+
+### 已知限制与未验证项（阶段 6）
+
+1. **Superpose 非 PyMOL 等价**：采用序列对齐或显式原子对 + Horn 四元数刚体拟合（不反射），是 MolStudio extension；未与 PyMOL `super`/`cealign`/`align` 做数值对照，`super`/`cealign` 为 P2 未实现，`align`/`orient`/`view`/`save` 显式 unsupported。
+2. **Clipping 映射边界**：near/far/slab 映射到 Mol* 相机裁剪，不改变 AtomSet/Domain 数据；未做与 PyMOL `clip` 数值/画面逐项对照，标 approximate。
+3. **Scenes 范围**：快照相机、裁剪、光照、stick 半径、背景、对象可见性/表示/颜色/标签；不等价于 PyMOL `.pse` 全量场景；场景文件带 checksum 与对象指纹校验，缺对象拒绝导入；不含轨迹/动画/多状态。
+4. **PML 子集**：仅白名单命令；禁止任意 Python；I/O 类命令不承诺可回滚（JSON 事件日志记录）；无法等价表达的扩展/近似操作在导出中以注释标注；不宣称覆盖完整 PyMOL PML 语法。
+5. **场景文件/PNG**：场景文件与现有 Capture PNG 均可用；未新增 PyMOL 原生 `.pse` 导出或场景动画。
+6. **环境**：无 GPU，真实渲染使用 Chromium 默认软件 WebGL；E2E 只跑 Chromium，无 Safari/Firefox；2 核全量 E2E 耗时以最终日志为准；无 CI 门禁，验证靠本地命令与 Reviewer/Tester 复核。
+7. **未做**：PyMOL 固定版本对 Superpose/Clipping/Scenes 的 oracle 对照（P2 的 `super`/`cealign` 亦未做）；未改 CI/部署/密钥；未引入新依赖。
+
+### 阶段 6 实拍证据
+
+改前/改后同数据、同视口、同 DPR 的 20 张真实渲染截图位于 `docs/screenshots/mol24-6-*.png`，逐项变化、索引与证据边界见 `docs/screenshots/README.md` 的阶段 6 章节。
+
+## MOL-24-7：阶段 7（浅色 UI 视觉与可用性收尾）验证记录
+
+### 基线与范围
+
+- 工作树 `/home/agentuser/.dsh/bot/workspace/MolStudio-align-p1-ui`，分支 `feat/align-p1-ui`，基线 `97d3caadd1aba2c33e6a3fa3f925a84abeea61cd`（阶段 6 修复 PASS），代码候选 `7091e42d194e5d9d496119da748f2b01c0b73d34`。
+- 范围仅限 UI/交互细节与视觉收尾：工具面板打开时抑制左栏提示浮层；Superpose/Scenes 面板滚动区与底部说明固定；Superpose/Clipping/Scenes/Pocket/Interactions 空态改为紧凑引导卡片与可用 CTA；More 列表与紧凑控件触控尺寸（`.ms-seg__btn { min-width: 40px }`）；Pick 禁用控件 `title` 说明；键盘焦点停留在工具面板、Escape 返回工具轨、Scenes 重命名两级 Escape；390×844 Script 抽屉逐行结果与操作行布局。
+- 不改 Domain/session 数据语义、命令与选择语法、P1 功能边界；不引入新依赖；不修改 CI/部署配置。
+
+### 实际执行的命令与结果（阶段 7 报告）
+
+- `pnpm typecheck`：exit 0。
+- `pnpm test -- --run`：exit 0，`19 files / 204 tests`，23.1s（日志 `/tmp/mol24-7-ui/logs/unit-final.log`，记录来自 `980f69f`）。
+- `pnpm build`：exit 0（仅既有 chunk 体积提示，日志 `/tmp/mol24-7-ui/logs/build-final.log`，在最终候选 `7091e42` 上复核）。
+- 阶段 7 报告在 `980f69f253ac43052b6131823721bd429bebd7df` 上的真实浏览器 E2E：阶段 6 用例 `5 passed`（2.4m）；完整 25 条 `25 passed`，16.8m（日志与逐项数据见仓库外 `obs-molstudio/designer-stage7/manifest.md`）。
+- `7091e42` 相对 `980f69f` 仅追加 `.ms-seg__btn { min-width: 40px }` 一条 CSS；之后在 `7091e42` 上补跑 390×844 More 触控目标探针与 build 复核。最终 HEAD 上的完整 26 条 E2E 由阶段 8 统一重跑。
+
+### 阶段 7 量测摘要（headless Chromium 1248 + 真实 Mol*，DPR 1）
+
+- 工具面板打开时左栏提示浮层被抑制；1440×900 Superpose/result-open、Clipping 与 390×844 Superpose 中不再遮挡 Mobile/Mode 控件，关闭面板后恢复。
+- Superpose 面板 body 可见高度 372/444，footer note 位于 592–676 且在面板底 676 内；Scenes 面板底由 792 降至 767，列表滚动与底部说明完整。
+- 空态：Superpose 的 Empty 状态由完整禁用表单改为 `No structures yet` 卡片 + `Open PDB…` 可用 CTA，执行后真实加载 1HSG；Clipping/Pocket/Interactions/Scenes 等空态不再呈现不可用表单。
+- 键盘：工具面板内 Tab 6 次焦点不离开面板；Escape 返回左工具轨；Scenes 重命名中第一次 Escape 取消并留在面板，第二次关闭面板。
+- 触控/列表：1440×900 More 列表 19 项末项底 712、footer 顶 724（无重叠）；390×844 下 All 为 40×40、Clear filters 为 87×40；Pick 保留的 5 个禁用控件均有 `title` 说明。
+- 390×844 Script 抽屉：3/3 条逐行结果完整可见（结果区 clientHeight 119.5），操作行右缘 336.2（≤342，无横向溢出）；改前仅首条结果部分可见。
+- 全部探针 `errors: []`，无 WebGL/页面错误。
+
+### 实拍与证据边界
+
+- 仓库入库 10 组（20 张）`docs/screenshots/mol24-7-{before,after}-*.png`（约 2.2 MB）：1440×900 的 Superpose 结果打开/滚动、Clipping、Scenes、Script、More、Superpose 空态，以及 390×844 的 Script/Scenes/Superpose；索引与逐项变化见 `docs/screenshots/README.md` 阶段 7 章节。
+- 完整 31 组及采集脚本、量测原始记录保存在仓库外 `obs-molstudio/designer-stage7/`，未纳入 Git 以控制仓库体积；仓库内 10 组为代表性证据，不是逐像素视觉回归基线。
+- 环境边界：headless Chromium 1248 + SwiftShader 软件 WebGL，无 GPU、无真实触屏/软键盘、无 Safari/Firefox、无屏幕阅读器；390×844 为桌面 Chromium 视口模拟，键盘/焦点/触控尺寸来自 Playwright 探针。
+- 阶段 7 不改变 T01–T27 的功能判定或 §19.2 门禁结论；最终汇总见下节。
+
+## MOL-24-8-FINAL：阶段 8 最终收尾验证记录
+
+### 基线与最终改动
+
+- 工作树 `/home/agentuser/.dsh/bot/workspace/MolStudio-align-final`，分支 `feat/align-final`，基线 `7091e42d194e5d9d496119da748f2b01c0b73d34`（阶段 7 收尾）。
+- 代码/测试提交 `bb031c2ee8c8c49e8daf83d59f2a1ba4bb1c7ef9`（`5 files changed, 322 insertions(+), 4 deletions(-)`）；其后仅追加文档与 `docs/screenshots/mol24-7-*.png`（最终 HEAD 与本记录由 Chief 统一发布，本地不 push、不开 PR、不合并）。
+- 改动范围：
+  1. **清理死占位文案**：`src/components/sequence/SequenceBar.tsx` 的 1D 轨道 `aria-label`/`title` 由“1D analysis track placeholder …”改为准确的只读说明（列出活跃 result/selection markers；sequence annotations 未实现）；非文档代码/测试全仓扫描 `engine pending` / `coming soon` / `placeholder`，除该处外仅剩表单输入 `placeholder` 属性与 CSS 伪元素类名，保留不动。
+  2. **旧项目加载保护**：`superposeRun.ts` 导出 `superposeRewriteError`；`session.ts` 的 `openProjectFile` 在解析后、提交 `this.domain` 前对所有带 `superpose` 元数据的对象校验坐标源是否可改写，失败（如多模型 PDB/mmCIF）时抛出明确错误并保持当前项目/视图不变；`Header.tsx` 通过既有 `safeCall` 以 `Open project: <error>` toast 展示文案。`viewerSourceFor` 不再静默回退；此处只把已存在的 `viewerSourceFor` 抛错接到加载入口 UI，未改其他 session 逻辑。
+  3. **回归测试**：`src/tests/unit/session.test.ts` 新增旧多模型项目对 Superpose 元数据的拒绝用例（单测 19 files / 205 tests）；`tests/e2e/stage6-p1-tools.spec.ts` 新增真实浏览器用例，覆盖①非恒等 Superpose 拟合后真实 viewer 坐标与 Domain 一致，②多模型 PDB 与 CIF 拒绝且 Domain/结果/事件/viewer 坐标均不变，③携带 Superpose 元数据的旧多模型项目加载显示 `toast-ui` 错误、当前项目与 viewer 坐标不变；该新增用例不含 Undo/Redo 断言，Superpose 的撤销/重做恢复由同 spec 第 1 条 `superpose panel: preview, apply, result, overlay, restore, undo/redo, command & sequence overlay` 覆盖；E2E 共 26 条（8 spec）。
+  4. **文档与截图**：同步 `README.md`、`docs/verification.md`、`docs/screenshots/README.md`、`docs/support-matrix.md`；将阶段 7 的 10 组（20 张）改前/改后实拍纳入仓库。
+- 上述改动不引入新依赖，不改变 P1 命令语义、选择语法、鼠标预设、测量/结果/项目格式（除加载前校验），P2/P3 仍不做。
+
+### 阶段 1–7 交付总览
+
+| 阶段 / 批次 | 交付内容 | 证代码候选 / 证据 |
+| --- | --- | --- |
+| 阶段 1–2：v0.4 集成与收尾（MOL-01/02/04/04b/07/07b/07c） | 真实 Mol* 引擎层、UI 层、§13.1 工作流、3D overlay 标签避让、空态/Measure/面板避让与文档收尾；删 demo 路径，浅色化前基线 | merge `2dd8e48` → 收尾 `aa2e1d2`；MOL-07c 时 4 files/38 单测、8 条 E2E（8.7m/8.1m）；历史快照见前文 MOL-07c 与 Light UI 章节 |
+| 阶段 3–4：Light UI 重设计与终审（MOL-15/16/17/20/21/22） | 全白浅色主题、HUD/视图控制避让、甜点修复与终版复拍；10 条 E2E、45 条单测、build 通过 | `16a66a7`；日志 `/tmp/mol22/e2e.log`；14 张 `light-*.png` |
+| 阶段 5：P0 硬门禁与 PyMOL oracle（MOL-24-5） | 125 条选择 oracle、32 场景/120 命令 oracle、独立 pocket/interactions 几何 oracle、T01–T27/§19.2 对照、T22 生命周期基准、双鼠标预设 E2E、调色板对齐 | `e6abc16` + 测试候选 `4372192`；16 files/161 tests、20 E2E 13.8m；T18/T21 收尾见阶段 5 章节 |
+| 阶段 6：P1 Superpose / Clipping / Scenes / PML（MOL-24-6-P1） | 四个 P1 模块与三个真实面板（移除 ComingSoon 占位）、场景/项目持久化、PML 白名单子集与 Script 编辑器；修复 B1/B2（不可改写源拒绝、未闭合引号/续行解析） | 实现 `6c4a3be`，修复 `97d3caa`；19 files/204 tests、阶段 6 5 E2E、完整 25 E2E 16.0m（`6c4a3be`）；20 张 `mol24-6-*.png` |
+| 阶段 7：浅色 UI 视觉/可用性收尾（MOL-24-7） | 浮层抑制、面板滚动/底栏、空态卡片与 CTA、触控目标 40×40、焦点/Escape、390 Script 抽屉；10 组实拍入库 | 候选 `7091e42`（基线 `97d3caa`）；`980f69f` 上 19 files/204 tests、build exit 0、25 E2E 16.8m；完整 31 组在仓库外 obs 目录 |
+| 阶段 8：最终收尾（MOL-24-8-FINAL） | SequenceBar 占位文案清理、旧项目 Superpose 源预校验与 UI 提示、单测 + 真实浏览器回归、文档/截图同步、最终全量门禁 | 代码/测试 `bb031c2` + 文档提交；单测 19 files/205 tests、E2E 26 条（最终门禁日志 `/tmp/mol24-8-final/`，见 PR 正文） |
+
+### T01–T27 最终状态表
+
+状态：✅ 已验证；◐ 已验证但存在明确环境/方法边界。最终状态由阶段 5 基线 + 阶段 6/7/8 增量合并；未逐项重跑的历史证据见对应阶段章节与阶段 5 日志。
+
+| 编号 | 最终状态 | 最终证据与边界 |
+| --- | --- | --- |
+| T01 | ✅ | Header/⌘K 与核心布局（E2E `core-flows`、`light-theme`）；Header 无传统菜单栏 |
+| T02 | ✅ | 真实加载 PDB/mmCIF、稳定对象 ID、多对象删除；阶段 5 扩展 alt_ins/multimodel；阶段 8 旧多模型项目加载拒绝且原项目不变 |
+| T03 | ✅ | Sequence/3D/CLI 选区一致（E2E）；125 条 PyMOL oracle 真实 Mol* 路径 Jaccard=1；共享 AtomSet 单测/会话测试 |
+| T04 | ✅ | 命名选择嵌套、重命名、删除与引用保留（E2E） |
+| T05 | ✅ | 6 fixtures / 125 选择查询 oracle 全部 Jaccard=1；`neighbor`/`bound_to` 按矩阵标 approximate（4HHB HEM FE–N 已知差异）；容错扩展标 extension，`beyond` unsupported |
+| T06 | ✅ | `alt_ins.pdb` 真实加载 altloc 仅 A、`resi 2A`；多模型 PDB/mmCIF 仅首模型 + 警告；阶段 8 对 Superpose 不可改写源显式拒绝 |
+| T07 | ✅ | `display-commands.test.ts`：同目标 show 幂等、无重复 undo |
+| T08 | ✅ | 重叠选区并/差集单测；E2E Surface 局部补丁（pocket 33/236） |
+| T09 | ✅ | `color all` 后局部覆盖保留；PyMOL 调色板 19 swatch 对齐（blue #0000ff、gray80 #cecece 等），改前/改后色板实拍 |
+| T10 | ✅ | E2E disable 保留表示/命名选择、enable 恢复 |
+| T11 | ✅ | E2E HUD Show/Color 与右栏 ASHLC 一致、无作用域误操作 |
+| T12 | ✅ | `selection-hud.dom.test.tsx` 8 项；E2E Escape/外部点击/草稿重置与键盘清除选区保留 |
+| T13 | ✅ | 独立坐标公式单测 4 项 + 会话 2/3/4 picks/取消/切换；真实浏览器 E2E Distance、3 点 Angle、4 点 Dihedral 结果与 overlay |
+| T14 | ✅ | 未知命令/unsupported 不提交 + parser 单测；阶段 6 Script 逐行错误位置与停止/回滚；阶段 7 空态/提示边界 |
+| T15 | ✅ | E2E 参数补全、Esc、History 回填、ArrowUp、ghost echo、输入框内快捷键不触发；DOM 焦点路径单测 |
+| T16 | ✅ | 异步失败不提交结果/overlay/script/selection；失败 partial state、Recipe undo/redo；阶段 6 Atomic 回滚与一次 Undo |
+| T17 | ✅ | Pocket/Interactions 工具切换、Results 宽表/CSV/overlay 独立显隐；`focusResultRow` 只聚焦不改 `(sele)` |
+| T18 | ✅ / extension | 独立 stdlib Python oracle 逐项对拍 1HSG（pocket 33 行/236 原子、interactions 26 条 Salt bridge 4/H-bond 2/Hydrophobic 20、overlay 45 原子）；Superpose 为 MolStudio extension（阶段 6/8 单测 + 真实 viewer 坐标 E2E），不对比 PyMOL `super`/`cealign` |
+| T19 | ✅ | 保存项目→改坐标→新建→重开旧结果 `stale`、Results 显示 Stale 与提示；P1 项目持久化；阶段 8 旧项目非法 Superpose 源预校验 |
+| T20 | ✅ | 项目 JSON 保存/重载与 PML 白名单子集导出/导入、Script 编辑器、逐行结果/回滚/一次 Undo；不承诺完整 PyMOL PML/PSE 语法 |
+| T21 | ◐ | Capture PNG 2× 尺寸/左上白像素/捕获后背景恢复 E2E；无 GPU 硬件与 ray 质量对照；4× 仅单测/代码路径；环境边界保留 |
+| T22 | ✅ | T22 生命周期基准（5 轮 4HHB、4 对象 8811 atoms、unmount/remount、JS heap、canvas 计数、pageErrors）；仅 JS heap，无 GPU 显存指标，SwiftShader 墙钟非通用性能 |
+| T23 | ✅ | 真实浏览器 E2E：Modern 单击原生聚焦不写 sele/空白重置/Shift 加入；PyMOL 单击切换 sele、250ms 双击回滚无多余 Undo；共享导航 |
+| T24 | ✅ | 非空选区 HUD 33 res/236 atoms；HUD 操作与右栏一致，清空选择后隐藏 |
+| T25 | ✅ | 右键配体/口袋不改选区/结果；Measure 磁吸 CA、隐藏原子无磁吸、X-Ray 预览清除；48px CA 回退单测 |
+| T26 | ✅ | Results 抽屉展开时右栏 ASHLC/Rep Chip 可并行操作且结果表内容不变（E2E） |
+| T27 | ✅ | Recipe `ligand-pocket-view` 运行、颜色/选区/Classic/white、ghost echo、Script 输出、Undo/Redo 与脚本历史；阶段 6 Script/PML 回归通过 |
+
+### §19.2 11 条 MVP 硬门禁最终对照
+
+| # | 门禁（plan §19.2） | 可复核证据与边界 |
+| --- | --- | --- |
+| 1 | 实际加载 PDB 和 mmCIF，不用静态图片替代渲染 | 真实 Mol* 加载 1hsg.pdb/1hsg.cif 与 1ubq/4hhb/alt_ins/multimodel；阶段 6/8 Superpose 直接读取真实 viewer 投影坐标；无静态图替代路径 |
+| 2 | Domain Store 单向投影至 Mol*，无同步死锁 | `session.ts` 是 Domain 唯一写点、`viewer.project` 单向投影；阶段 8 在提交 `this.domain` 前校验旧项目 Superpose 源，失败保持旧状态；26 条 E2E 无死锁/挂起 |
+| 3 | HUD、ASHLC、CLI、Recipes、序列、3D 拾取共享同一 AtomSet/命令系统 | 选区一致性 E2E、HUD DOM 8 项、125 条 oracle、Pocket/Interactions/Recipe 用例；P1 面板共用同一 registry/session 路径 |
+| 4 | P0 声明兼容表达式经固定 PyMOL 版原子级对照；未通过者降级/禁用 | PyMOL 3.2.0a 125 选择查询 Jaccard=1、32 场景/120 命令计数与哈希对照；`support-matrix.test.ts` 校验四等级；`neighbor/bound_to` approximate、扩展语法 extension、`beyond` unsupported；P1 未新增 exact 声明 |
+| 5 | show/hide/show_as（含 Surface 局部补丁）、overpaint、enable/disable 画面与业务状态一致 | `display-commands.test.ts` 幂等/并差集/单 mask 补丁；E2E §13.1、Surface、disable/enable 保留表示与命名选择；阶段 7 人工实拍复核（非逐像素自动回归） |
+| 6 | Modern/PyMOL Classic 预设切换与 250ms 双击零冲突通过 E2E | `mouse-presets.spec.ts` 4 条真实浏览器 E2E（T23）继续通过；阶段 5/6/7/8 未改变预设语义 |
+| 7 | CLI 参数级补全、历史、幽灵回显、错误位置、异步顺序与键盘焦点通过 E2E | `core-flows` CLI 用例、`shortcuts-and-visibility` 输入框内快捷键、`CommandParseError.position` 单测；阶段 6 Script 逐行错误位置/停止/Atomic 回滚；阶段 8 回归通过 |
+| 8 | 磁吸测量结果独立计算验证，Results 宽表定位/隐藏/删除 | `geometry.test.ts` 4 项独立公式；会话 T13；E2E Distance/Angle/Dihedral；Results 宽表/CSV/overlay/删除独立（`interactions-and-delivery`） |
+| 9 | 保存、重载、撤销、重做和截图回归测试；限制写入文档 | 项目 round-trip（含 clipping/scenes/camera/styles/superpose）、stale、打开失败回滚、旧项目预校验单测/E2E；Capture 2×+white E2E；限制写入 README/verification/support-matrix/screenshots README |
+| 10 | 约定浏览器与测试硬件记录性能、内存及资源释放 | T22 基准（4HHB 5 轮、4 对象 8811 atoms、unmount/remount、JS heap 32.96→41.01 MB、空场景 35.91/38.60 MB、canvas 1→0→1、pageErrors 空）；SwiftShader 2 核墙钟与截图耗时见阶段 5–8；无 GPU 显存/无 CI，已写入限制 |
+| 11 | README 含启动、支持矩阵、科学限制、示例脚本、第三方许可 | README 启动/测试命令、§13.1 脚本、支持矩阵链接、科学限制、第三方许可；support-matrix 覆盖全部注册命令并标 exact/approximate/extension/unsupported；阶段 8 同步旧项目 Superpose 源拒绝边界 |
+
+### 性能、内存、发布与已知限制
+
+- **性能/内存**：2 核 AMD EPYC 9K65、无 GPU、Chromium 1248 + SwiftShader 软件 WebGL；T22 5 轮 4HHB（4779 atoms）加载/删除 load 201–2133 ms、delete 175–4051 ms，空场景 canvas 恒 1；循环后 JS heap 32.96→41.01 MB，`newProject` 后 35.91 MB；4 对象 8811 atoms deleteAll 692 ms 后堆 38.60 MB；viewer unmount 后 canvas 0、remount 后恢复 1；仅 JS heap，无 GPU 显存指标。阶段 5 全量 E2E 20 passed/13.8m；阶段 6 完整 25 passed/16.0m（`6c4a3be`）、阶段 6 单 spec 5 passed/2.1m（`97d3caa`）；阶段 7 完整 25 passed/16.8m（`980f69f`）；阶段 8 最终 26 条 E2E `26 passed (17.8m)`（日志 `/tmp/mol24-8-final/e2e.log`，结果见本文件最终门禁表）。PNG 截图 1× 约 20–25 秒、2× 约 1–2 分钟（软件渲染）。
+- **发布**：仓库 `2333sky/MolStudio`；修复/文档在 `feat/align-final` 本地提交，由 Chief 经 GitHub API 推送、更新 PR/合并与发布；演示站 `https://2333sky.github.io/MolStudio/`（`gh-pages` 分支），最终版本需由 Chief 在合并后更新；本工作树不 push、不合并。无 CI 配置，验收依赖本地命令 + Reviewer/Tester 独立复核。
+- **已知限制**：
+  1. **环境**：无 GPU 硬件与 ray 质量对照；E2E 仅 Chromium（1440×900 DPR 1；390×844 为 headless 视口模拟与实拍，无真实触屏/软键盘/跨浏览器/屏幕阅读器）。无 CI 门禁。
+  2. **P1 边界**：Superpose 为 extension（非 PyMOL `super`/`cealign`/`align` 等价），仅支持可改写 PDB/mmCIF 源，多模型/坐标行不匹配源被显式拒绝；Clipping 映射 Mol* 相机近似（非 PyMOL `clip` 数值/像素对照）；Scenes 快照范围有限（不含 `.pse` 全量/轨迹/动画）；PML 仅白名单子集、禁止任意 Python、I/O 不承诺回滚；`orient`/`view`/`save`/`align` unsupported，`super`/`cealign` 为 P2 未注册。
+  3. **P2/P3**：SASA、密度、轨迹、校验、突变、`send to` 等不做；主 UI 不提供可点占位（阶段 6 已移除 P1 ComingSoon 占位，阶段 8 清理最后死占位文案）。
+  4. **视觉证据**：阶段 7 仓库只收录 10/31 组代表性实拍，其余在仓库外；人工逐项量测 + 改前/改后实拍，不是逐像素自动回归；画面一致性以状态断言与实拍核对（§19.2-5 边界）。
+  5. **性能数字**：仅本机 2 核 SwiftShader 墙钟与 JS heap，不代表桌面 GPU 或通用性能；无 GPU 内存指标。
+
+### 最终门禁
+
+执行时间 2026-12-18 07:47–08:06（Asia/Shanghai），对象为代码/测试提交 `bb031c2ee8c8c49e8daf83d59f2a1ba4bb1c7ef9` 加上文档终稿工作树；随后追加的最终 HEAD 提交仅含文档与截图，不改动 `src/`、`tests/` 或构建配置。日志目录 `/tmp/mol24-8-final/`（原始输出）：
+
+| 命令 | 结果 | 日志 |
+| --- | --- | --- |
+| `pnpm typecheck` | exit 0，`tsc --noEmit` 无错误 | `/tmp/mol24-8-final/typecheck.log` |
+| `pnpm test -- --run` | exit 0，`Test Files 19 passed (19)`、`Tests 205 passed (205)`，`Duration 24.17s` | `/tmp/mol24-8-final/unit.log` |
+| `pnpm build` | exit 0，`built in 10.19s`（仅既有 chunk >2500 kB 提示，无错误） | `/tmp/mol24-8-final/build.log` |
+| `E2E_PORT=5293 npx playwright test --reporter=list` | exit 0，`26 passed (17.8m)`（1 worker，真实 Chromium + Mol*） | `/tmp/mol24-8-final/e2e.log` |
+
+- E2E 第 26 条为阶段 8 新增回归：`superpose rewrites real viewer coordinates for a non-identity fit and rejects multi-model PDB/mmCIF without mutation`（16.3s），覆盖非恒等拟合后真实 viewer 坐标与 Domain 一致、多模型 PDB/mmCIF 拒绝且 Domain/结果/事件/viewer 坐标不变、携带 Superpose 元数据的旧多模型项目加载 toast 文案与项目/viewer 不变；该用例不含 Undo/Redo 断言，Superpose 撤销/重做恢复由同 spec 第 1 条覆盖。
+- 文档提交后另在最终 HEAD 上复跑 `pnpm typecheck` 与 `pnpm test -- --run` 作为文档-only diff 的快速复核，输出记录在 PR 正文；全量 E2E 不因文档改动重跑。最终 HEAD SHA、`git status` 与四项状态在 PR 正文和群里给出。

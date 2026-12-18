@@ -1,7 +1,7 @@
 import { COLOR_MAP } from './constants';
 import { DEFAULT_BACKGROUND } from './lighting';
 import type { AtomRecord, AtomTable } from './atoms';
-import { cloneSelection, emptySelection, type AtomSelection } from './atoms';
+import { cloneSelection, emptySelection, type AtomSelection, type AtomBond } from './atoms';
 import type {
   AnalysisResultView,
   CommandStatus,
@@ -11,7 +11,13 @@ import type {
   RepKind,
   ResultColumn,
   ToolId,
+  ClippingSettings,
+  CameraProjectionMode,
 } from './types';
+import type { SceneRecord } from './scenes';
+import { cloneScene } from './scenes';
+import { DEFAULT_CLIPPING } from './clipping';
+import { normalizeStoredSuperpose, type SuperposeMetadata } from './superpose';
 
 export const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
 
@@ -33,16 +39,21 @@ export interface DomainObject {
   revision: number;
   atoms: AtomRecord[];
   byKey: Map<string, AtomRecord>;
+  /** Runtime-only bond graph (never serialized; project schema stays v1). */
+  bonds: ReadonlyArray<AtomBond>;
   chains: string[];
   residueCount: number;
   hasLigand: boolean;
   hasPlddt: boolean;
   ligandInstances: LigandInstance[];
   title?: string;
+  /** Rigid Superpose fit applied to this object's coordinates (if any). */
+  superpose?: SuperposeMetadata;
 }
 
 export interface StructureLoadInfo {
   table: AtomTable;
+  bonds?: ReadonlyArray<AtomBond>;
   warnings: string[];
   title?: string;
   hasLigand: boolean;
@@ -84,6 +95,7 @@ export function createDomainObject(params: {
     revision: params.revision ?? 1,
     atoms: info.table.atoms,
     byKey: info.table.byKey,
+    bonds: info.bonds ?? info.table.bonds ?? [],
     chains: info.table.chains,
     residueCount: info.table.residueCount,
     hasLigand: info.hasLigand || ligandInstances.length > 0,
@@ -137,6 +149,8 @@ export interface ResultProvenance {
   units: string[];
   objectIds: string[];
   topologyRevisions: Record<string, number>;
+  /** 128-bit fingerprint of coordinates + topology at result creation (optional for legacy files). */
+  structureSignatures?: Record<string, string>;
 }
 
 export interface AnalysisResultInternal {
@@ -169,6 +183,7 @@ export interface DomainCounters {
   result: number;
   overlay: number;
   selection: number;
+  scene: number;
 }
 
 export interface DomainState {
@@ -184,6 +199,10 @@ export interface DomainState {
   overlays: OverlayInternal[];
   customColors: Map<string, string>;
   lighting: LightingSettings;
+  clipping: ClippingSettings;
+  cameraMode: CameraProjectionMode;
+  stickRadius: number;
+  scenes: SceneRecord[];
   projectName: string;
   counters: DomainCounters;
   changeCounter: number;
@@ -213,15 +232,37 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     overlays: [],
     customColors: new Map(),
     lighting: { preset: 'classic', background: DEFAULT_BACKGROUND },
+    clipping: { ...DEFAULT_CLIPPING },
+    cameraMode: 'perspective',
+    stickRadius: 0.2,
+    scenes: [],
     projectName,
-    counters: { measurement: 0, result: 0, overlay: 0, selection: 0 },
+    counters: { measurement: 0, result: 0, overlay: 0, selection: 0, scene: 0 },
     changeCounter: 0,
   };
 }
 
 export function cloneDomain(s: DomainState): DomainState {
   return {
-    objects: s.objects.map((o) => ({ ...o })),
+    objects: s.objects.map((o) => {
+      const atoms = o.atoms.map((atom) => ({ ...atom }));
+      return {
+        ...o,
+        atoms,
+        byKey: new Map(atoms.map((atom) => [atom.key, atom])),
+        chains: [...o.chains],
+        ligandInstances: o.ligandInstances.map((ligand) => ({ ...ligand })),
+        superpose: o.superpose
+          ? {
+              ...o.superpose,
+              transform: {
+                rotation: [...o.superpose.transform.rotation] as typeof o.superpose.transform.rotation,
+                translation: [...o.superpose.transform.translation] as typeof o.superpose.transform.translation,
+              },
+            }
+          : undefined,
+      };
+    }),
     selections: s.selections.map((sel) => ({
       ...sel,
       members: cloneSelection(sel.members),
@@ -258,11 +299,18 @@ export function cloneDomain(s: DomainState): DomainState {
         units: [...r.provenance.units],
         objectIds: [...r.provenance.objectIds],
         topologyRevisions: { ...r.provenance.topologyRevisions },
+        ...(r.provenance.structureSignatures
+          ? { structureSignatures: { ...r.provenance.structureSignatures } }
+          : {}),
       },
     })),
     overlays: s.overlays.map((o) => ({ ...o, members: cloneSelection(o.members) })),
     customColors: new Map(s.customColors),
     lighting: { ...s.lighting },
+    clipping: { ...s.clipping },
+    cameraMode: s.cameraMode,
+    stickRadius: s.stickRadius,
+    scenes: s.scenes.map(cloneScene),
     projectName: s.projectName,
     counters: { ...s.counters },
     changeCounter: s.changeCounter,
@@ -340,18 +388,50 @@ export function removeObject(state: DomainState, objectId: string): void {
   state.labels.delete(objectId);
   state.objectVisible.delete(objectId);
   state.currentSelection.delete(objectId);
+  // Named selections stay in the outliner even when they become empty.
   for (const sel of state.selections) sel.members.delete(objectId);
-  state.selections = state.selections.filter((sel) => {
-    let total = 0;
-    for (const set of sel.members.values()) total += set.size;
-    return total > 0;
-  });
   const deadMeasurements = state.measurements.filter((m) => m.atoms.some((a) => a.objectId === objectId));
   for (const m of deadMeasurements) {
     state.measurements = state.measurements.filter((x) => x.id !== m.id);
     state.overlays = state.overlays.filter((o) => o.id !== m.overlayId);
     state.results = state.results.filter((r) => r.id !== m.resultId);
   }
+}
+
+const SIGNATURE_SEEDS = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+
+function fnv1a32(input: string, seed: number): number {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Deterministic fingerprint of an object's coordinates and covalent topology.
+ * Two structures with the same signature produce the same analysis inputs.
+ */
+export function structureSignature(obj: Pick<DomainObject, 'atoms' | 'bonds'>): string {
+  const atomLines = obj.atoms
+    .map((a) =>
+      [a.key, a.name, a.elem, a.resn, a.chain, a.resi, a.altloc, a.x, a.y, a.z].join('\t'),
+    )
+    .sort();
+  const bondLines = (obj.bonds ?? [])
+    .map((b) => (b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`))
+    .sort();
+  const payload = `${atomLines.join('\n')}\n--\n${bondLines.join('\n')}`;
+  return SIGNATURE_SEEDS.map((seed) => fnv1a32(payload, seed).toString(16).padStart(8, '0')).join('');
+}
+
+/** Mark an object's coordinates or topology as changed so dependent results go stale. */
+export function markStructureChanged(state: DomainState, objectId: string): boolean {
+  const obj = findObject(state, objectId);
+  if (!obj) return false;
+  obj.revision += 1;
+  return true;
 }
 
 export function statusOfResult(
@@ -363,6 +443,8 @@ export function statusOfResult(
     if (!obj) return 'stale';
     const expected = result.provenance.topologyRevisions[objectId];
     if (expected !== undefined && expected !== obj.revision) return 'stale';
+    const signature = result.provenance.structureSignatures?.[objectId];
+    if (signature !== undefined && signature !== structureSignature(obj)) return 'stale';
   }
   for (const row of result.rows) {
     for (const objectId of row.members.keys()) {
@@ -370,6 +452,8 @@ export function statusOfResult(
       if (!obj) return 'stale';
       const expected = result.provenance.topologyRevisions[objectId];
       if (expected !== undefined && expected !== obj.revision) return 'stale';
+      const signature = result.provenance.structureSignatures?.[objectId];
+      if (signature !== undefined && signature !== structureSignature(obj)) return 'stale';
     }
   }
   return 'ready';
@@ -405,10 +489,14 @@ export function makeResult(
     if (findObject(state, oid)) objectIds.add(oid);
   }
   const topologyRevisions: Record<string, number> = {};
+  const structureSignatures: Record<string, string> = {};
   const sortedIds = [...objectIds].sort();
   for (const oid of sortedIds) {
     const obj = findObject(state, oid);
-    if (obj) topologyRevisions[oid] = obj.revision;
+    if (obj) {
+      topologyRevisions[oid] = obj.revision;
+      structureSignatures[oid] = structureSignature(obj);
+    }
   }
   return {
     id,
@@ -434,6 +522,7 @@ export function makeResult(
       units: input.units ?? [],
       objectIds: sortedIds,
       topologyRevisions,
+      structureSignatures,
     },
   };
 }
@@ -442,7 +531,7 @@ export function addResult(state: DomainState, result: AnalysisResultInternal): v
   state.results = [...state.results, result];
 }
 
-export function nextId(state: DomainState, kind: 'measurement' | 'overlay' | 'selection'): string {
+export function nextId(state: DomainState, kind: 'measurement' | 'overlay' | 'selection' | 'scene'): string {
   state.counters[kind] += 1;
   return `${kind}-${state.counters[kind]}`;
 }

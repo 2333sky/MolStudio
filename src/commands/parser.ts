@@ -1,4 +1,4 @@
-import { splitArgs, stripComment } from './lexer';
+import { CommandLexError, splitArgs, stripComment } from './lexer';
 
 export class CommandParseError extends Error {
   readonly position: number;
@@ -33,6 +33,17 @@ export function parseCommandLine(line: string): ParsedCommand | null {
     throw new CommandParseError(`Invalid command syntax near '${cleaned.slice(0, m[0].length + 12)}'`, m[0].length);
   }
   const rest = after.trim();
-  const args = rest ? splitArgs(rest) : [];
+  let args: string[] = [];
+  if (rest) {
+    try {
+      args = splitArgs(rest);
+    } catch (error) {
+      if (error instanceof CommandLexError) {
+        const restStart = cleaned.length - rest.length;
+        throw new CommandParseError(error.message, restStart + error.position);
+      }
+      throw error;
+    }
+  }
   return { name, args, rest };
 }

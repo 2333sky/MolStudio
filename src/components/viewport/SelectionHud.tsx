@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   BookmarkPlus,
   ChevronDown,
@@ -23,7 +23,12 @@ type HudMenuId = 'show' | 'hide' | 'color' | 'label' | 'save';
 interface OpenMenu {
   id: HudMenuId;
   anchor: HTMLElement;
+  /** Pinned by click (or keyboard activation); hover/focus opens previews only. */
+  pinned: boolean;
 }
+
+const HUD_PREVIEW_DELAY_MS = 120;
+const HUD_PREVIEW_CLOSE_DELAY_MS = 120;
 
 const LABEL_ACTIONS = [
   {
@@ -54,6 +59,11 @@ export function SelectionHud() {
   const [saveName, setSaveName] = useState('');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const previewOpenTimer = useRef<number | null>(null);
+  const previewCloseTimer = useRef<number | null>(null);
+  const suppressFocusPreview = useRef(false);
+  /** Anchor whose focus event is the Popover's own restore, not a user request. */
+  const restoredFocusSuppression = useRef<HTMLElement | null>(null);
 
   const selectionRow = outliner.find((row) => row.kind === 'selection');
   const currentColor = selectionRow?.color ?? null;
@@ -61,12 +71,106 @@ export function SelectionHud() {
   const plddtAvailable = objects.some((object) => object.hasPlddt);
   const target = { kind: 'current-selection' } as const;
 
-  const toggleMenu = (id: HudMenuId, anchor: HTMLElement) => {
-    setSaveError(null);
-    setOpenMenu((current) => (current?.id === id ? null : { id, anchor }));
+  const clearPreviewTimers = () => {
+    if (previewOpenTimer.current !== null) {
+      window.clearTimeout(previewOpenTimer.current);
+      previewOpenTimer.current = null;
+    }
+    if (previewCloseTimer.current !== null) {
+      window.clearTimeout(previewCloseTimer.current);
+      previewCloseTimer.current = null;
+    }
   };
 
-  const closeMenu = () => setOpenMenu(null);
+  useEffect(() => clearPreviewTimers, []);
+
+  // A real user interaction cancels any pending focus-restore suppression.
+  // Programmatic focus restoration has no keydown/pointerdown, so a delayed
+  // restore (even >150ms later) stays suppressed without a timer window.
+  useEffect(() => {
+    const clearSuppression = () => {
+      restoredFocusSuppression.current = null;
+    };
+    window.addEventListener('pointerdown', clearSuppression, true);
+    window.addEventListener('keydown', clearSuppression, true);
+    return () => {
+      window.removeEventListener('pointerdown', clearSuppression, true);
+      window.removeEventListener('keydown', clearSuppression, true);
+    };
+  }, []);
+
+  const suppressRestoredFocus = (target: HTMLElement) => {
+    restoredFocusSuppression.current = target;
+  };
+
+  const openPreview = (id: HudMenuId, anchor: HTMLElement) => {
+    clearPreviewTimers();
+    setSaveError(null);
+    setOpenMenu((current) => (current?.pinned ? current : { id, anchor, pinned: false }));
+  };
+
+  const schedulePreview = (id: HudMenuId, anchor: HTMLElement) => {
+    clearPreviewTimers();
+    previewOpenTimer.current = window.setTimeout(() => {
+      previewOpenTimer.current = null;
+      openPreview(id, anchor);
+    }, HUD_PREVIEW_DELAY_MS);
+  };
+
+  const schedulePreviewClose = () => {
+    clearPreviewTimers();
+    previewCloseTimer.current = window.setTimeout(() => {
+      previewCloseTimer.current = null;
+      setOpenMenu((current) => (current && !current.pinned ? null : current));
+    }, HUD_PREVIEW_CLOSE_DELAY_MS);
+  };
+
+  const keepPreviewOpen = () => {
+    if (previewCloseTimer.current !== null) {
+      window.clearTimeout(previewCloseTimer.current);
+      previewCloseTimer.current = null;
+    }
+  };
+
+  const pinMenu = (id: HudMenuId, anchor: HTMLElement) => {
+    clearPreviewTimers();
+    setSaveError(null);
+    setOpenMenu((current) => (current?.id === id && current.pinned ? null : { id, anchor, pinned: true }));
+  };
+
+  const closeMenu = () => {
+    clearPreviewTimers();
+    setOpenMenu(null);
+  };
+
+  const previewHandlers = (id: HudMenuId) => ({
+    onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'touch') return;
+      schedulePreview(id, event.currentTarget);
+    },
+    onPointerLeave: () => schedulePreviewClose(),
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      suppressFocusPreview.current = event.pointerType === 'touch';
+      restoredFocusSuppression.current = null;
+    },
+    onFocus: (event: { currentTarget: HTMLButtonElement }) => {
+      if (suppressFocusPreview.current) return;
+      if (restoredFocusSuppression.current === event.currentTarget) return;
+      restoredFocusSuppression.current = null;
+      openPreview(id, event.currentTarget);
+    },
+    onBlur: () => schedulePreviewClose(),
+    onClick: (event: { currentTarget: HTMLButtonElement }) => {
+      suppressFocusPreview.current = false;
+      pinMenu(id, event.currentTarget);
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        pinMenu(id, event.currentTarget);
+      }
+    },
+  });
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
@@ -77,11 +181,14 @@ export function SelectionHud() {
     }
     setSaving(true);
     setSaveError(null);
-    // saveSelectionAs resolves once the store has been updated; rejections are
-    // surfaced by safeCall as a toast notice.
-    await safeCall(() => studioApi.saveSelectionAs(name), 'Save selection');
-    setSaving(false);
-    closeMenu();
+    try {
+      await studioApi.saveSelectionAs(name);
+      setSaving(false);
+      closeMenu();
+    } catch (error) {
+      setSaving(false);
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const runLabel = (command: string) => {
@@ -99,6 +206,12 @@ export function SelectionHud() {
         {selection.residueCount} res <span aria-hidden="true">·</span> {selection.atomCount} atoms
       </span>
       <span className="ms-hud__sep" aria-hidden="true" />
+      <span
+        className="ms-hud__live"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >{`Selection: ${selection.residueCount} residues, ${selection.atomCount} atoms.`}</span>
 
       <button
         type="button"
@@ -107,7 +220,7 @@ export function SelectionHud() {
         aria-expanded={openMenu?.id === 'show'}
         aria-label="Show selection as"
         title="Show"
-        onClick={(event) => toggleMenu('show', event.currentTarget)}
+        {...previewHandlers('show')}
       >
         <Eye size={16} />
         <span className="ms-hud__btn-label">Show</span>
@@ -120,7 +233,7 @@ export function SelectionHud() {
         aria-expanded={openMenu?.id === 'hide'}
         aria-label="Hide selection"
         title="Hide"
-        onClick={(event) => toggleMenu('hide', event.currentTarget)}
+        {...previewHandlers('hide')}
       >
         <EyeOff size={16} />
         <span className="ms-hud__btn-label">Hide</span>
@@ -133,7 +246,7 @@ export function SelectionHud() {
         aria-expanded={openMenu?.id === 'color'}
         aria-label="Color selection"
         title="Color"
-        onClick={(event) => toggleMenu('color', event.currentTarget)}
+        {...previewHandlers('color')}
       >
         <Palette size={16} />
         <span className="ms-hud__btn-label">Color</span>
@@ -146,7 +259,7 @@ export function SelectionHud() {
         aria-expanded={openMenu?.id === 'label'}
         aria-label="Label selection"
         title="Label"
-        onClick={(event) => toggleMenu('label', event.currentTarget)}
+        {...previewHandlers('label')}
       >
         <Tag size={16} />
         <span className="ms-hud__btn-label">Label</span>
@@ -169,9 +282,10 @@ export function SelectionHud() {
         aria-expanded={openMenu?.id === 'save'}
         aria-label="Save selection as named selection"
         title="Save as named selection"
+        {...previewHandlers('save')}
         onClick={(event) => {
-          setSaveName('');
-          toggleMenu('save', event.currentTarget);
+          if (!openMenu || openMenu.id !== 'save' || !openMenu.pinned) setSaveName('');
+          previewHandlers('save').onClick(event);
         }}
       >
         <BookmarkPlus size={16} />
@@ -198,6 +312,10 @@ export function SelectionHud() {
           ariaLabel="Show selection as"
           width={264}
           className="ms-popover--flush"
+          autoFocus={openMenu.pinned}
+          onRestoreFocus={suppressRestoredFocus}
+          onPointerEnter={keepPreviewOpen}
+          onPointerLeave={schedulePreviewClose}
         >
           <div className="ms-menu__heading">Show selection as</div>
           <div className="ms-menu">
@@ -232,6 +350,10 @@ export function SelectionHud() {
           ariaLabel="Hide selection"
           width={224}
           className="ms-popover--flush"
+          autoFocus={openMenu.pinned}
+          onRestoreFocus={suppressRestoredFocus}
+          onPointerEnter={keepPreviewOpen}
+          onPointerLeave={schedulePreviewClose}
         >
           <div className="ms-menu__heading">Hide</div>
           <div className="ms-menu">
@@ -279,6 +401,10 @@ export function SelectionHud() {
           role="menu"
           ariaLabel="Color selection"
           width={248}
+          autoFocus={openMenu.pinned}
+          onRestoreFocus={suppressRestoredFocus}
+          onPointerEnter={keepPreviewOpen}
+          onPointerLeave={schedulePreviewClose}
         >
           <ColorMenuContent
             heading="Color (sele)"
@@ -306,6 +432,10 @@ export function SelectionHud() {
           ariaLabel="Label selection"
           width={268}
           className="ms-popover--flush"
+          autoFocus={openMenu.pinned}
+          onRestoreFocus={suppressRestoredFocus}
+          onPointerEnter={keepPreviewOpen}
+          onPointerLeave={schedulePreviewClose}
         >
           <div className="ms-menu__heading">Label selection</div>
           <div className="ms-menu">
@@ -336,6 +466,10 @@ export function SelectionHud() {
           placement="top"
           width={288}
           ariaLabel="Save selection as named selection"
+          autoFocus={openMenu.pinned}
+          onRestoreFocus={suppressRestoredFocus}
+          onPointerEnter={keepPreviewOpen}
+          onPointerLeave={schedulePreviewClose}
         >
           <form className="ms-pop-form" onSubmit={handleSave}>
             <span className="ms-pop-form__title">Save selection as</span>

@@ -1,0 +1,593 @@
+{
+  "source": "tests/oracle/pocket_interactions_oracle.py (independent stdlib PDB parser and geometry implementation; does not import production modules)",
+  "definition": {
+    "pocket": {
+      "reference": "resn MK1 (heavy atoms)",
+      "environment": "polymer ATOM records (fallback: all non-reference atoms) when any polymer exists",
+      "cutoff_angstrom": 5.0,
+      "metric": "nearest reference heavy-atom distance <= cutoff",
+      "heavy_only": true,
+      "byres": true,
+      "byres_expansion": "all atoms of a matched residue in the same object, excluding reference selection atoms",
+      "group": "object + chain + resi (insertion code included)",
+      "sort": "min distance asc, chain, numeric resi, object id",
+      "row_values": "residue='RESN RESI', chain, distance rounded 2 decimals, atoms=member count, object name",
+      "units": "angstrom (A)"
+    },
+    "interactions": {
+      "ligand": "resn MK1 heavy atoms",
+      "environment": "polymer heavy atoms with element C/N/O when any polymer exists",
+      "requested_cutoff_angstrom": 5.0,
+      "effective_cutoff_angstrom": 4.0,
+      "salt_bridge": "polar (N/O) x polar <= 4.0 A, protein ASP/GLU OD1/OD2/OE1/OE2 or LYS/ARG/HIS NZ/NH1/NH2/NE/ND1/NE2",
+      "hbond": "polar (N/O) x polar <= 3.5 A (unless salt bridge)",
+      "hydrophobic": "C x C <= 4.0 A",
+      "row_granularity": "one closest pair per category + object + residue (ties keep first in PDB atom order)",
+      "sort": "distance asc, category Salt bridge > H-bond > Hydrophobic, chain, numeric resi",
+      "row_values": "interaction, ligandAtom, residue='RESN RESI', chain, proteinAtom, distance rounded 2 decimals",
+      "units": "angstrom (A)",
+      "hydrogen_policy": "heavy-atom heuristic; no formal charge or angle assignment; fixture has no hydrogens"
+    }
+  },
+  "fixture": {
+    "path": "tests/e2e/fixtures/1hsg.pdb",
+    "sha256": "d430675c358060808ef614002cfdcfcfa824714d89f1240adf5749d2ba60fed2",
+    "atom_count": 1686
+  },
+  "query": {
+    "object_name": "1hsg",
+    "reference_resn": "MK1",
+    "reference_atoms": 45,
+    "reference_heavy_atoms": 45,
+    "pocket_command": "pocket resn MK1, 5",
+    "interactions_command": "interactions resn MK1, 5"
+  },
+  "pocket": {
+    "rows": [
+      {
+        "residue": "ASP 25",
+        "chain": "B",
+        "distance": 2.63,
+        "distance_raw": 2.626447,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ASP 25",
+        "chain": "A",
+        "distance": 2.77,
+        "distance_raw": 2.772535,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "GLY 27",
+        "chain": "B",
+        "distance": 3.03,
+        "distance_raw": 3.0257,
+        "atoms": 4,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ASP 29",
+        "chain": "B",
+        "distance": 3.06,
+        "distance_raw": 3.060998,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "GLY 48",
+        "chain": "A",
+        "distance": 3.15,
+        "distance_raw": 3.148907,
+        "atoms": 4,
+        "object": "1hsg"
+      },
+      {
+        "residue": "VAL 32",
+        "chain": "B",
+        "distance": 3.32,
+        "distance_raw": 3.324939,
+        "atoms": 7,
+        "object": "1hsg"
+      },
+      {
+        "residue": "GLY 49",
+        "chain": "B",
+        "distance": 3.37,
+        "distance_raw": 3.367741,
+        "atoms": 4,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ASP 30",
+        "chain": "B",
+        "distance": 3.4,
+        "distance_raw": 3.399481,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ARG 8",
+        "chain": "B",
+        "distance": 3.46,
+        "distance_raw": 3.46126,
+        "atoms": 11,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ARG 8",
+        "chain": "A",
+        "distance": 3.51,
+        "distance_raw": 3.509654,
+        "atoms": 11,
+        "object": "1hsg"
+      },
+      {
+        "residue": "GLY 48",
+        "chain": "B",
+        "distance": 3.54,
+        "distance_raw": 3.535432,
+        "atoms": 4,
+        "object": "1hsg"
+      },
+      {
+        "residue": "GLY 49",
+        "chain": "A",
+        "distance": 3.55,
+        "distance_raw": 3.547988,
+        "atoms": 4,
+        "object": "1hsg"
+      },
+      {
+        "residue": "GLY 27",
+        "chain": "A",
+        "distance": 3.58,
+        "distance_raw": 3.575873,
+        "atoms": 4,
+        "object": "1hsg"
+      },
+      {
+        "residue": "VAL 82",
+        "chain": "A",
+        "distance": 3.63,
+        "distance_raw": 3.634973,
+        "atoms": 7,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ALA 28",
+        "chain": "B",
+        "distance": 3.66,
+        "distance_raw": 3.655222,
+        "atoms": 5,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ILE 50",
+        "chain": "B",
+        "distance": 3.68,
+        "distance_raw": 3.682107,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "PRO 81",
+        "chain": "B",
+        "distance": 3.69,
+        "distance_raw": 3.686316,
+        "atoms": 7,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ILE 84",
+        "chain": "B",
+        "distance": 3.71,
+        "distance_raw": 3.711161,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ILE 47",
+        "chain": "A",
+        "distance": 3.73,
+        "distance_raw": 3.728984,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "VAL 32",
+        "chain": "A",
+        "distance": 3.77,
+        "distance_raw": 3.765489,
+        "atoms": 7,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ILE 47",
+        "chain": "B",
+        "distance": 3.81,
+        "distance_raw": 3.806312,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ALA 28",
+        "chain": "A",
+        "distance": 3.81,
+        "distance_raw": 3.814587,
+        "atoms": 5,
+        "object": "1hsg"
+      },
+      {
+        "residue": "LEU 23",
+        "chain": "A",
+        "distance": 3.85,
+        "distance_raw": 3.850919,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "VAL 82",
+        "chain": "B",
+        "distance": 3.91,
+        "distance_raw": 3.905261,
+        "atoms": 7,
+        "object": "1hsg"
+      },
+      {
+        "residue": "PRO 81",
+        "chain": "A",
+        "distance": 3.92,
+        "distance_raw": 3.91782,
+        "atoms": 7,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ILE 84",
+        "chain": "A",
+        "distance": 3.93,
+        "distance_raw": 3.927735,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ASP 30",
+        "chain": "A",
+        "distance": 4.16,
+        "distance_raw": 4.160849,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ILE 50",
+        "chain": "A",
+        "distance": 4.21,
+        "distance_raw": 4.21055,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "ASP 29",
+        "chain": "A",
+        "distance": 4.37,
+        "distance_raw": 4.366474,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "LEU 23",
+        "chain": "B",
+        "distance": 4.41,
+        "distance_raw": 4.414569,
+        "atoms": 8,
+        "object": "1hsg"
+      },
+      {
+        "residue": "PHE 53",
+        "chain": "A",
+        "distance": 4.68,
+        "distance_raw": 4.679039,
+        "atoms": 11,
+        "object": "1hsg"
+      },
+      {
+        "residue": "THR 31",
+        "chain": "B",
+        "distance": 4.93,
+        "distance_raw": 4.925598,
+        "atoms": 7,
+        "object": "1hsg"
+      },
+      {
+        "residue": "LEU 76",
+        "chain": "B",
+        "distance": 4.96,
+        "distance_raw": 4.955734,
+        "atoms": 8,
+        "object": "1hsg"
+      }
+    ],
+    "row_count": 33,
+    "selection_atom_count": 236,
+    "warnings": [],
+    "expected_provenance": {
+      "toolId": "pocket",
+      "algorithm": "pocket-contact",
+      "algorithmVersion": "1.0.0",
+      "parameters": {
+        "cutoff": 5.0,
+        "heavyOnly": true,
+        "byres": true,
+        "referenceAtoms": 45
+      },
+      "units": [
+        "\u00c5"
+      ]
+    }
+  },
+  "interactions": {
+    "rows": [
+      {
+        "interaction": "Salt bridge",
+        "ligandAtom": "O2",
+        "residue": "ASP 25",
+        "chain": "B",
+        "proteinAtom": "OD1",
+        "distance": 2.63,
+        "distance_raw": 2.626447
+      },
+      {
+        "interaction": "Salt bridge",
+        "ligandAtom": "O2",
+        "residue": "ASP 25",
+        "chain": "A",
+        "proteinAtom": "OD1",
+        "distance": 2.77,
+        "distance_raw": 2.772535
+      },
+      {
+        "interaction": "H-bond",
+        "ligandAtom": "N4",
+        "residue": "GLY 27",
+        "chain": "B",
+        "proteinAtom": "O",
+        "distance": 3.03,
+        "distance_raw": 3.0257
+      },
+      {
+        "interaction": "Salt bridge",
+        "ligandAtom": "O4",
+        "residue": "ASP 29",
+        "chain": "B",
+        "proteinAtom": "OD2",
+        "distance": 3.06,
+        "distance_raw": 3.060998
+      },
+      {
+        "interaction": "H-bond",
+        "ligandAtom": "O4",
+        "residue": "ASP 29",
+        "chain": "B",
+        "proteinAtom": "N",
+        "distance": 3.23,
+        "distance_raw": 3.234654
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C27",
+        "residue": "VAL 32",
+        "chain": "B",
+        "proteinAtom": "CG2",
+        "distance": 3.32,
+        "distance_raw": 3.324939
+      },
+      {
+        "interaction": "Salt bridge",
+        "ligandAtom": "N5",
+        "residue": "ARG 8",
+        "chain": "B",
+        "proteinAtom": "NH2",
+        "distance": 3.46,
+        "distance_raw": 3.46126
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C17",
+        "residue": "ARG 8",
+        "chain": "A",
+        "proteinAtom": "CZ",
+        "distance": 3.52,
+        "distance_raw": 3.523296
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C20",
+        "residue": "VAL 82",
+        "chain": "A",
+        "proteinAtom": "CG1",
+        "distance": 3.63,
+        "distance_raw": 3.634973
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C29",
+        "residue": "ALA 28",
+        "chain": "B",
+        "proteinAtom": "CB",
+        "distance": 3.66,
+        "distance_raw": 3.655222
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C36",
+        "residue": "GLY 48",
+        "chain": "A",
+        "proteinAtom": "C",
+        "distance": 3.67,
+        "distance_raw": 3.674787
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C10",
+        "residue": "GLY 27",
+        "chain": "A",
+        "proteinAtom": "C",
+        "distance": 3.68,
+        "distance_raw": 3.68207
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C31",
+        "residue": "PRO 81",
+        "chain": "B",
+        "proteinAtom": "CG",
+        "distance": 3.69,
+        "distance_raw": 3.686316
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C9",
+        "residue": "ILE 84",
+        "chain": "B",
+        "proteinAtom": "CD1",
+        "distance": 3.71,
+        "distance_raw": 3.711161
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C7",
+        "residue": "ILE 47",
+        "chain": "A",
+        "proteinAtom": "CD1",
+        "distance": 3.73,
+        "distance_raw": 3.728984
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C6",
+        "residue": "VAL 32",
+        "chain": "A",
+        "proteinAtom": "CG2",
+        "distance": 3.77,
+        "distance_raw": 3.765489
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C7",
+        "residue": "ILE 50",
+        "chain": "B",
+        "proteinAtom": "CG1",
+        "distance": 3.78,
+        "distance_raw": 3.776743
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C27",
+        "residue": "ILE 47",
+        "chain": "B",
+        "proteinAtom": "CD1",
+        "distance": 3.81,
+        "distance_raw": 3.806312
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C6",
+        "residue": "ALA 28",
+        "chain": "A",
+        "proteinAtom": "CB",
+        "distance": 3.81,
+        "distance_raw": 3.814587
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C16",
+        "residue": "LEU 23",
+        "chain": "A",
+        "proteinAtom": "CD2",
+        "distance": 3.85,
+        "distance_raw": 3.850919
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C9",
+        "residue": "VAL 82",
+        "chain": "B",
+        "proteinAtom": "CG2",
+        "distance": 3.91,
+        "distance_raw": 3.905261
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C19",
+        "residue": "PRO 81",
+        "chain": "A",
+        "proteinAtom": "CG",
+        "distance": 3.92,
+        "distance_raw": 3.91782
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C14",
+        "residue": "ILE 84",
+        "chain": "A",
+        "proteinAtom": "CD1",
+        "distance": 3.93,
+        "distance_raw": 3.927735
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C26",
+        "residue": "ASP 30",
+        "chain": "B",
+        "proteinAtom": "CB",
+        "distance": 3.94,
+        "distance_raw": 3.939703
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C1",
+        "residue": "GLY 49",
+        "chain": "A",
+        "proteinAtom": "CA",
+        "distance": 3.96,
+        "distance_raw": 3.95599
+      },
+      {
+        "interaction": "Hydrophobic",
+        "ligandAtom": "C20",
+        "residue": "GLY 49",
+        "chain": "B",
+        "proteinAtom": "CA",
+        "distance": 3.96,
+        "distance_raw": 3.960239
+      }
+    ],
+    "row_count": 26,
+    "counts": {
+      "Salt bridge": 4,
+      "H-bond": 2,
+      "Hydrophobic": 20
+    },
+    "overlay_atom_count": 45,
+    "warnings": [
+      "No hydrogen atoms are present; H-bonds and salt bridges are inferred from heavy-atom geometry (heuristic).",
+      "Interaction categories are a heavy-atom heuristic (no formal charge or angle assignment); use for triage."
+    ],
+    "expected_provenance": {
+      "toolId": "interactions",
+      "algorithm": "contacts-heuristic",
+      "algorithmVersion": "1.0.0",
+      "parameters": {
+        "cutoff": 4.0,
+        "saltBridge": 4.0,
+        "hbond": 3.5,
+        "hydrophobic": 4.0
+      },
+      "units": [
+        "\u00c5"
+      ]
+    }
+  }
+}

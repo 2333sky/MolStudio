@@ -102,7 +102,17 @@ export function MorePanel() {
   };
 
   return (
-    <ToolPanel toolId="more" title="More" icon={Search}>
+    <ToolPanel
+      toolId="more"
+      title="More"
+      icon={Search}
+      note={
+        <>
+          P2 analyses (SASA, pocket finding, validation, mutation, electrostatics, density, MSA and
+          trajectories) and P3 integrations are planned and not implemented in this build.
+        </>
+      }
+    >
       <div className="ms-more-filters">
         <label className="ms-search-box">
           <Search size={16} aria-hidden="true" />
@@ -132,7 +142,7 @@ export function MorePanel() {
       </div>
 
       {groups.length === 0 ? (
-        <div className="ms-empty">
+        <div className="ms-empty" data-testid="more-empty">
           <span className="ms-empty__icon">
             <Search size={16} />
           </span>
@@ -169,15 +179,8 @@ export function MorePanel() {
                           <span className="ms-more-item__phase">{meta.phase}</span>
                           {available ? null : (
                             <span
-                              className={classNames(
-                                'ms-badge',
-                                meta.availability === 'engine-pending' && 'ms-badge--warning',
-                              )}
-                              title={
-                                meta.availability === 'engine-pending'
-                                  ? 'Planned P1 tool; the engine integration is not part of this P0 build.'
-                                  : 'Planned P2/P3 analysis; not implemented in this build.'
-                              }
+                              className="ms-badge"
+                              title="Planned P2/P3 analysis; not implemented in this build."
                             >
                               {availabilityLabel(meta)}
                             </span>
@@ -207,11 +210,6 @@ export function MorePanel() {
           ))}
         </div>
       )}
-
-      <p className="ms-tool-panel__note">
-        P2 analyses (SASA, pocket finding, validation, mutation, electrostatics, density, MSA and
-        trajectories) and P3 integrations are planned and not implemented in this build.
-      </p>
     </ToolPanel>
   );
 }

@@ -72,8 +72,13 @@ export function requireNonEmptyTarget(ctx: CommandContext, target: ResolvedTarge
 export const RESERVED_SELECTION_NAMES = new Set([
   'all', 'none', 'polymer', 'organic', 'solvent', 'protein', 'nucleic', 'inorganic', 'hetatm', 'hydro',
   'backbone', 'sidechain', 'chain', 'resi', 'resid', 'residue', 'resn', 'resname', 'name', 'elem', 'element',
-  'object', 'obj', 'byres', 'byresidue', 'br', 'around', 'within', 'near_to', 'and', 'or', 'not', 'sele',
-  'selection', 'c', 'i', 'n', 'r', 'e', 'w', 'a', 's',
+  'object', 'obj', 'segi', 'alt', 'ss', 'id', 'b', 'q', 'byres', 'byresidue', 'br', 'bychain', 'bc', 'byobject', 'bo',
+  'around', 'expand', 'within', 'near_to', 'nto', 'neighbor', 'nbr', 'bound_to', 'bto', 'and', 'or', 'not', 'sele',
+  'selection', 'c', 'i', 'n', 'r', 'e', 'w', 'a', 's', 'x', 'y', 'z',
+  // Words that are explicit parse errors in selections (or PyMOL keywords we
+  // deliberately do not support) must not be saved as selection names.
+  'bycalpha', 'bymolecule', 'bymol', 'byfragment', 'byring', 'bycell', 'extend', 'gap', 'beyond',
+  'index', 'rank', 'pepseq', 'label', 'stereo', 'first', 'last', 'enabled', 'in', 'like', 'style', 'state',
 ]);
 
 export function validateSelectionName(name: string): void {

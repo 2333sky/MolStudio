@@ -1,5 +1,16 @@
-import { APP_VERSION } from '../domain/constants';
+import { APP_VERSION, clampStickRadius } from '../domain/constants';
 import { normalizeBackgroundSetting } from '../domain/lighting';
+import { DEFAULT_CLIPPING, normalizeClipping } from '../domain/clipping';
+import {
+  normalizeStoredSuperpose,
+  type SuperposeMetadata,
+} from '../domain/superpose';
+import {
+  cloneScene,
+  type CameraSnapshot,
+  type SceneObjectStyle,
+  type SceneRecord,
+} from '../domain/scenes';
 import {
   type AtomSelection,
 } from '../domain/atoms';
@@ -10,15 +21,18 @@ import {
   type DomainObject,
   type DomainState,
   type MeasurementInternal,
+  structureSignature,
   type OverlayInternal,
   type ResultRowInternal,
   type NamedSelectionInternal,
 } from '../domain/state';
 import type {
+  ClippingSettings,
   DrawerTab,
   InteractionProfile,
   LightingSettings,
   RepKind,
+  CameraProjectionMode,
 } from '../domain/types';
 
 export const PROJECT_FORMAT = 'molstudio-project';
@@ -38,11 +52,14 @@ export interface ProjectObjectData {
   sourceText: string;
   sourceUrl?: string;
   sourceHash?: string;
+  /** Structure fingerprint at save time; a mismatch on reopen bumps the object revision. */
+  structureHash?: string;
   revision: number;
   visible: boolean;
   masks: Partial<Record<RepKind, string[]>>;
   colors: Record<string, string>;
   labels: Record<string, string>;
+  superpose?: SuperposeMetadata;
 }
 
 export interface ProjectMeasurementData extends MeasurementInternal {}
@@ -70,6 +87,10 @@ export interface ProjectFile {
   savedAt: string;
   projectName: string;
   lighting: LightingSettings;
+  clipping?: ClippingSettings;
+  cameraMode?: CameraProjectionMode;
+  stickRadius?: number;
+  scenes?: SceneRecord[];
   profile: InteractionProfile;
   camera?: unknown;
   objects: ProjectObjectData[];
@@ -126,6 +147,9 @@ function resultToData(result: AnalysisResultInternal): ProjectResultData {
       units: [...result.provenance.units],
       objectIds: [...result.provenance.objectIds],
       topologyRevisions: { ...result.provenance.topologyRevisions },
+      ...(result.provenance.structureSignatures
+        ? { structureSignatures: { ...result.provenance.structureSignatures } }
+        : {}),
     },
   };
 }
@@ -154,11 +178,13 @@ export function serializeProject(
       sourceText: obj.sourceText,
       sourceUrl: obj.sourceUrl,
       sourceHash: obj.sourceHash,
+      structureHash: structureSignature(obj),
       revision: obj.revision,
       visible: state.objectVisible.get(obj.id) ?? true,
       masks: masksByObject.get(obj.id) ?? {},
       colors,
       labels,
+      ...(obj.superpose ? { superpose: obj.superpose } : {}),
     };
   });
   return {
@@ -171,6 +197,10 @@ export function serializeProject(
       preset: state.lighting.preset,
       background: normalizeBackgroundSetting(state.lighting.background),
     },
+    clipping: { ...state.clipping },
+    cameraMode: state.cameraMode,
+    stickRadius: state.stickRadius,
+    scenes: state.scenes.map(cloneScene),
     profile: { ...extras.profile },
     camera: extras.camera,
     objects,
@@ -243,6 +273,111 @@ function parseSelectionEntries(value: unknown, where: string): SerializedSelecti
   return out;
 }
 
+function parseClippingValue(raw: unknown, where: string): ClippingSettings {
+  if (raw === undefined) return { ...DEFAULT_CLIPPING };
+  if (!isRecord(raw)) fail(`${where} must be an object`);
+  const mode = raw.mode;
+  if (mode !== 'near' && mode !== 'far' && mode !== 'slab') fail(`${where}.mode must be near|far|slab`);
+  const near = raw.near;
+  const far = raw.far;
+  if (typeof near !== 'number' || !Number.isFinite(near)) fail(`${where}.near must be a finite number`);
+  if (typeof far !== 'number' || !Number.isFinite(far)) fail(`${where}.far must be a finite number`);
+  if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') fail(`${where}.enabled must be a boolean`);
+  return normalizeClipping({ enabled: raw.enabled === true, mode, near, far });
+}
+
+function parseCameraSnapshotValue(raw: unknown, where: string): CameraSnapshot | null {
+  if (raw === null || raw === undefined) return null;
+  if (!isRecord(raw)) fail(`${where} must be an object or null`);
+  const vec = (value: unknown, name: string): [number, number, number] => {
+    if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      fail(`${where}.${name} must be a 3-number vector`);
+    }
+    return [value[0] as number, value[1] as number, value[2] as number];
+  };
+  const mode = raw.mode === 'orthographic' ? 'orthographic' : raw.mode === 'perspective' ? 'perspective' : null;
+  if (!mode) fail(`${where}.mode must be perspective|orthographic`);
+  const num = (name: string): number => {
+    const value = raw[name];
+    if (typeof value !== 'number' || !Number.isFinite(value)) fail(`${where}.${name} must be a finite number`);
+    return value;
+  };
+  if (typeof raw.clipFar !== 'boolean') fail(`${where}.clipFar must be a boolean`);
+  return {
+    mode,
+    position: vec(raw.position, 'position'),
+    target: vec(raw.target, 'target'),
+    up: vec(raw.up, 'up'),
+    fov: num('fov'),
+    radius: num('radius'),
+    radiusMax: num('radiusMax'),
+    fog: typeof raw.fog === 'number' && Number.isFinite(raw.fog) ? raw.fog : 50,
+    clipFar: raw.clipFar,
+    minNear: num('minNear'),
+    minFar: num('minFar'),
+  };
+}
+
+function parseScenesValue(raw: unknown): SceneRecord[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) fail('project.scenes must be an array');
+  const ids = new Set<string>();
+  return raw.map((entry, idx) => {
+    const where = `project.scenes[${idx}]`;
+    if (!isRecord(entry)) fail(`${where} must be an object`);
+    const id = requireString(entry, 'id', where);
+    if (ids.has(id)) fail(`${where}.id '${id}' is duplicated`);
+    ids.add(id);
+    const name = requireString(entry, 'name', where);
+    const createdAt = typeof entry.createdAt === 'string' ? entry.createdAt : new Date(0).toISOString();
+    const camera = parseCameraSnapshotValue(entry.camera, `${where}.camera`);
+    const cameraMode = entry.cameraMode === 'orthographic' ? 'orthographic' : 'perspective';
+    const clipping = parseClippingValue(entry.clipping, `${where}.clipping`);
+    const stickRadius =
+      typeof entry.stickRadius === 'number' && Number.isFinite(entry.stickRadius)
+        ? clampStickRadius(entry.stickRadius)
+        : 0.2;
+    if (!isRecord(entry.lighting)) fail(`${where}.lighting must be an object`);
+    const lighting: LightingSettings = {
+      preset: (typeof entry.lighting.preset === 'string' ? entry.lighting.preset : 'classic') as LightingSettings['preset'],
+      background: normalizeBackgroundSetting(entry.lighting.background),
+    };
+    if (!isRecord(entry.objects)) fail(`${where}.objects must be an object`);
+    const objects: Record<string, SceneObjectStyle> = {};
+    for (const [objectId, styleRaw] of Object.entries(entry.objects)) {
+      if (!isRecord(styleRaw)) fail(`${where}.objects.${objectId} must be an object`);
+      const masks: Record<RepKind, string[]> = {
+        cartoon: [],
+        sticks: [],
+        spheres: [],
+        surface: [],
+        lines: [],
+      };
+      if (styleRaw.masks !== undefined) {
+        if (!isRecord(styleRaw.masks)) fail(`${where}.objects.${objectId}.masks must be an object`);
+        for (const kind of REP_KINDS) {
+          const arr = styleRaw.masks[kind];
+          if (arr === undefined) continue;
+          if (!Array.isArray(arr) || arr.some((k) => typeof k !== 'string')) {
+            fail(`${where}.objects.${objectId}.masks.${kind} must be a string array`);
+          }
+          masks[kind] = [...(arr as string[])];
+        }
+      }
+      const colors: Record<string, string> = {};
+      if (isRecord(styleRaw.colors)) {
+        for (const [k, v] of Object.entries(styleRaw.colors)) if (typeof v === 'string') colors[k] = v;
+      }
+      const labels: Record<string, string> = {};
+      if (isRecord(styleRaw.labels)) {
+        for (const [k, v] of Object.entries(styleRaw.labels)) if (typeof v === 'string') labels[k] = v;
+      }
+      objects[objectId] = { visible: styleRaw.visible !== false, masks, colors, labels };
+    }
+    return { id, name, createdAt, camera, cameraMode, clipping, stickRadius, lighting, objects };
+  });
+}
+
 export function parseProjectJson(text: string): ProjectFile {
   let raw: unknown;
   try {
@@ -305,11 +440,19 @@ export function parseProjectJson(text: string): ProjectFile {
       sourceText: requireString(entry, 'sourceText', where),
       sourceUrl: typeof entry.sourceUrl === 'string' ? entry.sourceUrl : undefined,
       sourceHash: typeof entry.sourceHash === 'string' ? entry.sourceHash : undefined,
+      structureHash: typeof entry.structureHash === 'string' ? entry.structureHash : undefined,
       revision: typeof entry.revision === 'number' && Number.isFinite(entry.revision) ? entry.revision : 1,
       visible: entry.visible !== false,
       masks,
       colors,
       labels,
+      ...(entry.superpose !== undefined
+        ? (() => {
+            const superpose = normalizeStoredSuperpose(entry.superpose);
+            if (!superpose) fail(`${where}.superpose is malformed`);
+            return { superpose };
+          })()
+        : {}),
     };
   });
   const ids = new Set<string>();
@@ -438,6 +581,15 @@ export function parseProjectJson(text: string): ProjectFile {
         units: Array.isArray(provRaw.units) ? provRaw.units.filter((u): u is string => typeof u === 'string') : [],
         objectIds: Array.isArray(provRaw.objectIds) ? provRaw.objectIds.filter((u): u is string => typeof u === 'string') : [],
         topologyRevisions,
+        ...(isRecord(provRaw.structureSignatures)
+          ? {
+              structureSignatures: Object.fromEntries(
+                Object.entries(provRaw.structureSignatures).filter(
+                  (entry): entry is [string, string] => typeof entry[1] === 'string',
+                ),
+              ),
+            }
+          : {}),
       },
     };
   });
@@ -467,6 +619,7 @@ export function parseProjectJson(text: string): ProjectFile {
     result: typeof countersRaw.result === 'number' ? countersRaw.result : 0,
     overlay: typeof countersRaw.overlay === 'number' ? countersRaw.overlay : 0,
     selection: typeof countersRaw.selection === 'number' ? countersRaw.selection : 0,
+    scene: typeof countersRaw.scene === 'number' && Number.isFinite(countersRaw.scene) ? countersRaw.scene : 0,
   };
   return {
     format: PROJECT_FORMAT,
@@ -475,6 +628,13 @@ export function parseProjectJson(text: string): ProjectFile {
     savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : new Date().toISOString(),
     projectName: typeof raw.projectName === 'string' && raw.projectName.trim() ? raw.projectName : 'Untitled',
     lighting,
+    clipping: parseClippingValue(raw.clipping, 'project.clipping'),
+    cameraMode: raw.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
+    stickRadius:
+      typeof raw.stickRadius === 'number' && Number.isFinite(raw.stickRadius)
+        ? clampStickRadius(raw.stickRadius)
+        : 0.2,
+    scenes: parseScenesValue(raw.scenes),
     profile,
     camera: raw.camera,
     objects,
@@ -534,6 +694,26 @@ export function buildDomainFromProject(
   file: ProjectFile,
   objects: DomainObject[],
 ): { state: DomainState; activeResultId: string | null } {
+  for (const data of file.objects) {
+    if (!data.superpose) continue;
+    const obj = objects.find((o) => o.id === data.id);
+    if (!obj) continue;
+    // Project files store the original sourceText plus the superpose metadata;
+    // rebuild the fitted mesh coordinates by applying the persisted rigid transform.
+    const transform = data.superpose.transform;
+    obj.atoms = obj.atoms.map((atom) => {
+      const r = transform.rotation;
+      const t = transform.translation;
+      return {
+        ...atom,
+        x: r[0] * atom.x + r[1] * atom.y + r[2] * atom.z + t[0],
+        y: r[3] * atom.x + r[4] * atom.y + r[5] * atom.z + t[1],
+        z: r[6] * atom.x + r[7] * atom.y + r[8] * atom.z + t[2],
+      };
+    });
+    obj.byKey = new Map(obj.atoms.map((a) => [a.key, a]));
+    obj.superpose = data.superpose;
+  }
   const objectMap = new Map(objects.map((o) => [o.id, o]));
   const liveKeys = new Map<string, Set<string>>();
   for (const obj of objects) liveKeys.set(obj.id, new Set(obj.byKey.keys()));
@@ -566,6 +746,10 @@ export function buildDomainFromProject(
       preset: file.lighting.preset,
       background: normalizeBackgroundSetting(file.lighting.background),
     },
+    clipping: normalizeClipping(file.clipping ?? DEFAULT_CLIPPING),
+    cameraMode: file.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
+    stickRadius: typeof file.stickRadius === 'number' ? file.stickRadius : 0.2,
+    scenes: [],
     projectName: file.projectName,
     counters: { ...file.counters },
     changeCounter: 0,
@@ -573,6 +757,12 @@ export function buildDomainFromProject(
   for (const data of file.objects) {
     const obj = objectMap.get(data.id);
     if (!obj) continue;
+    // A saved structure fingerprint that no longer matches the loaded source means
+    // the coordinates/topology changed since the project was saved: bump the
+    // revision so analysis results recorded against the old structure go stale.
+    if (data.structureHash !== undefined && data.structureHash !== structureSignature(obj)) {
+      obj.revision += 1;
+    }
     const live = liveKeys.get(data.id)!;
     state.objectVisible.set(data.id, data.visible);
     const rec = buildMasks(file, data.id, liveKeys);
@@ -589,11 +779,32 @@ export function buildDomainFromProject(
       if (labels.size) state.labels.set(data.id, labels);
     }
   }
+  for (const scene of file.scenes ?? []) {
+    const objectsStyle: Record<string, SceneObjectStyle> = {};
+    for (const [objectId, style] of Object.entries(scene.objects)) {
+      const live = liveKeys.get(objectId);
+      if (!live) continue;
+      const masks = {} as Record<RepKind, string[]>;
+      for (const kind of REP_KINDS) {
+        masks[kind] = (style.masks[kind] ?? []).filter((key) => live.has(key));
+      }
+      const colors: Record<string, string> = {};
+      for (const [key, value] of Object.entries(style.colors)) if (live.has(key)) colors[key] = value;
+      const labels: Record<string, string> = {};
+      for (const [key, value] of Object.entries(style.labels)) if (live.has(key)) labels[key] = value;
+      objectsStyle[objectId] = { visible: style.visible, masks, colors, labels };
+    }
+    state.scenes.push(
+      cloneScene({
+        ...scene,
+        clipping: normalizeClipping(scene.clipping),
+        objects: objectsStyle,
+      }),
+    );
+  }
   for (const selData of file.selections) {
+    // Named selections keep their row even when they have zero members.
     const members = pruneSelection(entriesToSelection(selData.members));
-    let total = 0;
-    for (const s of members.values()) total += s.size;
-    if (total === 0) continue;
     state.selections.push({
       id: selData.id,
       name: selData.name,
@@ -630,6 +841,9 @@ export function buildDomainFromProject(
         units: [...r.provenance.units],
         objectIds: [...r.provenance.objectIds],
         topologyRevisions: { ...r.provenance.topologyRevisions },
+        ...(r.provenance.structureSignatures
+          ? { structureSignatures: { ...r.provenance.structureSignatures } }
+          : {}),
       },
     });
   }

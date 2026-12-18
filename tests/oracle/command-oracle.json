@@ -1,0 +1,1903 @@
+{
+  "fixtures": {
+    "1ubq.pdb": {
+      "bytes": 78570,
+      "sha256": "d4a6812d8951cf6594e6a0763f089e35f5a80b62acb3c117b2c5565228a7b161"
+    },
+    "4hhb.pdb": {
+      "bytes": 473850,
+      "sha256": "abf382e0fd84b53bd4c08b373d37c0d7fe9fbe1a9a9c3851b2f5f2fbbe627101"
+    },
+    "alt_ins.pdb": {
+      "bytes": 409,
+      "sha256": "52903500098b45ed94ed792c00a0577a9b68c56656e05d3f409a00aa9c48a643"
+    },
+    "dist3.pdb": {
+      "bytes": 247,
+      "sha256": "784ddfeefcc2d2cd44d376772d90687a099e2aa6ae15f1b1099380805f3f7cf6"
+    },
+    "multimodel.pdb": {
+      "bytes": 210,
+      "sha256": "19a852370da8fe586c78e876a2e6d77ac1f4ff6a54dda13c4cd1769911e0346e"
+    }
+  },
+  "python": "3.12.3",
+  "scenarios": {
+    "angle-single": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "angle a1, name CA and resi 1, name CA and resi 2, name CA and resi 3"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [
+          {
+            "exists": true,
+            "kind": "angle",
+            "name": "a1",
+            "value": 119.83
+          }
+        ],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "as-lines-chainA": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "show cartoon, all",
+        "show sticks, chain A",
+        "as lines, chain A"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 660,
+            "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "bg-color-red": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "bg_color red"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": "#ff0000",
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "bg-color-teal": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "bg_color teal"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": "#00bfbf",
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "color-chainA-ca-yellow": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "color yellow, chain A and name CA"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "fad5a95bc1f884c4d51dcbece604effd5d672a58d4aa6daa247452c213758aa5"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "color-red-all": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "color red"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "e768f4e68cba2434345353fa807a128f91025304b91c2bffc17064056a7c6a0c"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "color-resn-salmon": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "color salmon, resn LYS"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "64ee9c103711aab700c9d2079d5f6f20ebe3d00f36d6d0b7efc2f89a7bf9482e"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "color-set-color": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "set_color oracleblue, [0.25, 0.5, 0.75]",
+        "color oracleblue, chain A and name CA"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "fec0c802ce0e397657d5597d8bc13ea3f4f46cda981288377d727747105e4d2c"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "count-atoms-all": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "count_atoms"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "count": 660,
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "count-atoms-selection": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "select foo, chain A and name CA",
+        "count_atoms foo"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "count": 76,
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [
+          {
+            "atoms": {
+              "count": 76,
+              "sha256": "2fd187d371f5114446e673ac7d9b933187e7adf0a9c4c02c0285ad5165455ef8"
+            },
+            "name": "foo"
+          }
+        ],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "delete-object": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "select foo, name CA",
+        "delete 1ubq"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "background": null,
+        "colors": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [
+          {
+            "atoms": {
+              "count": 0,
+              "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            },
+            "name": "foo"
+          }
+        ],
+        "objects": [],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "dihedral-single": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "dihedral dh1, name CA and resi 1, name CA and resi 2, name CA and resi 3, name CA and resi 4"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [
+          {
+            "exists": true,
+            "kind": "dihedral",
+            "name": "dh1",
+            "value": 177.05
+          }
+        ],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "disable-object": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "disable 1ubq"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": false,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "distance-multi": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "distance d1, chain A and name CA, chain A and name N"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [
+          {
+            "exists": true,
+            "kind": "distance",
+            "name": "d1",
+            "value": 1.43
+          }
+        ],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "distance-single": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "distance d1, name CA and resi 1, name CA and resi 2"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [
+          {
+            "exists": true,
+            "kind": "distance",
+            "name": "d1",
+            "value": 3.8
+          }
+        ],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "enable-object": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "disable 1ubq",
+        "enable 1ubq"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "hide-everything": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "show sticks, all",
+        "hide everything"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "hide-sticks-chainA": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "show sticks, all",
+        "show cartoon, all",
+        "hide sticks, chain A"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 660,
+            "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "load-1ubq": {
+      "commands": [],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "cb163d650a1df708ed7bd00a5924d7fd03cc9827a37ed0d496a9dae58bd3a9b3"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 602,
+            "sha256": "c81c945679bae023ac641259811c87553b2d577cad05b1ee0a94b2230edba5b1"
+          },
+          "lines": {
+            "count": 58,
+            "sha256": "cfb8d3339cb12f49e185824dddd165ffd098afb6585bfa575a8d6bac48b6aa02"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "load-4hhb": {
+      "commands": [],
+      "snapshot": {
+        "atoms": {
+          "count": 4779,
+          "sha256": "bc2822cb6efca3513cc809ad6af09603356ee1bc8ff3acd1e3a3ad808d92b010"
+        },
+        "background": null,
+        "colors": {
+          "count": 4779,
+          "sha256": "1376d554f166c519004fd6d01441c328dc6196bd5c7e1cf6795a5817961b91ca"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "4hhb"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 4384,
+            "sha256": "81dd2703191b646d861d7b609d3637855187ae1202b5de7114fec2f4fb192d66"
+          },
+          "lines": {
+            "count": 221,
+            "sha256": "b9e235a592e90686505e6c70fe1ca5e5e735e90fe27d937e04f378066ba0184c"
+          },
+          "spheres": {
+            "count": 2,
+            "sha256": "110482a1e6db72a0d6da34eddbf79ed8307972ba8afc4038114016b755a51927"
+          },
+          "sticks": {
+            "count": 172,
+            "sha256": "84ce73335b925cb4ec2d398ae29d909964bb6332f66276575d176bff00cfb37a"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "load-altins": {
+      "commands": [],
+      "snapshot": {
+        "atoms": {
+          "count": 5,
+          "sha256": "2f6b1aafb7bc98024648db3187265d0460752aff87897d5db726b6589d362a52"
+        },
+        "background": null,
+        "colors": {
+          "count": 5,
+          "sha256": "6b85ba386654531dc729f5e88da06673d76aabb2f462044ca400330ed707e672"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "altins"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 5,
+            "sha256": "2f6b1aafb7bc98024648db3187265d0460752aff87897d5db726b6589d362a52"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 5,
+            "sha256": "2f6b1aafb7bc98024648db3187265d0460752aff87897d5db726b6589d362a52"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "load-dist3": {
+      "commands": [],
+      "snapshot": {
+        "atoms": {
+          "count": 3,
+          "sha256": "e1267e71c9b9afec99a557b49bcdcf9801712da3603258e791b627ca0e5ad6e0"
+        },
+        "background": null,
+        "colors": {
+          "count": 3,
+          "sha256": "95831116b4311f9644ae2f5d0d2bde4aaba5876c1377e4472559c59fefced40b"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "dist3"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 3,
+            "sha256": "e1267e71c9b9afec99a557b49bcdcf9801712da3603258e791b627ca0e5ad6e0"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 3,
+            "sha256": "e1267e71c9b9afec99a557b49bcdcf9801712da3603258e791b627ca0e5ad6e0"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "load-multimodel": {
+      "commands": [],
+      "snapshot": {
+        "atoms": {
+          "count": 1,
+          "sha256": "60db70ad82f7a91257b27751df0cab0e11c602f09b1538654ad5ed9f3d812452"
+        },
+        "background": null,
+        "colors": {
+          "count": 1,
+          "sha256": "8636210136091b5eb3fb3f1e69c0874818db6b0b4e2d234de2929c2d553e6b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "multimodel"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 1,
+            "sha256": "60db70ad82f7a91257b27751df0cab0e11c602f09b1538654ad5ed9f3d812452"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "select-current": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "select chain A and name CA"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 76,
+          "sha256": "2fd187d371f5114446e673ac7d9b933187e7adf0a9c4c02c0285ad5165455ef8"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "select-named": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "select foo, chain A and name CA"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [
+          {
+            "atoms": {
+              "count": 76,
+              "sha256": "2fd187d371f5114446e673ac7d9b933187e7adf0a9c4c02c0285ad5165455ef8"
+            },
+            "name": "foo"
+          }
+        ],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "select-named-and-use": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "select foo, chain A and name CA",
+        "select bar, foo and resi 1"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [
+          {
+            "atoms": {
+              "count": 1,
+              "sha256": "00f22b796f29a156853c1851bce2155cf06f68966d71d93efa98e733486418dd"
+            },
+            "name": "bar"
+          },
+          {
+            "atoms": {
+              "count": 76,
+              "sha256": "2fd187d371f5114446e673ac7d9b933187e7adf0a9c4c02c0285ad5165455ef8"
+            },
+            "name": "foo"
+          }
+        ],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "select-sele-name": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "select sele, chain A and name CA"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 76,
+          "sha256": "2fd187d371f5114446e673ac7d9b933187e7adf0a9c4c02c0285ad5165455ef8"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "set-name-object": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "set_name 1ubq, renamed"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "ac2884c903454f3728cdf9e9a8332f6ff59a4ae52f194f6fe3400b819fefa4d3"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "b2c6ceb9552120f0ba3f4d9ec932a17303086835215076a422851eac7a9b94a8"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "renamed"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "show-as-lines-chainA": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "show cartoon, all",
+        "show sticks, chain A",
+        "show_as lines, chain A"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 660,
+            "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "show-cartoon-all": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "show cartoon, all"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 660,
+            "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "show-sticks-chainA": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "show sticks, chain A"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 660,
+            "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    },
+    "show-sticks-default": {
+      "commands": [
+        "hide everything",
+        "color white, all",
+        "bg_color white",
+        "show sticks"
+      ],
+      "snapshot": {
+        "atoms": {
+          "count": 660,
+          "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+        },
+        "background": null,
+        "colors": {
+          "count": 660,
+          "sha256": "05820b3c214ded77ce232a8ce9b4cdfa7700be8410f128cf2689979aef1d0b9a"
+        },
+        "currentSelection": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "labels": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "measurements": [],
+        "namedSelections": [],
+        "objects": [
+          {
+            "enabled": true,
+            "name": "1ubq"
+          }
+        ],
+        "reps": {
+          "cartoon": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "lines": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "spheres": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "sticks": {
+            "count": 660,
+            "sha256": "7e4ce57ab08edddb06fd53d219dd9a75a22a22484d6e3d233386c9f2b1a93402"
+          },
+          "surface": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      }
+    }
+  },
+  "source": "PyMOL 3.2.0a (r3 commit 3250e7a3029ed734023c2c01890b0ca76f5579f6)"
+}

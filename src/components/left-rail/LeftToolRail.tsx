@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import {
@@ -16,8 +16,6 @@ interface TooltipState {
   top: number;
 }
 
-const NARROW_HIDDEN = new Set(['pocket', 'interactions', 'superpose', 'clipping', 'scenes']);
-
 export function LeftToolRail() {
   const activeTool = useStudio((state) => state.activeTool);
   const toolPanel = useStudio((state) => state.toolPanel);
@@ -27,19 +25,45 @@ export function LeftToolRail() {
 
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const tooltipTimer = useRef<number | null>(null);
+  // Touch taps must not leave a hover/focus tooltip behind: only click pins the panel.
+  const suppressFocusTooltip = useRef(false);
 
   const showTooltip = (tool: ToolMeta, element: HTMLButtonElement) => {
+    // A pinned panel occupies the space beside the rail, so tooltips stay
+    // hidden while one is open and only appear when nothing overlaps them.
+    if (toolPanel !== null) return;
     if (tooltipTimer.current) window.clearTimeout(tooltipTimer.current);
     const rect = element.getBoundingClientRect();
     setTooltip({ tool, left: rect.right + 8, top: rect.top + rect.height / 2 });
   };
 
-  const hideTooltip = () => {
+  useEffect(() => {
+    if (toolPanel === null) return;
     if (tooltipTimer.current) window.clearTimeout(tooltipTimer.current);
+    setTooltip(null);
+  }, [toolPanel]);
+
+  const hideTooltip = (immediate = false) => {
+    if (tooltipTimer.current) window.clearTimeout(tooltipTimer.current);
+    if (immediate) {
+      setTooltip(null);
+      return;
+    }
     tooltipTimer.current = window.setTimeout(() => setTooltip(null), 60);
   };
 
+  const handlePointerEnter = (event: ReactPointerEvent<HTMLButtonElement>, tool: ToolMeta) => {
+    if (event.pointerType === 'touch') return;
+    showTooltip(tool, event.currentTarget);
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    suppressFocusTooltip.current = event.pointerType === 'touch';
+  };
+
   const handleClick = (tool: ToolMeta) => {
+    if (suppressFocusTooltip.current) hideTooltip(true);
+    suppressFocusTooltip.current = false;
     if (tool.action === 'sequence') {
       studioApi.setSequenceVisible(!sequenceVisible);
       return;
@@ -48,6 +72,13 @@ export function LeftToolRail() {
     if (tool.action === 'tool') {
       const active = activeTool === tool.id;
       if (active) {
+        // Pick mode outlives its pinned builder panel when an outside click
+        // dismisses the panel (§4.2). Clicking Pick again reopens the closed
+        // panel; only a second click exits Pick mode.
+        if (tool.id === 'pick' && toolPanel !== 'pick') {
+          studioApi.openToolPanel('pick');
+          return;
+        }
         if (tool.id === 'measure' && measurePicks.length > 0) studioApi.cancelMeasure();
         studioApi.setActiveTool(null);
         if (toolPanel === tool.id) studioApi.openToolPanel(null);
@@ -103,14 +134,20 @@ export function LeftToolRail() {
                 )}
                 aria-label={`${tool.label}: ${tool.hint}`}
                 aria-pressed={active}
+                aria-haspopup={tool.action === 'sequence' ? undefined : 'dialog'}
+                aria-expanded={tool.action === 'sequence' ? undefined : toolPanel === tool.id}
+                aria-controls={toolPanel === tool.id ? `ms-tool-panel-${tool.id}` : undefined}
                 data-rail-tool={tool.id}
-                data-advanced={NARROW_HIDDEN.has(tool.id) ? 'true' : undefined}
                 data-overlay-dot={hasOverlay ? 'true' : undefined}
                 onClick={() => handleClick(tool)}
-                onMouseEnter={(event) => showTooltip(tool, event.currentTarget)}
-                onMouseLeave={hideTooltip}
-                onFocus={(event) => showTooltip(tool, event.currentTarget)}
-                onBlur={hideTooltip}
+                onPointerEnter={(event) => handlePointerEnter(event, tool)}
+                onPointerLeave={() => hideTooltip()}
+                onPointerDown={handlePointerDown}
+                onFocus={(event) => {
+                  if (suppressFocusTooltip.current) return;
+                  showTooltip(tool, event.currentTarget);
+                }}
+                onBlur={() => hideTooltip()}
               >
                 <Icon size={18} strokeWidth={1.5} />
                 {hasOverlay ? <span className="ms-rail__dot" aria-hidden="true" /> : null}
