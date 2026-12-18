@@ -275,10 +275,6 @@ button:not(:disabled):active,
     min-height: 40px;
   }
 
-  .ms-drawer__tab {
-    min-height: 40px;
-  }
-
   .ms-chip__remove {
     min-width: 28px;
     min-height: 28px;
@@ -352,7 +348,6 @@ button:not(:disabled):active,
 
 /* Keep scrollbar width reserved so lists and panels do not shift. */
 .ms-right__body,
-.ms-drawer__content,
 .ms-tool-panel__body,
 .ms-more-list,
 .ms-palette__list,

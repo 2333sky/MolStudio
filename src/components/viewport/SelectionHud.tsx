@@ -333,8 +333,10 @@ export function SelectionHud() {
                 <span className="ms-menu__icon">
                   <RepGlyph kind={rep.kind} size={16} />
                 </span>
-                <span className="ms-menu__label">{rep.label}</span>
-                <span className="ms-menu__detail">{rep.hint}</span>
+                <span className="ms-menu__text">
+                  <span className="ms-menu__label">{rep.label}</span>
+                  <span className="ms-menu__detail">{rep.hint}</span>
+                </span>
               </button>
             ))}
           </div>
@@ -450,8 +452,10 @@ export function SelectionHud() {
                 <span className="ms-menu__icon">
                   <Tag size={16} />
                 </span>
-                <span className="ms-menu__label">{action.label}</span>
-                <span className="ms-menu__detail">{action.detail}</span>
+                <span className="ms-menu__text">
+                  <span className="ms-menu__label">{action.label}</span>
+                  <span className="ms-menu__detail">{action.detail}</span>
+                </span>
               </button>
             ))}
           </div>

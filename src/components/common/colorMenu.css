@@ -98,3 +98,78 @@
   margin: 0;
   padding: 2px 8px 4px;
 }
+
+/* Per-element coloring rows (PyMOL-style `color <name>, elem X`). */
+.ms-element-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 4px 2px;
+}
+
+.ms-element-row {
+  border-radius: var(--ms-radius-sm);
+  overflow: hidden;
+}
+
+.ms-element-row.is-expanded {
+  background: var(--ms-bg-2);
+  box-shadow: inset 0 0 0 1px var(--ms-border-1);
+}
+
+.ms-element-row__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--ms-radius-sm);
+  color: var(--ms-text-1);
+  font-size: var(--ms-fs-sm);
+  text-align: left;
+  transition: background var(--ms-dur-fast) var(--ms-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ms-element-row__head:hover {
+    background: var(--ms-bg-hover);
+  }
+}
+
+.ms-element-row__badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  color: #ffffff;
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-semibold, 600);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.ms-element-row__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-element-row__chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--ms-text-3);
+}
+
+.ms-color-grid--element {
+  padding: 2px 8px 8px;
+}
+
+.ms-color-grid--element .ms-swatch {
+  width: 22px;
+  height: 22px;
+}

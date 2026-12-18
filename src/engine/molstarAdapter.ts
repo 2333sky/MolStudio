@@ -55,7 +55,15 @@ import type {
   ViewerProjection,
   ViewerProjectionObject,
 } from './types';
-import { layoutOverlayLabels, OVERLAY_LABEL_PRIORITY, type OverlayLabelCandidate } from './overlayLayout';
+import {
+  applyAnnotationShape,
+  buildLinesShape,
+  buildMarkersShape,
+  buildTextShape,
+  type AnnotationLine,
+  type AnnotationMarker,
+  type AnnotationText,
+} from './annotations';
 import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
 
 const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
@@ -154,14 +162,14 @@ export class MolstarAdapter implements ViewerPort {
   private reactRoot: Root | undefined;
   private container: HTMLElement | undefined;
   private mountEl: HTMLDivElement | undefined;
-  private overlayEl: HTMLDivElement | undefined;
-  private svgEl: SVGSVGElement | undefined;
   private styleEl: HTMLStyleElement | undefined;
   private callbacks: ViewerCallbacks | undefined;
   private listeners: { target: EventTarget; type: string; handler: EventListener; options?: AddEventListenerOptions }[] = [];
 
   private records = new Map<string, AdapterRecord>();
   private objectNodes = new Map<string, ObjectNodes>();
+  /** Native annotation shapes (labels / lines / markers) keyed by node id. */
+  private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Per-structure base-key → element positions index (built once at load). */
   private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
   private latestProjection: ViewerProjection | null = null;
@@ -194,8 +202,6 @@ export class MolstarAdapter implements ViewerPort {
    */
   private xrayQueue: Promise<void> = Promise.resolve();
 
-  private overlayTimer: number | undefined;
-  private lastOverlayContent = '';
   private pendingCamera: { snapshot?: unknown } | undefined;
   private cameraCommitSub: { unsubscribe(): void } | undefined;
   private sceneFramed = false;
@@ -250,7 +256,6 @@ export class MolstarAdapter implements ViewerPort {
       '.molstudio-viewport-host .msp-plugin{position:absolute!important;inset:0!important;width:100%!important;height:100%!important}',
       '.molstudio-viewport-host .msp-layout-main{width:100%!important;height:100%!important}',
       '.molstudio-viewport-host .msp-viewport{position:absolute!important;inset:0!important;width:100%!important;height:100%!important}',
-      '.ms-overlay-atom-label,.ms-overlay-marker-label,.ms-overlay-line-label{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;fill:#111827;stroke:#ffffff;stroke-width:3px;paint-order:stroke;pointer-events:none}',
     ].join('\n');
     container.appendChild(style);
     this.styleEl = style;
@@ -260,15 +265,6 @@ export class MolstarAdapter implements ViewerPort {
     mount.style.cssText = 'position:absolute;inset:0;';
     container.appendChild(mount);
     this.mountEl = mount;
-
-    const overlay = document.createElement('div');
-    overlay.className = 'molstudio-overlay';
-    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:5;';
-    overlay.innerHTML =
-      '<svg class="ms-overlay-svg" width="100%" height="100%" style="position:absolute;inset:0;overflow:visible"></svg>';
-    container.appendChild(overlay);
-    this.overlayEl = overlay;
-    this.svgEl = overlay.querySelector('svg') as SVGSVGElement;
 
     const baseSpec = DefaultPluginUISpec();
     const MinimalViewport: FC = () => createElement(Viewport);
@@ -366,6 +362,26 @@ export class MolstarAdapter implements ViewerPort {
     } catch {
       // ignore; only affects extreme-distance clamping
     }
+    // Mol*'s default selection mark is a bright green emissive glow. Use the
+    // same soft pink family as hover highlighting so selection reads as a
+    // gentle tint, never a spotlight.
+    try {
+      this.plugin.canvas3d?.setProps({
+        renderer: {
+          selectColor: Color.fromNormalizedRgb(1.0, 0.4, 0.6),
+          selectStrength: 0.25,
+        },
+      } as any);
+    } catch {
+      // ignore; only affects selection tint
+    }
+    // Mol* ships a corner orientation gizmo by default; the studio UI does not
+    // use it, so keep the viewport free of the RGB axes helper.
+    try {
+      this.plugin.canvas3d?.setProps({ camera: { helper: { axes: { name: 'off', params: {} } } } } as any);
+    } catch {
+      // ignore; only affects the corner axes helper
+    }
 
     this.appliedBackground = null;
     this.appliedLighting = null;
@@ -373,19 +389,9 @@ export class MolstarAdapter implements ViewerPort {
     this.attachNavigation();
     this.applyViewSettings();
     this.syncFocusBehavior();
-    this.overlayTimer = window.setInterval(() => {
-      // Skip overlay reprojection while the tab is hidden; it resumes on the
-      // next tick after the tab becomes visible again.
-      if (document.hidden) return;
-      this.renderOverlay();
-    }, 120);
   }
 
   async unmount(): Promise<void> {
-    if (this.overlayTimer !== undefined) {
-      window.clearInterval(this.overlayTimer);
-      this.overlayTimer = undefined;
-    }
     this.detachListeners();
     this.navigation?.detach();
     this.navigation = undefined;
@@ -442,7 +448,7 @@ export class MolstarAdapter implements ViewerPort {
     this.objectVisible.clear();
     this.pendingProjection = null;
     this.syncing = false;
-    this.lastOverlayContent = '';
+    this.annotationNodes.clear();
     if (this.container) {
       this.container.classList.remove('molstudio-viewport-host');
       this.container.style.background = '';
@@ -453,11 +459,8 @@ export class MolstarAdapter implements ViewerPort {
 
   private cleanupDom(): void {
     this.mountEl?.remove();
-    this.overlayEl?.remove();
     this.styleEl?.remove();
     this.mountEl = undefined;
-    this.overlayEl = undefined;
-    this.svgEl = undefined;
     this.styleEl = undefined;
   }
 
@@ -1203,7 +1206,6 @@ export class MolstarAdapter implements ViewerPort {
       }
     }
     this.syncing = false;
-    this.renderOverlay();
   }
 
   private kindSignature(obj: ViewerProjectionObject, kind: RepKind): string {
@@ -1270,6 +1272,7 @@ export class MolstarAdapter implements ViewerPort {
         }
       }
     }
+    await this.syncAnnotations(projection);
   }
 
   private async rebuildKind(
@@ -1522,9 +1525,31 @@ export class MolstarAdapter implements ViewerPort {
           } else {
             draft.postprocessing.shadow = { name: 'off', params: {} };
           }
+          if (preset === 'publication') {
+            // Baker-lab style figure rendering: gentle ambient occlusion gives
+            // cartoons soft depth without harsh contrast.
+            draft.postprocessing.occlusion = {
+              name: 'on',
+              params: {
+                samples: 32,
+                multiScale: { name: 'off', params: {} },
+                radius: 5,
+                bias: 1.1,
+                blurKernelSize: 15,
+                blurDepthBias: 0.5,
+                resolutionScale: 1,
+                color: Color(0x000000),
+              },
+            };
+          } else {
+            draft.postprocessing.occlusion = { name: 'off', params: {} };
+          }
           if (preset === 'flat') {
             draft.renderer.interiorDarkening = 0;
             draft.renderer.ambientIntensity = 0.9;
+          } else if (preset === 'publication') {
+            draft.renderer.interiorDarkening = 0.6;
+            draft.renderer.ambientIntensity = 0.55;
           } else {
             draft.renderer.interiorDarkening = 0.5;
             draft.renderer.ambientIntensity = 0.4;
@@ -2253,97 +2278,176 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   // ---------------------------------------------------------------------------
-  // Overlay DOM (labels, measurement lines, pocket markers)
+  // Native annotations (labels, measurement/interaction lines, pocket markers)
+  //
+  // Everything is a real Mol* shape attached under the structure cell, so it
+  // is rigidly fixed to the atoms — camera moves never drag or lag it.
 
-  private renderOverlay(): void {
-    const svg = this.svgEl;
-    const proj = this.latestProjection;
-    if (!svg) return;
-    if (!proj) {
-      if (this.lastOverlayContent) {
-        svg.innerHTML = '';
-        this.lastOverlayContent = '';
-      }
-      return;
-    }
-    // Lines and markers are always drawn; only text labels go through the
-    // collision layout so the overlay keeps its geometry but stops stacking
-    // unreadable glyphs on top of each other.
-    const parts: { markup: string; label?: OverlayLabelCandidate }[] = [];
-    const labels: OverlayLabelCandidate[] = [];
-    const addLabel = (candidate: OverlayLabelCandidate, markup: string): void => {
-      labels.push(candidate);
-      parts.push({ markup, label: candidate });
-    };
+  private static readonly INTERACTION_COLORS: Record<string, string> = {
+    'Hydrogen Bond': '#2b83ba',
+    'Hydrophobic Contact': '#808080',
+    'Halogen Bond': '#40ffbf',
+    'Ionic Interaction': '#f0c814',
+    'Metal Coordination': '#8c4099',
+    'Cation-Pi Interaction': '#ff8000',
+    'Pi Stacking': '#8cb366',
+    'Weak Hydrogen Bond': '#c5ddec',
+  };
 
-    for (const obj of proj.objects) {
-      if (!obj.visible || obj.labels.size === 0) continue;
-      for (const [key, text] of obj.labels) {
-        const pt = this.projectAtom(obj.objectId, key);
-        if (!pt) continue;
-        const x = pt.x + 6;
-        const baseline = pt.y - 5;
-        addLabel(
-          { text, x, baseline, priority: OVERLAY_LABEL_PRIORITY.atom },
-          `<text class="ms-overlay-atom-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(text)}</text>`,
-        );
-      }
+  private annotationParentRef(objectId: string | undefined): string | null {
+    if (objectId) {
+      const record = this.records.get(objectId);
+      if (record) return record.rootRef;
     }
-    for (const overlay of proj.overlays) {
-      if (!overlay.visible) continue;
-      const lineLabelPriority =
-        overlay.kind === 'measurement'
-          ? OVERLAY_LABEL_PRIORITY.measurement
-          : OVERLAY_LABEL_PRIORITY.interaction;
-      for (const seg of overlay.segments) {
-        const from = this.projectAtom(seg.from.objectId, seg.from.key);
-        const to = this.projectAtom(seg.to.objectId, seg.to.key);
-        if (!from || !to) continue;
-        parts.push({
-          markup: `<line class="ms-overlay-line" data-overlay-id="${escapeXml(overlay.id)}" x1="${fmt(from.x)}" y1="${fmt(from.y)}" x2="${fmt(to.x)}" y2="${fmt(to.y)}" stroke="${escapeXml(overlay.color)}" stroke-width="2"${seg.dashed ? ' stroke-dasharray="5 4"' : ''} />`,
-        });
-        const label = seg.label;
-        if (label) {
-          const mx = (from.x + to.x) / 2;
-          const my = (from.y + to.y) / 2;
-          const x = mx + 4;
-          const baseline = my - 4;
-          addLabel(
-            { text: label, x, baseline, priority: lineLabelPriority },
-            `<text class="ms-overlay-line-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(label)}</text>`,
-          );
-        }
-      }
-      for (const m of overlay.markers) {
-        const pt = this.projectPoint(m.x, m.y, m.z);
-        if (!pt) continue;
-        parts.push({
-          markup: `<circle class="ms-overlay-marker" data-overlay-id="${escapeXml(overlay.id)}" cx="${fmt(pt.x)}" cy="${fmt(pt.y)}" r="5" fill="${escapeXml(m.color)}" stroke="#ffffff" stroke-width="1.5" />`,
-        });
-        const x = pt.x + 8;
-        const baseline = pt.y + 4;
-        addLabel(
-          { text: m.label, x, baseline, priority: OVERLAY_LABEL_PRIORITY.pocketMarker },
-          `<text class="ms-overlay-marker-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(m.label)}</text>`,
-        );
-      }
-    }
-    const { accepted } = layoutOverlayLabels(labels, this.overlayViewport());
-    const acceptedLabels = new Set<OverlayLabelCandidate>(accepted);
-    let content = '';
-    for (const part of parts) {
-      if (!part.label || acceptedLabels.has(part.label)) content += part.markup;
-    }
-    if (content !== this.lastOverlayContent) {
-      svg.innerHTML = content;
-      this.lastOverlayContent = content;
-    }
+    // Fall back to the first loaded structure so orphan overlays still render.
+    const first = this.records.values().next().value;
+    return first ? first.rootRef : null;
   }
 
-  private overlayViewport(): { width: number; height: number } {
-    const rect = this.container?.getBoundingClientRect();
-    if (!rect) return { width: 0, height: 0 };
-    return { width: rect.width, height: rect.height };
+  private async syncAnnotations(projection: ViewerProjection): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+
+    interface Spec {
+      parentRef: string;
+      signature: string;
+      shapes: { suffix: string; shape: NonNullable<ReturnType<typeof buildTextShape>> | NonNullable<ReturnType<typeof buildLinesShape>> | NonNullable<ReturnType<typeof buildMarkersShape>>; params: Record<string, unknown> }[];
+    }
+    const specs = new Map<string, Spec>();
+
+    const posOf = (objectId: string, key: string): { x: number; y: number; z: number } | undefined =>
+      this.records.get(objectId)?.posByKey.get(key);
+
+    // Atom labels (residue-level labels land on the CA atom only — the label
+    // command enforces that; here every labeled atom gets one fixed text).
+    for (const obj of projection.objects) {
+      if (!obj.visible || obj.labels.size === 0) continue;
+      const record = this.records.get(obj.objectId);
+      if (!record) continue;
+      const entries: AnnotationText[] = [];
+      const sig: [string, string][] = [];
+      for (const [key, text] of [...obj.labels.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+        const pos = record.posByKey.get(key);
+        if (!pos) continue;
+        entries.push({ text, x: pos.x, y: pos.y, z: pos.z });
+        sig.push([key, text]);
+      }
+      if (entries.length === 0) continue;
+      const shape = buildTextShape(entries, 0.9);
+      if (!shape) continue;
+      specs.set(`label:${obj.objectId}`, {
+        parentRef: record.rootRef,
+        signature: JSON.stringify(sig),
+        shapes: [{ suffix: 'text', shape, params: { sizeFactor: 0.9, borderWidth: 0.3, borderColor: Color(0xffffff), background: false } }],
+      });
+    }
+
+    // Overlay geometry: lines + their value labels, pocket markers + labels.
+    for (const overlay of projection.overlays) {
+      if (!overlay.visible) continue;
+      const isInteraction = overlay.kind === 'interactions';
+      const lineColor = (label?: string): string =>
+        (isInteraction && label
+          ? MolstarAdapter.INTERACTION_COLORS[label]
+          : undefined) ?? overlay.color;
+
+      const lines: AnnotationLine[] = [];
+      const lineTexts: AnnotationText[] = [];
+      const lineSig: unknown[] = [];
+      let parentObjectId: string | undefined;
+      for (const seg of overlay.segments) {
+        const from = posOf(seg.from.objectId, seg.from.key);
+        const to = posOf(seg.to.objectId, seg.to.key);
+        if (!from || !to) continue;
+        parentObjectId = parentObjectId ?? seg.from.objectId;
+        const color = lineColor(seg.label);
+        lines.push({ ax: from.x, ay: from.y, az: from.z, bx: to.x, by: to.y, bz: to.z, dashed: seg.dashed, color, label: seg.label });
+        lineSig.push([seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.dashed ?? false, color, seg.label ?? '']);
+        if (seg.label && !isInteraction) {
+          // Interaction contacts are encoded by dash color and listed in the
+          // Results table; per-line text would pile dozens of labels on the
+          // ligand. Measurement overlays keep their value labels.
+          lineTexts.push({
+            text: seg.label,
+            x: (from.x + to.x) / 2,
+            y: (from.y + to.y) / 2,
+            z: (from.z + to.z) / 2,
+            color,
+          });
+        }
+      }
+      const parentRef = this.annotationParentRef(parentObjectId);
+      if (parentRef && lines.length > 0) {
+        const shape = buildLinesShape(lines);
+        if (shape) {
+          const shapes: Spec['shapes'] = [{ suffix: 'lines', shape, params: { sizeFactor: 0.35, lineSizeAttenuation: true } }];
+          const textShape = buildTextShape(lineTexts, 0.8);
+          if (textShape) {
+            shapes.push({ suffix: 'text', shape: textShape, params: { sizeFactor: 0.8, borderWidth: 0.3, borderColor: Color(0xffffff), background: false } });
+          }
+          specs.set(`overlay:${overlay.id}`, {
+            parentRef,
+            signature: JSON.stringify(lineSig),
+            shapes,
+          });
+        }
+      }
+
+      if (overlay.markers.length > 0) {
+        const markers: AnnotationMarker[] = [];
+        const markerTexts: AnnotationText[] = [];
+        const markerSig: unknown[] = [];
+        for (const m of overlay.markers) {
+          markers.push({ x: m.x, y: m.y, z: m.z, color: m.color, label: m.label });
+          markerTexts.push({ text: m.label, x: m.x, y: m.y, z: m.z, color: m.color });
+          markerSig.push([m.x, m.y, m.z, m.color, m.label]);
+        }
+        const markerParentRef = this.annotationParentRef(parentObjectId);
+        if (markerParentRef) {
+          const shapes: Spec['shapes'] = [];
+          const sphereShape = buildMarkersShape(markers);
+          if (sphereShape) shapes.push({ suffix: 'markers', shape: sphereShape, params: { sizeFactor: 0.35 } });
+          const textShape = buildTextShape(markerTexts, 0.8);
+          if (textShape) shapes.push({ suffix: 'text', shape: textShape, params: { sizeFactor: 0.8, borderWidth: 0.3, borderColor: Color(0xffffff), background: false } });
+          if (shapes.length > 0) {
+            specs.set(`markers:${overlay.id}`, {
+              parentRef: markerParentRef,
+              signature: JSON.stringify(markerSig),
+              shapes,
+            });
+          }
+        }
+      }
+    }
+
+    // Diff against the live annotation nodes; rebuild only what changed.
+    const staleRefs: string[] = [];
+    for (const [id, node] of this.annotationNodes) {
+      const spec = specs.get(id);
+      if (!spec || spec.signature !== node.signature) {
+        staleRefs.push(...node.refs);
+        this.annotationNodes.delete(id);
+      }
+    }
+    if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
+
+    const toBuild = [...specs.entries()].filter(([id]) => !this.annotationNodes.has(id));
+    if (toBuild.length === 0) return;
+    const b = plugin.state.data.build();
+    for (const [id, spec] of toBuild) {
+      const refs: string[] = [];
+      for (const part of spec.shapes) {
+        refs.push(...applyAnnotationShape(b, spec.parentRef, `ms/anno/${id}/${part.suffix}`, part.shape, part.params));
+      }
+      this.annotationNodes.set(id, { refs, signature: spec.signature });
+    }
+    try {
+      await b.commit();
+    } catch (err) {
+      // Roll back bookkeeping so the next sync retries the failed shapes.
+      for (const [id] of toBuild) this.annotationNodes.delete(id);
+      this.reportError(`Failed to render annotations: ${errMessage(err)}`);
+    }
   }
 }
 

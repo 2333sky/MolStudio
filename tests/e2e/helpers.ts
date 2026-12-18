@@ -59,6 +59,7 @@ export interface E2EState {
     clipping: { enabled: boolean; mode: string; near: number; far: number };
   }>;
   events: Array<{ command: string; compatibility: string; message: string; source: string }>;
+  consoleTexts: string[];
   drawer: { open: boolean; tab: string };
   activeTool: string | null;
   toolPanel: string | null;
@@ -152,6 +153,7 @@ export async function getState(page: Page): Promise<E2EState> {
         message: event.message,
         source: event.source,
       })),
+      consoleTexts: (s.consoleLog ?? []).map((entry: any) => String(entry.text ?? '')),
       drawer: { open: Boolean(s.drawer?.open), tab: s.drawer?.tab ?? '' },
       activeTool: s.activeTool ?? null,
       toolPanel: s.toolPanel ?? null,
@@ -343,7 +345,6 @@ export async function openPanel(
   tool:
     | 'pick'
     | 'measure'
-    | 'pocket'
     | 'interactions'
     | 'superpose'
     | 'clipping'

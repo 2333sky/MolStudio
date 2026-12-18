@@ -5,7 +5,6 @@ import { SequenceBar } from '@/components/sequence/SequenceBar';
 import { Viewport } from '@/components/viewport/Viewport';
 import { ToolPanelHost } from '@/components/panels/ToolPanelHost';
 import { ObjectPanel } from '@/components/object-panel/ObjectPanel';
-import { BottomDrawer } from '@/components/drawer/BottomDrawer';
 import { CommandBar } from '@/components/command/CommandBar';
 import { CommandPalette } from '@/components/palette/CommandPalette';
 import { CaptureDialog } from '@/components/capture/CaptureDialog';
@@ -91,7 +90,6 @@ export function App() {
             <LeftToolRail />
             <ToolPanelHost />
           </div>
-          <BottomDrawer />
           <CommandBar />
         </main>
         <ObjectPanel />

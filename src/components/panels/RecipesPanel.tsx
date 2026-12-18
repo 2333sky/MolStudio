@@ -41,8 +41,8 @@ export function RecipesPanel() {
       icon={Sparkles}
       note={
         <>
-          Each run writes its PML to the Script tab and echoes the last command next to PyMOL&gt;.
-          Running a recipe is one undoable transaction.
+          Each run is recorded as replayable PML (Open → Export PML) and echoes the last command
+          next to PyMOL&gt;. Running a recipe is one undoable transaction.
         </>
       }
     >

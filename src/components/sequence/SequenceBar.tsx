@@ -1,64 +1,25 @@
-import { useMemo } from 'react';
-import { Activity, X } from 'lucide-react';
+import { Activity } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
 import { quoteSel } from '@/selection/apply';
-import type { OverlayInfo, TargetRef } from '@/domain/types';
+import type { TargetRef } from '@/domain/types';
 import './SequenceBar.css';
 
-const OVERLAY_COLOR: Record<OverlayInfo['kind'], string> = {
-  measurement: 'var(--ms-measure)',
-  pocket: 'var(--ms-pocket)',
-  interactions: 'var(--ms-interactions)',
-  selection: 'var(--ms-selection)',
-  superpose: 'var(--ms-superpose)',
-};
-
-interface TrackMarker {
-  id: string;
-  label: string;
-  color: string;
-  title: string;
-  onClick: () => void;
+/** Residue-number tick shown above the sequence, PyMOL-style (every 10th). */
+function numberTick(resi: string, index: number): string | null {
+  if (index === 0) return resi;
+  const numeric = Number.parseInt(resi, 10);
+  if (Number.isFinite(numeric) && numeric % 10 === 0) return String(numeric);
+  return null;
 }
 
 export function SequenceBar() {
   const objects = useStudio((state) => state.objects);
   const chains = useStudio((state) => state.chains);
   const sequences = useStudio((state) => state.sequences);
-  const namedSelections = useStudio((state) => state.namedSelections);
-  const overlays = useStudio((state) => state.overlays);
   const selection = useStudio((state) => state.selection);
   const activeTool = useStudio((state) => state.activeTool);
-  const markers = useMemo<TrackMarker[]>(() => {
-    const selectionMarkers = namedSelections.map((selectionItem) => ({
-      id: `sel:${selectionItem.id}`,
-      label: `(${selectionItem.name})`,
-      color: 'var(--ms-pocket)',
-      title: `Named selection (${selectionItem.name}) · ${selectionItem.residueCount} res · ${selectionItem.atomCount} atoms — click to select`,
-      onClick: () => {
-        void safeCall(
-          () => studioApi.selectTarget({ kind: 'named-selection', selectionId: selectionItem.id }),
-          'Select named selection',
-        );
-      },
-    }));
-    const overlayMarkers = overlays
-      .filter((overlay) => overlay.kind !== 'selection')
-      .map((overlay) => ({
-        id: `ov:${overlay.id}`,
-        label: overlay.label,
-        color: OVERLAY_COLOR[overlay.kind],
-        title: `${overlay.label} · ${overlay.kind} overlay${overlay.visible ? '' : ' (hidden)'}${
-          overlay.resultId ? ' — click to open results' : ''
-        }`,
-        onClick: () => {
-          if (overlay.resultId) studioApi.setActiveResult(overlay.resultId);
-        },
-      }));
-    return [...selectionMarkers, ...overlayMarkers];
-  }, [namedSelections, overlays]);
 
   const selectionActive = selection.atomCount > 0;
 
@@ -87,10 +48,6 @@ export function SequenceBar() {
         ),
       'Select residue',
     );
-  };
-
-  const handleMarker = (marker: TrackMarker) => {
-    marker.onClick();
   };
 
   return (
@@ -159,27 +116,6 @@ export function SequenceBar() {
             (sele) {selection.residueCount} res · {selection.atomCount} atoms
           </button>
         ) : null}
-
-        <div className="ms-seq__markers" role="group" aria-label="Analysis markers">
-          {markers.length === 0 ? (
-            <span className="ms-seq__markers-empty">Analysis markers appear here</span>
-          ) : (
-            markers.map((marker) => (
-              <button
-                key={marker.id}
-                type="button"
-                className="ms-seq__marker"
-                style={{ ['--marker-color' as string]: marker.color }}
-                title={marker.title}
-                onClick={() => handleMarker(marker)}
-              >
-                <span className="ms-seq__marker-dot" aria-hidden="true" />
-                <span className="ms-seq__marker-label">{marker.label}</span>
-                {marker.id.startsWith('ov:') ? <X size={16} className="ms-seq__marker-x" aria-hidden="true" /> : null}
-              </button>
-            ))
-          )}
-        </div>
       </div>
 
       {sequences.length > 0 ? (
@@ -200,42 +136,38 @@ export function SequenceBar() {
                   </button>
                 </span>
                 <div className="ms-seq__residues">
-                  {seq.residues.map((residue) => (
-                    <button
-                      key={residue.resi}
-                      type="button"
-                      className={classNames(
-                        'ms-seq__residue',
-                        residue.selected && 'is-selected',
-                        !residue.polymer && 'is-ligand',
-                      )}
-                      aria-label={`${residue.resn} ${seq.chain}:${residue.resi}`}
-                      aria-pressed={residue.selected}
-                      title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select, Shift+click to add`}
-                      onClick={(event) => selectResidue(seq.objectId, seq.chain, residue.resi, event.shiftKey)}
-                    >
-                      {residue.code}
-                    </button>
-                  ))}
+                  {seq.residues.map((residue, index) => {
+                    const tick = numberTick(residue.resi, index);
+                    return (
+                      <span className="ms-seq__cell" key={residue.resi}>
+                        <span className="ms-seq__resnum" aria-hidden="true">
+                          {tick ?? ''}
+                        </span>
+                        <button
+                          type="button"
+                          className={classNames(
+                            'ms-seq__residue',
+                            residue.selected && 'is-selected',
+                            !residue.polymer && 'is-ligand',
+                          )}
+                          aria-label={`${residue.resn} ${seq.chain}:${residue.resi}`}
+                          aria-pressed={residue.selected}
+                          title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select, Shift+click to add`}
+                          onClick={(event) => selectResidue(seq.objectId, seq.chain, residue.resi, event.shiftKey)}
+                        >
+                          {residue.code}
+                        </button>
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
             );
           })}
         </div>
       ) : (
-        <div
-          className="ms-seq__track"
-          role="img"
-          aria-label={`Read-only 1D analysis track${markers.length ? `, ${markers.length} active markers` : ', no markers'}`}
-          title="Read-only 1D analysis track — active result and selection markers are listed here"
-        >
-          {markers.map((marker) => (
-            <span
-              key={marker.id}
-              className="ms-seq__track-seg"
-              style={{ ['--marker-color' as string]: marker.color, width: `${Math.min(96, 20 + marker.label.length * 6)}px` }}
-            />
-          ))}
+        <div className="ms-seq__track ms-seq__track--empty" data-testid="sequence-empty">
+          Residue sequences appear here once a structure is loaded.
         </div>
       )}
     </section>

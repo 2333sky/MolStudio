@@ -78,7 +78,7 @@ const selectionFixture = (name: string): string =>
   new URL(`../fixtures/selection/${name}`, import.meta.url).pathname;
 
 test.describe('Stage 6 P1 tools', () => {
-  test('superpose panel: preview, apply, result, overlay, restore, undo/redo, command & sequence overlay', async ({
+  test('superpose panel: preview, apply, result, overlay, restore, undo/redo, command & results panel', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -110,7 +110,8 @@ test.describe('Stage 6 P1 tools', () => {
     expect(state.overlays.some((overlay) => overlay.kind === 'superpose')).toBe(true);
     expect(state.activeResultId).toBe(result?.id);
     expect(state.scriptLines.some((line) => /^superpose /.test(line))).toBe(true);
-    await expect(page.getByTestId('sequence-bar')).toContainText(/overlay|superpose/i);
+    // Sequence markers were retired; the superpose result lives in the right-panel Results section.
+    await expect(page.getByTestId('results-panel')).toContainText(/Superpose /);
 
     // Undo removes the transform and marks the result stale; redo restores it.
     await runCommand(page, 'undo');
@@ -202,14 +203,21 @@ test.describe('Stage 6 P1 tools', () => {
       .toEqual({ enabled: true, mode: 'near', near: 9.5, far: 15 });
     await expect(page.locator('#molstudio-viewport')).toHaveAttribute('data-clipping', /clip near, 9\.5/);
 
-    // Panel path: slab with custom distances. (Running a console command presses Escape
-    // first, which closes the tool panel, so select before opening the panel.)
+    // Panel path: slab with custom distances, applied live from the sliders.
+    // (Running a command presses Escape first, which closes the tool panel,
+    // so select before opening the panel.)
     await runCommand(page, 'select chain A');
     await openPanel(page, 'clipping');
-    await page.selectOption('#clipping-mode', 'slab');
-    await page.fill('#clipping-near', '6');
-    await page.fill('#clipping-far', '22');
-    await page.getByRole('button', { name: 'Apply clipping' }).click();
+    await page.locator('[data-clip-mode="slab"]').click();
+    const setRange = (selector: string, value: string) =>
+      page.locator(selector).evaluate((element, next) => {
+        const input = element as HTMLInputElement;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(input, next);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }, value);
+    await setRange('#clipping-near', '6');
+    await setRange('#clipping-far', '22');
     await expect
       .poll(async () => (await getState(page)).clipping)
       .toEqual({ enabled: true, mode: 'slab', near: 6, far: 22 });
@@ -309,22 +317,21 @@ test.describe('Stage 6 P1 tools', () => {
     await page.getByTestId('sequence-bar').getByRole('button', { name: 'A', exact: true }).first().click();
     await expect.poll(async () => (await getState(page)).selection.atomCount).toBeGreaterThan(0);
 
-    // Script drawer: PML export, event-log export, whitelisted import and rejection.
-    await page.getByTestId('drawer-tab-script').click();
-    const panel = page.getByTestId('script-panel');
-    await expect(panel).toBeVisible();
+    // Open menu: PML export, event-log export, whitelisted import and rejection.
+    await page.getByRole('button', { name: /^Open/ }).click();
     const [pmlDownload] = await Promise.all([
       page.waitForEvent('download'),
-      panel.getByRole('button', { name: 'PML', exact: true }).click(),
+      page.getByRole('menuitem', { name: 'Export PML (.pml)' }).click(),
     ]);
     const pmlText = readFileSync(await pmlDownload.path(), 'utf8');
     expect(pmlText).toContain('# MolStudio P1 PML export');
     expect(pmlText).toContain('scene store, command scene');
     expect(pmlText).toContain('clip slab, 5, 18');
 
+    await page.getByRole('button', { name: /^Open/ }).click();
     const [logDownload] = await Promise.all([
       page.waitForEvent('download'),
-      panel.getByRole('button', { name: 'Log', exact: true }).click(),
+      page.getByRole('menuitem', { name: 'Export event log (.json)' }).click(),
     ]);
     const log = JSON.parse(readFileSync(await logDownload.path(), 'utf8')) as {
       format: string;
@@ -333,6 +340,7 @@ test.describe('Stage 6 P1 tools', () => {
     expect(log.format).toBe('molstudio-event-log');
     expect(log.events.some((event) => event.command === 'scene')).toBe(true);
 
+    await page.getByRole('button', { name: /^Open/ }).click();
     await page.getByLabel('Import PML file').setInputFiles({
       name: 'extra.pml',
       mimeType: 'text/plain',
@@ -342,6 +350,7 @@ test.describe('Stage 6 P1 tools', () => {
       .poll(async () => (await getState(page)).namedSelections.some((item) => item.name === 'extra'))
       .toBe(true);
 
+    await page.getByRole('button', { name: /^Open/ }).click();
     await page.getByLabel('Import PML file').setInputFiles({
       name: 'bad.pml',
       mimeType: 'text/plain',
@@ -350,45 +359,51 @@ test.describe('Stage 6 P1 tools', () => {
     await expect(page.getByTestId('toast-ui')).toContainText(/line 2.*not allowed|PML import/);
   });
 
-  test('script editor: per-line results, stop-on-error partial commit, atomic rollback and one-step undo', async ({
+  test('script batches: per-line results, stop-on-error partial commit, atomic rollback and one-step undo', async ({
     page,
   }) => {
     test.setTimeout(180_000);
     await openApp(page);
     await loadStructure(page);
-    await page.getByTestId('drawer-tab-script').click();
-    const input = page.getByTestId('script-input');
-    const results = page.getByTestId('script-results');
-    const run = page.getByRole('button', { name: 'Run script' });
+
+    interface BatchOutcome {
+      status: string;
+      line: number | null;
+      message: string;
+    }
+    const runBatch = (text: string, atomic = false): Promise<BatchOutcome[]> =>
+      page.evaluate(
+        async ({ script, atomicMode }) => {
+          const mod: any = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+          const outcomes = await mod.studioApi.executeScript(script, { atomic: atomicMode });
+          return outcomes.map((o: any) => ({ status: o.status, line: o.line ?? null, message: o.message ?? '' }));
+        },
+        { script: text, atomicMode: atomic },
+      );
 
     // Default: stops at line 2, reports the error position, keeps line 1 committed.
-    await input.fill('select s1, chain A\nbogus_command\nselect s2, chain A');
-    await run.click();
-    await expect(results).toContainText("line 2");
-    await expect(results).toContainText("Unknown command 'bogus_command'");
-    await expect(results.locator('[data-status="error"]')).toHaveCount(1);
+    const partial = await runBatch('select s1, chain A\nbogus_command\nselect s2, chain A');
+    expect(partial).toHaveLength(2);
+    expect(partial[0]).toMatchObject({ status: 'ok', line: 1 });
+    expect(partial[1]).toMatchObject({ status: 'error', line: 2 });
+    expect(partial[1]!.message).toContain("Unknown command 'bogus_command'");
     await expect
       .poll(async () => (await getState(page)).namedSelections.some((n) => n.name === 's1'))
       .toBe(true);
     expect((await getState(page)).namedSelections.some((n) => n.name === 's2')).toBe(false);
-    await expect(page.getByTestId('toast-ui')).toContainText(/line 2.*earlier lines committed/);
     expect((await getState(page)).scriptLines).toContain('select s1, chain A');
 
     // Atomic: the same failing batch leaves no domain change and no script line.
-    await page.getByLabel('Atomic rollback').check();
-    await input.fill('select a1, chain A\nbogus_command\nselect a2, chain A');
-    await run.click();
-    await expect(results).toContainText('line 2');
-    await expect(results).toContainText('rolled back');
-    await expect(page.getByTestId('toast-ui')).toContainText(/batch rolled back/);
+    const rolledBackBatch = await runBatch('select a1, chain A\nbogus_command\nselect a2, chain A', true);
+    expect(rolledBackBatch.some((o) => o.status === 'error' && o.line === 2)).toBe(true);
     const rolledBack = await getState(page);
     expect(rolledBack.namedSelections.some((n) => n.name === 'a1' || n.name === 'a2')).toBe(false);
     expect(rolledBack.scriptLines).not.toContain('select a1, chain A');
     expect(rolledBack.scriptLines).not.toContain('select a2, chain A');
 
     // A successful atomic batch is exactly one undo step.
-    await input.fill('select t1, chain A\nselect t2, chain A');
-    await run.click();
+    const committed = await runBatch('select t1, chain A\nselect t2, chain A', true);
+    expect(committed.every((o) => o.status === 'ok' || o.status === 'noop')).toBe(true);
     await expect
       .poll(async () => {
         const names = (await getState(page)).namedSelections.map((n) => n.name);
@@ -404,7 +419,7 @@ test.describe('Stage 6 P1 tools', () => {
       .toBe(true);
   });
 
-  test('script drawer: GUI/CLI PML export replays into a clean session with equivalent domain state', async ({
+  test('Open menu PML export replays into a clean session with equivalent domain state', async ({
     page,
   }) => {
     test.setTimeout(240_000);
@@ -419,10 +434,10 @@ test.describe('Stage 6 P1 tools', () => {
     expect(before.namedSelections.some((n) => n.name === 'site')).toBe(true);
     expect(before.overlays.some((overlay) => overlay.kind === 'measurement')).toBe(true);
 
-    await page.getByTestId('drawer-tab-script').click();
+    await page.getByRole('button', { name: /^Open/ }).click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByTestId('script-panel').getByRole('button', { name: 'PML', exact: true }).click(),
+      page.getByRole('menuitem', { name: 'Export PML (.pml)' }).click(),
     ]);
     const pml = readFileSync(await download.path(), 'utf8');
     expect(pml).toContain('select site, chain A');
@@ -432,7 +447,7 @@ test.describe('Stage 6 P1 tools', () => {
     // Fresh session: reload, reload the same fixture, import the exported PML.
     await openApp(page);
     await loadStructure(page);
-    await page.getByTestId('drawer-tab-script').click();
+    await page.getByRole('button', { name: /^Open/ }).click();
     await page.getByLabel('Import PML file').setInputFiles({
       name: 'roundtrip.pml',
       mimeType: 'text/plain',

@@ -567,7 +567,13 @@ export const setNameHandler: CommandHandler = (ctx, args) => {
 };
 
 const LABEL_FIELDS = new Set(['resn', 'resi', 'chain', 'name', 'elem', 'object', 'b', 'q', 'oneletter']);
-type LabelFormatter = { clear: true } | { clear: false; format: (atom: AtomRecord, objectName: string) => string };
+// Fields that vary per atom. Formats built only from residue-level fields
+// (resn/resi/chain/oneletter/object or literals) label one atom per residue —
+// the CA when present — matching PyMOL's residue-label convention.
+const ATOM_LEVEL_LABEL_FIELDS = new Set(['name', 'elem', 'b', 'q']);
+type LabelFormatter =
+  | { clear: true }
+  | { clear: false; residueLevel: boolean; format: (atom: AtomRecord, objectName: string) => string };
 
 function splitTopLevelPlus(expr: string): string[] {
   const terms: string[] = [];
@@ -616,6 +622,7 @@ function tryParseLabelExpression(expr: string): LabelFormatter | null {
   }
   return {
     clear: false,
+    residueLevel: !parsed.some((p) => p.kind === 'field' && ATOM_LEVEL_LABEL_FIELDS.has(p.name)),
     format: (atom, objectName) =>
       parsed
         .map((p) => {
@@ -675,6 +682,7 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
     const joined = pieces.join('');
     return {
       clear: false,
+      residueLevel: !fields.some((f) => ATOM_LEVEL_LABEL_FIELDS.has(f)),
       format: (atom, objectName) => {
         let out = joined;
         fields.forEach((f, idx) => {
@@ -695,7 +703,7 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
     const expr = tryParseLabelExpression(inner);
     if (expr) return expr;
     // A quoted string that is not a valid field expression is a literal label.
-    return { clear: false, format: () => inner };
+    return { clear: false, residueLevel: true, format: () => inner };
   }
   const expr = tryParseLabelExpression(raw);
   if (expr) return expr;
@@ -742,7 +750,22 @@ export const labelHandler: CommandHandler = (ctx, args) => {
     const obj = findObject(state, objId);
     if (!obj) continue;
     const existing = state.labels.get(objId);
-    for (const key of keys) {
+    let labelKeys = keys;
+    if (!formatter.clear && formatter.residueLevel) {
+      // Residue-level labels: one label per residue, anchored on the CA atom
+      // (first selected atom of the residue when no CA is in the selection).
+      const byResidue = new Map<string, AtomRecord>();
+      for (const key of keys) {
+        const atom = obj.byKey.get(key);
+        if (!atom) continue;
+        const prev = byResidue.get(atom.residueKey);
+        if (!prev || (prev.name !== 'CA' && atom.name === 'CA')) {
+          byResidue.set(atom.residueKey, atom);
+        }
+      }
+      labelKeys = new Set([...byResidue.values()].map((a) => a.key));
+    }
+    for (const key of labelKeys) {
       const atom = obj.byKey.get(key);
       if (!atom) continue;
       if (formatter.clear) {

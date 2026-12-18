@@ -17,7 +17,6 @@ import {
   Sparkles,
   Sun,
   Table2,
-  Target,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -72,20 +71,6 @@ export const RAIL_TOOLS: ToolMeta[] = [
     railGroup: 'analyze',
     rail: true,
     keywords: ['distance', 'angle', 'dihedral', 'ruler', 'snap', 'xray'],
-  },
-  {
-    id: 'pocket',
-    toolId: 'pocket',
-    label: 'Pocket',
-    hint: 'Binding pocket residues',
-    description: 'Residues around a ligand or the current selection (default 5 Å, byres).',
-    icon: Target,
-    phase: 'P1',
-    availability: 'available',
-    action: 'panel',
-    railGroup: 'analyze',
-    rail: true,
-    keywords: ['binding', 'site', 'residues', 'ligand', 'byres'],
   },
   {
     id: 'interactions',
@@ -319,7 +304,6 @@ export const MORE_GROUPS: Array<{ title: string; items: ToolMeta[] }> = [
 /** Tools that paint their own overlay category (rail active dot). */
 export const TOOL_OVERLAY_KIND: Partial<Record<ToolId, OverlayInfo['kind']>> = {
   measure: 'measurement',
-  pocket: 'pocket',
   interactions: 'interactions',
   superpose: 'superpose',
 };

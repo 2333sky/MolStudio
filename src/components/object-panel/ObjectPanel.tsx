@@ -35,6 +35,7 @@ import { useUiStore } from '@/app/uiStore';
 import { ColorMenuContent } from '@/components/common/ColorMenuContent';
 import { Popover } from '@/components/common/Popover';
 import { RepGlyph } from '@/components/common/RepGlyph';
+import { ResultsSection } from '@/components/results/ResultsSection';
 
 type LetterKind = 'A' | 'S' | 'H' | 'L' | 'C';
 
@@ -157,7 +158,6 @@ export function ObjectPanel() {
   const { setRightWidth } = useUiStore.getState();
   const outliner = useStudio((s) => s.outliner);
   const namedSelections = useStudio((s) => s.namedSelections);
-  const overlays = useStudio((s) => s.overlays);
   const results = useStudio((s) => s.results);
   const objects = useStudio((s) => s.objects);
   const selection = useStudio((s) => s.selection);
@@ -167,7 +167,6 @@ export function ObjectPanel() {
   const rightWidth = useUiStore((s) => s.rightWidth);
   const [popover, setPopover] = useState<OpenPopover | null>(null);
   const [propsOpen, setPropsOpen] = useState(false);
-  const [overlaysOpen, setOverlaysOpen] = useState(true);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   // Close a letter popover if its row disappears (structure/selection deleted).
@@ -447,72 +446,7 @@ export function ObjectPanel() {
           </p>
         )}
 
-        <section className='ms-right__section ms-overlays' aria-label='Active overlays'>
-          <h3 className='ms-overlays__heading'>
-            <button
-              type='button'
-              className='ms-section-toggle'
-              data-testid='overlays-toggle'
-              aria-expanded={overlaysOpen}
-              aria-controls='ms-overlays-list'
-              onClick={() => setOverlaysOpen((value) => !value)}
-            >
-              {overlaysOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-              <span className='ms-section-toggle__title'>Active overlays</span>
-              <span className='ms-section-toggle__count'>{overlays.length}</span>
-            </button>
-          </h3>
-          <div id='ms-overlays-list' hidden={!overlaysOpen}>
-            {overlays.length === 0 ? (
-              <p className='ms-outliner__empty'>
-                No overlays — measurements, pockets and interaction analyses appear here.
-              </p>
-            ) : (
-              <ul className='ms-overlay-list'>
-                {overlays.map((overlay) => (
-                  <li
-                    key={overlay.id}
-                    className={classNames('ms-overlay-row', !overlay.visible && 'is-hidden')}
-                    data-testid='overlay-row'
-                  >
-                    <button
-                      type='button'
-                      className='ms-outliner__eye'
-                      aria-label={overlay.visible ? `Hide overlay ${overlay.label}` : `Show overlay ${overlay.label}`}
-                      aria-pressed={overlay.visible}
-                      title={overlay.visible ? 'Hide overlay' : 'Show overlay'}
-                      onClick={() => studioApi.toggleOverlay(overlay.id)}
-                    >
-                      {overlay.visible ? <Eye size={16} /> : <EyeOff size={16} />}
-                    </button>
-                    {overlay.resultId ? (
-                      <button
-                        type='button'
-                        className='ms-overlay-row__label ms-overlay-row__label--link'
-                        title='Open its result in the drawer'
-                        onClick={() => studioApi.setActiveResult(overlay.resultId!)}
-                      >
-                        {overlay.label}
-                      </button>
-                    ) : (
-                      <span className='ms-overlay-row__label'>{overlay.label}</span>
-                    )}
-                    <span className='ms-overlay-row__kind'>{overlay.kind}</span>
-                    <button
-                      type='button'
-                      className='ms-icon-btn ms-icon-btn--sm'
-                      aria-label={`Delete overlay ${overlay.label}`}
-                      title='Delete overlay (keeps results)'
-                      onClick={() => void safeCall(() => studioApi.deleteOverlay(overlay.id))}
-                    >
-                      <X size={16} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
+        <ResultsSection />
       </div>
 
       <section className='ms-properties' aria-label='Properties' data-testid='right-properties'>
@@ -592,7 +526,7 @@ interface RowPopoverContentProps {
   row: OutlinerRow;
   kind: LetterKind;
   namedSelectionId: string | null;
-  objects: Array<{ id: string; hasPlddt: boolean; hasLigand: boolean }>;
+  objects: Array<{ id: string; hasPlddt: boolean; hasLigand: boolean; elements: string[] }>;
   outliner: OutlinerRow[];
   results: Parameters<typeof targetToExpression>[1]['results'];
   onClose: () => void;
@@ -612,12 +546,23 @@ function RowPopoverContent({
   const display = displayLabel(row);
 
   if (kind === 'C') {
+    const rowObjectId = row.target.kind === 'object' ? row.target.objectId : null;
+    const elementSource = rowObjectId
+      ? objects.filter((o) => o.id === rowObjectId)
+      : objects;
+    const elements = [...new Set(elementSource.flatMap((o) => o.elements))];
+    const colorTarget = expression ?? 'sele';
     return (
       <div className='ms-object-color'>
         <ColorMenuContent
           currentColor={row.colorMixed ? null : row.color}
           colorMixed={row.colorMixed}
           plddtAvailable={objects.some((o) => o.hasPlddt)}
+          elements={elements}
+          onPickElementColor={(elem, colorName) => {
+            onClose();
+            void runCommandFromUi(`color ${colorName}, (${colorTarget}) and elem ${elem}`, 'gui');
+          }}
           onPickColor={(name) => {
             onClose();
             void safeCall(() => studioApi.setColor(row.target, name));
@@ -814,17 +759,6 @@ function RowPopoverContent({
         onClick={() => {
           onClose();
           if (polarExpr) void runCommandFromUi(`interactions ${polarExpr}, 3.5`, 'gui');
-        }}
-      />
-      <MenuButton
-        icon={<Crosshair size={16} />}
-        label='Pocket residues'
-        detail='pocket'
-        disabled={!expression}
-        title={expression ? 'Detect binding-pocket residues around this target' : 'No command expression for this row'}
-        onClick={() => {
-          onClose();
-          void safeCall(() => studioApi.runPocket({ reference: row.target }));
         }}
       />
       <div className='ms-menu__divider' role='separator' />

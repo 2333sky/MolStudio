@@ -80,6 +80,14 @@ export interface DeriveInput {
 }
 
 function toStudioObject(o: DomainObject): StudioObject {
+  const elementCounts = new Map<string, number>();
+  for (const atom of o.atoms) {
+    const elem = atom.elem.toUpperCase();
+    elementCounts.set(elem, (elementCounts.get(elem) ?? 0) + 1);
+  }
+  const elements = [...elementCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .map(([elem]) => elem);
   return {
     id: o.id,
     name: o.name,
@@ -93,6 +101,7 @@ function toStudioObject(o: DomainObject): StudioObject {
     revision: o.revision,
     hasLigand: o.hasLigand,
     hasPlddt: o.hasPlddt,
+    elements,
     superposed: Boolean(o.superpose),
   };
 }
@@ -361,10 +370,13 @@ export function deriveView(input: DeriveInput): StudioViewState {
       if (!residues) continue;
       let entry = residues.get(atom.residueKey);
       if (!entry) {
+        const oneLetter = residueOneLetter(atom.resn);
         entry = {
           resi: atom.resi,
           resn: atom.resn,
-          code: residueOneLetter(atom.resn),
+          // Non-standard residues (ligands, waters, modified residues) show
+          // their residue name instead of an opaque 'X'.
+          code: oneLetter === 'X' ? atom.resn : oneLetter,
           selected: false,
           polymer: atom.isPolymer,
         };

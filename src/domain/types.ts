@@ -128,6 +128,8 @@ export interface StudioObject {
   revision: number;
   hasLigand: boolean;
   hasPlddt: boolean;
+  /** Distinct element symbols present in the object, most abundant first. */
+  elements: string[];
   /** True when a rigid Superpose transform is applied to this object's coordinates. */
   superposed: boolean;
 }

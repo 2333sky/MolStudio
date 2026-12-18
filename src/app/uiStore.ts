@@ -20,7 +20,6 @@ export interface InlineCommandError {
 const LS_KEYS = {
   rightWidth: 'molstudio.ui.rightWidth',
   drawerHeight: 'molstudio.ui.drawerHeight',
-  axisVisible: 'molstudio.ui.axisVisible',
 } as const;
 
 function readPersisted<T>(key: string, fallback: T): T {
@@ -56,7 +55,6 @@ export function clampDrawerHeight(height: number): number {
 interface UiState {
   paletteOpen: boolean;
   captureOpen: boolean;
-  axisVisible: boolean;
   rightWidth: number;
   drawerHeight: number;
   commandDraft: string;
@@ -66,7 +64,6 @@ interface UiState {
 
   setPaletteOpen(open: boolean): void;
   setCaptureOpen(open: boolean): void;
-  toggleAxis(): void;
   setRightWidth(value: number): void;
   setDrawerHeight(value: number): void;
   setCommandDraft(value: string): void;
@@ -82,7 +79,6 @@ let noticeSeq = 0;
 export const useUiStore = create<UiState>((set) => ({
   paletteOpen: false,
   captureOpen: false,
-  axisVisible: readPersisted<boolean>(LS_KEYS.axisVisible, false),
   rightWidth: clampRightWidth(readPersisted<number>(LS_KEYS.rightWidth, 360)),
   drawerHeight: clampDrawerHeight(readPersisted<number>(LS_KEYS.drawerHeight, 240)),
   commandDraft: '',
@@ -95,13 +91,6 @@ export const useUiStore = create<UiState>((set) => ({
   },
   setCaptureOpen(open) {
     set({ captureOpen: open });
-  },
-  toggleAxis() {
-    set((state) => {
-      const next = !state.axisVisible;
-      persist(LS_KEYS.axisVisible, next);
-      return { axisVisible: next };
-    });
   },
   setRightWidth(value) {
     const width = clampRightWidth(value);

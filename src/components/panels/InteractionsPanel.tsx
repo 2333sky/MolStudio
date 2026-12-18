@@ -117,7 +117,8 @@ export function InteractionsPanel() {
           </p>
         ) : (
           <p className="ms-hint">
-            Rows appear in the Results drawer; contact overlays appear under Active Overlays.
+            Rows appear in the Results section on the right; toggle the contact overlay with its
+            eye button.
           </p>
         )}
 

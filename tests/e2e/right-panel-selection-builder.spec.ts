@@ -53,16 +53,16 @@ test.describe('stage 3 right panel and selection builder', () => {
     await expect(objectRow.locator('.ms-outliner__letter--color .ms-outliner__dot')).toHaveCount(1);
     await expect(objectRow.locator('> .ms-outliner__dot')).toHaveCount(0);
 
-    // Active overlays starts expanded and can be collapsed from its toggle.
-    const overlaysToggle = page.getByTestId('overlays-toggle');
-    const overlaysList = page.locator('#ms-overlays-list');
-    await expect(overlaysToggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(overlaysList).toBeVisible();
-    await overlaysToggle.click();
-    await expect(overlaysToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(overlaysList).toBeHidden();
-    await overlaysToggle.click();
-    await expect(overlaysList).toBeVisible();
+    // Results section starts expanded and can be collapsed from its toggle.
+    const resultsToggle = page.getByTestId('results-toggle');
+    const resultsBody = page.locator('#ms-results-body');
+    await expect(resultsToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(resultsBody).toBeVisible();
+    await resultsToggle.click();
+    await expect(resultsToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(resultsBody).toBeHidden();
+    await resultsToggle.click();
+    await expect(resultsBody).toBeVisible();
 
     // Properties lives outside the scrolling body and stays pinned to the panel bottom.
     const panel = page.getByTestId('right-panel');

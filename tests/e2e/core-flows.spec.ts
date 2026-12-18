@@ -56,11 +56,12 @@ test('loads local PDB/mmCIF and runs the §13.1 script against real Mol*', async
   await expect(hud).toContainText('33 res');
   await expect(hud).toContainText('236 atoms');
 
-  await page.getByTestId('drawer-tab-console').click();
-  await expect(page.getByTestId('console-list')).toContainText(/236/);
-  await page.getByTestId('drawer-tab-script').click();
-  await expect(page.getByTestId('script-panel')).toContainText('zoom ligand, 8');
-  await expect(page.getByTestId('script-panel')).toContainText('bg_color white');
+  // The count output is recorded in the console log; the replayable script keeps
+  // every committed command line (Console/Script drawers were retired).
+  state = await getState(page);
+  expect(state.consoleTexts.some((text) => /236/.test(text))).toBe(true);
+  expect(state.scriptLines).toContain('zoom ligand, 8');
+  expect(state.scriptLines).toContain('bg_color white');
 
   // Multi-object loading: mmCIF creates a stable second id, delete removes only it.
   await loadStructure(page, '1hsg.cif');
@@ -302,8 +303,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   expect(state.scriptLines.at(-1)).toContain('interactions');
 
   // Reopen the menu on the ligand and select its pocket without touching results.
-  // Opening the Interactions drawer shrinks the viewport and shifts the ligand,
-  // so the point grid must be recomputed against the current viewport box.
+  // Recompute the point grid against the current viewport box to stay robust.
   const drawerPoints = scanPoints(await viewportBox(page), 16);
   const ligandPoint2 = await findContextPoint(
     page,
@@ -332,8 +332,8 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   await expect.poll(async () => (await getState(page)).activeTool).toBe('measure');
   await expect(page.locator('#molstudio-viewport')).toBeVisible();
 
-  // The results drawer remains open while measuring, so use the current,
-  // smaller viewport box for both magnet scans instead of the initial grid.
+  // Results now live in the right panel, so use the current viewport box for
+  // both magnet scans instead of the initial grid.
   const measurePoints = scanPoints(await viewportBox(page), 16);
   const first = await findSnap(
     page,
@@ -362,7 +362,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   expect(distance.rows).toBeGreaterThanOrEqual(1);
   expect(state.overlays.some((overlay) => /distance/i.test(overlay.label))).toBe(true);
   await expect(page.getByTestId('results-panel')).toContainText(/Å/);
-  await expect(page.getByTestId('drawer')).toContainText(/distance 1/i);
+  await expect(page.getByTestId('results-panel')).toContainText(/distance 1/i);
 
   // T13: the Measure type switcher drives 3-pick Angle and 4-pick Dihedral
   // measurements through the same real Mol* click path.

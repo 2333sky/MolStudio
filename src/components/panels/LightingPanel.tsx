@@ -89,8 +89,7 @@ export function LightingPanel() {
           })}
         </div>
         <p className="ms-hint">
-          If the GPU cannot render a preset, the engine falls back and reports a warning in the
-          Console.
+          If the GPU cannot render a preset, the engine falls back and reports a warning.
         </p>
       </div>
 
