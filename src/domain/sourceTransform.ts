@@ -329,6 +329,117 @@ function transformCifCoordinates(
   return { text, changed };
 }
 
+/**
+ * Remove hydrogen (and deuterium) atom rows from a stored PDB/mmCIF source.
+ * Used by the object panel's "Remove hydrogens" action; the caller re-parses
+ * the returned text through the normal load path.
+ */
+export function stripHydrogensFromSource(
+  format: 'pdb' | 'mmcif' | 'unknown',
+  sourceText: string,
+): { text: string; removed: number } {
+  if (format === 'pdb') return stripPdbHydrogens(sourceText);
+  if (format === 'mmcif') return stripCifHydrogens(sourceText);
+  throw new Error('Hydrogen removal supports PDB and mmCIF structures only.');
+}
+
+function pdbAtomIsHydrogen(line: string): boolean {
+  const element = line.slice(76, 78).trim().toUpperCase();
+  if (element === 'H' || element === 'D') return true;
+  if (element !== '') return false;
+  // Older PDB files leave the element column blank: fall back to the name
+  // convention (leading H, or a digit followed by H, e.g. "1HB ").
+  const name = line.slice(12, 16).trim().toUpperCase();
+  return /^H/.test(name) || /^\dH/.test(name) || name === 'D';
+}
+
+function stripPdbHydrogens(sourceText: string): { text: string; removed: number } {
+  const lines = sourceText.split('\n');
+  const kept: string[] = [];
+  const removedSerials = new Set<string>();
+  let removed = 0;
+  for (const line of lines) {
+    const record = line.slice(0, 6);
+    if ((record === 'ATOM  ' || record === 'HETATM') && pdbAtomIsHydrogen(line)) {
+      removedSerials.add(line.slice(6, 11).trim());
+      removed++;
+      continue;
+    }
+    kept.push(line);
+  }
+  if (removedSerials.size > 0) {
+    // Drop CONECT records that reference removed atoms so no dangling bond
+    // serials survive the rewrite.
+    for (let i = kept.length - 1; i >= 0; i--) {
+      if (kept[i].slice(0, 6) !== 'CONECT') continue;
+      const fields = kept[i].slice(6).match(/.{1,5}/g) ?? [];
+      if (fields.some((f) => removedSerials.has(f.trim()))) {
+        kept.splice(i, 1);
+      }
+    }
+  }
+  return { text: kept.join('\n'), removed };
+}
+
+function stripCifHydrogens(sourceText: string): { text: string; removed: number } {
+  const tokens = tokenizeCif(sourceText);
+  const edits: { start: number; end: number }[] = [];
+  let removed = 0;
+  let foundLoop = false;
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (isQuotedOrText(token) || token.raw.toLowerCase() !== 'loop_') {
+      i++;
+      continue;
+    }
+    i++;
+    const headers: string[] = [];
+    while (i < tokens.length && isTag(tokens[i])) {
+      headers.push(tokens[i].raw);
+      i++;
+    }
+    if (headers.length === 0) throw new Error('mmCIF loop_ without column tags; cannot remove hydrogens safely.');
+    const lower = headers.map((h) => h.toLowerCase());
+    const valueEnd = (): boolean =>
+      i >= tokens.length || isReservedWord(tokens[i]) || isTag(tokens[i]);
+    if (!lower.some((h) => h.startsWith('_atom_site.'))) {
+      while (!valueEnd()) i++;
+      continue;
+    }
+    const cType = lower.indexOf('_atom_site.type_symbol');
+    if (cType < 0) throw new Error('mmCIF atom_site loop lacks a type_symbol column; cannot remove hydrogens safely.');
+    foundLoop = true;
+    while (!valueEnd()) {
+      if (i + headers.length > tokens.length) {
+        throw new Error('mmCIF atom_site loop ends mid-row; cannot remove hydrogens safely.');
+      }
+      const row = tokens.slice(i, i + headers.length);
+      for (const t of row) {
+        if (isReservedWord(t) || isTag(t)) {
+          throw new Error('mmCIF atom_site row is interrupted by a tag or reserved word; cannot remove hydrogens safely.');
+        }
+      }
+      i += headers.length;
+      const symbol = cifTokenValue(row[cType]).trim().toUpperCase();
+      if (symbol === 'H' || symbol === 'D') {
+        const end = i < tokens.length ? tokens[i].start : row[row.length - 1].end;
+        edits.push({ start: row[0].start, end });
+        removed++;
+      }
+    }
+  }
+  if (!foundLoop) throw new Error('No _atom_site loop found in mmCIF source.');
+  let text = '';
+  let cursor = 0;
+  for (const edit of edits) {
+    text += sourceText.slice(cursor, edit.start);
+    cursor = edit.end;
+  }
+  text += sourceText.slice(cursor);
+  return { text, removed };
+}
+
 export function coordVecsMatch(a: Vec3, b: Vec3, tolerance = 0.0005): boolean {
   return Math.abs(a[0] - b[0]) <= tolerance && Math.abs(a[1] - b[1]) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance;
 }

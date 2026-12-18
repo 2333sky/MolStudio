@@ -70,6 +70,21 @@ export interface ChainSummary {
   selectedAtomCount: number;
 }
 
+export interface SequenceResidueView {
+  resi: string;
+  resn: string;
+  /** One-letter code ('X' for non-standard residues). */
+  code: string;
+  selected: boolean;
+  polymer: boolean;
+}
+
+export interface ChainSequenceView {
+  objectId: ObjectId;
+  chain: string;
+  residues: SequenceResidueView[];
+}
+
 export interface SelectionClauseInput {
   objectId?: string;
   chain?: string;
@@ -280,6 +295,8 @@ export interface StudioViewState {
   objects: StudioObject[];
   outliner: OutlinerRow[];
   chains: ChainSummary[];
+  /** Per-chain residue sequences for the 1D sequence bar (solvent excluded). */
+  sequences: ChainSequenceView[];
   namedSelections: NamedSelectionView[];
   selection: SelectionSummary;
   results: AnalysisResultView[];
@@ -387,6 +404,8 @@ export interface StudioApi {
   // Outliner object management
   setObjectVisible(objectId: ObjectId, visible: boolean): Promise<void>;
   deleteTarget(target: TargetRef): Promise<void>;
+  copyObject(objectId: ObjectId): Promise<void>;
+  removeHydrogens(objectId: ObjectId): Promise<void>;
   renameSelection(selectionId: string, name: string): Promise<void>;
   toggleSelectionHighlight(selectionId: string): void;
   deleteSelection(selectionId: string): Promise<void>;

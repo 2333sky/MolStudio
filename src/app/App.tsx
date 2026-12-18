@@ -84,11 +84,11 @@ export function App() {
     <div className="ms-app" data-testid="app">
       <Header />
       <div className="ms-app__body">
-        <LeftToolRail />
         <main className="ms-app__center">
           <SequenceBar />
           <div className="ms-app__stage">
             <Viewport />
+            <LeftToolRail />
             <ToolPanelHost />
           </div>
           <BottomDrawer />

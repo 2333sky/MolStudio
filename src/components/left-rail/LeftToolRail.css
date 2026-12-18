@@ -1,15 +1,22 @@
+/* Floating rail card inside the 3D stage (proteiniq-style): the canvas keeps
+ * its full width and the rail overlays it without resizing the viewport. */
 .ms-rail {
-  position: relative;
+  position: absolute;
+  top: 10px;
+  left: 10px;
   z-index: 35;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  flex: none;
   width: var(--ms-rail-w);
+  max-height: calc(100% - 20px);
   padding: 8px 0;
-  background: var(--ms-bg-1);
-  border-right: 1px solid var(--ms-border-1);
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-lg);
+  background: color-mix(in srgb, var(--ms-bg-2) 94%, transparent);
+  box-shadow: var(--ms-shadow-panel);
+  backdrop-filter: blur(10px);
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: none;

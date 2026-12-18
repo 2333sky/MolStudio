@@ -105,17 +105,22 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   await openPanel(page, 'interactions');
   await expect(page.getByTestId('tool-panel-host')).toContainText('(sele) · 236 atoms');
   await page.getByRole('button', { name: 'Analyze interactions' }).click();
+  // Native Mol* NCI computation (valence model + contact providers) can take
+  // longer than the default expect timeout under software GL.
   await expect
-    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Ligand interactions'))
+    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Ligand interactions'), { timeout: 60_000 })
     .toMatchObject({ status: 'ready' });
   state = await getState(page);
   const interactionsResult = state.results.find((r) => r.title === 'Ligand interactions')!;
   expect(interactionsResult.rows).toBeGreaterThan(0);
-  expect(interactionsResult.warnings.join(' ')).toMatch(/heavy-atom heuristic/i);
+  // With a live Mol* viewer the command uses native non-covalent interactions
+  // (algorithm molstar-nci), so the heavy-atom heuristic warning must not appear.
+  expect(interactionsResult.warnings.join(' ')).not.toMatch(/heavy-atom heuristic/i);
+  expect(interactionsResult.subtitle).toMatch(/contacts? ≤ 4 Å/);
   expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
   await expect(resultsPanel).toContainText('Ligand interactions');
-  await expect(resultsPanel).toContainText(/No hydrogen atoms|heavy-atom heuristic/i);
+  await expect(resultsPanel).toContainText(/contacts? ≤ 4 Å/);
 
   // Overlay visibility is independent from the result table.
   const interactionsOverlay = state.overlays.find((o) => o.kind === 'interactions')!;

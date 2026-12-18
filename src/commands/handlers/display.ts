@@ -19,7 +19,7 @@ import {
   resolveColorHex,
   type DomainState,
 } from '../../domain/state';
-import { LIGHTING_PRESETS } from '../../domain/constants';
+import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
 import { countSelectionResidues } from '../../selection/evaluate';
 import { applyThemeColors, isColorTheme } from '../../tools/colorThemes';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
@@ -566,7 +566,7 @@ export const setNameHandler: CommandHandler = (ctx, args) => {
   throw new Error(`Nothing named '${oldName}' found to rename.`);
 };
 
-const LABEL_FIELDS = new Set(['resn', 'resi', 'chain', 'name', 'elem', 'object']);
+const LABEL_FIELDS = new Set(['resn', 'resi', 'chain', 'name', 'elem', 'object', 'b', 'q', 'oneletter']);
 type LabelFormatter = { clear: true } | { clear: false; format: (atom: AtomRecord, objectName: string) => string };
 
 function splitTopLevelPlus(expr: string): string[] {
@@ -620,22 +620,7 @@ function tryParseLabelExpression(expr: string): LabelFormatter | null {
       parsed
         .map((p) => {
           if (p.kind === 'literal') return p.text;
-          switch (p.name) {
-            case 'resn':
-              return atom.resn;
-            case 'resi':
-              return atom.resi;
-            case 'chain':
-              return atom.chain;
-            case 'name':
-              return atom.name;
-            case 'elem':
-              return atom.elem;
-            case 'object':
-              return objectName;
-            default:
-              return '';
-          }
+          return labelFieldValue(p.name, atom, objectName);
         })
         .join(''),
   };
@@ -652,7 +637,7 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
     if (fields.length === 0) throw new Error('label: template field list is empty.');
     for (const f of fields) {
       if (!LABEL_FIELDS.has(f)) {
-        throw new Error(`label: unsupported field '${f}' (supported: resn, resi, chain, name, elem, object).`);
+        throw new Error(`label: unsupported field '${f}' (supported: resn, resi, chain, name, elem, object, b, q, oneletter).`);
       }
     }
     const pieces: string[] = [];
@@ -715,7 +700,7 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
   const expr = tryParseLabelExpression(raw);
   if (expr) return expr;
   throw new Error(
-    `label: cannot parse format '${raw}'. Use a field expression like resn+resi, 'resn + " " + resi' (fields: resn, resi, chain, name, elem, object), "..." % (resn, resi), or "" to clear.`,
+    `label: cannot parse format '${raw}'. Use a field expression like resn+resi, 'resn + " " + resi' (fields: resn, resi, chain, name, elem, object, b, q, oneletter), "..." % (resn, resi), or "" to clear.`,
   );
 }
 
@@ -733,6 +718,12 @@ function labelFieldValue(field: string, atom: AtomRecord, objectName: string): s
       return atom.elem;
     case 'object':
       return objectName;
+    case 'b':
+      return atom.bfactor.toFixed(2);
+    case 'q':
+      return atom.occupancy.toFixed(2);
+    case 'oneletter':
+      return residueOneLetter(atom.resn);
     default:
       return '';
   }

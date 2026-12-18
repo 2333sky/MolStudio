@@ -7,6 +7,7 @@ import {
 } from '../../domain/atoms';
 import {
   addResult,
+  findObject,
   makeOverlay,
   makeResult,
   nextId,
@@ -461,7 +462,7 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
   };
 };
 
-export const interactionsHandler: CommandHandler = (ctx, args) => {
+export const interactionsHandler: CommandHandler = async (ctx, args) => {
   const state = ctx.state;
   const usage = 'interactions [selection[, cutoff]]';
   const parsed = resolvePocketArgs(args, 'interactions', usage);
@@ -478,45 +479,100 @@ export const interactionsHandler: CommandHandler = (ctx, args) => {
     );
   }
   const cutoff = parsed.cutoff;
-  const analysis = analyzeInteractions(state.objects, ligand, { cutoff });
   const ligandObjectIds = [...ligand.keys()];
   const columns: ResultColumn[] = [
     { key: 'interaction', label: 'Interaction' },
     { key: 'ligandAtom', label: 'Ligand atom' },
     { key: 'residue', label: 'Residue' },
     { key: 'chain', label: 'Chain' },
-    { key: 'proteinAtom', label: 'Protein atom' },
+    { key: 'proteinAtom', label: 'Partner atom' },
     { key: 'distance', label: `Distance (Å)`, align: 'right' },
   ];
-  const rows = analysis.rows.map((row) => ({
-    values: { ...row.values },
-    members: cloneSelection(row.members),
-  }));
+
+  // Native path: Mol*'s computed non-covalent interaction providers (the same
+  // stack behind its focus-representation interaction visuals). The domain
+  // heuristic remains as the headless fallback when no viewer is mounted.
+  const native = await ctx.computeInteractions(ligand, cutoff);
+  let rows: { values: Record<string, string | number>; members: AtomSelection }[];
+  let overlayMembers: AtomSelection;
+  let warnings: string[];
+  let counts: Record<string, number>;
+  let algorithm: string;
+  let algorithmVersion: string;
+  let parameters: Record<string, string | number | boolean>;
+  let effectiveCutoff = cutoff;
+  if (native) {
+    rows = [];
+    overlayMembers = new Map();
+    counts = {};
+    for (const contact of native) {
+      const ligandObj = findObject(state, contact.ligandObjectId);
+      const partnerObj = findObject(state, contact.partnerObjectId);
+      const ligandAtom = ligandObj?.byKey.get(contact.ligandKey);
+      const partnerAtom = partnerObj?.byKey.get(contact.partnerKey);
+      if (!ligandAtom || !partnerAtom) continue;
+      counts[contact.category] = (counts[contact.category] ?? 0) + 1;
+      const members: AtomSelection = new Map();
+      addKeys(members, contact.ligandObjectId, [contact.ligandKey]);
+      addKeys(members, contact.partnerObjectId, [contact.partnerKey]);
+      addKeys(overlayMembers, contact.ligandObjectId, [contact.ligandKey]);
+      addKeys(overlayMembers, contact.partnerObjectId, [contact.partnerKey]);
+      rows.push({
+        values: {
+          interaction: contact.category,
+          ligandAtom: ligandAtom.name,
+          residue: `${partnerAtom.resn} ${partnerAtom.resi}`,
+          chain: partnerAtom.chain,
+          proteinAtom: partnerAtom.name,
+          distance: Math.round(contact.distance * 100) / 100,
+        },
+        members,
+      });
+    }
+    warnings = [];
+    if (rows.length === 0) {
+      warnings.push(`No interactions found within ${cutoff} Å of the ligand.`);
+    }
+    algorithm = 'molstar-nci';
+    algorithmVersion = '5.0.0';
+    parameters = { cutoff, engine: 'molstar-native' };
+  } else {
+    const analysis = analyzeInteractions(state.objects, ligand, { cutoff });
+    effectiveCutoff = analysis.cutoff;
+    rows = analysis.rows;
+    overlayMembers = analysis.overlay;
+    warnings = analysis.warnings;
+    counts = analysis.counts;
+    algorithm = 'contacts-heuristic';
+    algorithmVersion = '1.0.0';
+    parameters = {
+      cutoff: analysis.cutoff,
+      saltBridge: 4.0,
+      hbond: 3.5,
+      hydrophobic: 4.0,
+    };
+  }
+
   const overlay = makeOverlay(state, {
-    label: `Interactions (≤ ${analysis.cutoff} Å)`,
+    label: `Interactions (≤ ${effectiveCutoff} Å)`,
     kind: 'interactions',
-    members: cloneSelection(analysis.overlay),
+    members: cloneSelection(overlayMembers),
     color: '#be185d',
   });
-  const countsText = Object.entries(analysis.counts)
+  const countsText = Object.entries(counts)
     .map(([k, v]) => `${k}: ${v}`)
     .join(', ');
   const result = makeResult(state, {
     tool: 'interactions',
     title: 'Ligand interactions',
-    subtitle: `${analysis.rows.length} contact${analysis.rows.length === 1 ? '' : 's'} ≤ ${analysis.cutoff} Å${countsText ? ` (${countsText})` : ''}`,
+    subtitle: `${rows.length} contact${rows.length === 1 ? '' : 's'} ≤ ${effectiveCutoff} Å${countsText ? ` (${countsText})` : ''}`,
     columns,
     rows,
-    warnings: analysis.warnings,
-    parameters: {
-      cutoff: analysis.cutoff,
-      saltBridge: 4.0,
-      hbond: 3.5,
-      hydrophobic: 4.0,
-    },
+    warnings,
+    parameters,
     units: ['Å'],
-    algorithm: 'contacts-heuristic',
-    algorithmVersion: '1.0.0',
+    algorithm,
+    algorithmVersion,
     overlayId: overlay.id,
     inputObjectIds: ligandObjectIds,
   });
@@ -526,7 +582,7 @@ export const interactionsHandler: CommandHandler = (ctx, args) => {
   ctx.markChanged();
   return {
     status: 'ok',
-    message: `Interactions: ${rows.length} contact${rows.length === 1 ? '' : 's'} within ${analysis.cutoff} Å${countsText ? ` (${countsText})` : ''}.`,
-    warnings: analysis.warnings.length ? analysis.warnings : undefined,
+    message: `Interactions: ${rows.length} contact${rows.length === 1 ? '' : 's'} within ${effectiveCutoff} Å${countsText ? ` (${countsText})` : ''}.`,
+    warnings: warnings.length ? warnings : undefined,
   };
 };

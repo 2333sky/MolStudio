@@ -26,6 +26,9 @@ import { Vec2 } from 'molstar/lib/mol-math/linear-algebra.js';
 import { BoundaryHelper } from 'molstar/lib/mol-math/geometry/boundary-helper.js';
 import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
+import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
+import { Task } from 'molstar/lib/mol-task/index.js';
+import { InteractionFlag, interactionTypeLabel } from 'molstar/lib/mol-model-props/computed/interactions/common.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
 import 'molstar/build/viewer/molstar.css';
 
@@ -45,6 +48,7 @@ import type {
   ViewerLoadParams,
   ViewerFindAtomRequest,
   ViewerLoadedObject,
+  ViewerNativeInteraction,
   ViewerPointerInfo,
   ViewerPointerIntent,
   ViewerPort,
@@ -220,7 +224,7 @@ export class MolstarAdapter implements ViewerPort {
   private mousePreset: MousePreset = 'modern';
   private pointerIntent: ViewerPointerIntent = 'navigate';
   private behaviorQueue: Promise<void> = Promise.resolve();
-  private lociMarkProvider: ((loci: any, action: any) => void) | undefined;
+  private lastPointerUpAt = 0;
 
   private requirePlugin(): PluginUIContext {
     if (!this.plugin) throw new Error('3D viewer is not mounted.');
@@ -268,20 +272,18 @@ export class MolstarAdapter implements ViewerPort {
 
     const baseSpec = DefaultPluginUISpec();
     const MinimalViewport: FC = () => createElement(Viewport);
-    // Mol*'s native camera FocusLoci behavior drives the Modern preset's click
-    // focus. We disable the native HighlightLoci behavior: its hover
-    // subscription re-marks on every pointer move (very expensive under
-    // software GL) and clears click highlights on hover. The adapter registers
-    // its own mark provider below for the click-only Modern highlight.
-    // Selection/focus-representation overlays stay disabled so clicking never
-    // adds ball-and-stick previews; the adapter owns selection rendering and
-    // binds FocusLoci per preset/tool.
+    // Native Mol* interaction behaviors are kept enabled:
+    // - SelectLoci renders the persistent selection mark; its click bindings
+    //   are emptied because the studio session owns selection semantics and
+    //   pushes the domain (sele) through `setSelection`.
+    // - Representation.FocusLoci + StructureFocusRepresentation give the
+    //   Modern preset its native click behaviour: ball-and-stick target,
+    //   surroundings and non-covalent interaction visuals around the focus.
+    // HighlightLoci stays disabled: its hover subscription re-marks on every
+    // pointer move (very expensive under software GL).
     const disabledBehaviors = new Set([
-      'representation-focus-loci',
-      'representation-select-loci',
       'representation-highlight-loci',
       'camera-axis-helper',
-      'create-structure-focus-representation',
     ]);
     // Built-in transformers expose their name on `definition.name` (with the
     // `transformer.name` fallback for custom behaviors).
@@ -323,7 +325,20 @@ export class MolstarAdapter implements ViewerPort {
         spec,
       });
       this.plugin = plugin;
-      this.registerHighlightProvider(plugin);
+      // SelectLoci keeps its native selection marking (and re-marks rebuilt
+      // representations) but never selects on its own: the studio session owns
+      // click semantics and pushes (sele) through setSelection.
+      await plugin.state.updateBehavior(PluginBehaviors.Representation.SelectLoci, {
+        bindings: {
+          clickSelect: Binding.Empty,
+          clickSelectOnly: Binding.Empty,
+          clickToggle: Binding.Empty,
+          clickToggleExtend: Binding.Empty,
+          clickDeselect: Binding.Empty,
+          clickDeselectAllOnEmpty: Binding.Empty,
+        },
+        mark: true,
+      } as any);
       // Explicit focus/zoom commands can arrive before Mol* has committed any
       // geometry (e.g. a script that zooms right after loading). Mol* drops
       // camera reset requests while the scene is empty, so keep the request
@@ -383,7 +398,6 @@ export class MolstarAdapter implements ViewerPort {
     }
     this.interactionSubs = [];
     this.behaviorQueue = Promise.resolve();
-    if (this.plugin) this.unregisterHighlightProvider(this.plugin);
     this.pendingCamera = undefined;
     this.sceneFramed = false;
     this.autoFramePending = false;
@@ -565,6 +579,10 @@ export class MolstarAdapter implements ViewerPort {
     };
     const onPointerUp: EventListener = (raw) => {
       const ev = raw as PointerEvent;
+      // Record the input time of every pointerup: Mol*'s click handler can run
+      // much later when the render thread is busy, and the PyMOL double-click
+      // window must compare input times, not handler times.
+      this.lastPointerUpAt = Date.now() - performance.now() + ev.timeStamp;
       const gesture = this.pointerDown;
       if (!gesture) return;
       this.pointerDown = null;
@@ -712,6 +730,30 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
+   * Bindings for the native Representation.FocusLoci behavior, which drives
+   * `managers.structure.focus` and therefore the native focus representation
+   * (ball-and-stick target + surroundings + non-covalent interactions).
+   * Only the Modern navigate preset focuses on click, exactly like Mol*.
+   */
+  private representationFocusParams(preset: MousePreset, intent: ViewerPointerIntent): any {
+    const empty = Binding.Empty;
+    const active = preset === 'modern' && intent === 'navigate';
+    const primary = active
+      ? Binding([Binding.Trigger(ButtonsType.Flag.Primary, ModifiersKeys.create())])
+      : empty;
+    return {
+      bindings: {
+        clickFocus: primary,
+        clickFocusAdd: empty,
+        clickFocusExtend: empty,
+        clickFocusSelectMode: empty,
+        clickFocusAddSelectMode: empty,
+        clickFocusExtendSelectMode: empty,
+      },
+    };
+  }
+
+  /**
    * Re-binds Mol*'s native FocusLoci behavior after a preset or pointer-intent
    * change. Tool mode clears all bindings so Pick/Measure clicks never fight
    * the native camera reset; navigate mode restores the active preset.
@@ -727,40 +769,47 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
-   * The click-only Modern highlight is owned by this adapter: Mol*'s native
-   * HighlightLoci behavior is disabled so hover never marks the canvas. This
-   * provider forwards `lociHighlights` changes to the canvas marking pass,
-   * which is the same provider Mol*'s own behavior used to register.
+   * Pushes the domain (sele) into Mol*'s native selection manager. The native
+   * SelectLoci behavior marks it on every representation (and re-marks rebuilt
+   * representations), so the selection stays visible in both mouse presets.
    */
-  private registerHighlightProvider(plugin: PluginUIContext): void {
-    const highlights: any = plugin.managers.interactivity?.lociHighlights;
-    if (!highlights || typeof highlights.addProvider !== 'function') return;
-    this.lociMarkProvider = (loci: any, action: any) => {
-      plugin.canvas3d?.mark(loci, action);
-    };
-    highlights.addProvider(this.lociMarkProvider);
-  }
-
-  private unregisterHighlightProvider(plugin: PluginUIContext): void {
-    if (!this.lociMarkProvider) return;
+  setSelection(selection: Map<string, Set<string>> | null): void {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    const selects: any = plugin.managers.interactivity?.lociSelects;
+    if (!selects) return;
     try {
-      (plugin.managers.interactivity?.lociHighlights as any)?.removeProvider?.(this.lociMarkProvider);
-    } catch {
-      // ignore provider teardown failures
+      selects.deselectAll();
+      if (!selection) return;
+      for (const [objId, keys] of selection) {
+        const record = this.records.get(objId);
+        if (!record || keys.size === 0) continue;
+        const loci = this.lociForStructure(record.structure, keys);
+        if (loci && !Loci.isEmpty(loci)) selects.select({ loci });
+      }
+    } catch (err) {
+      this.reportError(`Failed to highlight selection: ${errMessage(err)}`);
     }
-    this.lociMarkProvider = undefined;
   }
 
   private syncFocusBehavior(): void {
     // Snapshot the params when the change is requested: several synchronous
     // calls (e.g. preset + pointer intent) must each apply their own bindings
     // in order rather than all reading the latest fields.
-    const params = this.focusBehaviorParams(this.mousePreset, this.pointerIntent);
+    const preset = this.mousePreset;
+    const intent = this.pointerIntent;
+    const cameraParams = this.focusBehaviorParams(preset, intent);
+    const reprParams = this.representationFocusParams(preset, intent);
     this.behaviorQueue = this.behaviorQueue
       .then(async () => {
         const plugin = this.plugin;
         if (!plugin) return;
-        await plugin.state.updateBehavior(PluginBehaviors.Camera.FocusLoci, params);
+        await plugin.state.updateBehavior(PluginBehaviors.Camera.FocusLoci, cameraParams);
+        await plugin.state.updateBehavior(PluginBehaviors.Representation.FocusLoci, reprParams);
+        if (preset !== 'modern' || intent !== 'navigate') {
+          // PyMOL/tool modes never show the Modern focus representation.
+          plugin.managers.structure.focus.clear();
+        }
       })
       .catch((err) => {
         this.reportError(`Failed to configure mouse preset: ${errMessage(err)}`);
@@ -770,33 +819,11 @@ export class MolstarAdapter implements ViewerPort {
   private handleMolstarClick(ev: any): void {
     const info = this.interactionPointer(ev);
     if (!info) return;
-    // Match the native Camera.FocusLoci trigger: only an unmodified primary
-    // click focuses (and therefore highlights) in the Modern preset.
-    const modified = !!(info.shiftKey || info.ctrlKey || info.altKey || info.metaKey);
-    if (
-      info.button === 0 &&
-      !modified &&
-      this.mousePreset === 'modern' &&
-      this.pointerIntent === 'navigate' &&
-      this.plugin
-    ) {
-      // Modern preset: focus is handled natively by Camera.FocusLoci; the
-      // adapter adds only a lightweight transient canvas highlight via its
-      // mark provider (no selection, no ball-and-stick overlay
-      // representation). A blank click clears it and hover never re-marks.
-      const highlights: any = this.plugin.managers.interactivity?.lociHighlights;
-      const current = ev?.current;
-      try {
-        if (current && !Loci.isEmpty(current.loci) && typeof highlights?.highlightOnly === 'function') {
-          highlights.highlightOnly(current);
-        } else if (typeof highlights?.clearHighlights === 'function') {
-          highlights.clearHighlights();
-        }
-      } catch {
-        // Highlight failures must never block click delivery.
-      }
-    }
-    this.callbacks?.onClick(info);
+    // Camera focus and the focus representation are handled by Mol*'s native
+    // Camera.FocusLoci / Representation.FocusLoci behaviors; the persistent
+    // selection mark comes from the native SelectLoci behavior driven by
+    // setSelection. The session receives the click for its own semantics.
+    this.callbacks?.onClick({ ...info, timeStamp: this.lastPointerUpAt || undefined });
   }
 
   private handleMolstarHover(ev: any): void {
@@ -1997,6 +2024,139 @@ export class MolstarAdapter implements ViewerPort {
       }
       if (useScale) helper.behaviors.values.next(previousValues);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Native non-covalent interactions (Mol* computed providers)
+
+  /**
+   * Ligand–environment contacts from Mol*'s native NCI stack (hydrogen bonds,
+   * ionic, hydrophobic, metal coordination, halogen bonds, cation-pi,
+   * pi-stacking). Only contacts with exactly one ligand-side feature are kept.
+   */
+  async computeInteractions(
+    ligand: Map<string, Set<string>>,
+    cutoff: number,
+  ): Promise<ViewerNativeInteraction[]> {
+    const plugin = this.requirePlugin();
+    const out: ViewerNativeInteraction[] = [];
+    const seen = new Set<string>();
+    // Mol* iterates every known contact provider, so each key must be present
+    // with its full default params; only the distance cutoff is overridden.
+    const providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }> = {};
+    for (const key of Object.keys(ContactProviderParams)) {
+      if (key === 'weak-hydrogen-bonds') {
+        providers[key] = { name: 'off', params: {} };
+        continue;
+      }
+      const paramDef = (ContactProviderParams as Record<string, any>)[key];
+      const onParams = paramDef.map('on').defaultValue as Record<string, unknown>;
+      providers[key] = {
+        name: 'on',
+        params: { ...onParams, distanceMax: key === 'hydrogen-bonds' ? Math.min(cutoff, 3.5) : cutoff },
+      };
+    }
+    for (const [objId, ligandKeys] of ligand) {
+      const record = this.records.get(objId);
+      if (!record || ligandKeys.size === 0) continue;
+      const interactions = await plugin.runTask(
+        Task.create('molstudio-interactions', (runtime) =>
+          computeInteractions(
+            { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
+            record.structure,
+            { providers } as any,
+          ),
+        ),
+      );
+      const unitById = new Map<number, Unit>();
+      for (const unit of record.structure.units) unitById.set(unit.id, unit);
+
+      const featureKeys = (unit: Unit, feature: number): string[] => {
+        const features = interactions.unitsFeatures.get(unit.id);
+        const keys = record.atomsByUnit.get(unit);
+        if (!features || !keys || feature < 0 || feature >= features.count) return [];
+        const result: string[] = [];
+        for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
+          const key = keys[features.members[i]];
+          if (key) result.push(key);
+        }
+        return result;
+      };
+      const isLigandSide = (keys: string[]): boolean => keys.some((key) => ligandKeys.has(key));
+      const closestPair = (
+        aKeys: string[],
+        bKeys: string[],
+      ): { aKey: string; bKey: string; distance: number } | undefined => {
+        let best: { aKey: string; bKey: string; distance: number } | undefined;
+        for (const aKey of aKeys) {
+          const a = record.posByKey.get(aKey);
+          if (!a) continue;
+          for (const bKey of bKeys) {
+            const b = record.posByKey.get(bKey);
+            if (!b) continue;
+            const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+            if (!best || d < best.distance) best = { aKey, bKey, distance: d };
+          }
+        }
+        return best;
+      };
+      const addContact = (
+        type: number,
+        flag: number,
+        unitA: Unit,
+        featureA: number,
+        unitB: Unit,
+        featureB: number,
+      ): void => {
+        if (flag & InteractionFlag.Filtered) return;
+        const aKeys = featureKeys(unitA, featureA);
+        const bKeys = featureKeys(unitB, featureB);
+        const aLigand = isLigandSide(aKeys);
+        const bLigand = isLigandSide(bKeys);
+        if (aLigand === bLigand) return;
+        const ligandSide = aLigand ? aKeys : bKeys;
+        const partnerSide = aLigand ? bKeys : aKeys;
+        const pair = closestPair(ligandSide, partnerSide);
+        if (!pair) return;
+        const category = interactionTypeLabel(type as any);
+        const dedupe = `${category}|${pair.aKey}|${pair.bKey}`;
+        if (seen.has(dedupe)) return;
+        seen.add(dedupe);
+        out.push({
+          category,
+          ligandObjectId: objId,
+          ligandKey: pair.aKey,
+          partnerObjectId: objId,
+          partnerKey: pair.bKey,
+          distance: pair.distance,
+        });
+      };
+
+      // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
+      for (const unit of record.structure.units) {
+        const graph = interactions.unitsContacts.get(unit.id);
+        if (!graph) continue;
+        for (let e = 0; e < graph.a.length; e++) {
+          addContact(
+            graph.edgeProps.type[e],
+            graph.edgeProps.flag[e],
+            unit,
+            graph.a[e],
+            unit,
+            graph.b[e],
+          );
+        }
+      }
+      // Inter-unit contacts.
+      for (const edge of interactions.contacts.edges) {
+        const unitA = unitById.get(edge.unitA);
+        const unitB = unitById.get(edge.unitB);
+        if (!unitA || !unitB) continue;
+        addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
+      }
+    }
+    out.sort((a, b) => a.distance - b.distance);
+    return out;
   }
 
   // ---------------------------------------------------------------------------

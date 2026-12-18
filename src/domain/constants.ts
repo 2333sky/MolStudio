@@ -111,6 +111,20 @@ export const MOUSE_PRESET_LABEL: Record<'modern' | 'pymol', string> = {
 
 export const APP_VERSION = '0.1.0';
 
+/** Standard amino-acid 3-letter → 1-letter codes (plus common variants). */
+export const AA3_TO_1: Record<string, string> = {
+  ALA: 'A', ARG: 'R', ASN: 'N', ASP: 'D', CYS: 'C', GLN: 'Q', GLU: 'E',
+  GLY: 'G', HIS: 'H', ILE: 'I', LEU: 'L', LYS: 'K', MET: 'M', PHE: 'F',
+  PRO: 'P', SER: 'S', THR: 'T', TRP: 'W', TYR: 'Y', VAL: 'V',
+  SEC: 'U', PYL: 'O', ASX: 'B', GLX: 'Z', MSE: 'M', HYP: 'P',
+  A: 'A', C: 'C', G: 'G', U: 'U', T: 'T', DA: 'A', DC: 'C', DG: 'G', DT: 'T',
+};
+
+/** One-letter code for a residue name; 'X' for unknown/non-standard residues. */
+export function residueOneLetter(resn: string): string {
+  return AA3_TO_1[resn.trim().toUpperCase()] ?? 'X';
+}
+
 /** Shared warning for PDB/mmCIF inputs that contain more than one model. */
 export const MULTI_MODEL_WARNING =
   'Multi-model file: only the first model is loaded (trajectory support is P2).';

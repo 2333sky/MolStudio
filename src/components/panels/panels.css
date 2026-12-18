@@ -3,12 +3,13 @@
 .ms-tool-panel-host {
   position: absolute;
   top: 10px;
-  left: 10px;
+  /* Leave room for the floating tool rail card on the left. */
+  left: calc(var(--ms-rail-w) + 20px);
   bottom: 10px;
   z-index: var(--ms-z-panel);
   display: flex;
   align-items: flex-start;
-  max-width: calc(100% - 20px);
+  max-width: calc(100% - var(--ms-rail-w) - 30px);
   pointer-events: none;
 }
 

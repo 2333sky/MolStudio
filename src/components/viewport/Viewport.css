@@ -267,7 +267,7 @@
 
 .ms-peek-chip {
   position: absolute;
-  left: 12px;
+  left: calc(var(--ms-rail-w) + 22px);
   top: 10px;
   z-index: var(--ms-z-hud);
   display: inline-flex;

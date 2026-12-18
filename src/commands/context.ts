@@ -39,6 +39,14 @@ export interface CommandContext {
   notify(kind: 'info' | 'success' | 'error' | 'warning', message: string): void;
   /** True when a viewer is mounted/ready enough to accept camera commands immediately. */
   hasViewer(): boolean;
+  /**
+   * Mol* native non-covalent interaction contacts for a ligand selection.
+   * Returns null when no viewer is mounted (headless fallback path).
+   */
+  computeInteractions(
+    ligand: AtomSelection,
+    cutoff: number,
+  ): Promise<import('../engine/types').ViewerNativeInteraction[] | null>;
   /** Current Mol* camera snapshot (null when no viewer is mounted). */
   getCameraSnapshot(): unknown | null;
   /** Restore a Mol* camera snapshot (no-op without a viewer). */

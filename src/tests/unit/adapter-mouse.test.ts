@@ -55,7 +55,7 @@ describe('MolstarAdapter mouse preset focus bindings', () => {
     }
   });
 
-  it('updates the registered FocusLoci behavior and restores Modern after tool mode', async () => {
+  it('updates the registered FocusLoci behaviors and restores Modern after tool mode', async () => {
     const { adapter, calls } = makeAdapterFixture();
 
     adapter.setMousePreset('pymol');
@@ -63,24 +63,29 @@ describe('MolstarAdapter mouse preset focus bindings', () => {
     adapter.setMousePreset('modern');
     await (adapter as any).behaviorQueue;
 
-    expect(calls.updateBehavior).toHaveLength(3);
-    for (const call of calls.updateBehavior) {
-      expect(call.behavior).toBe(PluginBehaviors.Camera.FocusLoci);
+    // Each sync updates Camera.FocusLoci then Representation.FocusLoci.
+    expect(calls.updateBehavior).toHaveLength(6);
+    for (let i = 0; i < 6; i += 2) {
+      expect(calls.updateBehavior[i].behavior).toBe(PluginBehaviors.Camera.FocusLoci);
+      expect(calls.updateBehavior[i + 1].behavior).toBe(PluginBehaviors.Representation.FocusLoci);
+      expect(calls.updateBehavior[i].params.bindings.clickCenterFocus).toEqual(Binding.Empty);
+      expect(calls.updateBehavior[i + 1].params.bindings.clickFocus).toEqual(Binding.Empty);
     }
-    expect(calls.updateBehavior[0].params.bindings.clickCenterFocus).toEqual(Binding.Empty);
-    expect(calls.updateBehavior[1].params.bindings.clickCenterFocus).toEqual(Binding.Empty);
-    // Switching back to Modern while the tool still owns the pointer keeps
-    // the native bindings empty.
-    expect(calls.updateBehavior[2].params.bindings.clickCenterFocus).toEqual(Binding.Empty);
+    // PyMOL/tool modes also clear any lingering native focus representation.
+    expect(calls.focusClears).toBe(3);
 
     adapter.setPointerIntent('navigate');
     await (adapter as any).behaviorQueue;
     expect(
-      Binding.match(calls.updateBehavior[3].params.bindings.clickCenterFocus, primary, noModifiers),
+      Binding.match(calls.updateBehavior[6].params.bindings.clickCenterFocus, primary, noModifiers),
     ).toBe(true);
     expect(
-      Binding.match(calls.updateBehavior[3].params.bindings.clickResetCameraOnEmpty, primary, noModifiers),
+      Binding.match(calls.updateBehavior[6].params.bindings.clickResetCameraOnEmpty, primary, noModifiers),
     ).toBe(true);
+    expect(
+      Binding.match(calls.updateBehavior[7].params.bindings.clickFocus, primary, noModifiers),
+    ).toBe(true);
+    expect(calls.focusClears).toBe(3);
   });
 
   it('reports behavior update failures without throwing', async () => {
@@ -144,7 +149,7 @@ describe('MolstarAdapter interaction mapping', () => {
     expect((adapter as any).interactionPointer({ button: primary, modifiers: {} })).toBeUndefined();
   });
 
-  it('Modern navigate click highlights the loci and blank click clears highlights', () => {
+  it('Modern navigate click forwards to the session; native behaviors own focus and marks', () => {
     const { adapter, calls } = makeAdapterFixture();
     const clicked: any[] = [];
     (adapter as any).callbacks = makeCallbacks({ onClick: (info: any) => clicked.push(info) });
@@ -157,33 +162,29 @@ describe('MolstarAdapter interaction mapping', () => {
       modifiers: {},
       current,
     });
-    expect(calls.highlightOnly).toEqual([current]);
-    expect(calls.clearHighlights).toBe(0);
-    expect(clicked).toHaveLength(1);
-
     (adapter as any).handleMolstarClick({
       page: [10, 20],
       button: primary,
       modifiers: {},
       current: { loci: { kind: 'empty-loci' } },
     });
-    expect(calls.clearHighlights).toBe(1);
+    // No legacy highlight-only path: the persistent mark comes from the
+    // native SelectLoci behavior driven by setSelection.
+    expect(calls.highlightOnly).toHaveLength(0);
+    expect(calls.clearHighlights).toBe(0);
     expect(clicked).toHaveLength(2);
   });
 
-  it('registers a canvas mark provider for click highlights and removes it with the plugin', () => {
-    const { adapter, plugin, canvas3d, calls } = makeAdapterFixture();
-    (adapter as any).registerHighlightProvider(plugin);
-    expect(calls.addedProviders).toHaveLength(1);
+  it('pushes the domain selection through the native lociSelects manager', () => {
+    const { adapter, calls } = makeAdapterFixture();
+    // Unknown objects are skipped, but the previous selection is always cleared.
+    adapter.setSelection(new Map([['missing', new Set(['A:1:GLY:CA'])]]));
+    expect(calls.deselectAll).toBe(1);
+    expect(calls.selects).toHaveLength(0);
 
-    const current = { repr: { id: 'repr-1' }, loci: { kind: 'every-loci' } };
-    const action = { kind: 'highlight' };
-    calls.addedProviders[0](current, action);
-    expect(canvas3d.markCalls).toEqual([{ loci: current, action }]);
-
-    (adapter as any).unregisterHighlightProvider(plugin);
-    expect(calls.removedProviders).toEqual([calls.addedProviders[0]]);
-    expect((adapter as any).lociMarkProvider).toBeUndefined();
+    adapter.setSelection(null);
+    expect(calls.deselectAll).toBe(2);
+    expect(calls.selects).toHaveLength(0);
   });
 
   it('does not run Modern highlight for PyMOL, tool intent, modifier keys, or non-primary buttons', () => {

@@ -26,6 +26,7 @@ interface TrackMarker {
 export function SequenceBar() {
   const objects = useStudio((state) => state.objects);
   const chains = useStudio((state) => state.chains);
+  const sequences = useStudio((state) => state.sequences);
   const namedSelections = useStudio((state) => state.namedSelections);
   const overlays = useStudio((state) => state.overlays);
   const selection = useStudio((state) => state.selection);
@@ -70,6 +71,21 @@ export function SequenceBar() {
           label: `Chain ${chain}`,
         }),
       'Select chain',
+    );
+  };
+
+  const selectResidue = (objectId: string, chain: string, resi: string, add: boolean) => {
+    void safeCall(
+      () =>
+        studioApi.selectTarget(
+          {
+            kind: 'expression',
+            expression: `(object ${quoteSel(objectId)} and chain ${quoteSel(chain)} and resi ${quoteSel(resi)})`,
+            label: `Residue ${chain}:${resi}`,
+          },
+          add ? 'add' : 'replace',
+        ),
+      'Select residue',
     );
   };
 
@@ -166,20 +182,62 @@ export function SequenceBar() {
         </div>
       </div>
 
-      <div
-        className="ms-seq__track"
-        role="img"
-        aria-label={`Read-only 1D analysis track${markers.length ? `, ${markers.length} active markers` : ', no markers'}`}
-        title="Read-only 1D analysis track — active result and selection markers are listed here; sequence annotations are not implemented"
-      >
-        {markers.map((marker) => (
-          <span
-            key={marker.id}
-            className="ms-seq__track-seg"
-            style={{ ['--marker-color' as string]: marker.color, width: `${Math.min(96, 20 + marker.label.length * 6)}px` }}
-          />
-        ))}
-      </div>
+      {sequences.length > 0 ? (
+        <div className="ms-seq__rows" data-testid="sequence-rows" aria-label="Residue sequences">
+          {sequences.map((seq) => {
+            const object = objects.find((o) => o.id === seq.objectId);
+            return (
+              <div className="ms-seq__row" key={`${seq.objectId}:${seq.chain}`}>
+                <span className="ms-seq__row-label" title={object?.name ?? seq.objectId}>
+                  {objects.length > 1 ? `${object?.name ?? seq.objectId} · ` : ''}
+                  <button
+                    type="button"
+                    className="ms-seq__row-chain"
+                    title={`Select chain ${seq.chain}`}
+                    onClick={() => selectChain(seq.objectId, seq.chain)}
+                  >
+                    {seq.chain}
+                  </button>
+                </span>
+                <div className="ms-seq__residues">
+                  {seq.residues.map((residue) => (
+                    <button
+                      key={residue.resi}
+                      type="button"
+                      className={classNames(
+                        'ms-seq__residue',
+                        residue.selected && 'is-selected',
+                        !residue.polymer && 'is-ligand',
+                      )}
+                      aria-label={`${residue.resn} ${seq.chain}:${residue.resi}`}
+                      aria-pressed={residue.selected}
+                      title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select, Shift+click to add`}
+                      onClick={(event) => selectResidue(seq.objectId, seq.chain, residue.resi, event.shiftKey)}
+                    >
+                      {residue.code}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div
+          className="ms-seq__track"
+          role="img"
+          aria-label={`Read-only 1D analysis track${markers.length ? `, ${markers.length} active markers` : ', no markers'}`}
+          title="Read-only 1D analysis track — active result and selection markers are listed here"
+        >
+          {markers.map((marker) => (
+            <span
+              key={marker.id}
+              className="ms-seq__track-seg"
+              style={{ ['--marker-color' as string]: marker.color, width: `${Math.min(96, 20 + marker.label.length * 6)}px` }}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

@@ -300,24 +300,12 @@ export const PLANNED_TOOLS: ToolMeta[] = [
 
 export const MORE_CATALOG: ToolMeta[] = [...RAIL_TOOLS, ...PLANNED_TOOLS];
 
+/**
+ * More groups only list what the rail does NOT already offer: the planned
+ * P2/P3 catalogue. Rail tools stay reachable through More's search and the
+ * command palette, but are not duplicated as groups (they live on the rail).
+ */
 export const MORE_GROUPS: Array<{ title: string; items: ToolMeta[] }> = [
-  {
-    title: 'Select & Analyze',
-    items: MORE_CATALOG.filter((tool) => tool.toolId === 'pick' || tool.railGroup === 'analyze'),
-  },
-  {
-    title: 'View & Scene',
-    items: MORE_CATALOG.filter(
-      (tool) =>
-        tool.railGroup === 'view' &&
-        tool.availability !== 'unimplemented' &&
-        (tool.toolId === 'lighting' || tool.toolId === 'clipping' || tool.toolId === 'scenes' || tool.toolId === 'sequence'),
-    ),
-  },
-  {
-    title: 'Recipes',
-    items: MORE_CATALOG.filter((tool) => tool.toolId === 'recipes'),
-  },
   {
     title: 'P2 · Planned analysis',
     items: MORE_CATALOG.filter((tool) => tool.phase === 'P2'),

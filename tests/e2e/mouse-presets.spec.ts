@@ -39,6 +39,34 @@ function vecDistance(a: number[], b: number[]): number {
 /** Camera transitions can be slow under SwiftShader/CPU contention (poll), so give them headroom. */
 const CAMERA_CHANGE_TIMEOUT = 15_000;
 
+/**
+ * Dispatch two left clicks back-to-back over CDP without awaiting renderer
+ * processing between them. Under SwiftShader the first click's selection
+ * render can block the main thread for seconds; awaiting `page.mouse.click`
+ * would delay the second input event itself, so the pair would no longer fall
+ * inside the 250 ms double-click window. Sending the CDP inputs together keeps
+ * their event timestamps close, like a real user's double click.
+ */
+async function fastDoubleClick(page: Page, x: number, y: number): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type: 'mousePressed' | 'mouseReleased', clickCount: number) =>
+    cdp.send('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y,
+      button: 'left',
+      buttons: type === 'mousePressed' ? 1 : 0,
+      clickCount,
+    });
+  await Promise.all([
+    send('mousePressed', 1),
+    send('mouseReleased', 1),
+    send('mousePressed', 2),
+    send('mouseReleased', 2),
+  ]);
+  await cdp.detach();
+}
+
 function cameraDelta(a: CameraState, b: CameraState): number {
   return (
     vecDistance(a.position, b.position) +
@@ -253,7 +281,7 @@ async function prepareStructure(page: Page): Promise<void> {
   await page.waitForTimeout(450);
 }
 
-test('Modern preset focuses natively, highlights without (sele), resets on blank and adds on Shift+click', async ({
+test('Modern preset selects the residue natively, focuses, clears on blank and adds on Shift+click', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -279,32 +307,36 @@ test('Modern preset focuses natively, highlights without (sele), resets on blank
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
 
-  // Plain Modern click focuses the native Mol* camera and highlights without
-  // writing (sele), undo history or a ball-and-stick X-Ray overlay.
+  // Plain Modern click mirrors native Mol*: the clicked residue goes into
+  // (sele) with one undo step while the native Camera.FocusLoci behavior
+  // focuses it (and the native focus representation shows its surroundings).
   const focusedBefore = await cameraSnapshot(page);
   await page.mouse.click(atom.x, atom.y);
+  await expect
+    .poll(async () => (await getState(page)).selection.atomCount)
+    .toBeGreaterThan(0);
+  let state = await getState(page);
+  expect(state.selection.residueCount).toBe(1);
+  expect(await undoDepth(page)).toBe(depthBefore + 1);
   await expect
     .poll(async () => cameraDelta(await cameraSnapshot(page), focusedBefore), { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0.5);
   const focused = await waitForCameraIdle(page);
-  let state = await getState(page);
-  expect(state.selection).toEqual({ atomCount: 0, residueCount: 0 });
-  expect(await undoDepth(page)).toBe(depthBefore);
-  expect(await xrayCount(page)).toBe(0);
   expect(cameraDelta(focused, initial)).toBeGreaterThan(0.5);
 
-  // Blank click resets the native camera to the whole visible scene and never
-  // touches (sele). The reset fits the scene rather than returning to the
-  // earlier ligand zoom, so verify it differs from the focused view and is
-  // deterministic when repeated after a manual zoom.
+  // Blank click deselects everything (one undo step) and resets the native
+  // camera to the whole visible scene. The reset fits the scene rather than
+  // returning to the earlier ligand zoom, so verify it differs from the
+  // focused view and is deterministic when repeated after a manual zoom.
   const blank = await blankPoint(page);
   await page.mouse.click(blank.x, blank.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
   const reset = await waitForCameraIdle(page);
   state = await getState(page);
   expect(state.selection).toEqual({ atomCount: 0, residueCount: 0 });
   expect(cameraDelta(reset, focused)).toBeGreaterThan(0.5);
   expect(reset.radius).toBeGreaterThan(focused.radius);
-  expect(await undoDepth(page)).toBe(depthBefore);
+  expect(await undoDepth(page)).toBe(depthBefore + 2);
 
   await page.mouse.move(blank.x, blank.y);
   await page.mouse.wheel(0, 400);
@@ -314,6 +346,8 @@ test('Modern preset focuses natively, highlights without (sele), resets on blank
   const resetAgain = await waitForCameraIdle(page);
   expect(cameraDelta(resetAgain, reset)).toBeLessThan(0.05);
   expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+  // (sele) was already empty: the second blank click adds no undo entry.
+  expect(await undoDepth(page)).toBe(depthBefore + 2);
 
   expect(pageErrors).toEqual([]);
 });
@@ -388,8 +422,7 @@ test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, a
   // back with no undo entry left behind, and the camera focuses.
   const depthBefore = await undoDepth(page);
   const cameraBefore = await cameraSnapshot(page);
-  await page.mouse.click(atom.x, atom.y);
-  await page.mouse.click(atom.x, atom.y);
+  await fastDoubleClick(page, atom.x, atom.y);
   await expect
     .poll(async () => cameraDelta(await cameraSnapshot(page), cameraBefore), { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0.5);
@@ -438,6 +471,7 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
 
   // The click immediately after a middle-drag pan must still reach Mol* and
   // focus the camera natively (a stale mouseup suppression would swallow it).
+  // Modern clicks also select the clicked residue into (sele).
   const atomAfterMiddlePan = await findAtomPointByHit(page);
   const beforeMiddlePanClick = after;
   await page.mouse.click(atomAfterMiddlePan.x, atomAfterMiddlePan.y);
@@ -445,7 +479,7 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .poll(async () => cameraDelta(await cameraSnapshot(page), beforeMiddlePanClick), { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
-  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+  expect((await getState(page)).selection.residueCount).toBe(1);
 
   // Shift+left drag pans and must not trigger a Shift+click selection or rotate.
   const beforeShiftPan = after;
@@ -460,7 +494,8 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   after = await cameraSnapshot(page);
   expect(vecDistance(after.target, beforeShiftPan.target)).toBeGreaterThan(0.5);
   expect(Math.abs(vecDistance(after.position, after.target) - panDeltaBefore)).toBeLessThan(0.5);
-  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+  // The Shift+drag pan must not alter the (sele) left by the previous click.
+  expect((await getState(page)).selection.residueCount).toBe(1);
 
   // The first click after a Shift+left pan must not be swallowed by Mol*'s
   // InputObserver staying in the drag state.
@@ -471,7 +506,7 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .poll(async () => cameraDelta(await cameraSnapshot(page), beforeShiftPanClick), { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
-  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+  expect((await getState(page)).selection.residueCount).toBe(1);
 
   // Wheel zoom changes the camera distance.
   before = after;
@@ -489,7 +524,8 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('context-menu')).toHaveCount(0);
 
-  // Right drag beyond 4px pans the camera and must not open the menu.
+  // Right drag beyond 4px pans the camera and must not open the menu or
+  // change the selection left by the previous Modern atom click.
   const beforeRightDrag = await cameraSnapshot(page);
   await page.mouse.move(blank.x, blank.y);
   await page.mouse.down({ button: 'right' });
@@ -499,7 +535,13 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   await expect(page.getByTestId('context-menu')).toHaveCount(0);
   const afterRightDrag = await cameraSnapshot(page);
   expect(vecDistance(afterRightDrag.target, beforeRightDrag.target)).toBeGreaterThan(0.5);
-  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+  expect((await getState(page)).selection.residueCount).toBe(1);
+
+  // Clear (sele) with a Modern blank click so the PyMOL section starts empty.
+  const clearBlank = await blankPoint(page);
+  await page.mouse.click(clearBlank.x, clearBlank.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
+  await waitForCameraIdle(page);
 
   // PyMOL preset: after a Shift+left pan, the next click still selects.
   await page.getByTestId('mouse-preset').click();

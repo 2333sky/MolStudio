@@ -219,7 +219,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
     compatibility: 'approximate',
     phase: 'p0',
     details:
-      'Supported fields: resn, resi, chain, name, elem, object. Format forms: field expression joined with +, quoted literal, PyMOL-style template "..." % (field, ...) with %s/%d/%i/%f/%g, or "" to clear. Use sele for the current selection.',
+      'Supported fields: resn, resi, chain, name, elem, object, b, q, oneletter. Format forms: field expression joined with +, quoted literal, PyMOL-style template "..." % (field, ...) with %s/%d/%i/%f/%g, or "" to clear. Use sele for the current selection.',
     handler: labelHandler,
   },
   {

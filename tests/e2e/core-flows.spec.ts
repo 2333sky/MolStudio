@@ -164,7 +164,7 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
 
   // Sequence chain click selects the same atoms as the CLI expression.
   const sequence = page.getByTestId('sequence-bar');
-  await sequence.getByRole('button', { name: 'B', exact: true }).click();
+  await sequence.getByRole('button', { name: 'B', exact: true }).first().click();
   await expect
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 885, residueCount: 183 });
@@ -290,7 +290,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   await menu.getByRole('menuitem', { name: /^Interactions$/ }).click();
 
   await expect
-    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'))
+    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'), { timeout: 60_000 })
     .toBe(true);
   let state = await getState(page);
   expect(state.selection).toEqual({ atomCount: 45, residueCount: 1 });

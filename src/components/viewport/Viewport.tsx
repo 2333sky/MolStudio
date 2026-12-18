@@ -45,7 +45,7 @@ const MEASURE_LABEL: Record<MeasurementKind, string> = {
 const MEASURE_KINDS: readonly MeasurementKind[] = ['distance', 'angle', 'dihedral'];
 
 const MOUSE_PRESET_DETAIL: Record<MousePreset, string> = {
-  modern: 'Click = focus + highlight (no sele) · Shift+click adds to (sele)',
+  modern: 'Click selects residue (sele) + native focus/interactions · blank click clears · Shift+click adds',
   pymol: 'Click toggles (sele) · double-click (250 ms) rolls back and focuses',
 };
 

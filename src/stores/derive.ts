@@ -13,6 +13,7 @@ import {
 } from '../domain/state';
 import type {
   AnalysisResultView,
+  ChainSequenceView,
   CommandSource,
   ConsoleEntry,
   ContextMenuState,
@@ -29,6 +30,7 @@ import type {
   SelectMode,
   ResultColumn,
   SelectionSummary,
+  SequenceResidueView,
   SnapInfo,
   StudioObject,
   StudioViewState,
@@ -37,6 +39,7 @@ import type {
   ToolId,
 } from '../domain/types';
 import { countSelectionResidues } from '../selection/evaluate';
+import { residueOneLetter } from '../domain/constants';
 import { computeMeasurement } from '../tools/geometry';
 import { listRecipes } from '../tools/recipes';
 import type {
@@ -347,8 +350,28 @@ export function deriveView(input: DeriveInput): StudioViewState {
     residues += obj.residueCount;
   }
   const chains: StudioViewState['chains'] = [];
+  const sequences: ChainSequenceView[] = [];
   for (const obj of domain.objects) {
     const sel = domain.currentSelection.get(obj.id);
+    const residueMaps = new Map<string, Map<string, SequenceResidueView>>();
+    for (const chain of obj.chains) residueMaps.set(chain, new Map());
+    for (const atom of obj.atoms) {
+      if (atom.isSolvent) continue;
+      const residues = residueMaps.get(atom.chain);
+      if (!residues) continue;
+      let entry = residues.get(atom.residueKey);
+      if (!entry) {
+        entry = {
+          resi: atom.resi,
+          resn: atom.resn,
+          code: residueOneLetter(atom.resn),
+          selected: false,
+          polymer: atom.isPolymer,
+        };
+        residues.set(atom.residueKey, entry);
+      }
+      if (sel?.has(atom.key)) entry.selected = true;
+    }
     for (const chain of obj.chains) {
       let atomCount = 0;
       let selectedAtomCount = 0;
@@ -358,6 +381,10 @@ export function deriveView(input: DeriveInput): StudioViewState {
         if (sel?.has(atom.key)) selectedAtomCount++;
       }
       if (atomCount > 0) chains.push({ objectId: obj.id, chain, atomCount, selectedAtomCount });
+      const residues = residueMaps.get(chain);
+      if (residues && residues.size > 0) {
+        sequences.push({ objectId: obj.id, chain, residues: [...residues.values()] });
+      }
     }
   }
   const recipes = listRecipes({ objects: domain.objects, currentSelection: domain.currentSelection });
@@ -369,6 +396,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     objects,
     outliner: deriveOutliner(domain),
     chains,
+    sequences,
     namedSelections,
     selection,
     results,

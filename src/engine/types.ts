@@ -88,6 +88,11 @@ export interface ViewerPointerInfo {
   altKey: boolean;
   metaKey: boolean;
   hit?: ViewerAtomHit;
+  /**
+   * Epoch-ms time of the underlying DOM pointerup, independent of when the
+   * click handler actually runs (a busy render thread can delay handlers).
+   */
+  timeStamp?: number;
 }
 
 export type ViewerInteractionPointer = ViewerPointerInfo;
@@ -135,6 +140,17 @@ export interface ViewerFoundAtom {
   distance: number;
 }
 
+/** One ligand–environment contact computed by Mol*'s native NCI providers. */
+export interface ViewerNativeInteraction {
+  category: string;
+  ligandObjectId: string;
+  ligandKey: string;
+  partnerObjectId: string;
+  partnerKey: string;
+  /** Closest heavy-atom distance between the two interaction features (Å). */
+  distance: number;
+}
+
 export interface ViewerPort {
   mount(container: HTMLElement, callbacks: ViewerCallbacks): Promise<void>;
   unmount(): Promise<void>;
@@ -153,6 +169,21 @@ export interface ViewerPort {
   setPointerIntent(intent: ViewerPointerIntent): void;
   capturePng(options?: ViewerCaptureOptions): Promise<void>;
   setXRay(selection: Map<string, Set<string>> | null): void;
+  /**
+   * Project the domain (sele) into Mol*'s native selection manager so the
+   * native SelectLoci behavior renders the persistent selection mark.
+   * Optional: headless fakes may omit it.
+   */
+  setSelection?(selection: Map<string, Set<string>> | null): void;
+  /**
+   * Compute ligand–environment contacts with Mol*'s native non-covalent
+   * interaction providers (H-bonds, ionic, hydrophobic, metal, …).
+   * Optional: headless fakes fall back to the domain heuristic.
+   */
+  computeInteractions?(
+    ligand: Map<string, Set<string>>,
+    cutoff: number,
+  ): Promise<ViewerNativeInteraction[]>;
 
   pickAtomAt(cssX: number, cssY: number): ViewerAtomHit | undefined;
   findAtom(request: ViewerFindAtomRequest): ViewerFoundAtom | undefined;

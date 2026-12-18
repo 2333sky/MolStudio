@@ -710,22 +710,25 @@ describe('StudioSession core', () => {
     session.setActiveTool(null);
     await session.clearSelection();
 
-    // Modern single click never writes (sele) or an xray preview; focus and
-    // transient highlight are handled natively by the Mol* adapter.
-    const xrayBefore = viewer.xrayCalls.length;
+    // Modern single click mirrors native Mol*: it selects the clicked residue
+    // into (sele); focus and the persistent mark are handled natively by the
+    // Mol* adapter. The viewer sync may re-apply transient state, but it must
+    // stay a null X-Ray (no hover preview) and never move the camera.
     const focusBefore = viewer.focused.length;
-    const undoBefore = session.getView().canUndo;
     callbacks.onClick(pointerInfo({ hit: hitFor('1hsg', 'B:1:MK1:C1') }));
     await settle();
-    expect(session.getView().selection.atomCount).toBe(0);
-    expect(viewer.xrayCalls.length).toBe(xrayBefore);
+    const modernSelection = session.getView().selection;
+    expect(modernSelection.atomCount).toBeGreaterThan(0);
+    expect(modernSelection.members.find((m) => m.objectId === '1hsg')?.keys).toContain('B:1:MK1:C1');
+    expect(viewer.xrayCalls.at(-1)).toBeNull();
     expect(viewer.focused.length).toBe(focusBefore);
-    expect(session.getView().canUndo).toBe(undoBefore);
+    expect(session.getView().canUndo).toBe(true);
 
+    // Blank click deselects everything, like Mol*'s clickDeselectAllOnEmpty.
     callbacks.onClick(pointerInfo());
     await settle();
     expect(session.getView().selection.atomCount).toBe(0);
-    expect(viewer.xrayCalls.length).toBe(xrayBefore);
+    expect(viewer.xrayCalls.at(-1)).toBeNull();
   });
 
   it('toggles the PyMOL selection on click and rolls back within the 250 ms double-click window', async () => {
