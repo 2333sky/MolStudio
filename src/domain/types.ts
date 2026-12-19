@@ -202,6 +202,8 @@ export interface OverlayInfo {
   kind: 'measurement' | 'pocket' | 'interactions' | 'selection' | 'superpose';
   visible: boolean;
   resultId?: string;
+  /** Whether per-contact distance labels are drawn in 3D (interactions only). */
+  showLabels?: boolean;
 }
 
 export interface ConsoleEntry {
@@ -458,6 +460,7 @@ export interface StudioApi {
 
   // Results & overlays
   toggleOverlay(overlayId: string): void;
+  toggleOverlayLabels(overlayId: string): void;
   deleteOverlay(overlayId: string): Promise<void>;
   deleteResult(resultId: string): Promise<void>;
   setActiveResult(resultId: string): void;

@@ -672,23 +672,28 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
         continue;
       }
       if (i + 1 >= template.length) throw new Error('label: trailing % in template.');
-      const next = template[i + 1];
-      if (next === '%') {
+      if (template[i + 1] === '%') {
         pieces.push('%');
         i++;
         continue;
       }
-      if (!/[sdifg]/.test(next)) {
-        throw new Error(`label: unsupported format specifier '%${next}' in template.`);
+      // Accept full printf specifiers (e.g. %1.2f, %-8s) like PyMOL; the field
+      // value is substituted verbatim (b/q are already formatted to 2 dp).
+      const specMatch = /^%[-+ #0]*\d*(?:\.\d+)?[sdifg]/.exec(template.slice(i));
+      if (!specMatch) {
+        throw new Error(
+          `label: unsupported format specifier '${template.slice(i, i + 4)}' in template.`,
+        );
       }
       if (fieldIndex >= fields.length) {
         throw new Error(
           `label: template has more placeholders than fields (expected ${fields.length}).`,
         );
       }
+      const conv = specMatch[0][specMatch[0].length - 1];
       const marker = `\u0000${fieldIndex++}\u0000`;
-      pieces.push(`%${next}`, marker);
-      i++;
+      pieces.push(`%${conv}`, marker);
+      i += specMatch[0].length - 1;
     }
     if (fieldIndex !== fields.length) {
       throw new Error(

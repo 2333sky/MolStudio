@@ -1,5 +1,5 @@
 import type { StudioViewState } from '@/domain/types';
-import { COLOR_PALETTE, REP_INFO } from '@/domain/constants';
+import { PYMOL_COLOR_SWATCHES, REP_INFO } from '@/domain/constants';
 
 /**
  * UI-side completion catalogue mirroring docs/plan-v0.4.md §7.1 and §17.1.
@@ -198,7 +198,7 @@ function repItems(token: string): CompletionItem[] {
 
 function colorItems(token: string, kind: CompletionKind): CompletionItem[] {
   const query = token.toLowerCase();
-  return COLOR_PALETTE.filter(
+  return PYMOL_COLOR_SWATCHES.filter(
     (color) => color.name.startsWith(query) || color.label.toLowerCase().startsWith(query),
   ).map((color) => ({
     value: color.name,

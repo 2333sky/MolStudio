@@ -3305,6 +3305,15 @@ export class StudioSession implements StudioApi {
     }, true);
   }
 
+  toggleOverlayLabels(overlayId: string): void {
+    this.runDomainMutation((work) => {
+      const overlay = work.overlays.find((item) => item.id === overlayId);
+      if (!overlay || overlay.kind !== 'interactions') return false;
+      overlay.showLabels = !overlay.showLabels;
+      return true;
+    }, true);
+  }
+
   async deleteOverlay(overlayId: string): Promise<void> {
     this.runDomainMutation((work) => {
       const idx = work.overlays.findIndex((item) => item.id === overlayId);

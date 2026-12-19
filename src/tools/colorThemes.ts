@@ -1,7 +1,7 @@
 import type { AtomSelection } from '../domain/atoms';
 import { ensureColors, findObject, type DomainState } from '../domain/state';
 
-export const COLOR_THEMES = ['chain', 'element', 'ss', 'bfactor', 'plddt'] as const;
+export const COLOR_THEMES = ['chain', 'element', 'ss', 'bfactor', 'plddt', 'spectrum', 'auto'] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number];
 
 const CHAIN_PALETTE = [
@@ -53,6 +53,23 @@ const ELEMENT_COLORS: Record<string, string> = {
 
 const BFACTOR_STOPS = ['#3b82f6', '#22d3ee', '#22c55e', '#facc15', '#ef4444'];
 
+/** PyMOL `spectrum` rainbow: blue (N-terminus) → red (C-terminus). */
+const SPECTRUM_STOPS = ['#0000ff', '#00ffff', '#00ff00', '#ffff00', '#ff0000'];
+
+/**
+ * PyMOL's auto-color cycle (AutoColor[] in layer1/Color.cpp): each object's
+ * carbon atoms take the next color, other elements keep their CPK colors.
+ */
+const AUTO_PALETTE = [
+  '#33ff33', '#00ffff', '#ff33cc', '#ffff00', '#ff9999', '#e6e6e6',
+  '#8080ff', '#ff8000', '#80ff80', '#1a9999', '#ff0080', '#ffde5e',
+  '#8c4099', '#b4b4b4', '#0080ff', '#c4b200', '#8cb266', '#00bfbf',
+  '#b28080', '#fcd1a6', '#ff8080', '#ffbfde', '#80ffff', '#ffff80',
+  '#00ff80', '#3380cc', '#d93380', '#bfff40', '#ff80ff', '#d9d9ff',
+  '#40ffbf', '#b88c4c', '#339933', '#66b2b2', '#ba8c85', '#85bf00',
+  '#b24d66', '#818181', '#4040a6', '#a6522b',
+];
+
 const PLDDT_BINS: { min: number; color: string }[] = [
   { min: 90, color: '#0053d6' },
   { min: 70, color: '#65b0f6' },
@@ -86,16 +103,21 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${part(r)}${part(g)}${part(b)}`;
 }
 
+function rampColor(stops: string[], t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const scaled = clamped * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(scaled));
+  const f = scaled - i;
+  const [r1, g1, b1] = hexToRgb(stops[i]);
+  const [r2, g2, b2] = hexToRgb(stops[i + 1]);
+  return rgbToHex(r1 + (r2 - r1) * f, g1 + (g2 - g1) * f, b1 + (b2 - b1) * f);
+}
+
 function bfactorColor(bfactor: number, min: number, max: number): string {
   if (!Number.isFinite(bfactor)) return '#94a3b8';
   const span = max - min;
   const t = span > 1e-9 ? Math.max(0, Math.min(1, (bfactor - min) / span)) : 0.5;
-  const scaled = t * (BFACTOR_STOPS.length - 1);
-  const i = Math.min(BFACTOR_STOPS.length - 2, Math.floor(scaled));
-  const f = scaled - i;
-  const [r1, g1, b1] = hexToRgb(BFACTOR_STOPS[i]);
-  const [r2, g2, b2] = hexToRgb(BFACTOR_STOPS[i + 1]);
-  return rgbToHex(r1 + (r2 - r1) * f, g1 + (g2 - g1) * f, b1 + (b2 - b1) * f);
+  return rampColor(BFACTOR_STOPS, t);
 }
 
 function plddtColor(bfactor: number): string {
@@ -193,6 +215,45 @@ export function applyThemeColors(
     }
   }
 
+  // spectrum theme: rainbow along each chain's residue order (N→C), matching
+  // PyMOL's `spectrum count`. Residues are ranked by resSeq within the chain.
+  const spectrumRank = new Map<string, number>();
+  if (theme === 'spectrum') {
+    const byChain = new Map<string, { objId: string; residueKey: string; resSeq: number }[]>();
+    for (const [objId, keys] of target) {
+      const obj = findObject(state, objId);
+      if (!obj) continue;
+      const seen = new Set<string>();
+      for (const key of keys) {
+        const atom = obj.byKey.get(key);
+        if (!atom || seen.has(atom.residueKey)) continue;
+        seen.add(atom.residueKey);
+        const ck = `${objId}|${atom.chain}`;
+        const list = byChain.get(ck);
+        const entry = { objId, residueKey: atom.residueKey, resSeq: atom.resSeq };
+        if (list) list.push(entry);
+        else byChain.set(ck, [entry]);
+      }
+    }
+    for (const list of byChain.values()) {
+      list.sort((a, b) => a.resSeq - b.resSeq);
+      const n = list.length;
+      list.forEach((entry, i) => {
+        spectrumRank.set(`${entry.objId}|${entry.residueKey}`, n > 1 ? i / (n - 1) : 0);
+      });
+    }
+  }
+
+  // auto theme: each object's carbon takes the next PyMOL auto-color; other
+  // elements keep their CPK colors (util.color_objs on elem C).
+  const autoCarbon = new Map<string, string>();
+  if (theme === 'auto') {
+    const objIds = [...target.keys()];
+    objIds.forEach((objId, i) => {
+      autoCarbon.set(objId, AUTO_PALETTE[i % AUTO_PALETTE.length]);
+    });
+  }
+
   for (const [objId, keys] of target) {
     const obj = findObject(state, objId);
     if (!obj) continue;
@@ -215,6 +276,15 @@ export function applyThemeColors(
           break;
         case 'plddt':
           color = plddtColor(atom.bfactor);
+          break;
+        case 'spectrum':
+          color = rampColor(SPECTRUM_STOPS, spectrumRank.get(`${objId}|${atom.residueKey}`) ?? 0);
+          break;
+        case 'auto':
+          color =
+            (atom.elem || '').toUpperCase() === 'C'
+              ? (autoCarbon.get(objId) ?? AUTO_PALETTE[0])
+              : (ELEMENT_COLORS[(atom.elem || '').toUpperCase()] ?? '#94a3b8');
           break;
       }
       entries.push({ objId, key, color: color! });

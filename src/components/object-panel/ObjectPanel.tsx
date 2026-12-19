@@ -509,7 +509,7 @@ export function ObjectPanel() {
                     ? `Hide for ${displayLabel(popoverRow)}`
                     : `Label for ${displayLabel(popoverRow)}`
           }
-          width={popover.kind === 'C' ? 248 : 244}
+          width={popover.kind === 'C' ? 292 : 244}
         >
           <RowPopoverContent
             row={popoverRow}
@@ -667,42 +667,44 @@ function RowPopoverContent({
   }
 
   if (kind === 'L') {
-    const labelOptions: { field: string; label: string }[] = [
-      { field: 'resn+resi', label: 'Residue name + number' },
-      { field: 'resn', label: 'Residue name' },
-      { field: 'resi', label: 'Residue number' },
-      { field: 'chain', label: 'Chain' },
-      { field: 'name', label: 'Atom name' },
-      { field: 'elem', label: 'Element' },
-      { field: 'oneletter', label: 'One-letter code' },
-      { field: 'b', label: 'B-factor' },
-      { field: 'q', label: 'Occupancy' },
+    // PyMOL's L (label) menu — mol_labels in modules/pymol/menu.py — as plain
+    // text items, each running the matching `label` command.
+    const labelOptions: { expr: string; label: string }[] = [
+      { expr: 'resn+"-"+resi', label: 'residues' },
+      { expr: 'oneletter+resi', label: 'residues (oneletter)' },
+      { expr: 'chain', label: 'chains' },
+      { expr: 'name', label: 'atom name' },
+      { expr: 'elem', label: 'element symbol' },
+      { expr: 'resn', label: 'residue name' },
+      { expr: 'oneletter', label: 'one letter code' },
+      { expr: 'resi', label: 'residue identifier' },
+      { expr: 'chain', label: 'chain identifier' },
+      { expr: '"%1.2f"%(b)', label: 'b-factor' },
+      { expr: '"%1.2f"%(q)', label: 'occupancy' },
     ];
     return (
       <div className='ms-menu'>
         <div className='ms-menu__heading'>Label {display}</div>
-        {labelOptions.map((option) => (
-          <MenuButton
-            key={option.field}
-            icon={<span className='ms-menu__texticon'>{option.field}</span>}
-            label={option.label}
-            onClick={() => {
-              onClose();
-              void runCommandFromUi(`label ${labelTarget}, ${option.field}`, 'gui');
-            }}
-          />
-        ))}
-        <div className='ms-menu__divider' role='separator' />
         <MenuButton
           icon={<X size={16} />}
-          label='Clear labels'
-          detail='empty expr'
+          label='clear'
           onClick={() => {
             onClose();
             void runCommandFromUi(`label ${labelTarget}, ""`, 'gui');
           }}
         />
-        <p className='ms-menu__note'>Runs `label` through the command layer.</p>
+        <div className='ms-menu__divider' role='separator' />
+        {labelOptions.map((option, index) => (
+          <MenuButton
+            key={`${option.label}-${index}`}
+            icon={<Tag size={16} />}
+            label={option.label}
+            onClick={() => {
+              onClose();
+              void runCommandFromUi(`label ${labelTarget}, ${option.expr}`, 'gui');
+            }}
+          />
+        ))}
       </div>
     );
   }

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Activity } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { safeCall } from '@/app/actions';
@@ -23,6 +24,10 @@ export function SequenceBar() {
 
   const selectionActive = selection.atomCount > 0;
 
+  // PyMOL-style range anchor: the last plain-clicked residue index per chain.
+  // Shift+click selects every residue between the anchor and the clicked one.
+  const anchorRef = useRef<Map<string, number>>(new Map());
+
   const selectChain = (objectId: string, chain: string) => {
     void safeCall(
       () =>
@@ -35,16 +40,38 @@ export function SequenceBar() {
     );
   };
 
-  const selectResidue = (objectId: string, chain: string, resi: string, add: boolean) => {
+  const selectResidue = (
+    objectId: string,
+    chain: string,
+    residues: { resi: string }[],
+    index: number,
+    shift: boolean,
+  ) => {
+    const anchorKey = `${objectId}:${chain}`;
+    const anchor = anchorRef.current.get(anchorKey);
+    const useRange = shift && anchor !== undefined && anchor !== index;
+    const lo = useRange ? Math.min(anchor!, index) : index;
+    const hi = useRange ? Math.max(anchor!, index) : index;
+    const resiExpr =
+      lo === hi
+        ? quoteSel(residues[lo].resi)
+        : `${residues[lo].resi}-${residues[hi].resi}`;
+    const label =
+      lo === hi
+        ? `Residue ${chain}:${residues[lo].resi}`
+        : `Residues ${chain}:${residues[lo].resi}-${residues[hi].resi}`;
+    // A plain click (or a shift-click without an anchor) moves the anchor;
+    // a range selection keeps the anchor so further shift-clicks re-range.
+    if (!useRange) anchorRef.current.set(anchorKey, index);
     void safeCall(
       () =>
         studioApi.selectTarget(
           {
             kind: 'expression',
-            expression: `(object ${quoteSel(objectId)} and chain ${quoteSel(chain)} and resi ${quoteSel(resi)})`,
-            label: `Residue ${chain}:${resi}`,
+            expression: `(object ${quoteSel(objectId)} and chain ${quoteSel(chain)} and resi ${resiExpr})`,
+            label,
           },
-          add ? 'add' : 'replace',
+          'replace',
         ),
       'Select residue',
     );
@@ -152,8 +179,8 @@ export function SequenceBar() {
                           )}
                           aria-label={`${residue.resn} ${seq.chain}:${residue.resi}`}
                           aria-pressed={residue.selected}
-                          title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select, Shift+click to add`}
-                          onClick={(event) => selectResidue(seq.objectId, seq.chain, residue.resi, event.shiftKey)}
+                          title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select residue, Shift+click for range`}
+                          onClick={(event) => selectResidue(seq.objectId, seq.chain, seq.residues, index, event.shiftKey)}
                         >
                           {residue.code}
                         </button>

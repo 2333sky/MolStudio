@@ -53,7 +53,9 @@ function expectWhitePixel(pixel: [number, number, number]): void {
 test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHLC', async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  // Native interaction visuals run a second full NCI pass (ComputeContacts) on
+  // top of the Results-table computation; under software GL this needs headroom.
+  test.setTimeout(300_000);
   await openApp(page);
   await loadStructure(page);
   await runScript(page, SURFACE_13_1);
@@ -131,6 +133,23 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   await expect
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.visible)
     .toBe(true);
+
+  // The native interactions table exposes both distance and angle columns.
+  await expect(resultsPanel.locator('thead')).toContainText('Distance');
+  await expect(resultsPanel.locator('thead')).toContainText('Angle');
+
+  // The label toggle draws per-contact bond-length labels in the 3D scene.
+  const labelToggle = page.getByTestId('result-overlay-labels');
+  await expect(labelToggle).toHaveAttribute('aria-pressed', 'false');
+  await labelToggle.click();
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(true);
+  await expect(labelToggle).toHaveAttribute('aria-pressed', 'true');
+  await labelToggle.click();
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(false);
 
   // T26: while Results is open, right-panel ASHLC object toggle and Rep Chip removal work.
   const objectItem = page.locator(

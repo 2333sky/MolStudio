@@ -33,6 +33,8 @@ export interface ViewerOverlaySegment {
   from: ViewerAtomRef;
   to: ViewerAtomRef;
   label?: string;
+  /** Optional value text (e.g. "3.42 Å") drawn at the segment midpoint. */
+  text?: string;
   dashed?: boolean;
 }
 
@@ -62,6 +64,10 @@ export interface ViewerProjectionOverlay {
   label: string;
   segments: ViewerOverlaySegment[];
   markers: ViewerOverlayMarker[];
+  /** Ligand selection for native interaction visuals (interactions only). */
+  ligand?: Map<string, Set<string>>;
+  cutoff?: number;
+  showLabels?: boolean;
 }
 
 export interface ViewerProjection {

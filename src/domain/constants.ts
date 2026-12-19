@@ -39,7 +39,7 @@ export const COLOR_PALETTE: ColorSwatch[] = [
 /**
  * Additional PyMOL built-in color names accepted by the command layer but not
  * shown in the compact UI swatch grid. Values are the 8-bit quantization of
- * PyMOL 3.2's float RGB tuples (same convention as COLOR_PALETTE).
+ * PyMOL's float RGB tuples (layer1/Color.cpp, `(int)(255*f + 0.49999)`).
  */
 export const EXTRA_COLOR_MAP: Record<string, string> = {
   violet: '#ff80ff',
@@ -58,6 +58,168 @@ export const EXTRA_COLOR_MAP: Record<string, string> = {
   silver: '#c0c0c0',
 };
 
+export interface PyMolColorGroup {
+  id: string;
+  label: string;
+  colors: ColorSwatch[];
+}
+
+const sw = (name: string, hex: string): ColorSwatch => ({
+  name,
+  label: name
+    .replace(/_/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .replace(/\bTv\b/g, 'TV'),
+  hex,
+});
+
+/**
+ * The exact color groups of PyMOL's C (color) menu — `all_colors_list` in
+ * modules/pymol/menu.py — with the official RGB values from layer1/Color.cpp.
+ */
+export const PYMOL_COLOR_GROUPS: PyMolColorGroup[] = [
+  {
+    id: 'reds',
+    label: 'Reds',
+    colors: [
+      sw('red', '#ff0000'),
+      sw('tv_red', '#ff3333'),
+      sw('raspberry', '#b24d66'),
+      sw('darksalmon', '#ba8c85'),
+      sw('salmon', '#ff9999'),
+      sw('deepsalmon', '#ff8080'),
+      sw('warmpink', '#d93380'),
+      sw('firebrick', '#b22121'),
+      sw('ruby', '#993333'),
+      sw('chocolate', '#8e391c'),
+      sw('brown', '#a6522b'),
+    ],
+  },
+  {
+    id: 'greens',
+    label: 'Greens',
+    colors: [
+      sw('green', '#00ff00'),
+      sw('tv_green', '#33ff33'),
+      sw('chartreuse', '#80ff00'),
+      sw('splitpea', '#85bf00'),
+      sw('smudge', '#8cb266'),
+      sw('palegreen', '#a6e5a6'),
+      sw('limegreen', '#00ff80'),
+      sw('lime', '#80ff80'),
+      sw('limon', '#bfff40'),
+      sw('forest', '#339933'),
+    ],
+  },
+  {
+    id: 'blues',
+    label: 'Blues',
+    colors: [
+      sw('blue', '#0000ff'),
+      sw('tv_blue', '#4c4cff'),
+      sw('marine', '#0080ff'),
+      sw('slate', '#8080ff'),
+      sw('lightblue', '#bfbfff'),
+      sw('skyblue', '#3380cc'),
+      sw('purpleblue', '#8000ff'),
+      sw('deepblue', '#4040a6'),
+      sw('density', '#1a1a99'),
+    ],
+  },
+  {
+    id: 'yellows',
+    label: 'Yellows',
+    colors: [
+      sw('yellow', '#ffff00'),
+      sw('tv_yellow', '#ffff33'),
+      sw('paleyellow', '#ffff80'),
+      sw('yelloworange', '#ffde5e'),
+      sw('limon', '#bfff40'),
+      sw('wheat', '#fcd1a6'),
+      sw('sand', '#b88c4c'),
+    ],
+  },
+  {
+    id: 'magentas',
+    label: 'Magentas',
+    colors: [
+      sw('magenta', '#ff00ff'),
+      sw('lightmagenta', '#ff33cc'),
+      sw('hotpink', '#ff0080'),
+      sw('pink', '#ffa6d9'),
+      sw('lightpink', '#ffbfde'),
+      sw('dirtyviolet', '#b28080'),
+      sw('violet', '#ff80ff'),
+      sw('violetpurple', '#8c4099'),
+      sw('purple', '#bf00bf'),
+      sw('deeppurple', '#991a99'),
+    ],
+  },
+  {
+    id: 'cyans',
+    label: 'Cyans',
+    colors: [
+      sw('cyan', '#00ffff'),
+      sw('palecyan', '#ccffff'),
+      sw('aquamarine', '#80ffff'),
+      sw('greencyan', '#40ffbf'),
+      sw('teal', '#00bfbf'),
+      sw('deepteal', '#1a9999'),
+      sw('lightteal', '#66b2b2'),
+    ],
+  },
+  {
+    id: 'oranges',
+    label: 'Oranges',
+    colors: [
+      sw('orange', '#ff8000'),
+      sw('tv_orange', '#ff8c26'),
+      sw('brightorange', '#ffb233'),
+      sw('lightorange', '#ffcc80'),
+      sw('yelloworange', '#ffde5e'),
+      sw('olive', '#c4b200'),
+      sw('deepolive', '#99991a'),
+    ],
+  },
+  {
+    id: 'tints',
+    label: 'Tints',
+    colors: [
+      sw('wheat', '#fcd1a6'),
+      sw('palegreen', '#a6e5a6'),
+      sw('lightblue', '#bfbfff'),
+      sw('paleyellow', '#ffff80'),
+      sw('lightpink', '#ffbfde'),
+      sw('palecyan', '#ccffff'),
+      sw('lightorange', '#ffcc80'),
+      sw('bluewhite', '#d9d9ff'),
+    ],
+  },
+  {
+    id: 'grays',
+    label: 'Grays',
+    colors: [
+      sw('white', '#ffffff'),
+      sw('gray90', '#e8e8e8'),
+      sw('gray80', '#cecece'),
+      sw('gray70', '#b4b4b4'),
+      sw('gray60', '#9b9b9b'),
+      sw('gray50', '#818181'),
+      sw('gray40', '#676767'),
+      sw('gray30', '#4d4d4d'),
+      sw('gray20', '#343434'),
+      sw('gray10', '#1a1a1a'),
+      sw('black', '#000000'),
+    ],
+  },
+];
+
+/** Every named color shown in the PyMOL-style C menu (deduplicated). */
+export const PYMOL_COLOR_SWATCHES: ColorSwatch[] = [
+  ...new Map(PYMOL_COLOR_GROUPS.flatMap((g) => g.colors).map((c) => [c.name, c])).values(),
+];
+
 export const STICK_RADIUS_LIMITS = { min: 0.02, max: 3 } as const;
 
 /** Clamp a persisted/imported stick radius to the supported range (0.02..3 Å). */
@@ -68,6 +230,9 @@ export function clampStickRadius(value: number): number {
 export const COLOR_MAP: Record<string, string> = {
   ...Object.fromEntries(COLOR_PALETTE.map((c) => [c.name.toLowerCase(), c.hex])),
   ...EXTRA_COLOR_MAP,
+  ...Object.fromEntries(PYMOL_COLOR_SWATCHES.map((c) => [c.name.toLowerCase(), c.hex])),
+  gray: '#7f7f7f',
+  grey: '#7f7f7f',
 };
 
 export interface RepInfo {

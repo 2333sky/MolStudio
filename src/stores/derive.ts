@@ -347,6 +347,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     kind: o.kind,
     visible: o.visible,
     resultId: o.resultId,
+    ...(o.showLabels !== undefined ? { showLabels: o.showLabels } : {}),
   }));
   const activeResultId =
     input.activeResultId && domain.results.some((r) => r.id === input.activeResultId)
@@ -507,10 +508,12 @@ function overlaySegments(domain: DomainState, overlayId: string): ViewerOverlayS
         }
       }
       if (ligand && protein) {
+        const distance = row.values.distance;
         segments.push({
           from: ligand,
           to: protein,
           label: String(row.values.interaction ?? ''),
+          text: typeof distance === 'number' ? `${distance.toFixed(2)} Å` : undefined,
           dashed: true,
         });
       }
@@ -593,6 +596,9 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     label: o.label,
     segments: overlaySegments(domain, o.id),
     markers: overlayMarkers(domain, o.id),
+    ...(o.ligand ? { ligand: o.ligand } : {}),
+    ...(o.cutoff !== undefined ? { cutoff: o.cutoff } : {}),
+    ...(o.showLabels !== undefined ? { showLabels: o.showLabels } : {}),
   }));
   const measurements: ViewerMeasurement[] = [];
   for (const m of domain.measurements) {

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { StudioSession } from '@/stores/session';
 import { stripHydrogensFromSource } from '@/domain/sourceTransform';
 import { MORE_CATALOG, MORE_GROUPS, RAIL_TOOLS } from '@/app/toolCatalog';
+import { COLOR_MAP, PYMOL_COLOR_GROUPS, PYMOL_COLOR_SWATCHES } from '@/domain/constants';
+import type { DomainState } from '@/domain/state';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -198,6 +202,36 @@ describe('label command extended fields', () => {
     const bad = await session.executeCommand('label 1hsg, nope');
     expect(bad.status).toBe('error');
   });
+
+  it('accepts every PyMOL L-menu expression, including %1.2f templates', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB_NO_H, '1hsg');
+    const expressions = [
+      'resn+"-"+resi',
+      'oneletter+resi',
+      'chain',
+      'name',
+      'elem',
+      'resn',
+      'oneletter',
+      'resi',
+      '"%1.2f"%(b)',
+      '"%1.2f"%(q)',
+      '""',
+    ];
+    for (const expr of expressions) {
+      const outcome = await session.executeCommand(`label 1hsg, ${expr}`);
+      expect(outcome.status, expr).toBe('ok');
+    }
+    // The b-factor template renders a two-decimal value on the labeled atom.
+    await session.executeCommand('label 1hsg, "%1.2f"%(b)');
+    const texts: string[] = [];
+    for (const perObject of domainOf(session).labels.values()) {
+      for (const text of perObject.values()) texts.push(text);
+    }
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.some((t) => /^\d+\.\d{2}$/.test(t))).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -217,6 +251,94 @@ describe('More panel catalog dedupe', () => {
     expect(MORE_CATALOG.length).toBeGreaterThan(grouped.length);
     for (const id of railIds) {
       expect(MORE_CATALOG.some((tool) => tool.id === id)).toBe(true);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PyMOL color menu palette
+// ---------------------------------------------------------------------------
+
+describe('PyMOL color groups', () => {
+  it('exposes the nine PyMOL ramp groups with unique named swatches', () => {
+    const ids = PYMOL_COLOR_GROUPS.map((g) => g.id);
+    expect(ids).toEqual([
+      'reds', 'greens', 'blues', 'yellows', 'magentas', 'cyans', 'oranges', 'tints', 'grays',
+    ]);
+    for (const group of PYMOL_COLOR_GROUPS) {
+      expect(group.colors.length).toBeGreaterThan(0);
+      for (const color of group.colors) {
+        expect(color.hex).toMatch(/^#[0-9a-f]{6}$/i);
+      }
+    }
+    // Swatches are de-duplicated by name.
+    const swatchNames = PYMOL_COLOR_SWATCHES.map((c) => c.name);
+    expect(new Set(swatchNames).size).toBe(swatchNames.length);
+  });
+
+  it('resolves PyMOL color names (including gray/grey) through COLOR_MAP', () => {
+    expect(COLOR_MAP['tv_green']).toBe('#33ff33');
+    expect(COLOR_MAP['tv_blue']).toBe('#4c4cff');
+    expect(COLOR_MAP['tv_red']).toBe('#ff3333');
+    expect(COLOR_MAP['gray']).toBe('#7f7f7f');
+    expect(COLOR_MAP['grey']).toBe('#7f7f7f');
+    // Every swatch name is command-resolvable.
+    for (const swatch of PYMOL_COLOR_SWATCHES) {
+      expect(COLOR_MAP[swatch.name.toLowerCase()]).toBe(swatch.hex);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Native interactions overlay: distance + angle columns, label toggle
+// ---------------------------------------------------------------------------
+
+function domainOf(session: StudioSession): DomainState {
+  return (session as unknown as { domain: DomainState }).domain;
+}
+
+describe('interactions overlay native plumbing', () => {
+  it('records ligand/cutoff/showLabels on the overlay and exposes an angle column', async () => {
+    const session = new StudioSession();
+    const text = readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/1hsg.pdb'), 'utf8');
+    const loaded = await session.openPdbText(text, '1hsg');
+    expect(loaded.status).toBe('ok');
+    const outcome = await session.executeCommand('interactions resn MK1, 5');
+    expect(outcome.status).toBe('ok');
+
+    const domain = domainOf(session);
+    const result = domain.results.find((r) => r.tool === 'interactions');
+    expect(result).toBeTruthy();
+    expect(result!.columns.map((c) => c.key)).toContain('angle');
+    expect(result!.columns.map((c) => c.key)).toContain('distance');
+    expect(result!.rows.length).toBeGreaterThan(0);
+    for (const row of result!.rows) {
+      expect(row.values).toHaveProperty('angle');
+      expect(typeof row.values.distance).toBe('number');
+    }
+
+    const overlay = domain.overlays.find((o) => o.kind === 'interactions');
+    expect(overlay).toBeTruthy();
+    expect(overlay!.ligand).toBeTruthy();
+    expect(overlay!.cutoff).toBe(4); // effective hbond-limited cutoff
+    expect(overlay!.showLabels).toBe(false);
+
+    // The label toggle flips showLabels and is undoable.
+    session.toggleOverlayLabels(overlay!.id);
+    expect(domainOf(session).overlays.find((o) => o.id === overlay!.id)!.showLabels).toBe(true);
+    session.toggleOverlayLabels(overlay!.id);
+    expect(domainOf(session).overlays.find((o) => o.id === overlay!.id)!.showLabels).toBe(false);
+  });
+
+  it('ignores label toggles for non-interaction overlays', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB_NO_H, '1hsg');
+    await session.executeCommand('pocket resn MK1, 5').catch(() => undefined);
+    const domain = domainOf(session);
+    const pocket = domain.overlays.find((o) => o.kind === 'pocket');
+    if (pocket) {
+      session.toggleOverlayLabels(pocket.id);
+      expect(domainOf(session).overlays.find((o) => o.id === pocket.id)!.showLabels).toBeUndefined();
     }
   });
 });

@@ -1,48 +1,6 @@
 import { useState } from 'react';
 import { Check, ChevronDown, ChevronRight, CircleAlert } from 'lucide-react';
-import { COLOR_PALETTE } from '@/domain/constants';
-
-export interface ColorThemeOption {
-  id: string;
-  label: string;
-  hint: string;
-  swatch: string;
-  needsPlddt?: boolean;
-}
-
-export const COLOR_THEMES: ColorThemeOption[] = [
-  {
-    id: 'chain',
-    label: 'Chain',
-    hint: 'Color each chain distinctly',
-    swatch: 'linear-gradient(90deg, #60a5fa, #34d399, #fbbf24, #f472b6)',
-  },
-  {
-    id: 'element',
-    label: 'Element',
-    hint: 'CPK colors by element',
-    swatch: 'linear-gradient(90deg, #94a3b8, #f87171, #60a5fa, #fbbf24)',
-  },
-  {
-    id: 'ss',
-    label: 'Secondary structure',
-    hint: 'Helix / sheet / loop',
-    swatch: 'linear-gradient(90deg, #f87171, #fbbf24, #34d399)',
-  },
-  {
-    id: 'bfactor',
-    label: 'B-factor',
-    hint: 'Experimental temperature factor',
-    swatch: 'linear-gradient(90deg, #1d4ed8, #e2e8f0, #dc2626)',
-  },
-  {
-    id: 'plddt',
-    label: 'pLDDT',
-    hint: 'Predicted confidence — requires pLDDT data',
-    swatch: 'linear-gradient(90deg, #f97316, #fde047, #67e8f9, #1d4ed8)',
-    needsPlddt: true,
-  },
-];
+import { PYMOL_COLOR_GROUPS, PYMOL_COLOR_SWATCHES } from '@/domain/constants';
 
 /** CPK-style badge colors and names for the per-element coloring rows. */
 const ELEMENT_INFO: Record<string, { name: string; hex: string }> = {
@@ -102,6 +60,12 @@ interface ColorMenuContentProps {
   heading?: string;
 }
 
+/**
+ * PyMOL's C (color) menu: scheme items (by element / by chain / by ss /
+ * spectrum / auto) followed by the nine named-color ramp groups — reds,
+ * greens, blues, yellows, magentas, cyans, oranges, tints, grays — with the
+ * exact PyMOL color names and values.
+ */
 export function ColorMenuContent({
   currentColor,
   colorMixed = false,
@@ -115,6 +79,42 @@ export function ColorMenuContent({
 }: ColorMenuContentProps) {
   const activeHex = currentColor?.toLowerCase() ?? null;
   const [expandedElem, setExpandedElem] = useState<string | null>(null);
+  const [openScheme, setOpenScheme] = useState<'element' | 'spectrum' | null>(null);
+  const hasElementRows = Boolean(elements && elements.length > 0 && onPickElementColor);
+
+  const schemeRow = (
+    id: string,
+    label: string,
+    opts: { expandable?: boolean; hint?: string; disabled?: boolean; onClick?: () => void },
+  ) => {
+    const expanded = openScheme === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        role="menuitem"
+        className="ms-menu__item ms-color-scheme"
+        disabled={opts.disabled}
+        aria-expanded={opts.expandable ? expanded : undefined}
+        title={opts.hint}
+        onClick={() => {
+          if (opts.expandable) {
+            setOpenScheme(expanded ? null : (id as 'element' | 'spectrum'));
+            setExpandedElem(null);
+          } else {
+            opts.onClick?.();
+          }
+        }}
+      >
+        <span className="ms-menu__label">{label}</span>
+        {opts.expandable ? (
+          <span className="ms-color-scheme__chevron" aria-hidden="true">
+            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </span>
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <div className="ms-color-menu">
@@ -128,39 +128,16 @@ export function ColorMenuContent({
           ) : null}
         </div>
       ) : null}
-      <div className="ms-color-grid" role="group" aria-label="Color palette">
-        {COLOR_PALETTE.map((color) => {
-          const active = activeHex === color.hex.toLowerCase() && !colorMixed;
-          return (
-            <button
-              key={color.name}
-              type="button"
-              role="menuitem"
-              className={active ? 'ms-swatch is-active' : 'ms-swatch'}
-              style={{ backgroundColor: color.hex }}
-              title={`${color.label} (${color.name})`}
-              aria-label={`Color ${color.label}`}
-              aria-pressed={active}
-              data-color={color.name}
-              onClick={() => onPickColor(color.name)}
-            >
-              {active ? (
-                <Check
-                  size={16}
-                  strokeWidth={3}
-                  style={{ color: isLightColor(color.hex) ? '#04151d' : '#ffffff' }}
-                />
-              ) : null}
-            </button>
-          );
+
+      <div className="ms-menu" role="group" aria-label="Color schemes">
+        {schemeRow('element', 'by element', {
+          expandable: hasElementRows,
+          hint: hasElementRows ? 'Color each element separately' : 'CPK colors by element',
+          onClick: () => onPickTheme('element'),
         })}
-      </div>
-      {elements && elements.length > 0 && onPickElementColor ? (
-        <>
-          <hr className="ms-menu__divider" />
-          <div className="ms-menu__heading">Color by element</div>
+        {openScheme === 'element' && hasElementRows ? (
           <div className="ms-element-list" role="group" aria-label="Color by element">
-            {elements.map((elem) => {
+            {elements!.map((elem) => {
               const info = elementInfo(elem);
               const expanded = expandedElem === elem;
               return (
@@ -183,9 +160,9 @@ export function ColorMenuContent({
                   </button>
                   {expanded ? (
                     <div className="ms-color-grid ms-color-grid--element" role="group" aria-label={`Color for ${info.name}`}>
-                      {COLOR_PALETTE.map((color) => (
+                      {PYMOL_COLOR_SWATCHES.map((color) => (
                         <button
-                          key={color.name}
+                          key={`${elem}:${color.name}`}
                           type="button"
                           role="menuitem"
                           className="ms-swatch"
@@ -196,7 +173,7 @@ export function ColorMenuContent({
                           data-element={elem}
                           onClick={() => {
                             setExpandedElem(null);
-                            onPickElementColor(elem, color.name);
+                            onPickElementColor!(elem, color.name);
                           }}
                         />
                       ))}
@@ -206,34 +183,97 @@ export function ColorMenuContent({
               );
             })}
           </div>
-        </>
-      ) : null}
-      <hr className="ms-menu__divider" />
-      <div className="ms-menu__heading">Color by property</div>
-      <div className="ms-menu" role="group" aria-label="Color themes">
-        {COLOR_THEMES.map((theme) => {
-          const disabled = Boolean(theme.needsPlddt && !plddtAvailable);
-          return (
+        ) : null}
+        {schemeRow('chain', 'by chain', { hint: 'Color each chain distinctly', onClick: () => onPickTheme('chain') })}
+        {schemeRow('ss', 'by ss', { hint: 'Helix / sheet / loop', onClick: () => onPickTheme('ss') })}
+        {schemeRow('spectrum', 'spectrum', { expandable: true, hint: 'Rainbow and property spectra' })}
+        {openScheme === 'spectrum' ? (
+          <div className="ms-color-spectrum" role="group" aria-label="Spectrum coloring">
             <button
-              key={theme.id}
               type="button"
               role="menuitem"
-              className="ms-menu__item ms-theme-item"
-              disabled={disabled}
-              title={disabled ? 'No pLDDT data in the loaded structure' : theme.hint}
-              onClick={() => onPickTheme(theme.id)}
+              className="ms-menu__item ms-color-scheme"
+              title="Rainbow along the sequence (blue → red)"
+              onClick={() => onPickTheme('spectrum')}
             >
-              <span className="ms-theme-swatch" style={{ background: theme.swatch }} />
-              <span className="ms-theme-text">
-                <span className="ms-menu__label">{theme.label}</span>
-                <span className="ms-theme-hint">
-                  {disabled ? 'No pLDDT data' : theme.hint}
-                </span>
-              </span>
+              <span
+                className="ms-color-spectrum__ramp"
+                style={{ background: 'linear-gradient(90deg, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000)' }}
+                aria-hidden="true"
+              />
+              <span className="ms-menu__label">rainbow</span>
             </button>
-          );
-        })}
+            <button
+              type="button"
+              role="menuitem"
+              className="ms-menu__item ms-color-scheme"
+              title="Experimental temperature factor"
+              onClick={() => onPickTheme('bfactor')}
+            >
+              <span
+                className="ms-color-spectrum__ramp"
+                style={{ background: 'linear-gradient(90deg, #3b82f6, #22d3ee, #22c55e, #facc15, #ef4444)' }}
+                aria-hidden="true"
+              />
+              <span className="ms-menu__label">b-factor</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="ms-menu__item ms-color-scheme"
+              disabled={!plddtAvailable}
+              title={plddtAvailable ? 'Predicted confidence (AlphaFold)' : 'No pLDDT data in the loaded structure'}
+              onClick={() => onPickTheme('plddt')}
+            >
+              <span
+                className="ms-color-spectrum__ramp"
+                style={{ background: 'linear-gradient(90deg, #ff7d45, #ffdb00, #65b0f6, #0053d6)' }}
+                aria-hidden="true"
+              />
+              <span className="ms-menu__label">pLDDT</span>
+            </button>
+          </div>
+        ) : null}
+        {schemeRow('auto', 'auto', { hint: 'PyMOL auto-color: distinct carbon color per object', onClick: () => onPickTheme('auto') })}
       </div>
+
+      <hr className="ms-menu__divider" />
+
+      <div className="ms-color-groups" role="group" aria-label="PyMOL color palette">
+        {PYMOL_COLOR_GROUPS.map((group) => (
+          <div className="ms-color-group" key={group.id} role="group" aria-label={group.label}>
+            <span className="ms-color-group__name">{group.id}</span>
+            <div className="ms-color-group__strip">
+              {group.colors.map((color) => {
+                const active = activeHex === color.hex.toLowerCase() && !colorMixed;
+                return (
+                  <button
+                    key={color.name}
+                    type="button"
+                    role="menuitem"
+                    className={active ? 'ms-swatch ms-swatch--ramp is-active' : 'ms-swatch ms-swatch--ramp'}
+                    style={{ backgroundColor: color.hex }}
+                    title={`${color.label} (${color.name})`}
+                    aria-label={`Color ${color.label}`}
+                    aria-pressed={active}
+                    data-color={color.name}
+                    onClick={() => onPickColor(color.name)}
+                  >
+                    {active ? (
+                      <Check
+                        size={11}
+                        strokeWidth={3}
+                        style={{ color: isLightColor(color.hex) ? '#04151d' : '#ffffff' }}
+                      />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
       {feedback ? (
         <p className="ms-error-text ms-color-menu__feedback" role="alert">
           <CircleAlert size={16} /> {feedback}

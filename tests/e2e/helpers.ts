@@ -44,6 +44,7 @@ export interface E2EState {
     label: string;
     visible: boolean;
     resultId: string | null;
+    showLabels?: boolean;
   }>;
   scriptLines: string[];
   ghostEcho: string | null;
@@ -123,6 +124,7 @@ export async function getState(page: Page): Promise<E2EState> {
         label: o.label,
         visible: Boolean(o.visible),
         resultId: o.resultId ?? null,
+        showLabels: Boolean(o.showLabels),
       })),
       scriptLines: [...(s.scriptLines ?? [])],
       ghostEcho: s.ghostEcho ?? null,

@@ -66,15 +66,16 @@ export function InteractionsPanel() {
       icon={Network}
       note={
         <>
-          Contacts are geometric inferences from 3D coordinates. Missing hydrogens, protonation
-          states and metal coordination can change the classification; thresholds and atom pairs are
-          recorded in the exported CSV.
+          Contacts are computed by Mol*&apos;s native non-covalent interaction providers and drawn
+          with its interaction visuals. The Results table lists each contact&apos;s distance and
+          donor–H···acceptor angle; toggle the label button to read bond lengths directly in 3D.
+          Missing hydrogens or protonation states can change the classification.
         </>
       }
     >
       <p className="ms-tool-panel__desc">
-        Classify non-covalent contacts for the current scope: hydrogen bonds, salt bridges and
-        hydrophobic contacts.
+        Classify non-covalent contacts for the current scope — hydrogen bonds, salt bridges,
+        hydrophobic and metal contacts — rendered natively in the 3D scene.
       </p>
 
       <div className="ms-tool-stat">

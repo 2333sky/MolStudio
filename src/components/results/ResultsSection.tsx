@@ -8,6 +8,7 @@ import {
   EyeOff,
   Plus,
   Table2,
+  Tag,
   Trash2,
   TriangleAlert,
   X,
@@ -116,6 +117,19 @@ export function ResultsSection() {
                   >
                     {overlay.visible ? <Eye size={16} /> : <EyeOff size={16} />}
                   </button>
+                  {overlay.kind === 'interactions' ? (
+                    <button
+                      type="button"
+                      className="ms-icon-btn ms-icon-btn--sm"
+                      aria-label={overlay.showLabels ? 'Hide interaction distance labels' : 'Show interaction distance labels'}
+                      aria-pressed={!!overlay.showLabels}
+                      title={overlay.showLabels ? 'Hide bond-length labels in 3D' : 'Show bond-length labels in 3D'}
+                      data-testid="result-overlay-labels"
+                      onClick={() => studioApi.toggleOverlayLabels(overlay.id)}
+                    >
+                      <Tag size={16} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="ms-icon-btn ms-icon-btn--sm"

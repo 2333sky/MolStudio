@@ -66,32 +66,67 @@
     0 0 0 3px var(--ms-accent);
 }
 
-.ms-theme-item {
-  align-items: center;
+/* PyMOL C-menu scheme rows (by element / by chain / by ss / spectrum / auto). */
+.ms-color-scheme {
+  justify-content: space-between;
+  min-height: 28px;
 }
 
-.ms-theme-swatch {
+.ms-color-scheme__chevron {
+  display: inline-flex;
   flex: none;
-  width: 28px;
-  height: 20px;
+  color: var(--ms-text-3);
+}
+
+.ms-color-spectrum {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 4px 2px 14px;
+}
+
+.ms-color-spectrum__ramp {
+  flex: none;
+  width: 34px;
+  height: 10px;
+  margin-right: 8px;
   border: 1px solid var(--ms-border-2);
   border-radius: var(--ms-radius-xs);
 }
 
-.ms-theme-text {
+/* Named-color ramp groups: one row per PyMOL group, swatches in a strip. */
+.ms-color-groups {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-width: 0;
+  gap: 3px;
+  padding: 4px 8px 6px;
 }
 
-.ms-theme-hint {
-  overflow: hidden;
-  color: var(--ms-text-3);
+.ms-color-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ms-color-group__name {
+  flex: none;
+  width: 56px;
+  color: var(--ms-text-2);
   font-size: var(--ms-fs-2xs);
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: var(--ms-fw-medium);
+  letter-spacing: 0.01em;
+}
+
+.ms-color-group__strip {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+}
+
+.ms-swatch--ramp {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
 }
 
 .ms-color-menu__feedback {
@@ -166,10 +201,12 @@
 }
 
 .ms-color-grid--element {
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
   padding: 2px 8px 8px;
 }
 
 .ms-color-grid--element .ms-swatch {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
 }
