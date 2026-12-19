@@ -329,6 +329,297 @@ function transformCifCoordinates(
   return { text, changed };
 }
 
+/**
+ * Remove hydrogen (and deuterium) atom rows from a stored PDB/mmCIF source.
+ * Used by the object panel's "Remove hydrogens" action; the caller re-parses
+ * the returned text through the normal load path.
+ */
+export function stripHydrogensFromSource(
+  format: 'pdb' | 'mmcif' | 'unknown',
+  sourceText: string,
+): { text: string; removed: number } {
+  if (format === 'pdb') return stripPdbHydrogens(sourceText);
+  if (format === 'mmcif') return stripCifHydrogens(sourceText);
+  throw new Error('Hydrogen removal supports PDB and mmCIF structures only.');
+}
+
+function pdbAtomIsHydrogen(line: string): boolean {
+  const element = line.slice(76, 78).trim().toUpperCase();
+  if (element === 'H' || element === 'D') return true;
+  if (element !== '') return false;
+  // Older PDB files leave the element column blank: fall back to the name
+  // convention (leading H, or a digit followed by H, e.g. "1HB ").
+  const name = line.slice(12, 16).trim().toUpperCase();
+  return /^H/.test(name) || /^\dH/.test(name) || name === 'D';
+}
+
+function stripPdbHydrogens(sourceText: string): { text: string; removed: number } {
+  const lines = sourceText.split('\n');
+  const kept: string[] = [];
+  const removedSerials = new Set<string>();
+  let removed = 0;
+  for (const line of lines) {
+    const record = line.slice(0, 6);
+    if ((record === 'ATOM  ' || record === 'HETATM') && pdbAtomIsHydrogen(line)) {
+      removedSerials.add(line.slice(6, 11).trim());
+      removed++;
+      continue;
+    }
+    kept.push(line);
+  }
+  if (removedSerials.size > 0) {
+    // Drop CONECT records that reference removed atoms so no dangling bond
+    // serials survive the rewrite.
+    for (let i = kept.length - 1; i >= 0; i--) {
+      if (kept[i].slice(0, 6) !== 'CONECT') continue;
+      const fields = kept[i].slice(6).match(/.{1,5}/g) ?? [];
+      if (fields.some((f) => removedSerials.has(f.trim()))) {
+        kept.splice(i, 1);
+      }
+    }
+  }
+  return { text: kept.join('\n'), removed };
+}
+
+function stripCifHydrogens(sourceText: string): { text: string; removed: number } {
+  const tokens = tokenizeCif(sourceText);
+  const edits: { start: number; end: number }[] = [];
+  let removed = 0;
+  let foundLoop = false;
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (isQuotedOrText(token) || token.raw.toLowerCase() !== 'loop_') {
+      i++;
+      continue;
+    }
+    i++;
+    const headers: string[] = [];
+    while (i < tokens.length && isTag(tokens[i])) {
+      headers.push(tokens[i].raw);
+      i++;
+    }
+    if (headers.length === 0) throw new Error('mmCIF loop_ without column tags; cannot remove hydrogens safely.');
+    const lower = headers.map((h) => h.toLowerCase());
+    const valueEnd = (): boolean =>
+      i >= tokens.length || isReservedWord(tokens[i]) || isTag(tokens[i]);
+    if (!lower.some((h) => h.startsWith('_atom_site.'))) {
+      while (!valueEnd()) i++;
+      continue;
+    }
+    const cType = lower.indexOf('_atom_site.type_symbol');
+    if (cType < 0) throw new Error('mmCIF atom_site loop lacks a type_symbol column; cannot remove hydrogens safely.');
+    foundLoop = true;
+    while (!valueEnd()) {
+      if (i + headers.length > tokens.length) {
+        throw new Error('mmCIF atom_site loop ends mid-row; cannot remove hydrogens safely.');
+      }
+      const row = tokens.slice(i, i + headers.length);
+      for (const t of row) {
+        if (isReservedWord(t) || isTag(t)) {
+          throw new Error('mmCIF atom_site row is interrupted by a tag or reserved word; cannot remove hydrogens safely.');
+        }
+      }
+      i += headers.length;
+      const symbol = cifTokenValue(row[cType]).trim().toUpperCase();
+      if (symbol === 'H' || symbol === 'D') {
+        const end = i < tokens.length ? tokens[i].start : row[row.length - 1].end;
+        edits.push({ start: row[0].start, end });
+        removed++;
+      }
+    }
+  }
+  if (!foundLoop) throw new Error('No _atom_site loop found in mmCIF source.');
+  let text = '';
+  let cursor = 0;
+  for (const edit of edits) {
+    text += sourceText.slice(cursor, edit.start);
+    cursor = edit.end;
+  }
+  text += sourceText.slice(cursor);
+  return { text, removed };
+}
+
 export function coordVecsMatch(a: Vec3, b: Vec3, tolerance = 0.0005): boolean {
   return Math.abs(a[0] - b[0]) <= tolerance && Math.abs(a[1] - b[1]) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance;
+}
+
+// ---------------------------------------------------------------------------
+// Hydrogen addition (`h_add`): append new hydrogen rows to a stored source.
+
+/** One new hydrogen atom to append, in the source's original coordinate frame. */
+export interface SourceHydrogen {
+  /** Parent heavy-atom serial (`_atom_site.id`), 0 when absent. */
+  parentId: number;
+  parentName: string;
+  chain: string;
+  resSeq: number;
+  insCode: string;
+  resn: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  polymer: boolean;
+  solvent: boolean;
+}
+
+export function addHydrogensToSource(
+  format: 'pdb' | 'mmcif' | 'unknown',
+  sourceText: string,
+  hydrogens: ReadonlyArray<SourceHydrogen>,
+): { text: string; added: number } {
+  if (hydrogens.length === 0) return { text: sourceText, added: 0 };
+  if (format === 'pdb') return addPdbHydrogens(sourceText, hydrogens);
+  if (format === 'mmcif') return addCifHydrogens(sourceText, hydrogens);
+  throw new Error('Hydrogen addition supports PDB and mmCIF structures only.');
+}
+
+function addPdbHydrogens(sourceText: string, hydrogens: ReadonlyArray<SourceHydrogen>): { text: string; added: number } {
+  const lines = sourceText.split('\n');
+  let maxSerial = 0;
+  let insertAt = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const record = lines[i].slice(0, 6);
+    if (record === 'ATOM  ' || record === 'HETATM') {
+      const serial = Number.parseInt(lines[i].slice(6, 11).trim(), 10);
+      if (Number.isFinite(serial)) maxSerial = Math.max(maxSerial, serial);
+    } else if (insertAt === lines.length && /^END/.test(record)) {
+      insertAt = i;
+    }
+  }
+  const added: string[] = [];
+  let serial = maxSerial;
+  for (const h of hydrogens) {
+    serial++;
+    const record = h.polymer || h.solvent ? 'ATOM  ' : 'HETATM';
+    const name = h.name.length >= 4 ? h.name.slice(0, 4) : ` ${h.name.padEnd(3)}`;
+    const resn = h.resn.slice(0, 3).padStart(3);
+    const chain = (h.chain || ' ').slice(0, 1);
+    const resSeq = String(h.resSeq).padStart(4).slice(-4);
+    const ins = (h.insCode || ' ').slice(0, 1);
+    added.push(
+      `${record}${String(serial).padStart(5)} ${name} ${resn} ${chain}${resSeq}${ins}   ` +
+        `${formatPdbCoord(h.x)}${formatPdbCoord(h.y)}${formatPdbCoord(h.z)}` +
+        `  1.00  0.00          ${'H'.padStart(2)}`,
+    );
+  }
+  lines.splice(insertAt, 0, ...added);
+  return { text: lines.join('\n'), added: added.length };
+}
+
+function cifQuote(value: string): string {
+  if (value === '') return '.';
+  if (/[\s'"#]/.test(value) || value.startsWith('_') || value.startsWith('$') || /^(loop_|stop_|global_|data_|save_)/i.test(value)) {
+    return value.includes("'") ? `"${value}"` : `'${value}'`;
+  }
+  return value;
+}
+
+function addCifHydrogens(sourceText: string, hydrogens: ReadonlyArray<SourceHydrogen>): { text: string; added: number } {
+  const tokens = tokenizeCif(sourceText);
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (isQuotedOrText(token) || token.raw.toLowerCase() !== 'loop_') {
+      i++;
+      continue;
+    }
+    i++;
+    const headers: string[] = [];
+    while (i < tokens.length && isTag(tokens[i])) {
+      headers.push(tokens[i].raw);
+      i++;
+    }
+    if (headers.length === 0) throw new Error('mmCIF loop_ without column tags; cannot add hydrogens safely.');
+    const lower = headers.map((h) => h.toLowerCase());
+    const valueEnd = (): boolean => i >= tokens.length || isReservedWord(tokens[i]) || isTag(tokens[i]);
+    if (!lower.some((h) => h.startsWith('_atom_site.'))) {
+      while (!valueEnd()) i++;
+      continue;
+    }
+    const col = (name: string): number => lower.indexOf(name);
+    const cId = col('_atom_site.id');
+    const cType = col('_atom_site.type_symbol');
+    const cLabelName = col('_atom_site.label_atom_id');
+    const cAuthName = col('_atom_site.auth_atom_id');
+    const cAuthSeq = col('_atom_site.auth_seq_id');
+    const cLabelSeq = col('_atom_site.label_seq_id');
+    const cAuthChain = col('_atom_site.auth_asym_id');
+    const cLabelChain = col('_atom_site.label_asym_id');
+    const cX = col('_atom_site.cartn_x');
+    const cY = col('_atom_site.cartn_y');
+    const cZ = col('_atom_site.cartn_z');
+    if (cType < 0 || cX < 0 || cY < 0 || cZ < 0 || (cLabelName < 0 && cAuthName < 0)) {
+      throw new Error('mmCIF atom_site loop lacks required columns; cannot add hydrogens safely.');
+    }
+    const rows: CifToken[][] = [];
+    while (!valueEnd()) {
+      if (i + headers.length > tokens.length) {
+        throw new Error('mmCIF atom_site loop ends mid-row; cannot add hydrogens safely.');
+      }
+      const row = tokens.slice(i, i + headers.length);
+      for (const t of row) {
+        if (isReservedWord(t) || isTag(t)) {
+          throw new Error('mmCIF atom_site row is interrupted by a tag or reserved word; cannot add hydrogens safely.');
+        }
+      }
+      rows.push(row);
+      i += headers.length;
+    }
+    if (rows.length === 0) throw new Error('mmCIF atom_site loop is empty; cannot add hydrogens.');
+    const cell = (row: CifToken[], index: number): string => (index >= 0 ? cifTokenValue(row[index]) : '');
+    let maxId = 0;
+    for (const row of rows) {
+      const id = Number.parseInt(cell(row, cId).trim(), 10);
+      if (Number.isFinite(id)) maxId = Math.max(maxId, id);
+    }
+    const findParent = (h: SourceHydrogen): CifToken[] | null => {
+      if (h.parentId > 0 && cId >= 0) {
+        const byId = rows.find((row) => cell(row, cId).trim() === String(h.parentId));
+        if (byId) return byId;
+      }
+      return (
+        rows.find((row) => {
+          const names = [cell(row, cAuthName).trim(), cell(row, cLabelName).trim()];
+          if (!names.includes(h.parentName)) return false;
+          const seqs = [cell(row, cAuthSeq).trim(), cell(row, cLabelSeq).trim()];
+          if (!seqs.includes(String(h.resSeq))) return false;
+          const chains = [cell(row, cAuthChain).trim(), cell(row, cLabelChain).trim()];
+          return chains.includes(h.chain);
+        }) ?? null
+      );
+    };
+    const newRows: string[] = [];
+    let id = maxId;
+    for (const h of hydrogens) {
+      const parent = findParent(h);
+      if (!parent) {
+        throw new Error(`mmCIF source has no atom row matching hydrogen parent '${h.parentName}' (${h.chain}:${h.resSeq}); cannot add hydrogens safely.`);
+      }
+      id++;
+      const values = parent.map((t) => cifTokenValue(t));
+      const set = (index: number, value: string): void => {
+        if (index >= 0) values[index] = value;
+      };
+      set(cId, String(id));
+      set(cType, 'H');
+      set(cLabelName, h.name);
+      set(cAuthName, h.name);
+      set(col('_atom_site.label_alt_id'), '.');
+      set(cX, formatCifCoord(h.x));
+      set(cY, formatCifCoord(h.y));
+      set(cZ, formatCifCoord(h.z));
+      set(col('_atom_site.occupancy'), '1.00');
+      set(col('_atom_site.b_iso_or_equiv'), '0.00');
+      set(col('_atom_site.group_pdb'), h.polymer || h.solvent ? 'ATOM' : 'HETATM');
+      set(col('_atom_site.pdbx_formal_charge'), '?');
+      newRows.push(values.map(cifQuote).join(' '));
+    }
+    const lastRow = rows[rows.length - 1];
+    const insertPos = lastRow[lastRow.length - 1].end;
+    const text = `${sourceText.slice(0, insertPos)}\n${newRows.join('\n')}${sourceText.slice(insertPos)}`;
+    return { text, added: newRows.length };
+  }
+  throw new Error('No _atom_site loop found in mmCIF source.');
 }

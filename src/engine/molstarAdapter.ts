@@ -26,6 +26,11 @@ import { Vec2 } from 'molstar/lib/mol-math/linear-algebra.js';
 import { BoundaryHelper } from 'molstar/lib/mol-math/geometry/boundary-helper.js';
 import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
+import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
+import { ComputeContacts, InteractionsShape } from 'molstar/lib/extensions/interactions/transforms.js';
+import { MultiStructureSelectionFromBundle } from 'molstar/lib/mol-plugin-state/transforms/model.js';
+import { Task } from 'molstar/lib/mol-task/index.js';
+import { InteractionFlag, interactionTypeLabel } from 'molstar/lib/mol-model-props/computed/interactions/common.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
 import 'molstar/build/viewer/molstar.css';
 
@@ -45,13 +50,23 @@ import type {
   ViewerLoadParams,
   ViewerFindAtomRequest,
   ViewerLoadedObject,
+  ViewerMeasurement,
+  ViewerNativeInteraction,
   ViewerPointerInfo,
   ViewerPointerIntent,
   ViewerPort,
   ViewerProjection,
   ViewerProjectionObject,
 } from './types';
-import { layoutOverlayLabels, OVERLAY_LABEL_PRIORITY, type OverlayLabelCandidate } from './overlayLayout';
+import {
+  applyAnnotationShape,
+  buildLinesShape,
+  buildMarkersShape,
+  buildTextShape,
+  type AnnotationLine,
+  type AnnotationMarker,
+  type AnnotationText,
+} from './annotations';
 import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
 
 const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
@@ -62,6 +77,30 @@ const REP_TRANSFORM: Record<RepKind, string> = {
   surface: 'molecular-surface',
   lines: 'line',
 };
+
+/**
+ * Mol* iterates every known contact provider, so each key must be present with
+ * its full default params; only the distance cutoff is overridden. Weak
+ * hydrogen bonds are disabled to match the Results table.
+ */
+function buildInteractionProviders(
+  cutoff: number,
+): Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }> {
+  const providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }> = {};
+  for (const key of Object.keys(ContactProviderParams)) {
+    if (key === 'weak-hydrogen-bonds') {
+      providers[key] = { name: 'off', params: {} };
+      continue;
+    }
+    const paramDef = (ContactProviderParams as Record<string, any>)[key];
+    const onParams = paramDef.map('on').defaultValue as Record<string, unknown>;
+    providers[key] = {
+      name: 'on',
+      params: { ...onParams, distanceMax: key === 'hydrogen-bonds' ? Math.min(cutoff, 3.5) : cutoff },
+    };
+  }
+  return providers;
+}
 
 interface AdapterRecord {
   objectId: string;
@@ -76,6 +115,10 @@ interface AdapterRecord {
   posByKey: Map<string, { x: number; y: number; z: number }>;
   /** Final atom keys indexed by the element index inside each atomic unit. */
   atomsByUnit: Map<Unit, string[]>;
+  /** Model data object; units cloned by representations keep the same model. */
+  model: any;
+  /** Fallback lookup: Mol* element index → final atom key (for cloned units). */
+  keyByElement: Map<number, string>;
 }
 
 interface KindNodes {
@@ -150,14 +193,18 @@ export class MolstarAdapter implements ViewerPort {
   private reactRoot: Root | undefined;
   private container: HTMLElement | undefined;
   private mountEl: HTMLDivElement | undefined;
-  private overlayEl: HTMLDivElement | undefined;
-  private svgEl: SVGSVGElement | undefined;
   private styleEl: HTMLStyleElement | undefined;
   private callbacks: ViewerCallbacks | undefined;
   private listeners: { target: EventTarget; type: string; handler: EventListener; options?: AddEventListenerOptions }[] = [];
 
   private records = new Map<string, AdapterRecord>();
   private objectNodes = new Map<string, ObjectNodes>();
+  /** Native annotation shapes (labels / lines / markers) keyed by node id. */
+  private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
+  /** Mol* native measurement visuals (distance/angle/dihedral) keyed by measurement id. */
+  private measurementNodes = new Map<string, { refs: string[]; signature: string }>();
+  /** Mol* native interaction visuals (extensions/interactions) keyed by overlay id. */
+  private interactionNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Per-structure base-key → element positions index (built once at load). */
   private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
   private latestProjection: ViewerProjection | null = null;
@@ -190,8 +237,6 @@ export class MolstarAdapter implements ViewerPort {
    */
   private xrayQueue: Promise<void> = Promise.resolve();
 
-  private overlayTimer: number | undefined;
-  private lastOverlayContent = '';
   private pendingCamera: { snapshot?: unknown } | undefined;
   private cameraCommitSub: { unsubscribe(): void } | undefined;
   private sceneFramed = false;
@@ -220,7 +265,7 @@ export class MolstarAdapter implements ViewerPort {
   private mousePreset: MousePreset = 'modern';
   private pointerIntent: ViewerPointerIntent = 'navigate';
   private behaviorQueue: Promise<void> = Promise.resolve();
-  private lociMarkProvider: ((loci: any, action: any) => void) | undefined;
+  private lastPointerUpAt = 0;
 
   private requirePlugin(): PluginUIContext {
     if (!this.plugin) throw new Error('3D viewer is not mounted.');
@@ -246,7 +291,6 @@ export class MolstarAdapter implements ViewerPort {
       '.molstudio-viewport-host .msp-plugin{position:absolute!important;inset:0!important;width:100%!important;height:100%!important}',
       '.molstudio-viewport-host .msp-layout-main{width:100%!important;height:100%!important}',
       '.molstudio-viewport-host .msp-viewport{position:absolute!important;inset:0!important;width:100%!important;height:100%!important}',
-      '.ms-overlay-atom-label,.ms-overlay-marker-label,.ms-overlay-line-label{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;fill:#111827;stroke:#ffffff;stroke-width:3px;paint-order:stroke;pointer-events:none}',
     ].join('\n');
     container.appendChild(style);
     this.styleEl = style;
@@ -257,31 +301,20 @@ export class MolstarAdapter implements ViewerPort {
     container.appendChild(mount);
     this.mountEl = mount;
 
-    const overlay = document.createElement('div');
-    overlay.className = 'molstudio-overlay';
-    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:5;';
-    overlay.innerHTML =
-      '<svg class="ms-overlay-svg" width="100%" height="100%" style="position:absolute;inset:0;overflow:visible"></svg>';
-    container.appendChild(overlay);
-    this.overlayEl = overlay;
-    this.svgEl = overlay.querySelector('svg') as SVGSVGElement;
-
     const baseSpec = DefaultPluginUISpec();
     const MinimalViewport: FC = () => createElement(Viewport);
-    // Mol*'s native camera FocusLoci behavior drives the Modern preset's click
-    // focus. We disable the native HighlightLoci behavior: its hover
-    // subscription re-marks on every pointer move (very expensive under
-    // software GL) and clears click highlights on hover. The adapter registers
-    // its own mark provider below for the click-only Modern highlight.
-    // Selection/focus-representation overlays stay disabled so clicking never
-    // adds ball-and-stick previews; the adapter owns selection rendering and
-    // binds FocusLoci per preset/tool.
+    // Native Mol* interaction behaviors are kept enabled:
+    // - SelectLoci renders the persistent selection mark; its click bindings
+    //   are emptied because the studio session owns selection semantics and
+    //   pushes the domain (sele) through `setSelection`.
+    // - Representation.FocusLoci + StructureFocusRepresentation give the
+    //   Modern preset its native click behaviour: ball-and-stick target,
+    //   surroundings and non-covalent interaction visuals around the focus.
+    // HighlightLoci stays disabled: its hover subscription re-marks on every
+    // pointer move (very expensive under software GL).
     const disabledBehaviors = new Set([
-      'representation-focus-loci',
-      'representation-select-loci',
       'representation-highlight-loci',
       'camera-axis-helper',
-      'create-structure-focus-representation',
     ]);
     // Built-in transformers expose their name on `definition.name` (with the
     // `transformer.name` fallback for custom behaviors).
@@ -323,7 +356,20 @@ export class MolstarAdapter implements ViewerPort {
         spec,
       });
       this.plugin = plugin;
-      this.registerHighlightProvider(plugin);
+      // SelectLoci keeps its native selection marking (and re-marks rebuilt
+      // representations) but never selects on its own: the studio session owns
+      // click semantics and pushes (sele) through setSelection.
+      await plugin.state.updateBehavior(PluginBehaviors.Representation.SelectLoci, {
+        bindings: {
+          clickSelect: Binding.Empty,
+          clickSelectOnly: Binding.Empty,
+          clickToggle: Binding.Empty,
+          clickToggleExtend: Binding.Empty,
+          clickDeselect: Binding.Empty,
+          clickDeselectAllOnEmpty: Binding.Empty,
+        },
+        mark: true,
+      } as any);
       // Explicit focus/zoom commands can arrive before Mol* has committed any
       // geometry (e.g. a script that zooms right after loading). Mol* drops
       // camera reset requests while the scene is empty, so keep the request
@@ -351,6 +397,26 @@ export class MolstarAdapter implements ViewerPort {
     } catch {
       // ignore; only affects extreme-distance clamping
     }
+    // Mol*'s default selection mark is a bright green emissive glow. Use the
+    // same soft pink family as hover highlighting so selection reads as a
+    // gentle tint, never a spotlight.
+    try {
+      this.plugin.canvas3d?.setProps({
+        renderer: {
+          selectColor: Color.fromNormalizedRgb(1.0, 0.4, 0.6),
+          selectStrength: 0.25,
+        },
+      } as any);
+    } catch {
+      // ignore; only affects selection tint
+    }
+    // Mol* ships a corner orientation gizmo by default; the studio UI does not
+    // use it, so keep the viewport free of the RGB axes helper.
+    try {
+      this.plugin.canvas3d?.setProps({ camera: { helper: { axes: { name: 'off', params: {} } } } } as any);
+    } catch {
+      // ignore; only affects the corner axes helper
+    }
 
     this.appliedBackground = null;
     this.appliedLighting = null;
@@ -358,19 +424,9 @@ export class MolstarAdapter implements ViewerPort {
     this.attachNavigation();
     this.applyViewSettings();
     this.syncFocusBehavior();
-    this.overlayTimer = window.setInterval(() => {
-      // Skip overlay reprojection while the tab is hidden; it resumes on the
-      // next tick after the tab becomes visible again.
-      if (document.hidden) return;
-      this.renderOverlay();
-    }, 120);
   }
 
   async unmount(): Promise<void> {
-    if (this.overlayTimer !== undefined) {
-      window.clearInterval(this.overlayTimer);
-      this.overlayTimer = undefined;
-    }
     this.detachListeners();
     this.navigation?.detach();
     this.navigation = undefined;
@@ -383,7 +439,6 @@ export class MolstarAdapter implements ViewerPort {
     }
     this.interactionSubs = [];
     this.behaviorQueue = Promise.resolve();
-    if (this.plugin) this.unregisterHighlightProvider(this.plugin);
     this.pendingCamera = undefined;
     this.sceneFramed = false;
     this.autoFramePending = false;
@@ -428,7 +483,9 @@ export class MolstarAdapter implements ViewerPort {
     this.objectVisible.clear();
     this.pendingProjection = null;
     this.syncing = false;
-    this.lastOverlayContent = '';
+    this.annotationNodes.clear();
+    this.measurementNodes.clear();
+    this.interactionNodes.clear();
     if (this.container) {
       this.container.classList.remove('molstudio-viewport-host');
       this.container.style.background = '';
@@ -439,11 +496,8 @@ export class MolstarAdapter implements ViewerPort {
 
   private cleanupDom(): void {
     this.mountEl?.remove();
-    this.overlayEl?.remove();
     this.styleEl?.remove();
     this.mountEl = undefined;
-    this.overlayEl = undefined;
-    this.svgEl = undefined;
     this.styleEl = undefined;
   }
 
@@ -565,6 +619,10 @@ export class MolstarAdapter implements ViewerPort {
     };
     const onPointerUp: EventListener = (raw) => {
       const ev = raw as PointerEvent;
+      // Record the input time of every pointerup: Mol*'s click handler can run
+      // much later when the render thread is busy, and the PyMOL double-click
+      // window must compare input times, not handler times.
+      this.lastPointerUpAt = Date.now() - performance.now() + ev.timeStamp;
       const gesture = this.pointerDown;
       if (!gesture) return;
       this.pointerDown = null;
@@ -712,6 +770,30 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
+   * Bindings for the native Representation.FocusLoci behavior, which drives
+   * `managers.structure.focus` and therefore the native focus representation
+   * (ball-and-stick target + surroundings + non-covalent interactions).
+   * Only the Modern navigate preset focuses on click, exactly like Mol*.
+   */
+  private representationFocusParams(preset: MousePreset, intent: ViewerPointerIntent): any {
+    const empty = Binding.Empty;
+    const active = preset === 'modern' && intent === 'navigate';
+    const primary = active
+      ? Binding([Binding.Trigger(ButtonsType.Flag.Primary, ModifiersKeys.create())])
+      : empty;
+    return {
+      bindings: {
+        clickFocus: primary,
+        clickFocusAdd: empty,
+        clickFocusExtend: empty,
+        clickFocusSelectMode: empty,
+        clickFocusAddSelectMode: empty,
+        clickFocusExtendSelectMode: empty,
+      },
+    };
+  }
+
+  /**
    * Re-binds Mol*'s native FocusLoci behavior after a preset or pointer-intent
    * change. Tool mode clears all bindings so Pick/Measure clicks never fight
    * the native camera reset; navigate mode restores the active preset.
@@ -727,40 +809,47 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
-   * The click-only Modern highlight is owned by this adapter: Mol*'s native
-   * HighlightLoci behavior is disabled so hover never marks the canvas. This
-   * provider forwards `lociHighlights` changes to the canvas marking pass,
-   * which is the same provider Mol*'s own behavior used to register.
+   * Pushes the domain (sele) into Mol*'s native selection manager. The native
+   * SelectLoci behavior marks it on every representation (and re-marks rebuilt
+   * representations), so the selection stays visible in both mouse presets.
    */
-  private registerHighlightProvider(plugin: PluginUIContext): void {
-    const highlights: any = plugin.managers.interactivity?.lociHighlights;
-    if (!highlights || typeof highlights.addProvider !== 'function') return;
-    this.lociMarkProvider = (loci: any, action: any) => {
-      plugin.canvas3d?.mark(loci, action);
-    };
-    highlights.addProvider(this.lociMarkProvider);
-  }
-
-  private unregisterHighlightProvider(plugin: PluginUIContext): void {
-    if (!this.lociMarkProvider) return;
+  setSelection(selection: Map<string, Set<string>> | null): void {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    const selects: any = plugin.managers.interactivity?.lociSelects;
+    if (!selects) return;
     try {
-      (plugin.managers.interactivity?.lociHighlights as any)?.removeProvider?.(this.lociMarkProvider);
-    } catch {
-      // ignore provider teardown failures
+      selects.deselectAll();
+      if (!selection) return;
+      for (const [objId, keys] of selection) {
+        const record = this.records.get(objId);
+        if (!record || keys.size === 0) continue;
+        const loci = this.lociForStructure(record.structure, keys);
+        if (loci && !Loci.isEmpty(loci)) selects.select({ loci });
+      }
+    } catch (err) {
+      this.reportError(`Failed to highlight selection: ${errMessage(err)}`);
     }
-    this.lociMarkProvider = undefined;
   }
 
   private syncFocusBehavior(): void {
     // Snapshot the params when the change is requested: several synchronous
     // calls (e.g. preset + pointer intent) must each apply their own bindings
     // in order rather than all reading the latest fields.
-    const params = this.focusBehaviorParams(this.mousePreset, this.pointerIntent);
+    const preset = this.mousePreset;
+    const intent = this.pointerIntent;
+    const cameraParams = this.focusBehaviorParams(preset, intent);
+    const reprParams = this.representationFocusParams(preset, intent);
     this.behaviorQueue = this.behaviorQueue
       .then(async () => {
         const plugin = this.plugin;
         if (!plugin) return;
-        await plugin.state.updateBehavior(PluginBehaviors.Camera.FocusLoci, params);
+        await plugin.state.updateBehavior(PluginBehaviors.Camera.FocusLoci, cameraParams);
+        await plugin.state.updateBehavior(PluginBehaviors.Representation.FocusLoci, reprParams);
+        if (preset !== 'modern' || intent !== 'navigate') {
+          // PyMOL/tool modes never show the Modern focus representation.
+          plugin.managers.structure.focus.clear();
+        }
       })
       .catch((err) => {
         this.reportError(`Failed to configure mouse preset: ${errMessage(err)}`);
@@ -770,33 +859,11 @@ export class MolstarAdapter implements ViewerPort {
   private handleMolstarClick(ev: any): void {
     const info = this.interactionPointer(ev);
     if (!info) return;
-    // Match the native Camera.FocusLoci trigger: only an unmodified primary
-    // click focuses (and therefore highlights) in the Modern preset.
-    const modified = !!(info.shiftKey || info.ctrlKey || info.altKey || info.metaKey);
-    if (
-      info.button === 0 &&
-      !modified &&
-      this.mousePreset === 'modern' &&
-      this.pointerIntent === 'navigate' &&
-      this.plugin
-    ) {
-      // Modern preset: focus is handled natively by Camera.FocusLoci; the
-      // adapter adds only a lightweight transient canvas highlight via its
-      // mark provider (no selection, no ball-and-stick overlay
-      // representation). A blank click clears it and hover never re-marks.
-      const highlights: any = this.plugin.managers.interactivity?.lociHighlights;
-      const current = ev?.current;
-      try {
-        if (current && !Loci.isEmpty(current.loci) && typeof highlights?.highlightOnly === 'function') {
-          highlights.highlightOnly(current);
-        } else if (typeof highlights?.clearHighlights === 'function') {
-          highlights.clearHighlights();
-        }
-      } catch {
-        // Highlight failures must never block click delivery.
-      }
-    }
-    this.callbacks?.onClick(info);
+    // Camera focus and the focus representation are handled by Mol*'s native
+    // Camera.FocusLoci / Representation.FocusLoci behaviors; the persistent
+    // selection mark comes from the native SelectLoci behavior driven by
+    // setSelection. The session receives the click for its own semantics.
+    this.callbacks?.onClick({ ...info, timeStamp: this.lastPointerUpAt || undefined });
   }
 
   private handleMolstarHover(ev: any): void {
@@ -864,12 +931,26 @@ export class MolstarAdapter implements ViewerPort {
           break;
         }
       }
-      if (!record || !keys) continue;
+      // Representations such as partial-unit sticks clone units with new ids;
+      // resolve those via the shared model and the model element index.
+      let byElement = false;
+      if (!record && Unit.isAtomic(unit) && unit.model) {
+        for (const candidate of this.records.values()) {
+          if (candidate.model && candidate.model === unit.model) {
+            record = candidate;
+            byElement = true;
+            break;
+          }
+        }
+      }
+      if (!record || (!keys && !byElement)) continue;
       if (this.objectVisible.get(record.objectId) === false) continue;
       const count = OrderedSet.size(indices as any);
       for (let i = 0; i < count; i++) {
         const atomIndex = Number(OrderedSet.getAt(indices as any, i));
-        const key = keys[atomIndex];
+        const key = byElement
+          ? record.keyByElement.get((unit as Unit.Atomic).elements[atomIndex])
+          : keys![atomIndex];
         if (!key) continue;
         const pos = record.posByKey.get(key);
         if (!pos) continue;
@@ -928,11 +1009,17 @@ export class MolstarAdapter implements ViewerPort {
         posByKey.set(atom.key, { x: atom.x, y: atom.y, z: atom.z });
       }
       const atomsByUnit = new Map<Unit, string[]>();
+      const keyByElement = new Map<number, string>();
       for (const range of unitRanges) {
         atomsByUnit.set(
           range.unit,
           table.atoms.slice(range.start, range.start + range.length).map((atom) => atom.key),
         );
+        if (Unit.isAtomic(range.unit)) {
+          for (let i = 0; i < range.length; i++) {
+            keyByElement.set(range.unit.elements[i], table.atoms[range.start + i].key);
+          }
+        }
       }
       const keyIndex = new Map<string, { unit: Unit; element: number }[]>();
       for (const [unit, unitKeys] of atomsByUnit) {
@@ -955,6 +1042,8 @@ export class MolstarAdapter implements ViewerPort {
         rawAtoms,
         posByKey,
         atomsByUnit,
+        model: model.obj?.data,
+        keyByElement,
       });
       return { rawAtoms, bonds };
     } catch (err) {
@@ -1176,7 +1265,6 @@ export class MolstarAdapter implements ViewerPort {
       }
     }
     this.syncing = false;
-    this.renderOverlay();
   }
 
   private kindSignature(obj: ViewerProjectionObject, kind: RepKind): string {
@@ -1243,6 +1331,9 @@ export class MolstarAdapter implements ViewerPort {
         }
       }
     }
+    await this.syncAnnotations(projection);
+    await this.syncMeasurements(projection);
+    await this.syncNativeInteractions(projection);
   }
 
   private async rebuildKind(
@@ -1495,9 +1586,31 @@ export class MolstarAdapter implements ViewerPort {
           } else {
             draft.postprocessing.shadow = { name: 'off', params: {} };
           }
+          if (preset === 'publication') {
+            // Baker-lab style figure rendering: gentle ambient occlusion gives
+            // cartoons soft depth without harsh contrast.
+            draft.postprocessing.occlusion = {
+              name: 'on',
+              params: {
+                samples: 32,
+                multiScale: { name: 'off', params: {} },
+                radius: 5,
+                bias: 1.1,
+                blurKernelSize: 15,
+                blurDepthBias: 0.5,
+                resolutionScale: 1,
+                color: Color(0x000000),
+              },
+            };
+          } else {
+            draft.postprocessing.occlusion = { name: 'off', params: {} };
+          }
           if (preset === 'flat') {
             draft.renderer.interiorDarkening = 0;
             draft.renderer.ambientIntensity = 0.9;
+          } else if (preset === 'publication') {
+            draft.renderer.interiorDarkening = 0.6;
+            draft.renderer.ambientIntensity = 0.55;
           } else {
             draft.renderer.interiorDarkening = 0.5;
             draft.renderer.ambientIntensity = 0.4;
@@ -2000,6 +2113,125 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   // ---------------------------------------------------------------------------
+  // Native non-covalent interactions (Mol* computed providers)
+
+  /**
+   * Ligand–environment contacts from Mol*'s native NCI stack (hydrogen bonds,
+   * ionic, hydrophobic, metal coordination, halogen bonds, cation-pi,
+   * pi-stacking). Only contacts with exactly one ligand-side feature are kept.
+   */
+  async computeInteractions(
+    ligand: Map<string, Set<string>>,
+    cutoff: number,
+  ): Promise<ViewerNativeInteraction[]> {
+    const plugin = this.requirePlugin();
+    const out: ViewerNativeInteraction[] = [];
+    const seen = new Set<string>();
+    const providers = buildInteractionProviders(cutoff);
+    for (const [objId, ligandKeys] of ligand) {
+      const record = this.records.get(objId);
+      if (!record || ligandKeys.size === 0) continue;
+      const interactions = await plugin.runTask(
+        Task.create('molstudio-interactions', (runtime) =>
+          computeInteractions(
+            { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
+            record.structure,
+            { providers } as any,
+          ),
+        ),
+      );
+      const unitById = new Map<number, Unit>();
+      for (const unit of record.structure.units) unitById.set(unit.id, unit);
+
+      const featureKeys = (unit: Unit, feature: number): string[] => {
+        const features = interactions.unitsFeatures.get(unit.id);
+        const keys = record.atomsByUnit.get(unit);
+        if (!features || !keys || feature < 0 || feature >= features.count) return [];
+        const result: string[] = [];
+        for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
+          const key = keys[features.members[i]];
+          if (key) result.push(key);
+        }
+        return result;
+      };
+      const isLigandSide = (keys: string[]): boolean => keys.some((key) => ligandKeys.has(key));
+      const closestPair = (
+        aKeys: string[],
+        bKeys: string[],
+      ): { aKey: string; bKey: string; distance: number } | undefined => {
+        let best: { aKey: string; bKey: string; distance: number } | undefined;
+        for (const aKey of aKeys) {
+          const a = record.posByKey.get(aKey);
+          if (!a) continue;
+          for (const bKey of bKeys) {
+            const b = record.posByKey.get(bKey);
+            if (!b) continue;
+            const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+            if (!best || d < best.distance) best = { aKey, bKey, distance: d };
+          }
+        }
+        return best;
+      };
+      const addContact = (
+        type: number,
+        flag: number,
+        unitA: Unit,
+        featureA: number,
+        unitB: Unit,
+        featureB: number,
+      ): void => {
+        if (flag & InteractionFlag.Filtered) return;
+        const aKeys = featureKeys(unitA, featureA);
+        const bKeys = featureKeys(unitB, featureB);
+        const aLigand = isLigandSide(aKeys);
+        const bLigand = isLigandSide(bKeys);
+        if (aLigand === bLigand) return;
+        const ligandSide = aLigand ? aKeys : bKeys;
+        const partnerSide = aLigand ? bKeys : aKeys;
+        const pair = closestPair(ligandSide, partnerSide);
+        if (!pair) return;
+        const category = interactionTypeLabel(type as any);
+        const dedupe = `${category}|${pair.aKey}|${pair.bKey}`;
+        if (seen.has(dedupe)) return;
+        seen.add(dedupe);
+        out.push({
+          category,
+          ligandObjectId: objId,
+          ligandKey: pair.aKey,
+          partnerObjectId: objId,
+          partnerKey: pair.bKey,
+          distance: pair.distance,
+        });
+      };
+
+      // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
+      for (const unit of record.structure.units) {
+        const graph = interactions.unitsContacts.get(unit.id);
+        if (!graph) continue;
+        for (let e = 0; e < graph.a.length; e++) {
+          addContact(
+            graph.edgeProps.type[e],
+            graph.edgeProps.flag[e],
+            unit,
+            graph.a[e],
+            unit,
+            graph.b[e],
+          );
+        }
+      }
+      // Inter-unit contacts.
+      for (const edge of interactions.contacts.edges) {
+        const unitA = unitById.get(edge.unitA);
+        const unitB = unitById.get(edge.unitB);
+        if (!unitA || !unitB) continue;
+        addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
+      }
+    }
+    out.sort((a, b) => a.distance - b.distance);
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
   // Local X-ray (sidechain sticks around hovered measurement atom)
 
   setXRay(selection: Map<string, Set<string>> | null): void {
@@ -2093,97 +2325,405 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   // ---------------------------------------------------------------------------
-  // Overlay DOM (labels, measurement lines, pocket markers)
+  // Native annotations (labels, measurement/interaction lines, pocket markers)
+  //
+  // Everything is a real Mol* shape attached under the structure cell, so it
+  // is rigidly fixed to the atoms — camera moves never drag or lag it.
 
-  private renderOverlay(): void {
-    const svg = this.svgEl;
-    const proj = this.latestProjection;
-    if (!svg) return;
-    if (!proj) {
-      if (this.lastOverlayContent) {
-        svg.innerHTML = '';
-        this.lastOverlayContent = '';
-      }
-      return;
+  private static readonly INTERACTION_COLORS: Record<string, string> = {
+    'Hydrogen Bond': '#2b83ba',
+    'Hydrophobic Contact': '#808080',
+    'Halogen Bond': '#40ffbf',
+    'Ionic Interaction': '#f0c814',
+    'Metal Coordination': '#8c4099',
+    'Cation-Pi Interaction': '#ff8000',
+    'Pi Stacking': '#8cb366',
+    'Weak Hydrogen Bond': '#c5ddec',
+  };
+
+  private annotationParentRef(objectId: string | undefined): string | null {
+    if (objectId) {
+      const record = this.records.get(objectId);
+      if (record) return record.rootRef;
     }
-    // Lines and markers are always drawn; only text labels go through the
-    // collision layout so the overlay keeps its geometry but stops stacking
-    // unreadable glyphs on top of each other.
-    const parts: { markup: string; label?: OverlayLabelCandidate }[] = [];
-    const labels: OverlayLabelCandidate[] = [];
-    const addLabel = (candidate: OverlayLabelCandidate, markup: string): void => {
-      labels.push(candidate);
-      parts.push({ markup, label: candidate });
-    };
+    // Fall back to the first loaded structure so orphan overlays still render.
+    const first = this.records.values().next().value;
+    return first ? first.rootRef : null;
+  }
 
-    for (const obj of proj.objects) {
+  private async syncAnnotations(projection: ViewerProjection): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+
+    interface Spec {
+      parentRef: string;
+      signature: string;
+      shapes: { suffix: string; shape: NonNullable<ReturnType<typeof buildTextShape>> | NonNullable<ReturnType<typeof buildLinesShape>> | NonNullable<ReturnType<typeof buildMarkersShape>>; params: Record<string, unknown> }[];
+    }
+    const specs = new Map<string, Spec>();
+
+    const posOf = (objectId: string, key: string): { x: number; y: number; z: number } | undefined =>
+      this.records.get(objectId)?.posByKey.get(key);
+
+    // Atom labels (residue-level labels land on the CA atom only — the label
+    // command enforces that; here every labeled atom gets one fixed text).
+    for (const obj of projection.objects) {
       if (!obj.visible || obj.labels.size === 0) continue;
-      for (const [key, text] of obj.labels) {
-        const pt = this.projectAtom(obj.objectId, key);
-        if (!pt) continue;
-        const x = pt.x + 6;
-        const baseline = pt.y - 5;
-        addLabel(
-          { text, x, baseline, priority: OVERLAY_LABEL_PRIORITY.atom },
-          `<text class="ms-overlay-atom-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(text)}</text>`,
-        );
+      const record = this.records.get(obj.objectId);
+      if (!record) continue;
+      const entries: AnnotationText[] = [];
+      const sig: [string, string][] = [];
+      for (const [key, text] of [...obj.labels.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+        const pos = record.posByKey.get(key);
+        if (!pos) continue;
+        entries.push({ text, x: pos.x, y: pos.y, z: pos.z });
+        sig.push([key, text]);
       }
+      if (entries.length === 0) continue;
+      const shape = buildTextShape(entries, 0.9);
+      if (!shape) continue;
+      specs.set(`label:${obj.objectId}`, {
+        parentRef: record.rootRef,
+        signature: JSON.stringify(sig),
+        shapes: [{ suffix: 'text', shape, params: { sizeFactor: 0.9, borderWidth: 0.3, borderColor: Color(0xffffff), background: false } }],
+      });
     }
-    for (const overlay of proj.overlays) {
+
+    // Overlay geometry: lines + their value labels, pocket markers + labels.
+    for (const overlay of projection.overlays) {
       if (!overlay.visible) continue;
-      const lineLabelPriority =
-        overlay.kind === 'measurement'
-          ? OVERLAY_LABEL_PRIORITY.measurement
-          : OVERLAY_LABEL_PRIORITY.interaction;
+      const isInteraction = overlay.kind === 'interactions';
+      const lineColor = (label?: string): string =>
+        (isInteraction && label
+          ? MolstarAdapter.INTERACTION_COLORS[label]
+          : undefined) ?? overlay.color;
+
+      const lines: AnnotationLine[] = [];
+      const lineTexts: AnnotationText[] = [];
+      const lineSig: unknown[] = [];
+      let parentObjectId: string | undefined;
+      // Ligand-bearing interactions are drawn by Mol*'s native InteractionsShape
+      // (see syncNativeInteractions); here we only add optional distance labels.
+      const nativeInteraction = isInteraction && !!overlay.ligand;
       for (const seg of overlay.segments) {
-        const from = this.projectAtom(seg.from.objectId, seg.from.key);
-        const to = this.projectAtom(seg.to.objectId, seg.to.key);
+        const from = posOf(seg.from.objectId, seg.from.key);
+        const to = posOf(seg.to.objectId, seg.to.key);
         if (!from || !to) continue;
-        parts.push({
-          markup: `<line class="ms-overlay-line" data-overlay-id="${escapeXml(overlay.id)}" x1="${fmt(from.x)}" y1="${fmt(from.y)}" x2="${fmt(to.x)}" y2="${fmt(to.y)}" stroke="${escapeXml(overlay.color)}" stroke-width="2"${seg.dashed ? ' stroke-dasharray="5 4"' : ''} />`,
-        });
-        const label = seg.label;
-        if (label) {
-          const mx = (from.x + to.x) / 2;
-          const my = (from.y + to.y) / 2;
-          const x = mx + 4;
-          const baseline = my - 4;
-          addLabel(
-            { text: label, x, baseline, priority: lineLabelPriority },
-            `<text class="ms-overlay-line-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(label)}</text>`,
-          );
+        parentObjectId = parentObjectId ?? seg.from.objectId;
+        const color = lineColor(seg.label);
+        if (!nativeInteraction) {
+          lines.push({ ax: from.x, ay: from.y, az: from.z, bx: to.x, by: to.y, bz: to.z, dashed: seg.dashed, color, label: seg.label });
+          lineSig.push([seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.dashed ?? false, color, seg.label ?? '']);
+        }
+        if (nativeInteraction) {
+          if (overlay.showLabels && seg.text) {
+            lineTexts.push({
+              text: seg.text,
+              x: (from.x + to.x) / 2,
+              y: (from.y + to.y) / 2,
+              z: (from.z + to.z) / 2,
+              color,
+            });
+            lineSig.push([seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.text, color]);
+          }
+        } else if (seg.label && !isInteraction) {
+          // Measurement overlays keep their value labels. Legacy interaction
+          // contacts (no ligand) are encoded by dash color and listed in the
+          // Results table rather than piling dozens of labels on the ligand.
+          lineTexts.push({
+            text: seg.label,
+            x: (from.x + to.x) / 2,
+            y: (from.y + to.y) / 2,
+            z: (from.z + to.z) / 2,
+            color,
+          });
         }
       }
-      for (const m of overlay.markers) {
-        const pt = this.projectPoint(m.x, m.y, m.z);
-        if (!pt) continue;
-        parts.push({
-          markup: `<circle class="ms-overlay-marker" data-overlay-id="${escapeXml(overlay.id)}" cx="${fmt(pt.x)}" cy="${fmt(pt.y)}" r="5" fill="${escapeXml(m.color)}" stroke="#ffffff" stroke-width="1.5" />`,
-        });
-        const x = pt.x + 8;
-        const baseline = pt.y + 4;
-        addLabel(
-          { text: m.label, x, baseline, priority: OVERLAY_LABEL_PRIORITY.pocketMarker },
-          `<text class="ms-overlay-marker-label" x="${fmt(x)}" y="${fmt(baseline)}">${escapeXml(m.label)}</text>`,
-        );
+      const parentRef = this.annotationParentRef(parentObjectId);
+      if (parentRef && (lines.length > 0 || lineTexts.length > 0)) {
+        const shapes: Spec['shapes'] = [];
+        if (lines.length > 0) {
+          const shape = buildLinesShape(lines);
+          if (shape) shapes.push({ suffix: 'lines', shape, params: { sizeFactor: 0.35, lineSizeAttenuation: true } });
+        }
+        const textShape = buildTextShape(lineTexts, 0.8);
+        if (textShape) {
+          shapes.push({ suffix: 'text', shape: textShape, params: { sizeFactor: 0.8, borderWidth: 0.3, borderColor: Color(0xffffff), background: false } });
+        }
+        if (shapes.length > 0) {
+          specs.set(`overlay:${overlay.id}`, {
+            parentRef,
+            signature: JSON.stringify(lineSig),
+            shapes,
+          });
+        }
+      }
+
+      if (overlay.markers.length > 0) {
+        const markers: AnnotationMarker[] = [];
+        const markerTexts: AnnotationText[] = [];
+        const markerSig: unknown[] = [];
+        for (const m of overlay.markers) {
+          markers.push({ x: m.x, y: m.y, z: m.z, color: m.color, label: m.label });
+          markerTexts.push({ text: m.label, x: m.x, y: m.y, z: m.z, color: m.color });
+          markerSig.push([m.x, m.y, m.z, m.color, m.label]);
+        }
+        const markerParentRef = this.annotationParentRef(parentObjectId);
+        if (markerParentRef) {
+          const shapes: Spec['shapes'] = [];
+          const sphereShape = buildMarkersShape(markers);
+          if (sphereShape) shapes.push({ suffix: 'markers', shape: sphereShape, params: { sizeFactor: 0.35 } });
+          const textShape = buildTextShape(markerTexts, 0.8);
+          if (textShape) shapes.push({ suffix: 'text', shape: textShape, params: { sizeFactor: 0.8, borderWidth: 0.3, borderColor: Color(0xffffff), background: false } });
+          if (shapes.length > 0) {
+            specs.set(`markers:${overlay.id}`, {
+              parentRef: markerParentRef,
+              signature: JSON.stringify(markerSig),
+              shapes,
+            });
+          }
+        }
       }
     }
-    const { accepted } = layoutOverlayLabels(labels, this.overlayViewport());
-    const acceptedLabels = new Set<OverlayLabelCandidate>(accepted);
-    let content = '';
-    for (const part of parts) {
-      if (!part.label || acceptedLabels.has(part.label)) content += part.markup;
+
+    // Diff against the live annotation nodes; rebuild only what changed.
+    const staleRefs: string[] = [];
+    for (const [id, node] of this.annotationNodes) {
+      const spec = specs.get(id);
+      if (!spec || spec.signature !== node.signature) {
+        staleRefs.push(...node.refs);
+        this.annotationNodes.delete(id);
+      }
     }
-    if (content !== this.lastOverlayContent) {
-      svg.innerHTML = content;
-      this.lastOverlayContent = content;
+    if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
+
+    const toBuild = [...specs.entries()].filter(([id]) => !this.annotationNodes.has(id));
+    if (toBuild.length === 0) return;
+    const b = plugin.state.data.build();
+    for (const [id, spec] of toBuild) {
+      const refs: string[] = [];
+      for (const part of spec.shapes) {
+        refs.push(...applyAnnotationShape(b, spec.parentRef, `ms/anno/${id}/${part.suffix}`, part.shape, part.params));
+      }
+      this.annotationNodes.set(id, { refs, signature: spec.signature });
+    }
+    try {
+      await b.commit();
+    } catch (err) {
+      // Roll back bookkeeping so the next sync retries the failed shapes.
+      for (const [id] of toBuild) this.annotationNodes.delete(id);
+      this.reportError(`Failed to render annotations: ${errMessage(err)}`);
     }
   }
 
-  private overlayViewport(): { width: number; height: number } {
-    const rect = this.container?.getBoundingClientRect();
-    if (!rect) return { width: 0, height: 0 };
-    return { width: rect.width, height: rect.height };
+  /**
+   * Measurements use Mol*'s native measurement visuals (dashed depth-aware
+   * lines / arcs / sectors with a value label), created through the structure
+   * measurement manager so they behave exactly like the viewer's own
+   * distance/angle/dihedral objects and disappear cleanly when deleted.
+   */
+  private measurementStructureToken = new WeakMap<Structure, number>();
+  private measurementTokenSeq = 0;
+
+  private async syncMeasurements(projection: ViewerProjection): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    const manager = plugin.managers.structure.measurement;
+
+    interface MeasSpec {
+      signature: string;
+      kind: ViewerMeasurement['kind'];
+      loci: StructureElement.Loci[];
+      label: string;
+      color: Color;
+    }
+    const specs = new Map<string, MeasSpec>();
+    for (const m of projection.measurements) {
+      const needed = m.kind === 'distance' ? 2 : m.kind === 'angle' ? 3 : 4;
+      if (m.atoms.length < needed) continue;
+      const loci: StructureElement.Loci[] = [];
+      const tokens: number[] = [];
+      let complete = true;
+      for (const ref of m.atoms.slice(0, needed)) {
+        const record = this.records.get(ref.objectId);
+        const lociOne = record
+          ? this.lociForStructure(record.structure, new Set([ref.key]))
+          : undefined;
+        if (!record || !lociOne || Loci.isEmpty(lociOne)) {
+          complete = false;
+          break;
+        }
+        let token = this.measurementStructureToken.get(record.structure);
+        if (token === undefined) {
+          token = ++this.measurementTokenSeq;
+          this.measurementStructureToken.set(record.structure, token);
+        }
+        tokens.push(token);
+        loci.push(lociOne);
+      }
+      if (!complete) continue;
+      specs.set(m.id, {
+        // Structure tokens force a rebuild when a structure is reloaded under
+        // the same object id (the old visual's dependsOn cell is gone).
+        signature: JSON.stringify([m.kind, m.atoms, m.label, m.color, tokens]),
+        kind: m.kind,
+        loci,
+        label: m.label,
+        color: parseHexColor(m.color),
+      });
+    }
+
+    const staleRefs: string[] = [];
+    for (const [id, node] of this.measurementNodes) {
+      const spec = specs.get(id);
+      if (!spec || spec.signature !== node.signature) {
+        staleRefs.push(...node.refs);
+        this.measurementNodes.delete(id);
+      }
+    }
+    if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
+
+    for (const [id, spec] of specs) {
+      if (this.measurementNodes.has(id)) continue;
+      const labelParams = {
+        textColor: spec.color,
+        textSize: 1.4,
+        background: true,
+        backgroundColor: Color(0xffffff),
+        backgroundOpacity: 0.85,
+        borderWidth: 0.06,
+        borderColor: Color(0xffffff),
+      };
+      try {
+        const added =
+          spec.kind === 'distance'
+            ? await manager.addDistance(spec.loci[0], spec.loci[1], {
+                customText: spec.label,
+                labelParams,
+                visualParams: { linesColor: spec.color, dashLength: 0.2, linesSize: 0.12 },
+              })
+            : spec.kind === 'angle'
+              ? await manager.addAngle(spec.loci[0], spec.loci[1], spec.loci[2], {
+                  customText: spec.label,
+                  labelParams,
+                  visualParams: { color: spec.color, linesSize: 0.1 },
+                })
+              : await manager.addDihedral(spec.loci[0], spec.loci[1], spec.loci[2], spec.loci[3], {
+                  customText: spec.label,
+                  labelParams,
+                  visualParams: { color: spec.color, linesSize: 0.1 },
+                });
+        if (added) {
+          this.measurementNodes.set(id, {
+            refs: [added.representation.ref, added.selection.ref],
+            signature: spec.signature,
+          });
+        }
+      } catch (err) {
+        this.reportError(`Failed to render measurement: ${errMessage(err)}`);
+      }
+    }
+  }
+
+  /**
+   * Ligand–environment contacts rendered by Mol*'s native interactions
+   * extension (ComputeContacts → InteractionsShape → ShapeRepresentation3D),
+   * so the visuals match the viewer's own focus-representation interaction
+   * styling. One node per (overlay, object); ligand and environment are placed
+   * in distinct selection groups so only cross-group contacts are computed.
+   */
+  private interactionStructureToken = new WeakMap<Structure, number>();
+
+  private async syncNativeInteractions(projection: ViewerProjection): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+
+    interface NativeSpec {
+      signature: string;
+      selections: { key: string; ref: string; bundle: StructureElement.Bundle }[];
+      dependsOn: string[];
+      providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }>;
+    }
+    const specs = new Map<string, NativeSpec>();
+
+    for (const overlay of projection.overlays) {
+      if (!overlay.visible || overlay.kind !== 'interactions' || !overlay.ligand) continue;
+      const cutoff = overlay.cutoff ?? 4;
+      for (const [objId, ligandKeys] of overlay.ligand) {
+        const record = this.records.get(objId);
+        if (!record || ligandKeys.size === 0) continue;
+        if (this.objectVisible.get(objId) === false) continue;
+        const ligandBundle = this.bundleForStructure(record.structure, ligandKeys);
+        if (!ligandBundle) continue;
+        const ligandBase = new Set([...ligandKeys].map(stripDuplicateSuffix));
+        const complement = new Set<string>();
+        for (const atom of record.atoms) {
+          const base = stripDuplicateSuffix(atom.key);
+          if (!ligandBase.has(base)) complement.add(base);
+        }
+        const compBundle = this.bundleForStructure(record.structure, complement);
+        if (!compBundle) continue;
+        let token = this.interactionStructureToken.get(record.structure);
+        if (token === undefined) {
+          token = ++this.measurementTokenSeq;
+          this.interactionStructureToken.set(record.structure, token);
+        }
+        specs.set(`${overlay.id}:${objId}`, {
+          signature: JSON.stringify([objId, [...ligandKeys].sort(), cutoff, token]),
+          selections: [
+            { key: 'a', ref: record.rootRef, bundle: ligandBundle },
+            { key: 'b', ref: record.rootRef, bundle: compBundle },
+          ],
+          dependsOn: [record.rootRef],
+          providers: buildInteractionProviders(cutoff),
+        });
+      }
+    }
+
+    const staleRefs: string[] = [];
+    for (const [id, node] of this.interactionNodes) {
+      const spec = specs.get(id);
+      if (!spec || spec.signature !== node.signature) {
+        staleRefs.push(...node.refs);
+        this.interactionNodes.delete(id);
+      }
+    }
+    if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
+
+    const toBuild = [...specs.entries()].filter(([id]) => !this.interactionNodes.has(id));
+    for (const [id, spec] of toBuild) {
+      const selRef = `ms/inter/${id}/sel`;
+      const contactsRef = `ms/inter/${id}/contacts`;
+      const shapeRef = `ms/inter/${id}/shape`;
+      const repRef = `ms/inter/${id}/rep`;
+      try {
+        const b = plugin.state.data.build();
+        b.toRoot().apply(
+          MultiStructureSelectionFromBundle as any,
+          { selections: spec.selections, isTransitive: true, label: 'Interactions' } as any,
+          { ref: selRef, dependsOn: spec.dependsOn },
+        );
+        b.to(selRef).apply(
+          ComputeContacts as any,
+          { interactions: { providers: spec.providers } } as any,
+          { ref: contactsRef },
+        );
+        b.to(contactsRef).apply(InteractionsShape as any, {} as any, { ref: shapeRef });
+        b.to(shapeRef).apply(
+          StateTransforms.Representation.ShapeRepresentation3D as any,
+          {} as any,
+          { ref: repRef },
+        );
+        await b.commit();
+        // Children first so deletion never orphans a parent cell.
+        this.interactionNodes.set(id, {
+          refs: [repRef, shapeRef, contactsRef, selRef],
+          signature: spec.signature,
+        });
+      } catch (err) {
+        this.reportError(`Failed to render interactions: ${errMessage(err)}`);
+      }
+    }
   }
 }
 

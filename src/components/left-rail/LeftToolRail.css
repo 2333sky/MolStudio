@@ -1,15 +1,19 @@
+/* Floating tool icons inside the 3D stage (ProteinIQ-style): each tool is its
+ * own rounded square hovering over the canvas — no shared bar or card behind
+ * them — so the viewport keeps its full width and the icons read as discrete,
+ * tappable objects with their own depth. */
 .ms-rail {
-  position: relative;
+  position: absolute;
+  top: 12px;
+  left: 12px;
   z-index: 35;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  flex: none;
+  gap: 7px;
   width: var(--ms-rail-w);
-  padding: 8px 0;
-  background: var(--ms-bg-1);
-  border-right: 1px solid var(--ms-border-1);
+  max-height: calc(100% - 24px);
+  padding: 2px;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: none;
@@ -27,39 +31,54 @@
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--ms-border-2);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ms-bg-2) 88%, transparent);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 4px 12px rgb(15 23 42 / 0.08);
+  backdrop-filter: blur(12px) saturate(1.4);
   color: var(--ms-text-3);
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    border-color var(--ms-dur-fast) var(--ms-ease),
+    box-shadow var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 @media (hover: hover) and (pointer: fine) {
   .ms-rail__btn:hover {
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-1);
+    background: var(--ms-bg-2);
+    border-color: var(--ms-border-1);
+    color: var(--ms-text-1);
+    box-shadow: 0 2px 4px rgb(15 23 42 / 0.08), 0 8px 20px rgb(15 23 42 / 0.12);
+    transform: translateY(-1px);
+  }
+  .ms-rail__btn:active {
+    transform: translateY(0) scale(0.96);
+  }
 }
-}
-
 
 .ms-rail__btn.is-active {
   background: var(--ms-bg-accent-soft);
+  border-color: color-mix(in srgb, var(--ms-accent) 36%, transparent);
   color: var(--ms-accent-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 24%, transparent);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 4px 14px color-mix(in srgb, var(--ms-accent) 22%, transparent);
 }
 
 /* Persisted toggle (Sequence bar shown) reads as "on" without competing with the active tool. */
 .ms-rail__btn.is-toggled {
   background: var(--ms-bg-2);
+  border-color: color-mix(in srgb, var(--ms-accent) 28%, transparent);
   color: var(--ms-accent-strong);
-  box-shadow: inset 0 0 0 1px var(--ms-border-2);
 }
 
 .ms-rail__btn:focus-visible {
-  outline-offset: -1px;
+  outline-offset: 2px;
 }
 
 .ms-rail__dot {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 5px;
+  right: 5px;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -71,12 +90,13 @@
   box-shadow: 0 0 0 2px var(--ms-bg-accent-soft);
 }
 
+/* Group separation is breathing room between the discrete icons, not a line. */
 .ms-rail__divider {
   flex: none;
-  width: 24px;
-  height: 1px;
-  margin: 4px 0;
-  background: var(--ms-border-1);
+  width: 1px;
+  height: 6px;
+  margin: 0;
+  background: transparent;
 }
 
 .ms-tooltip {

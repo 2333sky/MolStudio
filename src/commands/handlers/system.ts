@@ -188,7 +188,7 @@ export function buildHelpMessage(
     lines.push('', `[${key}]`);
     for (const usage of list) lines.push(`  ${usage}`);
   }
-  lines.push('', 'Use "help <command>" for details. Type "PyMOL>" lines in the prompt or Script panel.');
+  lines.push('', 'Use "help <command>" for details. Type commands in the PyMOL> prompt at the bottom.');
   return lines.join('\n');
 }
 

@@ -126,6 +126,8 @@ function interactionValues(row: InteractionOracleRow): Record<string, string | n
     chain: row.chain,
     proteinAtom: row.proteinAtom,
     distance: row.distance,
+    // The headless heuristic fallback has no bond graph for angle derivation.
+    angle: '—',
   };
 }
 

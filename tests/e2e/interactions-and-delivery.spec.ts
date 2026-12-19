@@ -53,7 +53,9 @@ function expectWhitePixel(pixel: [number, number, number]): void {
 test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHLC', async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  // Native interaction visuals run a second full NCI pass (ComputeContacts) on
+  // top of the Results-table computation; under software GL this needs headroom.
+  test.setTimeout(300_000);
   await openApp(page);
   await loadStructure(page);
   await runScript(page, SURFACE_13_1);
@@ -76,9 +78,8 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 236, residueCount: 33 });
 
-  // Pocket tool panel produces a READY table with the expected reference/pocket counts.
-  await openPanel(page, 'pocket');
-  await page.getByRole('button', { name: 'Find pocket' }).click();
+  // The pocket command produces a READY table with the expected reference/pocket counts.
+  await runCommand(page, 'pocket ligand, 5');
   await expect
     .poll(async () => (await getState(page)).results.find((r) => r.title === 'Binding pocket'))
     .toMatchObject({ status: 'ready', rows: 33 });
@@ -105,29 +106,50 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   await openPanel(page, 'interactions');
   await expect(page.getByTestId('tool-panel-host')).toContainText('(sele) · 236 atoms');
   await page.getByRole('button', { name: 'Analyze interactions' }).click();
+  // Native Mol* NCI computation (valence model + contact providers) can take
+  // longer than the default expect timeout under software GL.
   await expect
-    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Ligand interactions'))
+    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Ligand interactions'), { timeout: 60_000 })
     .toMatchObject({ status: 'ready' });
   state = await getState(page);
   const interactionsResult = state.results.find((r) => r.title === 'Ligand interactions')!;
   expect(interactionsResult.rows).toBeGreaterThan(0);
-  expect(interactionsResult.warnings.join(' ')).toMatch(/heavy-atom heuristic/i);
+  // With a live Mol* viewer the command uses native non-covalent interactions
+  // (algorithm molstar-nci), so the heavy-atom heuristic warning must not appear.
+  expect(interactionsResult.warnings.join(' ')).not.toMatch(/heavy-atom heuristic/i);
+  expect(interactionsResult.subtitle).toMatch(/contacts? ≤ 4 Å/);
   expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
   await expect(resultsPanel).toContainText('Ligand interactions');
-  await expect(resultsPanel).toContainText(/No hydrogen atoms|heavy-atom heuristic/i);
+  await expect(resultsPanel).toContainText(/contacts? ≤ 4 Å/);
 
   // Overlay visibility is independent from the result table.
-  const interactionsOverlay = state.overlays.find((o) => o.kind === 'interactions')!;
-  await page.locator(`button[aria-label="Hide overlay ${interactionsOverlay.label}"]`).click();
+  await page.locator('button[aria-label="Hide 3D overlay for Ligand interactions"]').click();
   await expect
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.visible)
     .toBe(false);
   expect((await getState(page)).results.some((r) => r.title === 'Ligand interactions')).toBe(true);
-  await page.locator(`button[aria-label="Show overlay ${interactionsOverlay.label}"]`).click();
+  await page.locator('button[aria-label="Show 3D overlay for Ligand interactions"]').click();
   await expect
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.visible)
     .toBe(true);
+
+  // The native interactions table exposes both distance and angle columns.
+  await expect(resultsPanel.locator('thead')).toContainText('Distance');
+  await expect(resultsPanel.locator('thead')).toContainText('Angle');
+
+  // The label toggle draws per-contact bond-length labels in the 3D scene.
+  const labelToggle = page.getByTestId('result-overlay-labels');
+  await expect(labelToggle).toHaveAttribute('aria-pressed', 'false');
+  await labelToggle.click();
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(true);
+  await expect(labelToggle).toHaveAttribute('aria-pressed', 'true');
+  await labelToggle.click();
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(false);
 
   // T26: while Results is open, right-panel ASHLC object toggle and Rep Chip removal work.
   const objectItem = page.locator(
@@ -155,7 +177,7 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
 
   // Deleting a result removes only the table entry; its overlay is independent.
   await resultsPanel.getByRole('tab', { name: /Ligand interactions/ }).click();
-  await resultsPanel.getByRole('button', { name: 'Delete', exact: true }).click();
+  await resultsPanel.getByRole('button', { name: 'Delete result Ligand interactions' }).click();
   await expect
     .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'))
     .toBe(false);
@@ -207,13 +229,11 @@ test('T27 recipe, ghost echo and single-step undo/redo', async ({ page }) => {
   await ghost.click();
   await expect(page.locator('#ms-cmd-input')).toHaveValue('bg_color white');
 
-  // Script panel contains the same 12 recipe lines.
-  await page.getByTestId('drawer-tab-script').click();
-  const scriptText = await page.getByTestId('script-panel').innerText();
-  expect(scriptText).toContain('show cartoon, polymer');
-  expect(scriptText).toContain('color gray80, polymer');
-  expect(scriptText).toContain('zoom ligand, 8');
-  expect(scriptText).toContain('bg_color white');
+  // The replayable script contains the same 12 recipe lines.
+  expect(state.scriptLines).toContain('show cartoon, polymer');
+  expect(state.scriptLines).toContain('color gray80, polymer');
+  expect(state.scriptLines).toContain('zoom ligand, 8');
+  expect(state.scriptLines).toContain('bg_color white');
 
   // One undo restores the pre-recipe color and leaves script history untouched.
   await page.getByRole('button', { name: 'Undo' }).click();

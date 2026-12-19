@@ -5,7 +5,6 @@ import { InteractionsPanel } from './InteractionsPanel';
 import { LightingPanel } from './LightingPanel';
 import { MorePanel } from './MorePanel';
 import { PickPanel } from './PickPanel';
-import { PocketPanel } from './PocketPanel';
 import { RecipesPanel } from './RecipesPanel';
 import { ScenesPanel } from './ScenesPanel';
 import { ClippingPanel } from './ClippingPanel';
@@ -41,9 +40,6 @@ export function ToolPanelHost() {
       break;
     case 'lighting':
       content = <LightingPanel />;
-      break;
-    case 'pocket':
-      content = <PocketPanel />;
       break;
     case 'interactions':
       content = <InteractionsPanel />;

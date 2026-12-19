@@ -145,6 +145,7 @@ function projectionFor(id: string, masks: Partial<Record<string, Set<string>>>):
       },
     ],
     overlays: [],
+    measurements: [],
     background: '#ffffff',
     lighting: 'classic',
     clipping: { enabled: false, mode: 'slab', near: 5, far: 15 },

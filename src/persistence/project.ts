@@ -72,8 +72,9 @@ export interface ProjectResultData extends Omit<AnalysisResultInternal, 'rows'> 
   rows: ProjectResultRowData[];
 }
 
-export interface ProjectOverlayData extends Omit<OverlayInternal, 'members'> {
+export interface ProjectOverlayData extends Omit<OverlayInternal, 'members' | 'ligand'> {
   members: SerializedSelection;
+  ligand?: SerializedSelection;
 }
 
 export interface ProjectSelectionData extends Omit<NamedSelectionInternal, 'members'> {
@@ -223,6 +224,9 @@ export function serializeProject(
       resultId: ov.resultId,
       color: ov.color,
       members: selectionToEntries(ov.members),
+      ...(ov.ligand ? { ligand: selectionToEntries(ov.ligand) } : {}),
+      ...(ov.cutoff !== undefined ? { cutoff: ov.cutoff } : {}),
+      ...(ov.showLabels !== undefined ? { showLabels: ov.showLabels } : {}),
     })),
     customColors: Object.fromEntries(state.customColors),
     counters: { ...state.counters },
@@ -608,6 +612,11 @@ export function parseProjectJson(text: string): ProjectFile {
       resultId: typeof entry.resultId === 'string' ? entry.resultId : undefined,
       color: typeof entry.color === 'string' ? entry.color : '#22d3ee',
       members: parseSelectionEntries(entry.members, `${where}.members`),
+      ...(entry.ligand !== undefined
+        ? { ligand: parseSelectionEntries(entry.ligand, `${where}.ligand`) }
+        : {}),
+      ...(typeof entry.cutoff === 'number' ? { cutoff: entry.cutoff } : {}),
+      ...(typeof entry.showLabels === 'boolean' ? { showLabels: entry.showLabels } : {}),
     };
   });
   const customColorsRaw = isRecord(raw.customColors) ? raw.customColors : {};
@@ -823,7 +832,9 @@ export function buildDomainFromProject(
     let total = 0;
     for (const s of members.values()) total += s.size;
     if (total === 0) continue;
-    state.overlays.push({ ...ov, members });
+    const { ligand: ligandData, ...rest } = ov;
+    const ligand = ligandData ? pruneSelection(entriesToSelection(ligandData)) : undefined;
+    state.overlays.push({ ...rest, members, ...(ligand ? { ligand } : {}) });
   }
   for (const r of file.results) {
     state.results.push({

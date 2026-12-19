@@ -17,7 +17,6 @@ import {
   Sparkles,
   Sun,
   Table2,
-  Target,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -72,20 +71,6 @@ export const RAIL_TOOLS: ToolMeta[] = [
     railGroup: 'analyze',
     rail: true,
     keywords: ['distance', 'angle', 'dihedral', 'ruler', 'snap', 'xray'],
-  },
-  {
-    id: 'pocket',
-    toolId: 'pocket',
-    label: 'Pocket',
-    hint: 'Binding pocket residues',
-    description: 'Residues around a ligand or the current selection (default 5 Å, byres).',
-    icon: Target,
-    phase: 'P1',
-    availability: 'available',
-    action: 'panel',
-    railGroup: 'analyze',
-    rail: true,
-    keywords: ['binding', 'site', 'residues', 'ligand', 'byres'],
   },
   {
     id: 'interactions',
@@ -300,24 +285,12 @@ export const PLANNED_TOOLS: ToolMeta[] = [
 
 export const MORE_CATALOG: ToolMeta[] = [...RAIL_TOOLS, ...PLANNED_TOOLS];
 
+/**
+ * More groups only list what the rail does NOT already offer: the planned
+ * P2/P3 catalogue. Rail tools stay reachable through More's search and the
+ * command palette, but are not duplicated as groups (they live on the rail).
+ */
 export const MORE_GROUPS: Array<{ title: string; items: ToolMeta[] }> = [
-  {
-    title: 'Select & Analyze',
-    items: MORE_CATALOG.filter((tool) => tool.toolId === 'pick' || tool.railGroup === 'analyze'),
-  },
-  {
-    title: 'View & Scene',
-    items: MORE_CATALOG.filter(
-      (tool) =>
-        tool.railGroup === 'view' &&
-        tool.availability !== 'unimplemented' &&
-        (tool.toolId === 'lighting' || tool.toolId === 'clipping' || tool.toolId === 'scenes' || tool.toolId === 'sequence'),
-    ),
-  },
-  {
-    title: 'Recipes',
-    items: MORE_CATALOG.filter((tool) => tool.toolId === 'recipes'),
-  },
   {
     title: 'P2 · Planned analysis',
     items: MORE_CATALOG.filter((tool) => tool.phase === 'P2'),
@@ -331,7 +304,6 @@ export const MORE_GROUPS: Array<{ title: string; items: ToolMeta[] }> = [
 /** Tools that paint their own overlay category (rail active dot). */
 export const TOOL_OVERLAY_KIND: Partial<Record<ToolId, OverlayInfo['kind']>> = {
   measure: 'measurement',
-  pocket: 'pocket',
   interactions: 'interactions',
   superpose: 'superpose',
 };

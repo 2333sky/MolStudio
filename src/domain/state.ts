@@ -176,6 +176,12 @@ export interface OverlayInternal {
   resultId?: string;
   members: AtomSelection;
   color: string;
+  /** Ligand selection driving native interaction visuals (interactions only). */
+  ligand?: AtomSelection;
+  /** Distance cutoff (Å) used for the native interaction computation. */
+  cutoff?: number;
+  /** Whether per-contact distance labels are drawn in the 3D scene. */
+  showLabels?: boolean;
 }
 
 export interface DomainCounters {
@@ -301,7 +307,11 @@ export function cloneDomain(s: DomainState): DomainState {
           : {}),
       },
     })),
-    overlays: s.overlays.map((o) => ({ ...o, members: cloneSelection(o.members) })),
+    overlays: s.overlays.map((o) => ({
+      ...o,
+      members: cloneSelection(o.members),
+      ...(o.ligand ? { ligand: cloneSelection(o.ligand) } : {}),
+    })),
     customColors: new Map(s.customColors),
     lighting: { ...s.lighting },
     clipping: { ...s.clipping },
@@ -556,6 +566,9 @@ export function makeOverlay(
     members: AtomSelection;
     color: string;
     visible?: boolean;
+    ligand?: AtomSelection;
+    cutoff?: number;
+    showLabels?: boolean;
   },
 ): OverlayInternal {
   state.counters.overlay += 1;
@@ -567,6 +580,9 @@ export function makeOverlay(
     resultId: input.resultId,
     members: input.members,
     color: input.color,
+    ...(input.ligand ? { ligand: input.ligand } : {}),
+    ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
+    ...(input.showLabels !== undefined ? { showLabels: input.showLabels } : {}),
   };
   state.overlays = [...state.overlays, overlay];
   return overlay;

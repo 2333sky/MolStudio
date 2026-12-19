@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { classNames } from '@/app/format';
 import { safeCall } from '@/app/actions';
 import {
+  MORE_CATALOG,
   MORE_GROUPS,
   availabilityLabel,
   type ToolMeta,
@@ -50,19 +51,33 @@ export function MorePanel() {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<ScopeFilter>('all');
 
-  const groups = useMemo(
-    () =>
-      MORE_GROUPS.map((group) => ({
+  // Without a search, More only lists the planned P2/P3 catalogue — the rail
+  // already exposes every available tool, so duplicating them here was noise.
+  // Searching (or filtering by availability) looks through the full catalogue
+  // so rail tools remain reachable by name.
+  const groups = useMemo(() => {
+    const trimmed = query.trim();
+    const searching = trimmed !== '' || scope !== 'all';
+    const source = searching
+      ? [
+          {
+            title: scope === 'planned' ? 'Planned tools' : 'Search results',
+            items: MORE_CATALOG,
+          },
+        ]
+      : MORE_GROUPS;
+    return source
+      .map((group) => ({
         title: group.title,
         items: group.items.filter(
           (item) =>
             item.action !== 'more' &&
             matchesScope(item, scope) &&
-            matchesQuery(item, query.trim()),
+            matchesQuery(item, trimmed),
         ),
-      })).filter((group) => group.items.length > 0),
-    [query, scope],
-  );
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [query, scope]);
 
   const openItem = async (meta: ToolMeta) => {
     if (meta.availability !== 'available') return;
@@ -108,7 +123,8 @@ export function MorePanel() {
       icon={Search}
       note={
         <>
-          P2 analyses (SASA, pocket finding, validation, mutation, electrostatics, density, MSA and
+          Available tools live on the left rail — search here to find any of them. P2 analyses
+          (SASA, pocket finding, validation, mutation, electrostatics, density, MSA and
           trajectories) and P3 integrations are planned and not implemented in this build.
         </>
       }

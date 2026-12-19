@@ -5,7 +5,6 @@ import { SequenceBar } from '@/components/sequence/SequenceBar';
 import { Viewport } from '@/components/viewport/Viewport';
 import { ToolPanelHost } from '@/components/panels/ToolPanelHost';
 import { ObjectPanel } from '@/components/object-panel/ObjectPanel';
-import { BottomDrawer } from '@/components/drawer/BottomDrawer';
 import { CommandBar } from '@/components/command/CommandBar';
 import { CommandPalette } from '@/components/palette/CommandPalette';
 import { CaptureDialog } from '@/components/capture/CaptureDialog';
@@ -84,14 +83,13 @@ export function App() {
     <div className="ms-app" data-testid="app">
       <Header />
       <div className="ms-app__body">
-        <LeftToolRail />
         <main className="ms-app__center">
           <SequenceBar />
           <div className="ms-app__stage">
             <Viewport />
+            <LeftToolRail />
             <ToolPanelHost />
           </div>
-          <BottomDrawer />
           <CommandBar />
         </main>
         <ObjectPanel />

@@ -3,7 +3,6 @@ import {
   Box,
   Check,
   ChevronDown,
-  Compass,
   Eye,
   LoaderCircle,
   Magnet,
@@ -19,7 +18,6 @@ import { classNames, formatPercent, HEX_COLOR_RE, normalizeBackground } from '@/
 import { safeCall } from '@/app/actions';
 import { useEscapeLayer } from '@/app/escapeStack';
 import { Popover } from '@/components/common/Popover';
-import { SelectionHud } from './SelectionHud';
 import { SceneContextMenu } from './SceneContextMenu';
 import { NoRepsHint } from './NoRepsHint';
 import './Viewport.css';
@@ -45,8 +43,8 @@ const MEASURE_LABEL: Record<MeasurementKind, string> = {
 const MEASURE_KINDS: readonly MeasurementKind[] = ['distance', 'angle', 'dihedral'];
 
 const MOUSE_PRESET_DETAIL: Record<MousePreset, string> = {
-  modern: 'Click = focus + highlight (no sele) · Shift+click adds to (sele)',
-  pymol: 'Click toggles (sele) · double-click (250 ms) rolls back and focuses',
+  modern: 'Click selects residue (sele) + native focus/interactions · blank click clears · Shift+click adds',
+  pymol: 'Click toggles (sele) · blank click clears · double-click (250 ms) rolls back and focuses',
 };
 
 function snapText(label: string): string {
@@ -75,13 +73,10 @@ export function Viewport() {
   const measurePicks = useStudio((state) => state.measurePicks);
   const snap = useStudio((state) => state.snap);
   const xrayPeek = useStudio((state) => state.xrayPeek);
-  const selection = useStudio((state) => state.selection);
   const profile = useStudio((state) => state.profile);
   const lighting = useStudio((state) => state.lighting);
   const contextMenu = useStudio((state) => state.contextMenu);
 
-  const axisVisible = useUiStore((state) => state.axisVisible);
-  const toggleAxis = useUiStore((state) => state.toggleAxis);
   const pickGranularity = useStudio((state) => state.pickGranularity);
   const pickMode = useStudio((state) => state.pickMode);
 
@@ -149,18 +144,7 @@ export function Viewport() {
 
   const requiredPicks = MEASURE_REQUIRED[measureKind] ?? 2;
   const selectedColor = backgroundStyle(lighting.background);
-  const showHud = selection.atomCount > 0 && activeTool !== 'measure';
-  const showHudRef = useRef(showHud);
-  useEffect(() => {
-    const wasShown = showHudRef.current;
-    showHudRef.current = showHud;
-    if (!wasShown || showHud) return;
-    const active = document.activeElement;
-    if (!active || active === document.body) {
-      viewportRef.current?.focus();
-    }
-  }, [showHud]);
-  const showHint = !showHud && activeTool !== 'measure' && activeTool !== 'pick';
+  const showHint = activeTool !== 'measure' && activeTool !== 'pick';
   const showWaiting = !viewerReady;
   const showEmpty = viewerReady && objects.length === 0;
 
@@ -218,9 +202,14 @@ export function Viewport() {
               <button
                 type="button"
                 className="ms-hud__btn ms-hud__btn--close"
-                aria-label="Cancel measurement"
-                title="Cancel current measure picks"
-                onClick={() => studioApi.cancelMeasure()}
+                aria-label="Exit measure mode"
+                title="Exit measure mode"
+                data-testid="measure-close"
+                onClick={() => {
+                  studioApi.cancelMeasure();
+                  studioApi.setActiveTool(null);
+                  if (toolPanel === 'measure') studioApi.openToolPanel(null);
+                }}
               >
                 <X size={16} />
               </button>
@@ -269,31 +258,6 @@ export function Viewport() {
         >
           <Eye size={16} />
           X-Ray peek
-        </div>
-      ) : null}
-
-      {axisVisible ? (
-        <div className="ms-axis" aria-label="Axis indicator" title="Axis reference indicator">
-          <svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true">
-            <circle
-              cx="30"
-              cy="30"
-              r="28"
-              style={{ fill: 'var(--ms-surface-float)', stroke: 'var(--ms-border-2)' }}
-              strokeWidth="1"
-            />
-            <g strokeLinecap="round" strokeWidth="1.8">
-              <line x1="30" y1="30" x2="48" y2="22" style={{ stroke: 'var(--ms-danger)' }} />
-              <line x1="30" y1="30" x2="14" y2="21" style={{ stroke: 'var(--ms-success)' }} />
-              <line x1="30" y1="30" x2="30" y2="9" style={{ stroke: 'var(--ms-selection)' }} />
-            </g>
-            <g style={{ fontFamily: 'var(--ms-font-mono)', fontWeight: 600 }} fontSize="11">
-              <text x="50" y="22" style={{ fill: 'var(--ms-danger)' }}>X</text>
-              <text x="2" y="20" style={{ fill: 'var(--ms-success)' }}>Y</text>
-              <text x="25" y="8" style={{ fill: 'var(--ms-selection)' }}>Z</text>
-            </g>
-            <circle cx="30" cy="30" r="2" style={{ fill: 'var(--ms-text-2)' }} />
-          </svg>
         </div>
       ) : null}
 
@@ -353,8 +317,6 @@ export function Viewport() {
         </div>
       ) : null}
 
-      {showHud ? <SelectionHud /> : null}
-
       <NoRepsHint />
 
       {showHint ? (
@@ -392,17 +354,6 @@ export function Viewport() {
           <Maximize2 size={16} />
           <span className="ms-vp-btn__label">Fit</span>
         </button>
-        <button
-          type="button"
-          className={classNames('ms-vp-btn', axisVisible && 'is-active')}
-          aria-pressed={axisVisible}
-          title="Toggle axis reference indicator"
-          aria-label="Toggle axis indicator"
-          onClick={toggleAxis}
-        >
-          <Compass size={16} />
-          <span className="ms-vp-btn__label">Axis</span>
-        </button>
       </div>
 
       {mouseAnchor ? (
@@ -431,8 +382,8 @@ export function Viewport() {
                     setMouseAnchor(null);
                   }}
                 >
-                  <span className="ms-menu__label">
-                    {MOUSE_PRESET_LABEL[preset]}
+                  <span className="ms-menu__text">
+                    <span className="ms-menu__label">{MOUSE_PRESET_LABEL[preset]}</span>
                     <span className="ms-menu__detail">{MOUSE_PRESET_DETAIL[preset]}</span>
                   </span>
                   {active ? (

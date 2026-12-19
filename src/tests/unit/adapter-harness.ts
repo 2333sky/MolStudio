@@ -124,6 +124,9 @@ export interface AdapterFixture {
     updateBehavior: { behavior: any; params: any }[];
     addedProviders: any[];
     removedProviders: any[];
+    focusClears: number;
+    deselectAll: number;
+    selects: any[];
   };
 }
 
@@ -141,6 +144,9 @@ export function makeAdapterFixture(): AdapterFixture {
     updateBehavior: [],
     addedProviders: [],
     removedProviders: [],
+    focusClears: 0,
+    deselectAll: 0,
+    selects: [],
   };
   const container = {
     getBoundingClientRect: () => ({ left: 80, top: 30, right: 980, bottom: 730, width: 900, height: 700 }),
@@ -168,6 +174,21 @@ export function makeAdapterFixture(): AdapterFixture {
           },
           removeProvider: (provider: any) => {
             calls.removedProviders.push(provider);
+          },
+        },
+        lociSelects: {
+          deselectAll: () => {
+            calls.deselectAll += 1;
+          },
+          select: (entry: any) => {
+            calls.selects.push(entry);
+          },
+        },
+      },
+      structure: {
+        focus: {
+          clear: () => {
+            calls.focusClears += 1;
           },
         },
       },

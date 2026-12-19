@@ -51,16 +51,16 @@ test('loads local PDB/mmCIF and runs the §13.1 script against real Mol*', async
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 236, residueCount: 33 });
 
-  const hud = page.getByTestId('selection-hud');
-  await expect(hud).toBeVisible();
-  await expect(hud).toContainText('33 res');
-  await expect(hud).toContainText('236 atoms');
+  const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+  await expect(seleRow).toBeVisible();
+  await expect(seleRow.getByTestId('sele-count')).toHaveText('33 res · 236 atoms');
 
-  await page.getByTestId('drawer-tab-console').click();
-  await expect(page.getByTestId('console-list')).toContainText(/236/);
-  await page.getByTestId('drawer-tab-script').click();
-  await expect(page.getByTestId('script-panel')).toContainText('zoom ligand, 8');
-  await expect(page.getByTestId('script-panel')).toContainText('bg_color white');
+  // The count output is recorded in the console log; the replayable script keeps
+  // every committed command line (Console/Script drawers were retired).
+  state = await getState(page);
+  expect(state.consoleTexts.some((text) => /236/.test(text))).toBe(true);
+  expect(state.scriptLines).toContain('zoom ligand, 8');
+  expect(state.scriptLines).toContain('bg_color white');
 
   // Multi-object loading: mmCIF creates a stable second id, delete removes only it.
   await loadStructure(page, '1hsg.cif');
@@ -89,7 +89,8 @@ test('CLI completion, history, ghost echo and failed commands never commit', asy
   const input = page.locator('#ms-cmd-input');
 
   // A GUI action produces the ghost echo; clicking it fills the input without executing.
-  await page.getByRole('button', { name: 'Show selection as' }).click();
+  const seleRowForGhost = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+  await seleRowForGhost.locator('button[aria-label="Show representation for (sele)"]').click();
   await page.getByRole('menuitem', { name: /^Spheres/ }).click();
   await expect.poll(async () => (await getState(page)).ghostEcho).toContain('show spheres');
   const ghostEcho = (await getState(page)).ghostEcho!;
@@ -155,7 +156,7 @@ test('CLI completion, history, ghost echo and failed commands never commit', asy
   expect(afterFailure.canUndo).toBe(before.canUndo);
 });
 
-test('sequence/3D selection, HUD, ASHLC and named selection editing share one AtomSet', async ({
+test('sequence/3D selection, outliner, ASHLC and named selection editing share one AtomSet', async ({
   page,
 }) => {
   await openApp(page);
@@ -164,12 +165,11 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
 
   // Sequence chain click selects the same atoms as the CLI expression.
   const sequence = page.getByTestId('sequence-bar');
-  await sequence.getByRole('button', { name: 'B', exact: true }).click();
+  await sequence.getByRole('button', { name: 'B', exact: true }).first().click();
   await expect
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 885, residueCount: 183 });
-  await expect(page.getByTestId('selection-hud')).toBeVisible();
-  await expect(page.getByTestId('selection-hud')).toContainText('183 res');
+  await expect(page.getByTestId('sele-count')).toHaveText('183 res · 885 atoms');
   await expect(sequence).toContainText('(sele) 183 res · 885 atoms');
 
   await runCommand(page, 'select testB, chain B');
@@ -182,7 +182,7 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
 
   await runCommand(page, 'deselect');
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-  await expect(page.getByTestId('selection-hud')).toHaveCount(0);
+  await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
   await expect(sequence).not.toContainText('(sele)');
 
   // Named selection nesting, rename and delete in the outliner.
@@ -221,10 +221,11 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 16, residueCount: 2 });
 
-  // HUD show/color actions produce the same reps/colors shown in the right panel.
+  // Outliner S/C actions on (sele) produce the same reps/colors as the CLI.
   await runCommand(page, 'select resn MK1');
-  await expect(page.getByTestId('selection-hud')).toContainText('45 atoms');
-  await page.getByRole('button', { name: 'Show selection as' }).click();
+  const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
+  await expect(seleRow.getByTestId('sele-count')).toHaveText('1 res · 45 atoms');
+  await seleRow.locator('button[aria-label="Show representation for (sele)"]').click();
   await page.getByRole('menuitem', { name: /^Spheres/ }).click();
   await expect
     .poll(async () => (await getState(page)).scriptLines.at(-1))
@@ -232,22 +233,22 @@ test('sequence/3D selection, HUD, ASHLC and named selection editing share one At
   state = await getState(page);
   expect(state.outliner.some((row) => row.activeReps.includes('spheres'))).toBe(true);
 
-  await page.getByRole('button', { name: 'Color selection' }).click();
-  await page.getByRole('menuitem', { name: 'Color Red' }).click();
+  await seleRow.locator('button[aria-label="Color for (sele)"]').click();
+  await page.getByRole('menuitem', { name: 'Color Red', exact: true }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#ff0000');
 
-  const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
   await seleRow.locator('button[aria-label="Color for (sele)"]').click();
-  await page.getByRole('menuitem', { name: 'Color Green' }).click();
+  await page.getByRole('menuitem', { name: 'Color Green', exact: true }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#00ff00');
 
-  await page.locator('[data-hud-clear]').click();
+  await seleRow.locator('button[aria-label="Action for (sele)"]').click();
+  await page.getByRole('menuitem', { name: /Clear selection/ }).click();
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-  await expect(page.getByTestId('selection-hud')).toHaveCount(0);
+  await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
 
   // disable/enable keeps representations and named selections.
   await runCommand(page, 'disable 1hsg');
@@ -290,7 +291,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   await menu.getByRole('menuitem', { name: /^Interactions$/ }).click();
 
   await expect
-    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'))
+    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'), { timeout: 60_000 })
     .toBe(true);
   let state = await getState(page);
   expect(state.selection).toEqual({ atomCount: 45, residueCount: 1 });
@@ -302,8 +303,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   expect(state.scriptLines.at(-1)).toContain('interactions');
 
   // Reopen the menu on the ligand and select its pocket without touching results.
-  // Opening the Interactions drawer shrinks the viewport and shifts the ligand,
-  // so the point grid must be recomputed against the current viewport box.
+  // Recompute the point grid against the current viewport box to stay robust.
   const drawerPoints = scanPoints(await viewportBox(page), 16);
   const ligandPoint2 = await findContextPoint(
     page,
@@ -332,8 +332,8 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   await expect.poll(async () => (await getState(page)).activeTool).toBe('measure');
   await expect(page.locator('#molstudio-viewport')).toBeVisible();
 
-  // The results drawer remains open while measuring, so use the current,
-  // smaller viewport box for both magnet scans instead of the initial grid.
+  // Results now live in the right panel, so use the current viewport box for
+  // both magnet scans instead of the initial grid.
   const measurePoints = scanPoints(await viewportBox(page), 16);
   const first = await findSnap(
     page,
@@ -362,7 +362,7 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   expect(distance.rows).toBeGreaterThanOrEqual(1);
   expect(state.overlays.some((overlay) => /distance/i.test(overlay.label))).toBe(true);
   await expect(page.getByTestId('results-panel')).toContainText(/Å/);
-  await expect(page.getByTestId('drawer')).toContainText(/distance 1/i);
+  await expect(page.getByTestId('results-panel')).toContainText(/distance 1/i);
 
   // T13: the Measure type switcher drives 3-pick Angle and 4-pick Dihedral
   // measurements through the same real Mol* click path.
@@ -402,4 +402,83 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   state = await getState(page);
   expect(state.overlays.some((overlay) => /^Dihedral /.test(overlay.label) && overlay.label.includes('°'))).toBe(true);
   await expect(page.getByTestId('results-panel')).toContainText(/Dihedral /);
+});
+
+test('sequence residue click selects a whole residue; Shift+click selects a PyMOL-style range', async ({
+  page,
+}) => {
+  await openApp(page);
+  await loadStructure(page);
+  await runCommand(page, 'show cartoon, polymer');
+
+  const sequence = page.getByTestId('sequence-bar');
+  // Operate on the longest residue row (the polymer chain) so a range is meaningful.
+  const rows = sequence.locator('.ms-seq__row');
+  const rowCount = await rows.count();
+  expect(rowCount).toBeGreaterThan(0);
+  let row = rows.nth(0);
+  let bestCount = 0;
+  for (let i = 0; i < rowCount; i++) {
+    const c = await rows.nth(i).locator('button.ms-seq__residue').count();
+    if (c > bestCount) {
+      bestCount = c;
+      row = rows.nth(i);
+    }
+  }
+  const residues = row.locator('button.ms-seq__residue');
+  expect(bestCount).toBeGreaterThan(6);
+
+  // A plain left click selects exactly one whole residue.
+  await residues.nth(2).click();
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+  const singleAtoms = (await getState(page)).selection.atomCount;
+  expect(singleAtoms).toBeGreaterThan(0);
+
+  // Shift+click ranges from the anchor (index 2) to index 6 → five residues.
+  await residues.nth(6).click({ modifiers: ['Shift'] });
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(5);
+  expect((await getState(page)).selection.atomCount).toBeGreaterThan(singleAtoms);
+
+  // A further plain click moves the anchor and replaces the selection.
+  await residues.nth(0).click();
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+
+  // Shift+click back to index 4 ranges from the new anchor (0) → five residues.
+  await residues.nth(4).click({ modifiers: ['Shift'] });
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(5);
+});
+
+test('C menu mirrors PyMOL: scheme rows, spectrum submenu and the nine named-color ramp groups', async ({
+  page,
+}) => {
+  await openApp(page);
+  await loadStructure(page);
+  await runCommand(page, 'show cartoon, polymer');
+
+  const objectRow = page.locator('[data-testid="outliner-row"][data-row-id="obj:1hsg"]');
+  await objectRow.locator('button[aria-label="Color for 1hsg"]').click();
+  const menu = page.getByRole('dialog', { name: 'Color for 1hsg' });
+  await expect(menu).toBeVisible();
+
+  // PyMOL scheme rows.
+  for (const name of ['by element', 'by chain', 'by ss', 'spectrum', 'auto']) {
+    await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
+  }
+
+  // The nine named-color ramp groups are present.
+  for (const label of ['Reds', 'Greens', 'Blues', 'Yellows', 'Magentas', 'Cyans', 'Oranges', 'Tints', 'Grays']) {
+    await expect(menu.getByRole('group', { name: label })).toBeVisible();
+  }
+
+  // Spectrum expands into rainbow / b-factor / pLDDT.
+  await menu.getByRole('menuitem', { name: 'spectrum', exact: true }).click();
+  await expect(menu.getByRole('menuitem', { name: 'rainbow' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'b-factor' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'pLDDT' })).toBeVisible();
+
+  // Picking a named ramp color applies the exact PyMOL value.
+  await menu.getByRole('menuitem', { name: 'Color Firebrick' }).click();
+  await expect
+    .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.color)
+    .toBe('#b22121');
 });

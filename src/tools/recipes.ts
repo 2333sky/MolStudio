@@ -122,16 +122,32 @@ function ligandPocketCommands(lig: LigandChoice): string[] {
   ];
 }
 
+// Muted, print-friendly chain palette in the spirit of Baker-lab / IPD figures:
+// soft desaturated hues that stay separable on white without neon contrast.
 const PUBLICATION_CHAIN_COLORS = [
-  '#60a5fa',
-  '#f472b6',
-  '#34d399',
-  '#fbbf24',
-  '#a78bfa',
-  '#fb7185',
-  '#22d3ee',
-  '#a3e635',
+  '#6f9fd8', // dusty blue
+  '#e2908f', // salmon
+  '#8fc79a', // sage
+  '#dfc06a', // sand
+  '#a996d6', // lavender
+  '#7fc7c0', // muted teal
+  '#d5a2bd', // rose
+  '#a9bd7f', // moss
 ];
+
+// Element (CPK-style) colors for ligand sticks, tuned for white backgrounds.
+const PUBLICATION_ELEMENT_COLORS: Record<string, string> = {
+  H: '#d9d9d9',
+  C: '#8a8f98',
+  N: '#3b5bdb',
+  O: '#e03131',
+  S: '#d9a520',
+  P: '#e8710a',
+  F: '#69b34c',
+  CL: '#37b24d',
+  BR: '#a62929',
+  I: '#7048e8',
+};
 
 function publicationCommands(state: RecipeStateView): string[] {
   const commands: string[] = ['hide everything', 'show cartoon, polymer'];
@@ -150,10 +166,31 @@ function publicationCommands(state: RecipeStateView): string[] {
       const color = PUBLICATION_CHAIN_COLORS[colorIndex % PUBLICATION_CHAIN_COLORS.length];
       colorIndex++;
       const chainTerm = chain ? `chain ${quoteValue(chain)}` : 'not chain *';
-      commands.push(`color ${color}, (object ${quoteValue(obj.id)} and ${chainTerm})`);
+      commands.push(`color ${quoteValue(color)}, (object ${quoteValue(obj.id)} and ${chainTerm})`);
     }
   }
-  commands.push('bg_color white', 'style lighting, soft-shadows', 'zoom all');
+  // Ligands as clean element-colored sticks, the way published design figures
+  // highlight bound small molecules against the pastel cartoon.
+  const organicElements = new Set<string>();
+  for (const obj of state.objects) {
+    for (const atom of obj.atoms) {
+      if (atom.isOrganic) organicElements.add(atom.elem.toUpperCase());
+    }
+  }
+  if (organicElements.size > 0) {
+    commands.push('show sticks, organic', 'set stick_radius, 0.16');
+    for (const elem of [...organicElements].sort()) {
+      const color = PUBLICATION_ELEMENT_COLORS[elem] ?? '#b8c0cc';
+      commands.push(`color ${quoteValue(color)}, (organic and elem ${elem})`);
+    }
+  }
+  commands.push(
+    'bg_color white',
+    'style lighting, publication',
+    'set orthoscopic, on',
+    'clip off',
+    'zoom all',
+  );
   return commands;
 }
 
@@ -214,11 +251,11 @@ function plddtCommands(state: RecipeStateView): string[] {
         const numeric = row.resis.every((r) => /^\d+$/.test(r));
         if (numeric) {
           parts.push(`resi ${row.resis.join('+')}`);
-          commands.push(`color ${bin.color}, (${parts.join(' and ')})`);
+          commands.push(`color ${quoteValue(bin.color)}, (${parts.join(' and ')})`);
         } else {
           for (const resi of row.resis) {
             const per = [...parts, `resi ${resi}`];
-            commands.push(`color ${bin.color}, (${per.join(' and ')})`);
+            commands.push(`color ${quoteValue(bin.color)}, (${per.join(' and ')})`);
           }
         }
       }
@@ -245,7 +282,7 @@ const RECIPE_DEFS: {
     title: 'Publication Cartoon',
     category: 'publication',
     description:
-      'Clean cartoon with per-chain colors, white background, soft shadows and a fitted camera.',
+      'Baker-lab figure style: pastel per-chain cartoon, element-colored ligand sticks, white background, ambient occlusion and an orthographic fitted camera.',
   },
   {
     id: 'plddt-confidence',

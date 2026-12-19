@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
-import { getState, loadStructure, openApp, openPanel, runCommand } from './helpers';
+import { getState, loadStructure, openApp, runCommand } from './helpers';
 
 const selectionFixture = (name: string): string =>
   new URL(`../fixtures/selection/${name}`, import.meta.url).pathname;
@@ -61,9 +61,10 @@ test('loads 1UBQ, 4HHB, alt_ins and multimodel fixtures through the real browser
   await expect.poll(async () => (await getState(page)).objects.length).toBe(0);
 
   await loadSelectionFixture(page, 'multimodel.pdb', 1, 'multimodel');
-  await page.getByTestId('drawer-tab-console').click();
-  await expect(page.getByTestId('console-list')).toContainText(/Multi-model file: only the first model is loaded/);
   state = await getState(page);
+  expect(
+    state.consoleTexts.some((text) => /Multi-model file: only the first model is loaded/.test(text)),
+  ).toBe(true);
   expect(state.objects[0]).toMatchObject({ id: 'multimodel', atomCount: 1 });
   expect(pageErrors).toEqual([]);
 });
@@ -75,8 +76,7 @@ test('browser project reopen marks analysis results stale after coordinate edits
   await openApp(page);
   await loadStructure(page, '1hsg.pdb');
   await runCommand(page, 'select ligand, resn MK1');
-  await openPanel(page, 'pocket');
-  await page.getByRole('button', { name: 'Find pocket' }).click();
+  await runCommand(page, 'pocket ligand, 5');
   await expect
     .poll(async () => (await getState(page)).results.find((r) => r.title === 'Binding pocket'))
     .toMatchObject({ status: 'ready', rows: 33 });
@@ -117,9 +117,8 @@ test('browser project reopen marks analysis results stale after coordinate edits
   const state = await getState(page);
   const result = state.results.find((r) => r.title === 'Binding pocket');
   expect(result).toMatchObject({ status: 'stale' });
-  await page.getByTestId('drawer-tab-results').click();
   const resultsPanel = page.getByTestId('results-panel');
   await expect(resultsPanel).toContainText('Stale');
-  await expect(resultsPanel).toContainText('Structure or selection changed after this analysis ran. Re-run the tool to refresh.');
+  await expect(resultsPanel).toContainText('Structure or selection changed — re-run the tool to refresh.');
   expect(pageErrors).toEqual([]);
 });

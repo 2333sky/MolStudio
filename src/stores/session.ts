@@ -147,7 +147,8 @@ import {
   requireSceneById,
   snapshotScene,
 } from '../tools/scenesRun';
-import { atomIdentity, transformSourceCoordinates } from '../domain/sourceTransform';
+import { atomIdentity, stripHydrogensFromSource, transformSourceCoordinates } from '../domain/sourceTransform';
+import { applyTransformToAtoms } from '../domain/rigid';
 import {
   buildEventLogJson,
   buildPmlDocument,
@@ -220,7 +221,6 @@ interface PendingPyMolClick {
   beforeDirty: boolean;
   beforeRedo: UndoEntry[];
   undoEntry: UndoEntry;
-  timer: ReturnType<typeof setTimeout> | null;
 }
 
 interface ContextTarget {
@@ -710,8 +710,6 @@ export class StudioSession implements StudioApi {
   private commitPendingPyMolClick(): void {
     const pending = this.pendingPyMol;
     if (!pending) return;
-    if (pending.timer !== null) clearTimeout(pending.timer);
-    pending.timer = null;
     this.pendingPyMol = null;
   }
 
@@ -1046,6 +1044,13 @@ export class StudioSession implements StudioApi {
         this.showToast(kind, message);
       },
       hasViewer: () => this.viewerReady && this.viewer !== null && this.viewer.isMounted(),
+      computeInteractions: async (ligand, cutoff) => {
+        const v = this.viewer;
+        if (!v || !this.viewerReady || !v.computeInteractions) return null;
+        await this.requestViewerSync(state);
+        if (this.viewer !== v || !this.viewerReady || !v.computeInteractions) return null;
+        return v.computeInteractions(cloneSelection(ligand), cutoff);
+      },
       getCameraSnapshot: () => {
         if (!this.viewer || !this.viewerReady) return null;
         try {
@@ -1461,6 +1466,7 @@ export class StudioSession implements StudioApi {
     }
     if (this.viewer !== v) return;
     v.project(deriveProjection(state));
+    v.setSelection?.(state.currentSelection);
     this.applyTransientXRay(v);
   }
 
@@ -1758,20 +1764,48 @@ export class StudioSession implements StudioApi {
 
     if (this.profile.mousePreset === 'pymol') {
       if (!hit) {
-        // PyMOL leaves (sele) untouched on a blank click, but the click still
-        // ends any pending single-click window so a later click on the same
-        // target toggles normally instead of rolling the earlier click back.
+        // PyMOL-style blank click clears (sele), like clicking empty space in
+        // the PyMOL viewer; it also ends any pending single-click window so a
+        // later click on the same target toggles normally.
         this.commitPendingPyMolClick();
+        if (selectionSize(this.domain.currentSelection) > 0) {
+          this.runDomainMutation((work) => {
+            work.currentSelection = new Map();
+            return true;
+          }, true);
+          return;
+        }
         if (hadOverlay) this.publish();
         return;
       }
-      this.pymolSingleClick(hit.object, hit.atom, this.pickGranularity);
+      this.pymolSingleClick(hit.object, hit.atom, this.pickGranularity, info.timeStamp);
       return;
     }
 
-    // Modern preset: Mol*'s Camera.FocusLoci behavior already focused the
-    // target and the adapter applied a transient highlight. A plain click
-    // never writes (sele), undo history, or ball-and-stick xray previews.
+    // Modern preset mirrors native Mol*: a plain click selects the clicked
+    // residue into (sele) (the native SelectLoci mark renders it), the native
+    // Camera.FocusLoci behavior focuses it and the native focus representation
+    // shows ball-and-stick surroundings with non-covalent interactions. A
+    // blank click deselects everything, like Mol*'s clickDeselectAllOnEmpty.
+    if (!hit) {
+      if (selectionSize(this.domain.currentSelection) > 0) {
+        this.runDomainMutation((work) => {
+          work.currentSelection = new Map();
+          return true;
+        }, true);
+        return;
+      }
+      if (hadOverlay) this.publish();
+      return;
+    }
+    const delta = this.selectionForGranularitySelection(hit.object, hit.atom, 'residue');
+    if (!selectionsEqual(this.domain.currentSelection, delta)) {
+      this.runDomainMutation((work) => {
+        work.currentSelection = cloneSelection(delta);
+        return true;
+      }, true);
+      return;
+    }
     if (hadOverlay) this.publish();
   }
 
@@ -1797,8 +1831,15 @@ export class StudioSession implements StudioApi {
     }
   }
 
-  private pymolSingleClick(obj: DomainObject, atom: AtomRecord, granularity: PickGranularity): void {
-    const now = Date.now();
+  private pymolSingleClick(
+    obj: DomainObject,
+    atom: AtomRecord,
+    granularity: PickGranularity,
+    eventTime?: number,
+  ): void {
+    // Use the pointer event's own timestamp so a slow render between the two
+    // clicks does not falsely widen/narrow the double-click window.
+    const now = eventTime ?? Date.now();
     const targetKey = this.pymolTargetKey(obj, atom, granularity);
     const delta = selectionForGranularity(obj, atom, granularity);
     const pending = this.pendingPyMol;
@@ -1811,8 +1852,6 @@ export class StudioSession implements StudioApi {
       // Second click on the same target within the double-click window:
       // cancel the window, roll back the first click if its undo entry is
       // still on top, and focus the target immediately without toggling again.
-      if (pending.timer !== null) clearTimeout(pending.timer);
-      pending.timer = null;
       this.pendingPyMol = null;
       if (this.undoStack[this.undoStack.length - 1] === pending.undoEntry) {
         this.undoStack.pop();
@@ -1862,14 +1901,7 @@ export class StudioSession implements StudioApi {
       beforeDirty,
       beforeRedo,
       undoEntry,
-      timer: null,
     };
-    pendingClick.timer = setTimeout(() => {
-      if (this.pendingPyMol === pendingClick) {
-        this.pendingPyMol = null;
-        pendingClick.timer = null;
-      }
-    }, PYMOL_DBLCLICK_MS);
     this.pendingPyMol = pendingClick;
     this.publish();
     this.scheduleViewerSync();
@@ -2655,6 +2687,143 @@ export class StudioSession implements StudioApi {
     if (removed) this.noteCommand(`delete ${quoteWord(name)}`, `Deleted selection '${name}'.`);
   }
 
+  async copyObject(objectId: string): Promise<void> {
+    const obj = findObject(this.domain, objectId);
+    if (!obj) return;
+    let createdName = '';
+    let createdId = '';
+    this.runDomainMutation((work) => {
+      const source = findObject(work, objectId);
+      if (!source) return false;
+      createdId = makeObjectId(`${source.name}_copy`, new Set(work.objects.map((o) => o.id)));
+      const existingNames = new Set(work.objects.map((o) => o.name.toLowerCase()));
+      createdName = `${source.name}_copy`;
+      let suffix = 2;
+      while (existingNames.has(createdName.toLowerCase())) createdName = `${source.name}_copy${suffix++}`;
+      const copy: DomainObject = {
+        ...source,
+        id: createdId,
+        name: createdName,
+        revision: 1,
+        byKey: new Map(source.byKey),
+        superpose: source.superpose
+          ? {
+              ...source.superpose,
+              transform: {
+                rotation: [...source.superpose.transform.rotation] as typeof source.superpose.transform.rotation,
+                translation: [...source.superpose.transform.translation] as typeof source.superpose.transform.translation,
+              },
+            }
+          : undefined,
+      };
+      work.objects.push(copy);
+      work.objectVisible.set(createdId, true);
+      const masks = work.masks.get(objectId);
+      if (masks) {
+        work.masks.set(createdId, {
+          cartoon: new Set(masks.cartoon),
+          sticks: new Set(masks.sticks),
+          spheres: new Set(masks.spheres),
+          surface: new Set(masks.surface),
+          lines: new Set(masks.lines),
+        });
+      }
+      const colors = work.colors.get(objectId);
+      if (colors) work.colors.set(createdId, new Map(colors));
+      const labels = work.labels.get(objectId);
+      if (labels) work.labels.set(createdId, new Map(labels));
+      return true;
+    }, true);
+    if (createdId) {
+      const message = `Copied object '${obj.name}' to '${createdName}'.`;
+      this.log('output', message);
+      this.recordEvent('gui', 'copy_object', 'extension', message);
+      this.showToast('success', message);
+      this.publish();
+    }
+  }
+
+  async removeHydrogens(objectId: string): Promise<void> {
+    const obj = findObject(this.domain, objectId);
+    if (!obj) return;
+    if (!obj.atoms.some((atom) => atom.elem === 'H' || atom.elem === 'D')) {
+      this.showToast('info', `Object '${obj.name}' has no hydrogens to remove.`);
+      return;
+    }
+    const stripped = stripHydrogensFromSource(obj.format, obj.sourceText);
+    const parsed = await this.parseStructureFor({
+      objectId: obj.id,
+      name: obj.name,
+      format: obj.format,
+      sourceText: stripped.text,
+      sourceHash: hashText(stripped.text),
+      revision: obj.revision + 1,
+    });
+    const nextObject = parsed.object;
+    if (obj.superpose) {
+      nextObject.atoms = applyTransformToAtoms(nextObject.atoms, obj.superpose.transform);
+      nextObject.byKey = new Map(nextObject.atoms.map((atom) => [atom.key, atom]));
+      nextObject.superpose = obj.superpose;
+    }
+    // The parse already reloaded the stripped source under the same id; drop
+    // the bookkeeping so a superposed object reloads via viewerSourceFor.
+    this.loadedViewerIds.delete(objectId);
+    this.viewerSignatures.delete(objectId);
+    this.runDomainMutation((work) => {
+      const idx = work.objects.findIndex((o) => o.id === objectId);
+      if (idx < 0) return false;
+      work.objects[idx] = { ...nextObject, superpose: work.objects[idx].superpose };
+      const alive = nextObject.byKey;
+      const pruneKeys = (keys: Set<string>) => {
+        for (const key of Array.from(keys)) if (!alive.has(key)) keys.delete(key);
+        return keys.size > 0;
+      };
+      const masks = work.masks.get(objectId);
+      if (masks) for (const kind of REP_KINDS) pruneKeys(masks[kind]);
+      const colors = work.colors.get(objectId);
+      if (colors) for (const key of Array.from(colors.keys())) if (!alive.has(key)) colors.delete(key);
+      const labels = work.labels.get(objectId);
+      if (labels) for (const key of Array.from(labels.keys())) if (!alive.has(key)) labels.delete(key);
+      const current = work.currentSelection.get(objectId);
+      if (current && !pruneKeys(current)) work.currentSelection.delete(objectId);
+      for (const sel of work.selections) {
+        const members = sel.members.get(objectId);
+        if (members && !pruneKeys(members)) sel.members.delete(objectId);
+      }
+      for (const overlay of work.overlays) {
+        const members = overlay.members.get(objectId);
+        if (members && !pruneKeys(members)) overlay.members.delete(objectId);
+      }
+      for (const result of work.results) {
+        for (const row of result.rows) {
+          const members = row.members.get(objectId);
+          if (members && !pruneKeys(members)) row.members.delete(objectId);
+        }
+      }
+      const dead = work.measurements.filter(
+        (m) => m.atoms.some((a) => a.objectId === objectId && !alive.has(a.key)),
+      );
+      for (const m of dead) {
+        work.measurements = work.measurements.filter((x) => x.id !== m.id);
+        work.overlays = work.overlays.filter((o) => o.id !== m.overlayId);
+        work.results = work.results.filter((r) => r.id !== m.resultId);
+      }
+      return true;
+    }, true);
+    const message = `Removed ${stripped.removed} hydrogen atoms from '${obj.name}'.`;
+    this.log('output', message);
+    for (const warning of parsed.warnings) this.log('info', warning);
+    this.recordEvent('gui', 'remove_hydrogens', 'extension', message);
+    this.showToast('success', message);
+    this.publish();
+  }
+
+  async addHydrogens(objectId: string): Promise<void> {
+    const obj = findObject(this.domain, objectId);
+    if (!obj) return;
+    await this.executeCommand(`h_add ${quoteWord(obj.name)}`, 'gui');
+  }
+
   // ---------------------------------------------------------------------------
   // StudioApi: tools & layout
   // ---------------------------------------------------------------------------
@@ -3136,6 +3305,15 @@ export class StudioSession implements StudioApi {
     }, true);
   }
 
+  toggleOverlayLabels(overlayId: string): void {
+    this.runDomainMutation((work) => {
+      const overlay = work.overlays.find((item) => item.id === overlayId);
+      if (!overlay || overlay.kind !== 'interactions') return false;
+      overlay.showLabels = !overlay.showLabels;
+      return true;
+    }, true);
+  }
+
   async deleteOverlay(overlayId: string): Promise<void> {
     this.runDomainMutation((work) => {
       const idx = work.overlays.findIndex((item) => item.id === overlayId);
@@ -3153,10 +3331,21 @@ export class StudioSession implements StudioApi {
     this.runDomainMutation((work) => {
       const idx = work.results.findIndex((item) => item.id === resultId);
       if (idx < 0) return false;
+      const result = work.results[idx];
       work.results.splice(idx, 1);
+      // Deleting a measurement result removes its 3D annotation too (PyMOL
+      // `delete dist01` semantics). Analysis overlays (interactions, pockets)
+      // stay independent of their result table.
+      const overlayId = result.overlayId;
+      const linkedOverlay = overlayId ? work.overlays.find((o) => o.id === overlayId) : undefined;
+      if (overlayId && linkedOverlay?.kind === 'measurement') {
+        work.overlays = work.overlays.filter((o) => o.id !== overlayId);
+        work.measurements = work.measurements.filter((m) => m.overlayId !== overlayId);
+      }
       for (const overlay of work.overlays) {
         if (overlay.resultId === resultId) delete overlay.resultId;
       }
+      if (this.activeResultId === resultId) this.activeResultId = null;
       return true;
     }, true);
   }

@@ -1,5 +1,5 @@
 import type { StudioViewState } from '@/domain/types';
-import { COLOR_PALETTE, REP_INFO } from '@/domain/constants';
+import { PYMOL_COLOR_SWATCHES, REP_INFO } from '@/domain/constants';
 
 /**
  * UI-side completion catalogue mirroring docs/plan-v0.4.md §7.1 and §17.1.
@@ -47,7 +47,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { name: 'bg_color', stage: 'P0', summary: 'Set the viewport background color', args: ['bgcolor'] },
   { name: 'enable', stage: 'P0', summary: 'Enable visibility of a target', args: ['selection'] },
   { name: 'disable', stage: 'P0', summary: 'Disable visibility of a target', args: ['selection'] },
-  { name: 'delete', stage: 'P0', summary: 'Delete an object, selection or overlay', args: ['selection'] },
+  { name: 'delete', stage: 'P0', summary: 'Delete an object, selection, measurement or overlay', args: ['selection'] },
   { name: 'set_name', stage: 'P0', summary: 'Rename a selection', args: ['name', 'selection'] },
   { name: 'label', stage: 'P0', summary: 'Show or clear labels on a selection', args: ['selection', 'name'] },
   { name: 'distance', stage: 'P0', summary: 'Create a distance measurement', args: ['name', 'selection', 'selection'] },
@@ -69,6 +69,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { name: 'interactions', stage: 'EXT', summary: 'Analyze ligand interactions (MolStudio extension)', args: ['selection'] },
   { name: 'pocket', stage: 'EXT', summary: 'Compute a binding pocket around a selection (MolStudio extension)', args: ['selection'] },
   { name: 'style', stage: 'EXT', summary: 'Apply a scene style preset (MolStudio extension)', args: [] },
+  { name: 'h_add', stage: 'EXT', summary: 'Add hydrogens (pH 7 templates + valence rules, MolStudio extension)', args: ['selection'] },
 ];
 
 const SPEC_BY_NAME = new Map(COMMAND_SPECS.map((spec) => [spec.name, spec]));
@@ -197,7 +198,7 @@ function repItems(token: string): CompletionItem[] {
 
 function colorItems(token: string, kind: CompletionKind): CompletionItem[] {
   const query = token.toLowerCase();
-  return COLOR_PALETTE.filter(
+  return PYMOL_COLOR_SWATCHES.filter(
     (color) => color.name.startsWith(query) || color.label.toLowerCase().startsWith(query),
   ).map((color) => ({
     value: color.name,

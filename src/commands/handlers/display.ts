@@ -19,7 +19,11 @@ import {
   resolveColorHex,
   type DomainState,
 } from '../../domain/state';
-import { LIGHTING_PRESETS } from '../../domain/constants';
+import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
+import { hashText } from '../../domain/hash';
+import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint } from '../../domain/rigid';
+import { addHydrogensToSource } from '../../domain/sourceTransform';
+import { computeHydrogens } from '../../tools/hydrogens';
 import { countSelectionResidues } from '../../selection/evaluate';
 import { applyThemeColors, isColorTheme } from '../../tools/colorThemes';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
@@ -488,7 +492,7 @@ export const enableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx
 export const disableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx, args, false);
 
 export const deleteHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 1, 1, 'delete <object|named selection>');
+  guardArgs(args, 1, 1, 'delete <object|named selection|measurement>');
   const state = ctx.state;
   const cleaned = argText(args[0]);
   if (!cleaned) throw new Error('Usage: delete <object|named selection>');
@@ -526,6 +530,18 @@ export const deleteHandler: CommandHandler = (ctx, args) => {
     state.selections.splice(selIndex, 1);
     ctx.markChanged();
     return { status: 'ok', message: `Deleted selection '${sel.name}'.` };
+  }
+  // Measurements are deletable by name (e.g. `delete "distance 1"` or the
+  // auto name), mirroring PyMOL's `delete dist01` for distance objects.
+  const lowerName = cleaned.toLowerCase();
+  const measIndex = state.measurements.findIndex((m) => m.name.toLowerCase() === lowerName);
+  if (measIndex >= 0) {
+    const meas = state.measurements[measIndex];
+    state.measurements.splice(measIndex, 1);
+    state.overlays = state.overlays.filter((o) => o.id !== meas.overlayId);
+    state.results = state.results.filter((r) => r.id !== meas.resultId);
+    ctx.markChanged();
+    return { status: 'ok', message: `Deleted measurement '${meas.name}'.` };
   }
   throw new Error(`Nothing named '${cleaned}' found to delete.`);
 };
@@ -566,8 +582,14 @@ export const setNameHandler: CommandHandler = (ctx, args) => {
   throw new Error(`Nothing named '${oldName}' found to rename.`);
 };
 
-const LABEL_FIELDS = new Set(['resn', 'resi', 'chain', 'name', 'elem', 'object']);
-type LabelFormatter = { clear: true } | { clear: false; format: (atom: AtomRecord, objectName: string) => string };
+const LABEL_FIELDS = new Set(['resn', 'resi', 'chain', 'name', 'elem', 'object', 'b', 'q', 'oneletter']);
+// Fields that vary per atom. Formats built only from residue-level fields
+// (resn/resi/chain/oneletter/object or literals) label one atom per residue —
+// the CA when present — matching PyMOL's residue-label convention.
+const ATOM_LEVEL_LABEL_FIELDS = new Set(['name', 'elem', 'b', 'q']);
+type LabelFormatter =
+  | { clear: true }
+  | { clear: false; residueLevel: boolean; format: (atom: AtomRecord, objectName: string) => string };
 
 function splitTopLevelPlus(expr: string): string[] {
   const terms: string[] = [];
@@ -616,26 +638,12 @@ function tryParseLabelExpression(expr: string): LabelFormatter | null {
   }
   return {
     clear: false,
+    residueLevel: !parsed.some((p) => p.kind === 'field' && ATOM_LEVEL_LABEL_FIELDS.has(p.name)),
     format: (atom, objectName) =>
       parsed
         .map((p) => {
           if (p.kind === 'literal') return p.text;
-          switch (p.name) {
-            case 'resn':
-              return atom.resn;
-            case 'resi':
-              return atom.resi;
-            case 'chain':
-              return atom.chain;
-            case 'name':
-              return atom.name;
-            case 'elem':
-              return atom.elem;
-            case 'object':
-              return objectName;
-            default:
-              return '';
-          }
+          return labelFieldValue(p.name, atom, objectName);
         })
         .join(''),
   };
@@ -652,7 +660,7 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
     if (fields.length === 0) throw new Error('label: template field list is empty.');
     for (const f of fields) {
       if (!LABEL_FIELDS.has(f)) {
-        throw new Error(`label: unsupported field '${f}' (supported: resn, resi, chain, name, elem, object).`);
+        throw new Error(`label: unsupported field '${f}' (supported: resn, resi, chain, name, elem, object, b, q, oneletter).`);
       }
     }
     const pieces: string[] = [];
@@ -664,23 +672,28 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
         continue;
       }
       if (i + 1 >= template.length) throw new Error('label: trailing % in template.');
-      const next = template[i + 1];
-      if (next === '%') {
+      if (template[i + 1] === '%') {
         pieces.push('%');
         i++;
         continue;
       }
-      if (!/[sdifg]/.test(next)) {
-        throw new Error(`label: unsupported format specifier '%${next}' in template.`);
+      // Accept full printf specifiers (e.g. %1.2f, %-8s) like PyMOL; the field
+      // value is substituted verbatim (b/q are already formatted to 2 dp).
+      const specMatch = /^%[-+ #0]*\d*(?:\.\d+)?[sdifg]/.exec(template.slice(i));
+      if (!specMatch) {
+        throw new Error(
+          `label: unsupported format specifier '${template.slice(i, i + 4)}' in template.`,
+        );
       }
       if (fieldIndex >= fields.length) {
         throw new Error(
           `label: template has more placeholders than fields (expected ${fields.length}).`,
         );
       }
+      const conv = specMatch[0][specMatch[0].length - 1];
       const marker = `\u0000${fieldIndex++}\u0000`;
-      pieces.push(`%${next}`, marker);
-      i++;
+      pieces.push(`%${conv}`, marker);
+      i += specMatch[0].length - 1;
     }
     if (fieldIndex !== fields.length) {
       throw new Error(
@@ -690,6 +703,7 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
     const joined = pieces.join('');
     return {
       clear: false,
+      residueLevel: !fields.some((f) => ATOM_LEVEL_LABEL_FIELDS.has(f)),
       format: (atom, objectName) => {
         let out = joined;
         fields.forEach((f, idx) => {
@@ -710,12 +724,12 @@ function parseLabelFormat(rawArg: string): LabelFormatter {
     const expr = tryParseLabelExpression(inner);
     if (expr) return expr;
     // A quoted string that is not a valid field expression is a literal label.
-    return { clear: false, format: () => inner };
+    return { clear: false, residueLevel: true, format: () => inner };
   }
   const expr = tryParseLabelExpression(raw);
   if (expr) return expr;
   throw new Error(
-    `label: cannot parse format '${raw}'. Use a field expression like resn+resi, 'resn + " " + resi' (fields: resn, resi, chain, name, elem, object), "..." % (resn, resi), or "" to clear.`,
+    `label: cannot parse format '${raw}'. Use a field expression like resn+resi, 'resn + " " + resi' (fields: resn, resi, chain, name, elem, object, b, q, oneletter), "..." % (resn, resi), or "" to clear.`,
   );
 }
 
@@ -733,6 +747,12 @@ function labelFieldValue(field: string, atom: AtomRecord, objectName: string): s
       return atom.elem;
     case 'object':
       return objectName;
+    case 'b':
+      return atom.bfactor.toFixed(2);
+    case 'q':
+      return atom.occupancy.toFixed(2);
+    case 'oneletter':
+      return residueOneLetter(atom.resn);
     default:
       return '';
   }
@@ -751,7 +771,22 @@ export const labelHandler: CommandHandler = (ctx, args) => {
     const obj = findObject(state, objId);
     if (!obj) continue;
     const existing = state.labels.get(objId);
-    for (const key of keys) {
+    let labelKeys = keys;
+    if (!formatter.clear && formatter.residueLevel) {
+      // Residue-level labels: one label per residue, anchored on the CA atom
+      // (first selected atom of the residue when no CA is in the selection).
+      const byResidue = new Map<string, AtomRecord>();
+      for (const key of keys) {
+        const atom = obj.byKey.get(key);
+        if (!atom) continue;
+        const prev = byResidue.get(atom.residueKey);
+        if (!prev || (prev.name !== 'CA' && atom.name === 'CA')) {
+          byResidue.set(atom.residueKey, atom);
+        }
+      }
+      labelKeys = new Set([...byResidue.values()].map((a) => a.key));
+    }
+    for (const key of labelKeys) {
       const atom = obj.byKey.get(key);
       if (!atom) continue;
       if (formatter.clear) {
@@ -783,5 +818,72 @@ export function formatLabelForAtom(atom: AtomRecord, objectName: string, templat
   const parsed = parseLabelFormat(template);
   return parsed.clear ? '' : parsed.format(atom, objectName);
 }
+
+export const hAddHandler: CommandHandler = async (ctx, args) => {
+  guardArgs(args, 0, 1, 'h_add [selection]');
+  const expr = args.length ? argText(args[0]) : 'all';
+  const members = ctx.resolveSelection(expr || 'all');
+  const state = ctx.state;
+  const targets = state.objects.filter((obj) => (members.get(obj.id)?.size ?? 0) > 0);
+  if (targets.length === 0) {
+    return { status: 'noop', message: 'h_add: selection matched no atoms.' };
+  }
+  let total = 0;
+  const touched: string[] = [];
+  const warnings: string[] = [];
+  for (const obj of targets) {
+    if (obj.format === 'unknown') {
+      warnings.push(`Skipped '${obj.name}': hydrogen addition supports PDB and mmCIF structures only.`);
+      continue;
+    }
+    const filter = members.get(obj.id)!;
+    // Protonate in the source's original frame so the appended rows stay
+    // consistent with sourceText; re-apply the superpose transform afterwards.
+    const inv = obj.superpose ? invertTransform(obj.superpose.transform) : null;
+    const frameAtoms = inv
+      ? obj.atoms.map((atom) => {
+          const p = transformPoint(inv, atomPosition(atom));
+          return { ...atom, x: p[0], y: p[1], z: p[2] };
+        })
+      : obj.atoms;
+    const placements = computeHydrogens(frameAtoms, obj.bonds, filter);
+    if (placements.length === 0) continue;
+    const appended = addHydrogensToSource(obj.format, obj.sourceText, placements);
+    const parsed = await ctx.parseStructure({
+      objectId: obj.id,
+      name: obj.name,
+      format: obj.format,
+      sourceText: appended.text,
+      sourceUrl: obj.sourceUrl,
+      sourceHash: hashText(appended.text),
+      revision: obj.revision + 1,
+    });
+    const nextObject = parsed.object;
+    if (obj.superpose) {
+      nextObject.atoms = applyTransformToAtoms(nextObject.atoms, obj.superpose.transform);
+      nextObject.byKey = new Map(nextObject.atoms.map((atom) => [atom.key, atom]));
+      nextObject.superpose = obj.superpose;
+    }
+    const idx = state.objects.findIndex((o) => o.id === obj.id);
+    if (idx < 0) throw new Error(`Object '${obj.name}' disappeared while adding hydrogens.`);
+    state.objects[idx] = nextObject;
+    total += appended.added;
+    touched.push(`'${obj.name}' (+${appended.added})`);
+    for (const warning of parsed.warnings) warnings.push(warning);
+  }
+  if (total === 0) {
+    return {
+      status: 'noop',
+      message: 'h_add: no hydrogens to add (already protonated, or no eligible C/N/O/S atoms).',
+      warnings: warnings.length ? warnings : undefined,
+    };
+  }
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message: `Added ${total} hydrogen atoms: ${touched.join(', ')}.`,
+    warnings: warnings.length ? warnings : undefined,
+  };
+};
 
 export { formatAtomRef };

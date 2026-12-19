@@ -13,6 +13,7 @@ import {
 } from '../domain/state';
 import type {
   AnalysisResultView,
+  ChainSequenceView,
   CommandSource,
   ConsoleEntry,
   ContextMenuState,
@@ -29,6 +30,7 @@ import type {
   SelectMode,
   ResultColumn,
   SelectionSummary,
+  SequenceResidueView,
   SnapInfo,
   StudioObject,
   StudioViewState,
@@ -37,9 +39,11 @@ import type {
   ToolId,
 } from '../domain/types';
 import { countSelectionResidues } from '../selection/evaluate';
+import { residueOneLetter } from '../domain/constants';
 import { computeMeasurement } from '../tools/geometry';
 import { listRecipes } from '../tools/recipes';
 import type {
+  ViewerMeasurement,
   ViewerOverlayMarker,
   ViewerOverlaySegment,
   ViewerProjection,
@@ -77,6 +81,14 @@ export interface DeriveInput {
 }
 
 function toStudioObject(o: DomainObject): StudioObject {
+  const elementCounts = new Map<string, number>();
+  for (const atom of o.atoms) {
+    const elem = atom.elem.toUpperCase();
+    elementCounts.set(elem, (elementCounts.get(elem) ?? 0) + 1);
+  }
+  const elements = [...elementCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .map(([elem]) => elem);
   return {
     id: o.id,
     name: o.name,
@@ -90,6 +102,7 @@ function toStudioObject(o: DomainObject): StudioObject {
     revision: o.revision,
     hasLigand: o.hasLigand,
     hasPlddt: o.hasPlddt,
+    elements,
     superposed: Boolean(o.superpose),
   };
 }
@@ -207,16 +220,11 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
   const selectedCount = selectionSize(domain.currentSelection);
   if (selectedCount > 0) {
     const selColorSet = new Set<string>();
-    const selRepsSet = new Set<RepKind>();
     for (const [objId, keys] of domain.currentSelection) {
       const colors = domain.colors.get(objId);
-      const rec = domain.masks.get(objId);
       for (const key of keys) {
         const hex = colors?.get(key);
         if (hex) selColorSet.add(hex);
-        if (rec) {
-          for (const kind of REP_KINDS) if (rec[kind].has(key)) selRepsSet.add(kind);
-        }
       }
     }
     rows.push({
@@ -228,9 +236,13 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       visible: true,
       color: selColorSet.size > 0 ? [...selColorSet].sort()[0] : null,
       colorMixed: selColorSet.size > 1,
-      activeReps: REP_KINDS.filter((kind) => selRepsSet.has(kind)),
+      // (sele) is a selection, not a representation: showing the underlying
+      // objects' reps here (e.g. "Cartoon" after a residue pick) misreads as
+      // the selection's own style, so the row carries counts instead.
+      activeReps: [],
       selectionActive: true,
       atomCount: selectedCount,
+      residueCount: countSelectionResidues(domain.currentSelection, domain.objects),
     });
   }
 
@@ -335,6 +347,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     kind: o.kind,
     visible: o.visible,
     resultId: o.resultId,
+    ...(o.showLabels !== undefined ? { showLabels: o.showLabels } : {}),
   }));
   const activeResultId =
     input.activeResultId && domain.results.some((r) => r.id === input.activeResultId)
@@ -347,8 +360,31 @@ export function deriveView(input: DeriveInput): StudioViewState {
     residues += obj.residueCount;
   }
   const chains: StudioViewState['chains'] = [];
+  const sequences: ChainSequenceView[] = [];
   for (const obj of domain.objects) {
     const sel = domain.currentSelection.get(obj.id);
+    const residueMaps = new Map<string, Map<string, SequenceResidueView>>();
+    for (const chain of obj.chains) residueMaps.set(chain, new Map());
+    for (const atom of obj.atoms) {
+      if (atom.isSolvent) continue;
+      const residues = residueMaps.get(atom.chain);
+      if (!residues) continue;
+      let entry = residues.get(atom.residueKey);
+      if (!entry) {
+        const oneLetter = residueOneLetter(atom.resn);
+        entry = {
+          resi: atom.resi,
+          resn: atom.resn,
+          // Non-standard residues (ligands, waters, modified residues) show
+          // their residue name instead of an opaque 'X'.
+          code: oneLetter === 'X' ? atom.resn : oneLetter,
+          selected: false,
+          polymer: atom.isPolymer,
+        };
+        residues.set(atom.residueKey, entry);
+      }
+      if (sel?.has(atom.key)) entry.selected = true;
+    }
     for (const chain of obj.chains) {
       let atomCount = 0;
       let selectedAtomCount = 0;
@@ -358,6 +394,10 @@ export function deriveView(input: DeriveInput): StudioViewState {
         if (sel?.has(atom.key)) selectedAtomCount++;
       }
       if (atomCount > 0) chains.push({ objectId: obj.id, chain, atomCount, selectedAtomCount });
+      const residues = residueMaps.get(chain);
+      if (residues && residues.size > 0) {
+        sequences.push({ objectId: obj.id, chain, residues: [...residues.values()] });
+      }
     }
   }
   const recipes = listRecipes({ objects: domain.objects, currentSelection: domain.currentSelection });
@@ -369,6 +409,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     objects,
     outliner: deriveOutliner(domain),
     chains,
+    sequences,
     namedSelections,
     selection,
     results,
@@ -448,26 +489,9 @@ function measurementLabel(domain: DomainState, m: DomainState['measurements'][nu
 
 function overlaySegments(domain: DomainState, overlayId: string): ViewerOverlaySegment[] {
   const segments: ViewerOverlaySegment[] = [];
-  const measurements = domain.measurements.filter((m) => m.overlayId === overlayId);
-  for (const m of measurements) {
-    if (m.atoms.length < 2) continue;
-    const label = measurementLabel(domain, m);
-    if (m.kind === 'dihedral' && m.atoms.length >= 4) {
-      segments.push({ from: { objectId: m.atoms[0].objectId, key: m.atoms[0].key }, to: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, dashed: true });
-      segments.push({ from: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, to: { objectId: m.atoms[2].objectId, key: m.atoms[2].key }, label, dashed: false });
-      segments.push({ from: { objectId: m.atoms[2].objectId, key: m.atoms[2].key }, to: { objectId: m.atoms[3].objectId, key: m.atoms[3].key }, dashed: true });
-    } else if (m.kind === 'angle' && m.atoms.length >= 3) {
-      segments.push({ from: { objectId: m.atoms[0].objectId, key: m.atoms[0].key }, to: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, dashed: true });
-      segments.push({ from: { objectId: m.atoms[1].objectId, key: m.atoms[1].key }, to: { objectId: m.atoms[2].objectId, key: m.atoms[2].key }, label, dashed: false });
-    } else {
-      segments.push({
-        from: { objectId: m.atoms[0].objectId, key: m.atoms[0].key },
-        to: { objectId: m.atoms[1].objectId, key: m.atoms[1].key },
-        label,
-      });
-    }
-  }
   // Interaction result rows: draw one segment between ligand and protein atom.
+  // Measurements are rendered by Mol*'s native measurement visuals instead
+  // (see deriveMeasurements) so they get depth-aware dashes and value labels.
   for (const result of domain.results) {
     if (result.overlayId !== overlayId || result.tool !== 'interactions') continue;
     for (const row of result.rows) {
@@ -484,10 +508,12 @@ function overlaySegments(domain: DomainState, overlayId: string): ViewerOverlayS
         }
       }
       if (ligand && protein) {
+        const distance = row.values.distance;
         segments.push({
           from: ligand,
           to: protein,
           label: String(row.values.interaction ?? ''),
+          text: typeof distance === 'number' ? `${distance.toFixed(2)} Å` : undefined,
           dashed: true,
         });
       }
@@ -570,10 +596,27 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     label: o.label,
     segments: overlaySegments(domain, o.id),
     markers: overlayMarkers(domain, o.id),
+    ...(o.ligand ? { ligand: o.ligand } : {}),
+    ...(o.cutoff !== undefined ? { cutoff: o.cutoff } : {}),
+    ...(o.showLabels !== undefined ? { showLabels: o.showLabels } : {}),
   }));
+  const measurements: ViewerMeasurement[] = [];
+  for (const m of domain.measurements) {
+    const overlay = domain.overlays.find((o) => o.id === m.overlayId);
+    if (!overlay || !overlay.visible) continue;
+    if (m.atoms.length < 2) continue;
+    measurements.push({
+      id: m.id,
+      kind: m.kind,
+      atoms: m.atoms.map((a) => ({ objectId: a.objectId, key: a.key })),
+      label: measurementLabel(domain, m),
+      color: overlay.color,
+    });
+  }
   return {
     objects,
     overlays,
+    measurements,
     background: domain.lighting.background,
     lighting: domain.lighting.preset as LightingPreset,
     clipping: { ...domain.clipping },

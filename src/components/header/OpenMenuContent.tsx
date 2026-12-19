@@ -1,6 +1,17 @@
-import { useState, type FormEvent } from 'react';
-import { CircleAlert, FilePlus2, FileUp, FolderOpen, LoaderCircle } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
+import {
+  CircleAlert,
+  FileDown,
+  FilePlus2,
+  FileText,
+  FileUp,
+  FolderOpen,
+  LoaderCircle,
+  ScrollText,
+} from 'lucide-react';
 import { studioApi } from '@/stores/studioStore';
+import { useUiStore } from '@/app/uiStore';
+import { downloadText, readFileText } from '@/app/fileIo';
 
 interface OpenMenuContentProps {
   onClose: () => void;
@@ -20,6 +31,49 @@ export function OpenMenuContent({
   const [query, setQuery] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const pmlInputRef = useRef<HTMLInputElement>(null);
+
+  const handleExportPml = () => {
+    downloadText('molstudio-session.pml', studioApi.exportPml(), 'text/x-pymol;charset=utf-8');
+    useUiStore.getState().pushNotice('Exported session PML.', 'info');
+    onClose();
+  };
+
+  const handleExportLog = () => {
+    downloadText('molstudio-events.json', studioApi.exportEventLog(), 'application/json;charset=utf-8');
+    useUiStore.getState().pushNotice('Exported event log.', 'info');
+    onClose();
+  };
+
+  const handleImportPml = async (file: File | undefined) => {
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await readFileText(file);
+      const outcomes = await studioApi.importPml(text);
+      const errors = outcomes.filter((outcome) => outcome.status === 'error');
+      if (errors.length > 0) {
+        const first = errors[0];
+        const where = first.line !== undefined ? `line ${first.line}: ` : '';
+        const failedIndex = outcomes.indexOf(first);
+        const committed = outcomes
+          .slice(0, failedIndex < 0 ? 0 : failedIndex)
+          .filter((outcome) => outcome.status === 'ok' || outcome.status === 'noop').length;
+        const tail = committed > 0 ? ` (${committed} earlier command${committed === 1 ? '' : 's'} committed)` : '';
+        useUiStore.getState().pushNotice(`PML import: ${where}${first.message}${tail}`, 'error');
+      } else {
+        useUiStore
+          .getState()
+          .pushNotice(`Imported ${outcomes.length} PML command${outcomes.length === 1 ? '' : 's'}.`, 'info');
+      }
+      onClose();
+    } catch (err) {
+      useUiStore.getState().pushNotice(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -114,6 +168,50 @@ export function OpenMenuContent({
           <span className="ms-menu__label">New project</span>
         </button>
       </div>
+
+      <hr className="ms-menu__divider" />
+
+      <div className="ms-menu" role="group" aria-label="Export and replay">
+        <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportPml}>
+          <span className="ms-menu__icon">
+            <FileDown size={16} />
+          </span>
+          <span className="ms-menu__label">Export PML (.pml)</span>
+        </button>
+        <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportLog}>
+          <span className="ms-menu__icon">
+            <ScrollText size={16} />
+          </span>
+          <span className="ms-menu__label">Export event log (.json)</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          disabled={importing}
+          title="Import a whitelisted PML file (no Python, nested scripts, filesystem or network commands)"
+          onClick={() => pmlInputRef.current?.click()}
+        >
+          <span className="ms-menu__icon">
+            {importing ? <LoaderCircle size={16} className="ms-spin-icon" /> : <FileText size={16} />}
+          </span>
+          <span className="ms-menu__label">{importing ? 'Importing…' : 'Import PML file…'}</span>
+        </button>
+      </div>
+
+      <input
+        ref={pmlInputRef}
+        type="file"
+        className="ms-sr-only"
+        accept=".pml,.txt,text/plain"
+        aria-label="Import PML file"
+        tabIndex={-1}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          void handleImportPml(file);
+        }}
+      />
     </div>
   );
 }

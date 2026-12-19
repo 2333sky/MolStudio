@@ -70,6 +70,21 @@ export interface ChainSummary {
   selectedAtomCount: number;
 }
 
+export interface SequenceResidueView {
+  resi: string;
+  resn: string;
+  /** One-letter code ('X' for non-standard residues). */
+  code: string;
+  selected: boolean;
+  polymer: boolean;
+}
+
+export interface ChainSequenceView {
+  objectId: ObjectId;
+  chain: string;
+  residues: SequenceResidueView[];
+}
+
 export interface SelectionClauseInput {
   objectId?: string;
   chain?: string;
@@ -113,6 +128,8 @@ export interface StudioObject {
   revision: number;
   hasLigand: boolean;
   hasPlddt: boolean;
+  /** Distinct element symbols present in the object, most abundant first. */
+  elements: string[];
   /** True when a rigid Superpose transform is applied to this object's coordinates. */
   superposed: boolean;
 }
@@ -185,6 +202,8 @@ export interface OverlayInfo {
   kind: 'measurement' | 'pocket' | 'interactions' | 'selection' | 'superpose';
   visible: boolean;
   resultId?: string;
+  /** Whether per-contact distance labels are drawn in 3D (interactions only). */
+  showLabels?: boolean;
 }
 
 export interface ConsoleEntry {
@@ -280,6 +299,8 @@ export interface StudioViewState {
   objects: StudioObject[];
   outliner: OutlinerRow[];
   chains: ChainSummary[];
+  /** Per-chain residue sequences for the 1D sequence bar (solvent excluded). */
+  sequences: ChainSequenceView[];
   namedSelections: NamedSelectionView[];
   selection: SelectionSummary;
   results: AnalysisResultView[];
@@ -387,6 +408,9 @@ export interface StudioApi {
   // Outliner object management
   setObjectVisible(objectId: ObjectId, visible: boolean): Promise<void>;
   deleteTarget(target: TargetRef): Promise<void>;
+  copyObject(objectId: ObjectId): Promise<void>;
+  removeHydrogens(objectId: ObjectId): Promise<void>;
+  addHydrogens(objectId: ObjectId): Promise<void>;
   renameSelection(selectionId: string, name: string): Promise<void>;
   toggleSelectionHighlight(selectionId: string): void;
   deleteSelection(selectionId: string): Promise<void>;
@@ -436,6 +460,7 @@ export interface StudioApi {
 
   // Results & overlays
   toggleOverlay(overlayId: string): void;
+  toggleOverlayLabels(overlayId: string): void;
   deleteOverlay(overlayId: string): Promise<void>;
   deleteResult(resultId: string): Promise<void>;
   setActiveResult(resultId: string): void;

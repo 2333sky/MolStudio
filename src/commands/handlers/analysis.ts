@@ -7,6 +7,7 @@ import {
 } from '../../domain/atoms';
 import {
   addResult,
+  findObject,
   makeOverlay,
   makeResult,
   nextId,
@@ -36,6 +37,78 @@ function flattenSelection(ctx: CommandContext, sel: AtomSelection): FlatAtom[] {
     }
   }
   return out;
+}
+
+function buildAdjacency(obj: DomainObject): Map<string, string[]> {
+  const adj = new Map<string, string[]>();
+  for (const bond of obj.bonds) {
+    let a = adj.get(bond.a);
+    if (!a) { a = []; adj.set(bond.a, a); }
+    a.push(bond.b);
+    let b = adj.get(bond.b);
+    if (!b) { b = []; adj.set(bond.b, b); }
+    b.push(bond.a);
+  }
+  return adj;
+}
+
+/** Angle (degrees) at `vertex` between the rays to `a` and `b`. */
+function angleAt(a: AtomRecord, vertex: AtomRecord, b: AtomRecord): number {
+  const v1x = a.x - vertex.x, v1y = a.y - vertex.y, v1z = a.z - vertex.z;
+  const v2x = b.x - vertex.x, v2y = b.y - vertex.y, v2z = b.z - vertex.z;
+  const n1 = Math.hypot(v1x, v1y, v1z);
+  const n2 = Math.hypot(v2x, v2y, v2z);
+  if (n1 === 0 || n2 === 0) return NaN;
+  const cos = (v1x * v2x + v1y * v2y + v1z * v2z) / (n1 * n2);
+  return (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+}
+
+/**
+ * Donor–H···acceptor angle for a hydrogen/halogen contact. Prefers an explicit
+ * bonded hydrogen on either side; otherwise approximates the donor direction
+ * with the partner heavy neighbor giving the largest angle. Returns '—' when
+ * no geometry is available (or for non-directional contact categories).
+ */
+function contactAngle(
+  category: string,
+  ligandAtom: AtomRecord,
+  partnerAtom: AtomRecord,
+  ligandObj: DomainObject,
+  partnerObj: DomainObject,
+  adjacency: Map<string, Map<string, string[]>>,
+): string {
+  if (category !== 'Hydrogen Bond' && category !== 'Halogen Bond') return '—';
+  const ligAdj = adjacency.get(ligandObj.id);
+  const parAdj = adjacency.get(partnerObj.id);
+  const bondedH = (
+    obj: DomainObject,
+    adj: Map<string, string[]> | undefined,
+    atom: AtomRecord,
+  ): AtomRecord | undefined => {
+    for (const nk of adj?.get(atom.key) ?? []) {
+      const n = obj.byKey.get(nk);
+      if (n?.isHydrogen) return n;
+    }
+    return undefined;
+  };
+  const parH = bondedH(partnerObj, parAdj, partnerAtom);
+  if (parH) {
+    const ang = angleAt(partnerAtom, parH, ligandAtom);
+    if (Number.isFinite(ang)) return ang.toFixed(1);
+  }
+  const ligH = bondedH(ligandObj, ligAdj, ligandAtom);
+  if (ligH) {
+    const ang = angleAt(ligandAtom, ligH, partnerAtom);
+    if (Number.isFinite(ang)) return ang.toFixed(1);
+  }
+  let best: number | undefined;
+  for (const nk of parAdj?.get(partnerAtom.key) ?? []) {
+    const n = partnerObj.byKey.get(nk);
+    if (!n || n.isHydrogen) continue;
+    const ang = angleAt(n, partnerAtom, ligandAtom);
+    if (Number.isFinite(ang) && (best === undefined || ang > best)) best = ang;
+  }
+  return best !== undefined ? best.toFixed(1) : '—';
 }
 
 function requireAtoms(
@@ -461,7 +534,7 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
   };
 };
 
-export const interactionsHandler: CommandHandler = (ctx, args) => {
+export const interactionsHandler: CommandHandler = async (ctx, args) => {
   const state = ctx.state;
   const usage = 'interactions [selection[, cutoff]]';
   const parsed = resolvePocketArgs(args, 'interactions', usage);
@@ -478,45 +551,111 @@ export const interactionsHandler: CommandHandler = (ctx, args) => {
     );
   }
   const cutoff = parsed.cutoff;
-  const analysis = analyzeInteractions(state.objects, ligand, { cutoff });
   const ligandObjectIds = [...ligand.keys()];
   const columns: ResultColumn[] = [
     { key: 'interaction', label: 'Interaction' },
     { key: 'ligandAtom', label: 'Ligand atom' },
     { key: 'residue', label: 'Residue' },
     { key: 'chain', label: 'Chain' },
-    { key: 'proteinAtom', label: 'Protein atom' },
+    { key: 'proteinAtom', label: 'Partner atom' },
     { key: 'distance', label: `Distance (Å)`, align: 'right' },
+    { key: 'angle', label: 'Angle (°)', align: 'right' },
   ];
-  const rows = analysis.rows.map((row) => ({
-    values: { ...row.values },
-    members: cloneSelection(row.members),
-  }));
+
+  // Bond adjacency per object, used to derive donor–H···acceptor angles.
+  const adjacency = new Map<string, Map<string, string[]>>();
+  for (const obj of state.objects) adjacency.set(obj.id, buildAdjacency(obj));
+
+  // Native path: Mol*'s computed non-covalent interaction providers (the same
+  // stack behind its focus-representation interaction visuals). The domain
+  // heuristic remains as the headless fallback when no viewer is mounted.
+  const native = await ctx.computeInteractions(ligand, cutoff);
+  let rows: { values: Record<string, string | number>; members: AtomSelection }[];
+  let overlayMembers: AtomSelection;
+  let warnings: string[];
+  let counts: Record<string, number>;
+  let algorithm: string;
+  let algorithmVersion: string;
+  let parameters: Record<string, string | number | boolean>;
+  let effectiveCutoff = cutoff;
+  if (native) {
+    rows = [];
+    overlayMembers = new Map();
+    counts = {};
+    for (const contact of native) {
+      const ligandObj = findObject(state, contact.ligandObjectId);
+      const partnerObj = findObject(state, contact.partnerObjectId);
+      const ligandAtom = ligandObj?.byKey.get(contact.ligandKey);
+      const partnerAtom = partnerObj?.byKey.get(contact.partnerKey);
+      if (!ligandAtom || !partnerAtom) continue;
+      counts[contact.category] = (counts[contact.category] ?? 0) + 1;
+      const members: AtomSelection = new Map();
+      addKeys(members, contact.ligandObjectId, [contact.ligandKey]);
+      addKeys(members, contact.partnerObjectId, [contact.partnerKey]);
+      addKeys(overlayMembers, contact.ligandObjectId, [contact.ligandKey]);
+      addKeys(overlayMembers, contact.partnerObjectId, [contact.partnerKey]);
+      rows.push({
+        values: {
+          interaction: contact.category,
+          ligandAtom: ligandAtom.name,
+          residue: `${partnerAtom.resn} ${partnerAtom.resi}`,
+          chain: partnerAtom.chain,
+          proteinAtom: partnerAtom.name,
+          distance: Math.round(contact.distance * 100) / 100,
+          angle: ligandObj && partnerObj
+            ? contactAngle(contact.category, ligandAtom, partnerAtom, ligandObj, partnerObj, adjacency)
+            : '—',
+        },
+        members,
+      });
+    }
+    warnings = [];
+    if (rows.length === 0) {
+      warnings.push(`No interactions found within ${cutoff} Å of the ligand.`);
+    }
+    algorithm = 'molstar-nci';
+    algorithmVersion = '5.0.0';
+    parameters = { cutoff, engine: 'molstar-native' };
+  } else {
+    const analysis = analyzeInteractions(state.objects, ligand, { cutoff });
+    effectiveCutoff = analysis.cutoff;
+    rows = analysis.rows.map((r) => ({ ...r, values: { ...r.values, angle: '—' } }));
+    overlayMembers = analysis.overlay;
+    warnings = analysis.warnings;
+    counts = analysis.counts;
+    algorithm = 'contacts-heuristic';
+    algorithmVersion = '1.0.0';
+    parameters = {
+      cutoff: analysis.cutoff,
+      saltBridge: 4.0,
+      hbond: 3.5,
+      hydrophobic: 4.0,
+    };
+  }
+
   const overlay = makeOverlay(state, {
-    label: `Interactions (≤ ${analysis.cutoff} Å)`,
+    label: `Interactions (≤ ${effectiveCutoff} Å)`,
     kind: 'interactions',
-    members: cloneSelection(analysis.overlay),
+    members: cloneSelection(overlayMembers),
     color: '#be185d',
+    ligand: cloneSelection(ligand),
+    cutoff: effectiveCutoff,
+    showLabels: false,
   });
-  const countsText = Object.entries(analysis.counts)
+  const countsText = Object.entries(counts)
     .map(([k, v]) => `${k}: ${v}`)
     .join(', ');
   const result = makeResult(state, {
     tool: 'interactions',
     title: 'Ligand interactions',
-    subtitle: `${analysis.rows.length} contact${analysis.rows.length === 1 ? '' : 's'} ≤ ${analysis.cutoff} Å${countsText ? ` (${countsText})` : ''}`,
+    subtitle: `${rows.length} contact${rows.length === 1 ? '' : 's'} ≤ ${effectiveCutoff} Å${countsText ? ` (${countsText})` : ''}`,
     columns,
     rows,
-    warnings: analysis.warnings,
-    parameters: {
-      cutoff: analysis.cutoff,
-      saltBridge: 4.0,
-      hbond: 3.5,
-      hydrophobic: 4.0,
-    },
+    warnings,
+    parameters,
     units: ['Å'],
-    algorithm: 'contacts-heuristic',
-    algorithmVersion: '1.0.0',
+    algorithm,
+    algorithmVersion,
     overlayId: overlay.id,
     inputObjectIds: ligandObjectIds,
   });
@@ -526,7 +665,7 @@ export const interactionsHandler: CommandHandler = (ctx, args) => {
   ctx.markChanged();
   return {
     status: 'ok',
-    message: `Interactions: ${rows.length} contact${rows.length === 1 ? '' : 's'} within ${analysis.cutoff} Å${countsText ? ` (${countsText})` : ''}.`,
-    warnings: analysis.warnings.length ? analysis.warnings : undefined,
+    message: `Interactions: ${rows.length} contact${rows.length === 1 ? '' : 's'} within ${effectiveCutoff} Å${countsText ? ` (${countsText})` : ''}.`,
+    warnings: warnings.length ? warnings : undefined,
   };
 };
