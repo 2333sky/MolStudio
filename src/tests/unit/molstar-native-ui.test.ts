@@ -342,3 +342,91 @@ describe('interactions overlay native plumbing', () => {
     }
   });
 });
+// ---------------------------------------------------------------------------
+// PyMOL-faithful cascading C menu + representation-scoped coloring
+// ---------------------------------------------------------------------------
+
+describe('PyMOL C-menu cascade tree', () => {
+  const actions = {
+    target: 'sele',
+    elements: ['C', 'N', 'O', 'S'],
+    activeReps: ['cartoon' as const],
+    plddtAvailable: false,
+    pickColor: () => undefined,
+    pickTheme: () => undefined,
+    pickElementColor: () => undefined,
+    pickRepColor: () => undefined,
+    runScript: () => undefined,
+  };
+
+  it('mirrors mol_color: scheme submenus, auto, then the nine coded groups', async () => {
+    const { buildColorMenu } = await import('@/components/common/colorMenuTree');
+    const nodes = buildColorMenu(actions);
+    const submenus = nodes.filter((n) => n.type === 'submenu');
+    const ids = submenus.map((n) => (n.type === 'submenu' ? n.id : ''));
+    expect(ids.slice(0, 6)).toEqual(['by-element', 'by-chain', 'by-ss', 'by-rep', 'spectrum', 'auto']);
+    expect(ids.slice(6)).toEqual([
+      'group:reds', 'group:greens', 'group:blues', 'group:yellows', 'group:magentas',
+      'group:cyans', 'group:oranges', 'group:tints', 'group:grays',
+    ]);
+  });
+
+  it('codes every palette color with its PyMOL 3-digit value and nests sets under by element', async () => {
+    const { buildColorMenu } = await import('@/components/common/colorMenuTree');
+    const nodes = buildColorMenu(actions);
+    const reds = nodes.find((n) => n.type === 'submenu' && n.id === 'group:reds');
+    expect(reds && reds.type === 'submenu' && reds.title).toBe('Reds');
+    if (reds && reds.type === 'submenu') {
+      const firebrick = reds.children.find((c) => c.type === 'action' && c.label === 'Firebrick');
+      expect(firebrick && firebrick.type === 'action' && firebrick.code).toBe('611');
+      expect(firebrick && firebrick.type === 'action' && firebrick.hex).toBe('#b22121');
+    }
+    const byElem = nodes.find((n) => n.type === 'submenu' && n.id === 'by-element');
+    if (byElem && byElem.type === 'submenu') {
+      expect(byElem.children.some((c) => c.type === 'action' && c.label === 'CPK')).toBe(true);
+      const set2 = byElem.children.find((c) => c.type === 'submenu' && c.label === 'set 2');
+      expect(set2 && set2.type === 'submenu' && set2.children.length).toBe(8);
+      const custom = byElem.children.find((c) => c.type === 'submenu' && c.id === 'elem:custom');
+      expect(custom && custom.type === 'submenu' && custom.children.length).toBe(actions.elements.length);
+    }
+  });
+
+  it('spectrum disables pLDDT when no confidence data is present', async () => {
+    const { buildColorMenu } = await import('@/components/common/colorMenuTree');
+    const nodes = buildColorMenu(actions);
+    const spectrum = nodes.find((n) => n.type === 'submenu' && n.id === 'spectrum');
+    if (spectrum && spectrum.type === 'submenu') {
+      const plddt = spectrum.children.find((c) => c.type === 'action' && c.label === 'pLDDT');
+      expect(plddt && plddt.type === 'action' && plddt.disabled).toBe(true);
+    }
+  });
+});
+
+describe('colorRep scopes coloring to a representation mask', () => {
+  it('colors only cartoon atoms and leaves other reps untouched', async () => {
+    const session = new StudioSession();
+    const text = readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/1hsg.pdb'), 'utf8');
+    await session.openPdbText(text, '1hsg');
+    await session.executeCommand('show cartoon, polymer');
+    await session.executeCommand('show sticks, resn MK1');
+    await session.executeCommand('select lig, resn MK1');
+
+    const domain = domainOf(session);
+    const cartoonMask = domain.masks.get('1hsg')!.cartoon;
+    const sticksMask = domain.masks.get('1hsg')!.sticks;
+    expect(cartoonMask.size).toBeGreaterThan(0);
+    expect(sticksMask.size).toBeGreaterThan(0);
+
+    // Coloring the cartoon of the whole object must not touch ligand sticks.
+    await session.colorRep({ kind: 'object', objectId: '1hsg' }, 'cartoon', 'cyan');
+    const after = domainOf(session);
+    const colors = after.colors.get('1hsg')!;
+    for (const key of cartoonMask) expect(colors.get(key)).toBe('#00ffff');
+    for (const key of sticksMask) expect(colors.get(key)).toBeUndefined();
+
+    // A rep with no mask on the target errors instead of silently recoloring.
+    await expect(
+      session.colorRep({ kind: 'named-selection', selectionId: after.selections.find((s) => s.name === 'lig')!.id }, 'surface', 'red'),
+    ).rejects.toThrow(/surface/);
+  });
+});

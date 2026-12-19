@@ -26,33 +26,57 @@
   max-width: 100%;
   max-height: 100%;
   border: 1px solid var(--ms-border-2);
-  border-radius: var(--ms-radius-lg);
-  background: color-mix(in srgb, var(--ms-bg-2) 94%, transparent);
-  box-shadow: var(--ms-shadow-panel);
-  backdrop-filter: blur(10px);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ms-bg-2) 93%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 12px 32px rgba(15, 23, 42, 0.12),
+    0 32px 64px -24px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
   pointer-events: auto;
   overflow: hidden;
   animation: ms-pop-in var(--ms-dur) var(--ms-ease);
 }
 
 .ms-tool-panel__header {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   flex: none;
-  padding: 8px 8px 8px 12px;
+  padding: 10px 8px 10px 12px;
   border-bottom: 1px solid var(--ms-border-1);
-  background: var(--ms-bg-3);
+  background:
+    linear-gradient(180deg, var(--ms-bg-accent-softer), transparent 70%),
+    var(--ms-bg-3);
+}
+
+/* Signature ruler tick under the header title block. */
+.ms-tool-panel__header::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  bottom: -1px;
+  width: 28px;
+  height: var(--ms-tick);
+  border-radius: var(--ms-radius-pill);
+  background: linear-gradient(90deg, var(--ms-accent), color-mix(in srgb, var(--ms-accent) 20%, transparent));
 }
 
 .ms-tool-panel__icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-accent-soft);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--ms-radius-md);
+  background: linear-gradient(160deg, var(--ms-bg-accent-soft), color-mix(in srgb, var(--ms-accent) 18%, var(--ms-bg-1)));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 26%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 1px 3px color-mix(in srgb, var(--ms-accent) 18%, transparent);
   color: var(--ms-accent-strong);
 }
 
@@ -62,7 +86,8 @@
   margin: 0;
   color: var(--ms-text-1);
   font-size: var(--ms-fs-md);
-  font-weight: var(--ms-fw-medium);
+  font-weight: var(--ms-fw-semibold);
+  letter-spacing: -0.01em;
   line-height: 1.2;
 }
 
@@ -101,6 +126,28 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--ms-border-3) transparent;
+}
+
+/* Scrollbar drawn in the panel's own language: slim graphite thumb that
+ * warms to the accent on hover, on an invisible track. */
+.ms-tool-panel__body::-webkit-scrollbar {
+  width: 9px;
+}
+
+.ms-tool-panel__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ms-tool-panel__body::-webkit-scrollbar-thumb {
+  border: 2.5px solid transparent;
+  border-radius: var(--ms-radius-pill);
+  background: var(--ms-border-2);
+  background-clip: content-box;
+}
+
+.ms-tool-panel__body::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ms-accent) 55%, var(--ms-border-3));
+  background-clip: content-box;
 }
 
 /* Keep each control at its designed height when the panel body scrolls on
@@ -209,14 +256,28 @@
 }
 
 .ms-tool-stat {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 8px;
+  padding: 8px 10px;
   border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-input);
+  border-radius: var(--ms-radius-md);
+  background: linear-gradient(180deg, var(--ms-bg-1), var(--ms-bg-input));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  overflow: hidden;
+}
+
+.ms-tool-stat::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: var(--ms-tick);
+  border-radius: var(--ms-radius-pill);
+  background: color-mix(in srgb, var(--ms-accent) 65%, transparent);
 }
 
 .ms-tool-stat__label {
@@ -320,7 +381,16 @@
   padding: 12px;
   border: 1px solid var(--ms-border-1);
   border-radius: var(--ms-radius-md);
-  background: var(--ms-bg-1);
+  background: linear-gradient(180deg, var(--ms-bg-1), var(--ms-bg-input));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  transition: border-color var(--ms-dur-fast) var(--ms-ease), box-shadow var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ms-recipe:hover:not(.is-unavailable) {
+    border-color: var(--ms-border-2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 3px 10px rgba(15, 23, 42, 0.08);
+    transform: translateY(-1px);
+  }
 }
 
 .ms-recipe.is-unavailable {
@@ -344,8 +414,11 @@
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-accent-soft);
+  border-radius: var(--ms-radius-md);
+  background: linear-gradient(160deg, var(--ms-bg-accent-soft), color-mix(in srgb, var(--ms-accent) 18%, var(--ms-bg-1)));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 24%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
   color: var(--ms-accent-strong);
 }
 
@@ -414,33 +487,38 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-input);
+  border-radius: var(--ms-radius-md);
+  background: linear-gradient(180deg, var(--ms-bg-1), var(--ms-bg-input));
   text-align: left;
-  transition: background var(--ms-dur-fast) var(--ms-ease), border-color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition: background var(--ms-dur-fast) var(--ms-ease), border-color var(--ms-dur-fast) var(--ms-ease), box-shadow var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
 }
 @media (hover: hover) and (pointer: fine) {
   .ms-lighting-option:hover {
-  border-color: var(--ms-border-3);
-  background: var(--ms-bg-hover);
+  border-color: var(--ms-border-2);
+  background: var(--ms-bg-1);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
 }
 }
 
 
 .ms-lighting-option.is-active {
   border-color: transparent;
-  background: var(--ms-bg-accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 55%, transparent);
+  background: linear-gradient(180deg, var(--ms-bg-accent-softer), var(--ms-bg-accent-soft));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 55%, transparent),
+    0 1px 4px color-mix(in srgb, var(--ms-accent) 16%, transparent);
 }
 
 .ms-lighting-swatch {
   flex: none;
-  width: 28px;
-  height: 20px;
+  width: 30px;
+  height: 22px;
   border: 1px solid var(--ms-border-2);
-  border-radius: var(--ms-radius-xs);
+  border-radius: var(--ms-radius-sm);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 2px rgba(15, 23, 42, 0.1);
 }
 
 .ms-lighting-swatch--classic {
@@ -498,25 +576,29 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-input);
+  border-radius: var(--ms-radius-md);
+  background: linear-gradient(180deg, var(--ms-bg-1), var(--ms-bg-input));
   text-align: left;
-  transition: background var(--ms-dur-fast) var(--ms-ease), border-color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition: background var(--ms-dur-fast) var(--ms-ease), border-color var(--ms-dur-fast) var(--ms-ease), box-shadow var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
 }
 @media (hover: hover) and (pointer: fine) {
   .ms-bg-btn:hover {
-  border-color: var(--ms-border-3);
-  background: var(--ms-bg-hover);
+  border-color: var(--ms-border-2);
+  background: var(--ms-bg-1);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
 }
 }
 
 
 .ms-bg-btn.is-active {
   border-color: transparent;
-  background: var(--ms-bg-accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 55%, transparent);
+  background: linear-gradient(180deg, var(--ms-bg-accent-softer), var(--ms-bg-accent-soft));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 55%, transparent),
+    0 1px 4px color-mix(in srgb, var(--ms-accent) 16%, transparent);
 }
 
 .ms-bg-btn__swatch {
@@ -727,20 +809,23 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-input);
+  border-radius: var(--ms-radius-md);
+  background: linear-gradient(180deg, var(--ms-bg-1), var(--ms-bg-input));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 .ms-p1-stat__label {
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+  letter-spacing: 0.03em;
   line-height: 1.2;
 }
 
 .ms-p1-stat__value {
-  color: var(--ms-text-1);
+  color: var(--ms-accent-strong);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-xs);
   font-variant-numeric: tabular-nums;
@@ -900,7 +985,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Apple-style range: slim track, rounded thumb, accent fill via gradient. */
+/* Apple-style range: slim track, rounded thumb, live accent fill up to the
+ * thumb via --ms-range-pct (set inline by the panel). */
 .ms-range {
   -webkit-appearance: none;
   appearance: none;
@@ -909,12 +995,17 @@
   margin: 0;
   background: transparent;
   cursor: pointer;
+  --ms-range-pct: 50%;
 }
 
 .ms-range::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: var(--ms-radius-pill);
-  background: var(--ms-bg-4);
+  background: linear-gradient(
+    90deg,
+    var(--ms-accent) var(--ms-range-pct),
+    var(--ms-bg-4) var(--ms-range-pct)
+  );
 }
 
 .ms-range::-webkit-slider-thumb {
@@ -943,6 +1034,12 @@
   height: 4px;
   border-radius: var(--ms-radius-pill);
   background: var(--ms-bg-4);
+}
+
+.ms-range::-moz-range-progress {
+  height: 4px;
+  border-radius: var(--ms-radius-pill);
+  background: var(--ms-accent);
 }
 
 .ms-range::-moz-range-thumb {

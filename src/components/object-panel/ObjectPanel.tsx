@@ -32,7 +32,8 @@ import { runCommandFromUi } from '@/app/commands';
 import { classNames } from '@/app/format';
 import { targetToExpression } from '@/app/targetExpression';
 import { useUiStore } from '@/app/uiStore';
-import { ColorMenuContent } from '@/components/common/ColorMenuContent';
+import { ColorCascadeMenu } from '@/components/common/ColorCascadeMenu';
+import { buildColorMenu } from '@/components/common/colorMenuTree';
 import { Popover } from '@/components/common/Popover';
 import { RepGlyph } from '@/components/common/RepGlyph';
 import { ResultsSection } from '@/components/results/ResultsSection';
@@ -558,26 +559,46 @@ function RowPopoverContent({
       : objects;
     const elements = [...new Set(elementSource.flatMap((o) => o.elements))];
     const colorTarget = expression ?? 'sele';
+    const nodes = buildColorMenu({
+      target: colorTarget,
+      elements,
+      activeReps: row.activeReps as RepKind[],
+      plddtAvailable: objects.some((o) => o.hasPlddt),
+      pickColor: (name) => {
+        onClose();
+        void safeCall(() => studioApi.setColor(row.target, name));
+      },
+      pickTheme: (themeId) => {
+        onClose();
+        void safeCall(() => studioApi.setColor(row.target, themeId));
+      },
+      pickElementColor: (elem, colorName) => {
+        onClose();
+        void runCommandFromUi(`color ${colorName}, (${colorTarget}) and elem ${elem}`, 'gui');
+      },
+      pickRepColor: (repKind, colorName) => {
+        onClose();
+        void safeCall(() => studioApi.colorRep(row.target, repKind, colorName));
+      },
+      runScript: (script) => {
+        onClose();
+        void safeCall(async () => {
+          const outcomes = await studioApi.executeScript(script, { atomic: true });
+          const failed = outcomes.find((outcome) => outcome.status === 'error');
+          if (failed) {
+            useUiStore.getState().pushNotice(failed.message || 'Coloring failed.', 'error');
+          }
+        });
+      },
+    });
     return (
       <div className='ms-object-color'>
-        <ColorMenuContent
+        <ColorCascadeMenu
+          nodes={nodes}
+          heading={`Color ${display}`}
           currentColor={row.colorMixed ? null : row.color}
           colorMixed={row.colorMixed}
-          plddtAvailable={objects.some((o) => o.hasPlddt)}
-          elements={elements}
-          onPickElementColor={(elem, colorName) => {
-            onClose();
-            void runCommandFromUi(`color ${colorName}, (${colorTarget}) and elem ${elem}`, 'gui');
-          }}
-          onPickColor={(name) => {
-            onClose();
-            void safeCall(() => studioApi.setColor(row.target, name));
-          }}
-          onPickTheme={(themeId) => {
-            onClose();
-            void safeCall(() => studioApi.setColor(row.target, themeId));
-          }}
-          heading={`Color ${display}`}
+          onDone={onClose}
         />
       </div>
     );
