@@ -124,7 +124,12 @@ interface AdapterRecord {
 interface KindNodes {
   /** Refs in deletion order (children first, parent last). */
   refs: string[];
+  /** Mask (+ stick radius) signature: a change rebuilds the representation. */
   signature: string;
+  /** Color signature: a change only updates the overpaint, never the geometry. */
+  colorSignature: string;
+  /** Overpaint cell ref when one is attached, else null. */
+  overpaintRef: string | null;
 }
 
 interface ObjectNodes {
@@ -1267,14 +1272,29 @@ export class MolstarAdapter implements ViewerPort {
     this.syncing = false;
   }
 
-  private kindSignature(obj: ViewerProjectionObject, kind: RepKind): string {
+  private maskSignature(obj: ViewerProjectionObject, kind: RepKind): string {
     const mask = [...(obj.masks[kind] ?? [])].sort();
-    const colors = [...obj.colors.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     return JSON.stringify({
       mask,
-      colors,
       ...(kind === 'sticks' ? { stickRadius: this.stickRadius } : {}),
     });
+  }
+
+  private colorSignature(obj: ViewerProjectionObject): string {
+    const colors = [...obj.colors.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return JSON.stringify(colors);
+  }
+
+  private overpaintRefFor(objectId: string, kind: RepKind): string {
+    return kind === 'surface'
+      ? `ms/proj/${objectId}/surface/overpaint`
+      : `ms/proj/${objectId}/${kind}/overpaint`;
+  }
+
+  private repRefFor(objectId: string, kind: RepKind): string {
+    return kind === 'surface'
+      ? `ms/proj/${objectId}/surface/rep`
+      : `ms/proj/${objectId}/${kind}/rep`;
   }
 
   private async syncProjection(projection: ViewerProjection): Promise<void> {
@@ -1311,23 +1331,47 @@ export class MolstarAdapter implements ViewerPort {
         nodes.kinds = {};
         nodes.visible = true;
       }
-      // Fine-grained diff: only representations whose mask/colors (or stick
-      // radius for sticks) changed are deleted and rebuilt.
+      // Fine-grained diff: a mask (or stick radius) change rebuilds the
+      // representation; a color-only change just updates the overpaint in
+      // place, so coloring can never delete the cartoon/geometry.
       for (const kind of REP_KINDS) {
         const maskKeys = obj.masks[kind];
-        const wanted = maskKeys && maskKeys.size > 0 ? this.kindSignature(obj, kind) : null;
+        const wantedMask = maskKeys && maskKeys.size > 0 ? this.maskSignature(obj, kind) : null;
+        const wantedColor = this.colorSignature(obj);
         const existing = nodes.kinds[kind];
-        if (existing && existing.signature === wanted) continue;
-        if (existing) {
-          await this.deleteRefs(existing.refs);
-          delete nodes.kinds[kind];
+        if (wantedMask === null) {
+          if (existing) {
+            await this.deleteRefs(existing.refs);
+            delete nodes.kinds[kind];
+          }
+          continue;
         }
-        if (wanted === null) continue;
-        try {
-          const refs = await this.rebuildKind(obj, record, kind);
-          nodes.kinds[kind] = { refs, signature: wanted };
-        } catch (err) {
-          this.reportError(`Failed to render ${record.name}: ${errMessage(err)}`);
+        if (!existing || existing.signature !== wantedMask) {
+          if (existing) {
+            await this.deleteRefs(existing.refs);
+            delete nodes.kinds[kind];
+          }
+          try {
+            const refs = await this.rebuildKind(obj, record, kind);
+            const overRef = this.overpaintRefFor(obj.objectId, kind);
+            nodes.kinds[kind] = {
+              refs,
+              signature: wantedMask,
+              colorSignature: wantedColor,
+              overpaintRef: refs.includes(overRef) ? overRef : null,
+            };
+          } catch (err) {
+            this.reportError(`Failed to render ${record.name}: ${errMessage(err)}`);
+          }
+          continue;
+        }
+        if (existing.colorSignature !== wantedColor) {
+          try {
+            await this.updateOverpaint(obj, record, kind, existing);
+            existing.colorSignature = wantedColor;
+          } catch (err) {
+            this.reportError(`Failed to recolor ${record.name}: ${errMessage(err)}`);
+          }
         }
       }
     }
@@ -1433,6 +1477,49 @@ export class MolstarAdapter implements ViewerPort {
     // so reverse order would delete parents first. Reorder to children-first:
     refs.sort((a, b) => refDepth(b) - refDepth(a));
     return refs;
+  }
+
+  /**
+   * Apply a color-only change without touching the representation geometry.
+   * The overpaint cell is updated in place (or added/removed), so the cartoon
+   * or any other representation is never deleted and rebuilt just to recolor.
+   */
+  private async updateOverpaint(
+    obj: ViewerProjectionObject,
+    record: AdapterRecord,
+    kind: RepKind,
+    nodes: KindNodes,
+  ): Promise<void> {
+    const plugin = this.requirePlugin();
+    const maskKeys = obj.masks[kind];
+    const layers = this.colorLayers(
+      record.structure,
+      obj.colors,
+      kind === 'surface' ? null : (maskKeys ?? new Set<string>()),
+    );
+    const overRef = this.overpaintRefFor(obj.objectId, kind);
+    const repRef = this.repRefFor(obj.objectId, kind);
+    if (layers.length === 0) {
+      if (nodes.overpaintRef) {
+        await this.deleteRefs([nodes.overpaintRef]);
+        nodes.refs = nodes.refs.filter((ref) => ref !== nodes.overpaintRef);
+        nodes.overpaintRef = null;
+      }
+      return;
+    }
+    const b = plugin.state.data.build();
+    if (nodes.overpaintRef) {
+      b.to(nodes.overpaintRef as any).update({ layers } as any);
+    } else {
+      b.to(repRef as any).apply(
+        StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
+        { layers } as any,
+        { ref: overRef },
+      );
+      nodes.overpaintRef = overRef;
+      nodes.refs.unshift(overRef);
+    }
+    await b.commit();
   }
 
   private keyAtLocation(structure: Structure, unit: Unit, elementIndex: any): string {

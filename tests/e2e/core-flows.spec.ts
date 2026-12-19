@@ -234,13 +234,17 @@ test('sequence/3D selection, outliner, ASHLC and named selection editing share o
   expect(state.outliner.some((row) => row.activeReps.includes('spheres'))).toBe(true);
 
   await seleRow.locator('button[aria-label="Color for (sele)"]').click();
-  await page.getByRole('menuitem', { name: 'Color Red', exact: true }).click();
+  let colorDialog = page.getByRole('dialog', { name: 'Color for (sele)' });
+  await colorDialog.getByRole('menuitem', { name: 'reds', exact: true }).click();
+  await colorDialog.getByRole('menuitem', { name: 'Color Red', exact: true }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#ff0000');
 
   await seleRow.locator('button[aria-label="Color for (sele)"]').click();
-  await page.getByRole('menuitem', { name: 'Color Green', exact: true }).click();
+  colorDialog = page.getByRole('dialog', { name: 'Color for (sele)' });
+  await colorDialog.getByRole('menuitem', { name: 'greens', exact: true }).click();
+  await colorDialog.getByRole('menuitem', { name: 'Color Green', exact: true }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'sele')?.color)
     .toBe('#00ff00');
@@ -448,7 +452,7 @@ test('sequence residue click selects a whole residue; Shift+click selects a PyMO
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(5);
 });
 
-test('C menu mirrors PyMOL: scheme rows, spectrum submenu and the nine named-color ramp groups', async ({
+test('C menu mirrors PyMOL: cascading scheme submenus and the nine coded color groups', async ({
   page,
 }) => {
   await openApp(page);
@@ -460,25 +464,98 @@ test('C menu mirrors PyMOL: scheme rows, spectrum submenu and the nine named-col
   const menu = page.getByRole('dialog', { name: 'Color for 1hsg' });
   await expect(menu).toBeVisible();
 
-  // PyMOL scheme rows.
-  for (const name of ['by element', 'by chain', 'by ss', 'spectrum', 'auto']) {
+  // PyMOL scheme rows, each a cascading submenu (now including by rep).
+  for (const name of ['by element', 'by chain', 'by ss', 'by rep', 'spectrum', 'auto']) {
     await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
   }
-
-  // The nine named-color ramp groups are present.
-  for (const label of ['Reds', 'Greens', 'Blues', 'Yellows', 'Magentas', 'Cyans', 'Oranges', 'Tints', 'Grays']) {
-    await expect(menu.getByRole('group', { name: label })).toBeVisible();
+  // The nine named-color groups are submenu entries at the top level.
+  for (const label of ['reds', 'greens', 'blues', 'yellows', 'magentas', 'cyans', 'oranges', 'tints', 'grays']) {
+    await expect(menu.getByRole('menuitem', { name: label, exact: true })).toBeVisible();
   }
 
-  // Spectrum expands into rainbow / b-factor / pLDDT.
+  // Spectrum drills into its own level with rainbow / b-factors / pLDDT.
   await menu.getByRole('menuitem', { name: 'spectrum', exact: true }).click();
-  await expect(menu.getByRole('menuitem', { name: 'rainbow' })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'b-factor' })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'pLDDT' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'rainbow', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'b-factors', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'pLDDT', exact: true })).toBeDisabled();
+  await menu.getByRole('button', { name: 'Back to previous menu' }).click();
+  await expect(menu.getByRole('menuitem', { name: 'spectrum', exact: true })).toBeVisible();
 
-  // Picking a named ramp color applies the exact PyMOL value.
+  // by element opens the Atoms level with CPK, carbon presets and nested sets.
+  await menu.getByRole('menuitem', { name: 'by element', exact: true }).click();
+  await expect(menu.getByRole('menuitem', { name: 'CPK', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'set 2', exact: true })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'set 2', exact: true }).click();
+  await expect(menu.getByRole('menuitem', { name: 'deepteal', exact: true })).toBeVisible();
+  await menu.getByRole('button', { name: 'Back to previous menu' }).click();
+  await menu.getByRole('button', { name: 'Back to previous menu' }).click();
+
+  // A named ramp color lives inside its group submenu and applies the exact value.
+  await menu.getByRole('menuitem', { name: 'reds', exact: true }).click();
+  await expect(menu.getByText('Reds', { exact: true })).toBeVisible();
   await menu.getByRole('menuitem', { name: 'Color Firebrick' }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.color)
     .toBe('#b22121');
+
+  // by ss applies a helix/sheet/loop combination through the command layer.
+  await objectRow.locator('button[aria-label="Color for 1hsg"]').click();
+  await menu.getByRole('menuitem', { name: 'by ss', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'red / yellow / green', exact: true }).click();
+  await expect
+    .poll(async () => (await getState(page)).scriptLines.some((line) => /and ss H/.test(line)))
+    .toBe(true);
+
+  // by rep colors only the atoms shown in that representation.
+  await objectRow.locator('button[aria-label="Color for 1hsg"]').click();
+  await menu.getByRole('menuitem', { name: 'by rep', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'cartoon', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Color Cyan', exact: true }).click();
+  await expect
+    .poll(async () => (await getState(page)).scriptLines.some((line) => /cartoon of/.test(line)))
+    .toBe(true);
+});
+
+test('Ctrl/Cmd+click adds residues to the selection; coloring never removes the cartoon', async ({
+  page,
+}) => {
+  await openApp(page);
+  await loadStructure(page);
+  await runCommand(page, 'show cartoon, polymer');
+
+  const residues = page.locator('.ms-seq__row').first().locator('button.ms-seq__residue');
+  await residues.nth(2).click();
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+  const single = (await getState(page)).selection.atomCount;
+
+  // Ctrl+click a second, non-adjacent residue: both stay selected (additive).
+  await residues.nth(9).click({ modifiers: ['ControlOrMeta'] });
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(2);
+  expect((await getState(page)).selection.atomCount).toBeGreaterThan(single);
+
+  // A third Ctrl+click adds another site without dropping the earlier ones.
+  await residues.nth(20).click({ modifiers: ['ControlOrMeta'] });
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(3);
+
+  // A plain click still replaces the whole multi-site selection.
+  await residues.nth(0).click();
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+
+  // Coloring the selection must not delete the cartoon representation.
+  const repBefore = await page.evaluate(async () => {
+    const url = '/src/stores/studioStore.ts';
+    const plugin = (await import(/* @vite-ignore */ url)).session?.viewer?.plugin;
+    return plugin ? plugin.state.data.cells.has('ms/proj/1hsg/cartoon/rep') : false;
+  });
+  expect(repBefore).toBe(true);
+  await runCommand(page, 'color red, sele');
+  await runCommand(page, 'color marine, sele');
+  await runCommand(page, 'color tv_green, object "1hsg"');
+  const repAfter = await page.evaluate(async () => {
+    const url = '/src/stores/studioStore.ts';
+    const plugin = (await import(/* @vite-ignore */ url)).session?.viewer?.plugin;
+    return plugin ? plugin.state.data.cells.has('ms/proj/1hsg/cartoon/rep') : false;
+  });
+  expect(repAfter).toBe(true);
+  expect((await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.activeReps).toContain('cartoon');
 });

@@ -136,10 +136,10 @@ test.describe('stage 3 right panel and selection builder', () => {
     await expect(chainB).toHaveAttribute('aria-pressed', 'true');
     await expect(chainB).toHaveAttribute(
       'title',
-      /^Chain B · \d+\/\d+ atoms selected — click to replace selection with this chain$/,
+      /^Chain B · \d+\/\d+ atoms selected — click to replace, Ctrl\/Cmd\+click to add$/,
     );
     await expect(chainA).toHaveAttribute('aria-pressed', 'false');
-    await expect(chainA).toHaveAttribute('title', /^Chain A · \d+ atoms — click to select this chain$/);
+    await expect(chainA).toHaveAttribute('title', /^Chain A · \d+ atoms — click to select, Ctrl\/Cmd\+click to add$/);
 
     // One undo reverts the whole apply.
     await page.getByRole('button', { name: 'Undo' }).click();

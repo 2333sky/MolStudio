@@ -1,5 +1,5 @@
 import { Scissors } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { safeCall } from '@/app/actions';
 import { CLIP_LIMITS, DEFAULT_CLIPPING, clipCommandLine } from '@/domain/clipping';
 import type { ClippingMode, ClippingSettings } from '@/domain/types';
@@ -166,6 +166,7 @@ export function ClippingPanel() {
                 max={CLIP_LIMITS.maxNear}
                 step={0.1}
                 value={near}
+                style={{ '--ms-range-pct': `${((near - CLIP_LIMITS.minNear) / (CLIP_LIMITS.maxNear - CLIP_LIMITS.minNear)) * 100}%` } as CSSProperties}
                 aria-label="Near clipping distance in angstroms"
                 onChange={(event) => onNear(Number(event.target.value))}
               />
@@ -185,6 +186,7 @@ export function ClippingPanel() {
                 max={CLIP_LIMITS.maxFar}
                 step={0.1}
                 value={far}
+                style={{ '--ms-range-pct': `${((far - CLIP_LIMITS.minFar) / (CLIP_LIMITS.maxFar - CLIP_LIMITS.minFar)) * 100}%` } as CSSProperties}
                 aria-label="Far clipping distance in angstroms"
                 onChange={(event) => onFar(Number(event.target.value))}
               />
