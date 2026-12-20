@@ -146,6 +146,8 @@ export interface OutlinerRow {
   colorMixed: boolean;
   activeReps: RepKind[];
   selectionActive: boolean;
+  /** Distinct atom-level `<rep>_color` overrides on this row's atoms (PyMOL's by-rep colors). */
+  repColors?: Partial<Record<RepKind, string[]>>;
   atomCount?: number;
   residueCount?: number;
   expression?: string;
@@ -404,6 +406,7 @@ export interface StudioApi {
   hideEverything(target: TargetRef): Promise<void>;
   setColor(target: TargetRef, color: string): Promise<void>;
   colorRep(target: TargetRef, kind: RepKind, color: string): Promise<void>;
+  clearRepColor(target: TargetRef, kind: RepKind): Promise<void>;
   removeRepChip(rowId: string, kind: RepKind): Promise<void>;
 
   // Outliner object management

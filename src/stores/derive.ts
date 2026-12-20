@@ -128,6 +128,29 @@ function dominantColor(colors: ReadonlyMap<string, string> | undefined, keys: It
   return { color: best, mixed: counts.size > 1 };
 }
 
+/** Distinct atom-level `<rep>_color` overrides covering the given atoms. */
+function repOverridesFor(
+  domain: DomainState,
+  members: Iterable<[string, Iterable<string>]>,
+): Partial<Record<RepKind, string[]>> {
+  const out: Partial<Record<RepKind, string[]>> = {};
+  for (const [objId, keys] of members) {
+    const byKind = domain.repColors.get(objId);
+    if (!byKind) continue;
+    for (const kind of REP_KINDS) {
+      const overrides = byKind.get(kind);
+      if (!overrides || overrides.size === 0) continue;
+      const seen = new Set(out[kind] ?? []);
+      for (const key of keys) {
+        const hex = overrides.get(key);
+        if (hex) seen.add(hex);
+      }
+      if (seen.size > 0) out[kind] = [...seen].sort().slice(0, 4);
+    }
+  }
+  return out;
+}
+
 function activeRepsFor(masks: Record<RepKind, Set<string>> | undefined, keys?: ReadonlySet<string>): RepKind[] {
   if (!masks) return [];
   const out: RepKind[] = [];
@@ -191,6 +214,10 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
     color: null,
     colorMixed: true,
     activeReps: allReps,
+    repColors: repOverridesFor(
+      domain,
+      domain.objects.map((obj) => [obj.id, objectKeys(obj)] as const),
+    ),
     // The virtual `all` row never shows a selected/partial state.
     selectionActive: false,
   });
@@ -211,6 +238,7 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       color: dom.color,
       colorMixed: dom.mixed,
       activeReps: activeRepsFor(objMasks),
+      repColors: repOverridesFor(domain, [[obj.id, keys]]),
       selectionActive: selectionTouches(domain.currentSelection, obj.id),
       atomCount: obj.atoms.length,
       residueCount: obj.residueCount,
@@ -240,6 +268,7 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       // objects' reps here (e.g. "Cartoon" after a residue pick) misreads as
       // the selection's own style, so the row carries counts instead.
       activeReps: [],
+      repColors: repOverridesFor(domain, domain.currentSelection),
       selectionActive: true,
       atomCount: selectedCount,
       residueCount: countSelectionResidues(domain.currentSelection, domain.objects),
@@ -294,6 +323,7 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       color,
       colorMixed: mixed,
       activeReps: reps,
+      repColors: repOverridesFor(domain, sel.members),
       selectionActive: false,
       atomCount: count,
       residueCount: countSelectionResidues(sel.members, domain.objects),
@@ -585,6 +615,7 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
       visible: domain.objectVisible.get(obj.id) !== false,
       masks,
       colors: domain.colors.get(obj.id) ?? new Map<string, string>(),
+      repColors: domain.repColors.get(obj.id) ?? new Map<RepKind, ReadonlyMap<string, string>>(),
       labels: domain.labels.get(obj.id) ?? new Map<string, string>(),
     };
   });

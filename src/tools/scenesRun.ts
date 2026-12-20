@@ -6,7 +6,7 @@ import {
   type SceneObjectStyle,
   type SceneRecord,
 } from '../domain/scenes';
-import { findObject, nextId, REP_KINDS } from '../domain/state';
+import { ensureRepColors, findObject, nextId, REP_KINDS } from '../domain/state';
 import type { RepKind } from '../domain/types';
 
 /** Build a complete scene snapshot of the visual domain state plus a live camera (if available). */
@@ -18,11 +18,16 @@ export function snapshotScene(state: DomainState, name: string, rawCamera: unkno
     if (mask) {
       for (const kind of REP_KINDS) masks[kind] = [...(mask[kind] ?? [])].sort();
     }
+    const repColors: Partial<Record<RepKind, Record<string, string>>> = {};
+    for (const [kind, map] of state.repColors.get(obj.id) ?? []) {
+      if (map.size) repColors[kind] = Object.fromEntries(map);
+    }
     objects[obj.id] = {
       visible: state.objectVisible.get(obj.id) ?? true,
       masks,
       colors: Object.fromEntries(state.colors.get(obj.id) ?? []),
       labels: Object.fromEntries(state.labels.get(obj.id) ?? []),
+      ...(Object.keys(repColors).length ? { repColors } : {}),
     };
   }
   return {
@@ -81,5 +86,14 @@ export function applySceneToState(state: DomainState, scene: SceneRecord): void 
     for (const [key, value] of Object.entries(style.labels)) if (live.byKey.has(key)) labels.set(key, value);
     if (labels.size) state.labels.set(objectId, labels);
     else state.labels.delete(objectId);
+    state.repColors.delete(objectId);
+    for (const kind of REP_KINDS) {
+      const overrides = style.repColors?.[kind];
+      if (!overrides) continue;
+      const entries = Object.entries(overrides).filter(([key]) => live.byKey.has(key));
+      if (!entries.length) continue;
+      const map = ensureRepColors(state, objectId, kind);
+      for (const [key, value] of entries) map.set(key, value);
+    }
   }
 }

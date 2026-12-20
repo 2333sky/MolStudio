@@ -25,6 +25,7 @@
 | `show_as` | p0 | approximate | `show_as <rep>[, <selection>]` | 替换选中原子的全部表示；与 PyMOL 同义但表示语义/局部 surface 不完全一致 |
 | `as` | p0 | approximate | `as <rep>[, <selection>]` | `show_as` 的兼容别名 |
 | `color` | p0 | exact | `color <color>[, <selection>]` | 调色板、主题色、自定义颜色与命名颜色经 oracle 对照；包含扩展颜色名 |
+| `color_deep` | p0 | exact | `color_deep <color\|theme>[, <selection>]` | 与 PyMOL `color_deep` 同义：先 `unset_deep` 选区内原子级 `<rep>_color`，再按 `color` 上色 |
 | `set_color` | p0 | approximate | `set_color <name>, <rgb\|hex\|copy>` | RGB 0..1 元组、`#rrggbb` 与复制已有颜色；浏览器命名/存储与 PyMOL 不完全一致 |
 | `zoom` | p0 | approximate | `zoom [selection[, buffer]]` | 相机包围盒由 Mol* 实现，buffer 单位 Å；相机数值未做 PyMOL 像素级对照 |
 | `center` | p0 | approximate | `center [selection]` | 相机中心由 Mol* 实现，未做相机数值 oracle |
@@ -47,8 +48,8 @@
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
 | `h_add` | extension | extension | `h_add [selection]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 价键规则）；PyMOL `h_add` 的近似实现，非同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
-| `set` | p1 | approximate | `set <setting>, <value>` | 白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；拒绝其他 setting 与选区作用域 |
-| `unset` | p1 | approximate | `unset <setting>` | 恢复白名单默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]） |
+| `set` | p1 | approximate | `set <setting>, <value>[, <selection>]` | 全局白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；原子级 `<rep>_color`（`cartoon_color` / `stick_color` / `sphere_color` / `surface_color` / `line_color`）可带选区，`-1` 表示跟随原子颜色 |
+| `unset` | p1 | approximate | `unset <setting>[, <selection>]` | 全局白名单恢复默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]）；`unset <rep>_color[, <selection>]` 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | p1 | approximate | `clip off` / `clip near, d` / `clip far, d` / `clip slab, n, f` | 映射到 Mol* 相机裁剪范围；状态级单元/E2E 验证，未做 PyMOL 相机数值 oracle |
 | `orient` | p1 | unsupported | — | 未实现，显式报错（不静默成功） |
 | `scene` | p1 | approximate | `scene store/recall/rename/delete/list[, names]` | 场景快照含相机/裁剪/光照/样式；与 PyMOL scene 数据模型不同，未做 oracle |
@@ -116,6 +117,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `color` | `color <palette>, <selection>` | exact | command-oracle `color-chainA-ca-yellow`、`color-resn-salmon` | 支持 PyMOL 调色板与主题色名 |
 | `color` | `color <custom name>, <selection>` | exact | command-oracle `color-set-color`（配 `set_color`） | — |
 | `color` | `color #rrggbb, <selection>` / 扩展颜色名 | extension | 单元测试 + 常量表 | PyMOL 的 hex 语法/扩展颜色名并非完全同名同义 |
+| `color_deep` | `color_deep <color 或 theme>, <selection>` | exact | 单元测试（覆盖保留 → `color_deep` 清除） | 先对选区做 PyMOL `unset_deep` 等价的原子级 `<rep>_color` 清除，再执行 `color`；未选中的原子保留覆盖 |
 | `set_color` | `set_color <name>, [r,g,b]` | exact | command-oracle `color-set-color` | RGB 分量 0..1，按 8-bit 取整；与随后 `color <name>` 的状态快照一起对照 |
 | `set_color` | `set_color <name>, #rrggbb` | extension | 单元测试 | PyMOL 不接受的简写扩展 |
 | `set_color` | `set_color <name>, <existing name>` | approximate | 单元测试 | 复制已有颜色 |
@@ -151,8 +153,10 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |
 | `set` | `set orthoscopic, on 或 off` | approximate | 单元测试 | 映射到 Mol* 透视/正交相机模式；不是 PyMOL `orthoscopic` 数值等价 |
 | `set` | `set bg_rgb, [r, g, b]` | approximate | 单元测试 | 每分量 0..1，转 hex 写入浅色主题背景；不改变主题明暗 |
-| `set` | 未知 setting / 三参数作用域 | unsupported | 单元测试 | 显式报错，列出白名单；不静默忽略 |
+| `set` | `set <rep>_color, <color>, <selection>` | approximate | 单元测试（覆盖/清除/`-1`/未知颜色/空选区） | 原子级 PyMOL 表示颜色覆盖：该表示在这些原子上忽略原子颜色；cartoon 取残基 trace 原子的覆盖，与 PyMOL `cartoon_color` 语义一致 |
+| `set` | 未知 setting / 全局 setting 带选区 | unsupported | 单元测试 | 显式报错，列出白名单；不静默忽略 |
 | `unset` | `unset <setting>`（stick_radius / orthoscopic / bg_rgb） | approximate | 单元测试 | 恢复默认值并记为一次可撤销变更 |
+| `unset` | `unset <rep>_color[, <selection>]` | approximate | 单元测试 | 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | `clip off`、`clip near, d`（0.1–500）、`clip far, d`（0–1000） | approximate | 单元测试 + E2E 相机状态 | `clip off` 恢复完整裁剪；距离越界显式报错 |
 | `clip` | `clip slab, near, far`（near ≥ 0.1，far ≥ near，far ≤ 1000） | approximate | 单元测试 + E2E 相机状态 | 近/远平面同时生效；与 PyMOL `clip slab` 参数顺序一致但相机实现不同 |
 | `scene` | `scene store, name` / `scene recall, name` | approximate | 单元测试（含挂载 viewer 相机恢复） | 保存/恢复相机、裁剪、光照、stick 半径、对象可见性/表示/颜色/标签；重复名与未知名报错 |

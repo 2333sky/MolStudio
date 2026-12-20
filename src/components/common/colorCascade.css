@@ -1,4 +1,5 @@
-/* PyMOL-faithful cascading color menu: drill-down levels with breadcrumb.
+/* PyMOL-faithful cascading color menu: the parent level stays on screen and
+ * every submenu opens beside the row that owns it.
  *
  * Rows use the same language as .ms-menu — 28px rows, radius sm, flat hover
  * tint — so the cascade reads as one menu with the rest of the product.
@@ -28,9 +29,24 @@
 
 /* ---------- Cascade ---------- */
 .ms-cmenu {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+/* A flyout lives inside the popover DOM (so outside clicks, Escape and the
+ * focus trap keep working) but is positioned outside the root panel's box. */
+.ms-cmenu__flyout {
+  position: absolute;
+  z-index: var(--ms-z-overlay);
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  max-width: 264px;
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-pop);
 }
 
 .ms-cmenu__head {
@@ -45,33 +61,8 @@
   background: var(--ms-surface-float);
 }
 
-.ms-cmenu__back {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: var(--ms-control-h-sm);
-  height: var(--ms-control-h-sm);
-  border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-1);
-  color: var(--ms-text-2);
-  transition:
-    background var(--ms-dur-fast) var(--ms-ease),
-    color var(--ms-dur-fast) var(--ms-ease),
-    transform var(--ms-dur-fast) var(--ms-ease);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .ms-cmenu__back:hover {
-    background: var(--ms-bg-hover);
-    color: var(--ms-text-1);
-    transform: translateX(-1px);
-  }
-}
-
-.ms-cmenu__back:focus-visible {
-  outline: 2px solid var(--ms-accent);
-  outline-offset: 1px;
+.ms-cmenu__flyout .ms-cmenu__head {
+  border-radius: var(--ms-radius-md) var(--ms-radius-md) 0 0;
 }
 
 /* Level title: sentence case, 12px, meta ink — never a tracked capital. */
@@ -119,9 +110,18 @@
   padding: 6px;
   max-height: 340px;
   overflow-y: auto;
-  animation: ms-cmenu-in var(--ms-dur) var(--ms-ease);
   scrollbar-width: thin;
   scrollbar-color: var(--ms-border-2) transparent;
+}
+
+.ms-cmenu__flyout .ms-cmenu__level {
+  max-height: min(340px, 56vh);
+  animation: ms-cmenu-in var(--ms-dur) var(--ms-ease);
+}
+
+/* A mirrored level slides in from its own side. */
+.ms-cmenu__flyout[data-side='left'] .ms-cmenu__level {
+  animation-name: ms-cmenu-in-left;
 }
 
 /* A level opened by hover ignores the pointer for one exit beat, so the click
@@ -154,6 +154,17 @@
   from {
     opacity: 0;
     transform: translateX(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ms-cmenu-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
   }
   to {
     opacity: 1;
@@ -203,6 +214,16 @@
   color: var(--ms-accent-strong);
 }
 
+.ms-cmenu__item.is-open {
+  background: var(--ms-bg-hover);
+}
+
+.ms-cmenu__swatches {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+
 .ms-cmenu__swatch {
   display: grid;
   place-items: center;
@@ -216,6 +237,14 @@
 .ms-cmenu__swatch--empty {
   background: transparent;
   box-shadow: 0 0 0 1px var(--ms-border-1);
+}
+
+/* PyMOL draws element presets as coloured letters (C H N O S…); the chip row
+ * is the same information at menu scale. */
+.ms-cmenu__swatch--mini {
+  width: 8px;
+  height: 16px;
+  border-radius: 2px;
 }
 
 .ms-cmenu__code {
@@ -254,7 +283,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ms-cmenu__level {
+  .ms-cmenu__flyout .ms-cmenu__level {
     animation: none;
   }
 

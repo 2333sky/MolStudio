@@ -1,34 +1,40 @@
 import type { AtomSelection } from '../domain/atoms';
+import { COLOR_MAP } from '../domain/constants';
 import { ensureColors, findObject, type DomainState } from '../domain/state';
 
-export const COLOR_THEMES = ['chain', 'element', 'ss', 'bfactor', 'plddt', 'spectrum', 'auto'] as const;
+export const COLOR_THEMES = [
+  'chain',
+  'element',
+  'ss',
+  'bfactor',
+  'plddt',
+  'spectrum',
+  'segi',
+  'object',
+  'auto',
+] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number];
 
-const CHAIN_PALETTE = [
-  '#60a5fa',
-  '#f472b6',
-  '#34d399',
-  '#fbbf24',
-  '#a78bfa',
-  '#fb7185',
-  '#22d3ee',
-  '#a3e635',
-  '#fb923c',
-  '#c084fc',
-  '#2dd4bf',
-  '#facc15',
-  '#f87171',
-  '#4ade80',
-  '#38bdf8',
-  '#e879f9',
+/**
+ * PyMOL's chain/segment color cycle (`_color_cycle` in modules/pymol/util.py,
+ * used by `util.cbc` / `util.color_chains`), in PyMOL's own order.
+ */
+const CHAIN_CYCLE_NAMES = [
+  'carbon', 'cyan', 'lightmagenta', 'yellow', 'salmon', 'hydrogen', 'slate', 'orange',
+  'lime', 'deepteal', 'hotpink', 'yelloworange', 'violetpurple', 'gray70', 'marine', 'olive',
+  'smudge', 'teal', 'dirtyviolet', 'wheat', 'deepsalmon', 'lightpink', 'aquamarine', 'paleyellow',
+  'limegreen', 'skyblue', 'warmpink', 'limon', 'violet', 'bluewhite', 'greencyan', 'sand',
+  'forest', 'lightteal', 'darksalmon', 'splitpea', 'raspberry', 'gray50', 'deepblue', 'brown',
 ];
+
+const CHAIN_PALETTE = CHAIN_CYCLE_NAMES.map((name) => COLOR_MAP[name] ?? '#b8c0cc');
 
 /**
  * PyMOL's default per-element colors (AtomInfoPrimeColors → named colors in
  * layer1/Color.cpp), quantized to 8-bit exactly like PyMOL's own palette.
  * Carbon is PyMOL green, not the Jmol/CPK gray used by many other viewers.
  */
-const ELEMENT_COLORS: Record<string, string> = {
+export const ELEMENT_COLORS: Record<string, string> = {
   H: '#e6e6e6',
   D: '#e6e6e6',
   C: '#33ff33',
@@ -180,20 +186,37 @@ export function applyThemeColors(
   let minB = Infinity;
   let maxB = -Infinity;
 
-  // chain theme: deterministic colors by sorted chain id across the target.
+  // chain theme: PyMOL's util.cbc walks get_chains() in file order and hands
+  // out the color cycle from the first chain on, so the palette must follow
+  // the order the chains appear in the structure, not the alphabet.
   let chainIndex = new Map<string, string>();
   if (theme === 'chain') {
-    const chains = new Set<string>();
+    const present = new Set<string>();
     for (const [objId, keys] of target) {
       const obj = findObject(state, objId);
       if (!obj) continue;
       for (const key of keys) {
         const atom = obj.byKey.get(key);
-        if (atom) chains.add(atom.chain);
+        if (atom) present.add(atom.chain);
       }
     }
-    const sorted = [...chains].sort((a, b) => a.localeCompare(b));
-    chainIndex = new Map(sorted.map((c, i) => [c, CHAIN_PALETTE[i % CHAIN_PALETTE.length]]));
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const obj of state.objects) {
+      for (const chain of obj.chains) {
+        if (present.has(chain) && !seen.has(chain)) {
+          seen.add(chain);
+          ordered.push(chain);
+        }
+      }
+    }
+    for (const chain of [...present].sort((a, b) => a.localeCompare(b))) {
+      if (!seen.has(chain)) {
+        seen.add(chain);
+        ordered.push(chain);
+      }
+    }
+    chainIndex = new Map(ordered.map((c, i) => [c, CHAIN_PALETTE[i % CHAIN_PALETTE.length]]));
   }
 
   if (theme === 'bfactor') {
@@ -254,6 +277,34 @@ export function applyThemeColors(
     });
   }
 
+  // object theme: PyMOL's util.color_objs hands each object in the selection
+  // the next color-cycle entry, so every atom of an object shares one color.
+  const objectColor = new Map<string, string>();
+  if (theme === 'object') {
+    [...target.keys()].forEach((objId, i) => {
+      objectColor.set(objId, CHAIN_PALETTE[i % CHAIN_PALETTE.length]);
+    });
+  }
+
+  // segi theme: PyMOL's `spectrum segi, rainbow` enumerates the distinct
+  // segment ids and spreads them across the rainbow.
+  const segiRank = new Map<string, number>();
+  if (theme === 'segi') {
+    const segis = new Set<string>();
+    for (const [objId, keys] of target) {
+      const obj = findObject(state, objId);
+      if (!obj) continue;
+      for (const key of keys) {
+        const atom = obj.byKey.get(key);
+        if (atom) segis.add(atom.segi ?? '');
+      }
+    }
+    const sorted = [...segis].sort();
+    sorted.forEach((segi, i) => {
+      segiRank.set(segi, sorted.length > 1 ? i / (sorted.length - 1) : 0);
+    });
+  }
+
   for (const [objId, keys] of target) {
     const obj = findObject(state, objId);
     if (!obj) continue;
@@ -280,6 +331,12 @@ export function applyThemeColors(
         case 'spectrum':
           color = rampColor(SPECTRUM_STOPS, spectrumRank.get(`${objId}|${atom.residueKey}`) ?? 0);
           break;
+        case 'segi':
+          color = rampColor(SPECTRUM_STOPS, segiRank.get(atom.segi ?? '') ?? 0);
+          break;
+        case 'object':
+          color = objectColor.get(objId) ?? CHAIN_PALETTE[0];
+          break;
         case 'auto':
           color =
             (atom.elem || '').toUpperCase() === 'C'
@@ -295,6 +352,9 @@ export function applyThemeColors(
   for (const { objId, key, color } of entries) {
     const map = ensureColors(state, objId);
     if (map.get(key) !== color) {
+      // Re-insert so the newest assignment is last: overpaint layers are
+      // applied in map order and later layers win.
+      map.delete(key);
       map.set(key, color);
       changed++;
     }

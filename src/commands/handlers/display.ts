@@ -245,16 +245,30 @@ export const hideHandler: CommandHandler = (ctx, args) => {
   return { status: 'ok', message: `Hid ${kind} on ${removed} atoms.` };
 };
 
-export const colorHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 1, 2, 'color <color>[, <selection>]');
+function applyColor(ctx: CommandContext, args: string[], deep: boolean): CommandRunResult {
+  const command = deep ? 'color_deep' : 'color';
   const state = ctx.state;
   const rawColor = argText(args[0]);
-  if (!rawColor) throw new Error('Usage: color <color>[, <selection>]');
-  if (isColorTheme(rawColor)) {
-    const themeTarget = resolveTarget(ctx, args[1]);
-    requireNonEmptyTarget(ctx, themeTarget, 'color');
-    const result = applyThemeColors(state, themeTarget.selection, rawColor);
-    if (result.changed === 0) {
+  if (!rawColor) throw new Error(`Usage: ${command} <color>[, <selection>]`);
+  const target = resolveTarget(ctx, args[1]);
+  requireNonEmptyTarget(ctx, target, command);
+  // PyMOL `color_deep` unsets every object/atom-level color setting first, so
+  // representation overrides (`cartoon_color`, `stick_color`, …) stop hiding
+  // the new atom color.
+  let cleared = 0;
+  if (deep) {
+    for (const [objId, keys] of target.selection) {
+      const byKind = state.repColors.get(objId);
+      if (!byKind) continue;
+      for (const map of byKind.values()) {
+        for (const key of keys) if (map.delete(key)) cleared++;
+      }
+      if ([...byKind.values()].every((map) => map.size === 0)) state.repColors.delete(objId);
+    }
+  }
+  if (!state.customColors.has(rawColor.trim().toLowerCase()) && isColorTheme(rawColor)) {
+    const result = applyThemeColors(state, target.selection, rawColor);
+    if (result.changed === 0 && cleared === 0) {
       return {
         status: 'noop',
         message: `No color changes: atoms already use the ${rawColor} theme colors.`,
@@ -263,7 +277,7 @@ export const colorHandler: CommandHandler = (ctx, args) => {
     ctx.markChanged();
     return {
       status: 'ok',
-      message: `Colored ${result.changed} atoms by ${rawColor} theme.`,
+      message: `Colored ${result.changed} atoms by ${rawColor} theme${cleared ? ` (cleared ${cleared} representation color overrides)` : ''}.`,
     };
   }
   const hex = resolveColorHex(rawColor, state.customColors);
@@ -272,8 +286,6 @@ export const colorHandler: CommandHandler = (ctx, args) => {
       `Unknown color '${rawColor}'. Use a palette name, #rrggbb, or define one with set_color.`,
     );
   }
-  const target = resolveTarget(ctx, args[1]);
-  requireNonEmptyTarget(ctx, target, 'color');
   let changed = 0;
   for (const [objId, keys] of target.selection) {
     const obj = findObject(state, objId);
@@ -282,12 +294,15 @@ export const colorHandler: CommandHandler = (ctx, args) => {
       if (!obj.byKey.has(key)) continue;
       const map = ensureColors(state, objId);
       if (map.get(key) !== hex) {
+        // Re-insert so the newest assignment is last: overpaint layers are
+        // applied in map order and later layers win.
+        map.delete(key);
         map.set(key, hex);
         changed++;
       }
     }
   }
-  if (changed === 0) {
+  if (changed === 0 && cleared === 0) {
     return {
       status: 'noop',
       message: `No color changes: ${selectionSize(target.selection)} atoms are already ${rawColor.toLowerCase()} (${hex}).`,
@@ -296,8 +311,19 @@ export const colorHandler: CommandHandler = (ctx, args) => {
   ctx.markChanged();
   return {
     status: 'ok',
-    message: `Colored ${changed} atoms ${rawColor.toLowerCase()} (${hex}).`,
+    message: `Colored ${changed} atoms ${rawColor.toLowerCase()} (${hex})${cleared ? ` (cleared ${cleared} representation color overrides)` : ''}.`,
   };
+}
+
+export const colorHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 2, 'color <color>[, <selection>]');
+  return applyColor(ctx, args, false);
+};
+
+/** PyMOL `color_deep`: unset atom-level `<rep>_color` overrides, then color. */
+export const colorDeepHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 2, 'color_deep <color>[, <selection>]');
+  return applyColor(ctx, args, true);
 };
 
 function parseColorSpec(spec: string, custom: Map<string, string>): string {

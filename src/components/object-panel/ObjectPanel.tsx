@@ -533,7 +533,7 @@ interface RowPopoverContentProps {
   row: OutlinerRow;
   kind: LetterKind;
   namedSelectionId: string | null;
-  objects: Array<{ id: string; hasPlddt: boolean; hasLigand: boolean; elements: string[] }>;
+  objects: Array<{ id: string; hasPlddt: boolean; hasLigand: boolean }>;
   outliner: OutlinerRow[];
   results: Parameters<typeof targetToExpression>[1]['results'];
   onClose: () => void;
@@ -553,32 +553,25 @@ function RowPopoverContent({
   const display = displayLabel(row);
 
   if (kind === 'C') {
-    const rowObjectId = row.target.kind === 'object' ? row.target.objectId : null;
-    const elementSource = rowObjectId
-      ? objects.filter((o) => o.id === rowObjectId)
-      : objects;
-    const elements = [...new Set(elementSource.flatMap((o) => o.elements))];
     const colorTarget = expression ?? 'sele';
     const nodes = buildColorMenu({
       target: colorTarget,
-      elements,
       activeReps: row.activeReps as RepKind[],
+      repColors: row.repColors,
       plddtAvailable: objects.some((o) => o.hasPlddt),
       pickColor: (name) => {
         onClose();
-        void safeCall(() => studioApi.setColor(row.target, name));
-      },
-      pickTheme: (themeId) => {
-        onClose();
-        void safeCall(() => studioApi.setColor(row.target, themeId));
-      },
-      pickElementColor: (elem, colorName) => {
-        onClose();
-        void runCommandFromUi(`color ${colorName}, (${colorTarget}) and elem ${elem}`, 'gui');
+        // PyMOL's menu colors with color_deep so stale <rep>_color overrides
+        // cannot survive a named color choice.
+        void runCommandFromUi(`color_deep ${name}, ${colorTarget}`, 'gui');
       },
       pickRepColor: (repKind, colorName) => {
         onClose();
         void safeCall(() => studioApi.colorRep(row.target, repKind, colorName));
+      },
+      clearRepColor: (repKind) => {
+        onClose();
+        void safeCall(() => studioApi.clearRepColor(row.target, repKind));
       },
       runScript: (script) => {
         onClose();

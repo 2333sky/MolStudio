@@ -349,13 +349,11 @@ describe('interactions overlay native plumbing', () => {
 describe('PyMOL C-menu cascade tree', () => {
   const actions = {
     target: 'sele',
-    elements: ['C', 'N', 'O', 'S'],
     activeReps: ['cartoon' as const],
     plddtAvailable: false,
     pickColor: () => undefined,
-    pickTheme: () => undefined,
-    pickElementColor: () => undefined,
     pickRepColor: () => undefined,
+    clearRepColor: () => undefined,
     runScript: () => undefined,
   };
 
@@ -383,11 +381,70 @@ describe('PyMOL C-menu cascade tree', () => {
     }
     const byElem = nodes.find((n) => n.type === 'submenu' && n.id === 'by-element');
     if (byElem && byElem.type === 'submenu') {
-      expect(byElem.children.some((c) => c.type === 'action' && c.label === 'CPK')).toBe(true);
+      // util.cnc first, then the eight inline util.cba presets of set 1.
+      expect(byElem.children[0].type === 'action' && byElem.children[0].id).toBe('cnc');
+      const inline = byElem.children.filter((c) => c.type === 'action' && c.id.startsWith('cba:'));
+      expect(inline.map((c) => (c.type === 'action' ? c.id : ''))).toEqual([
+        'cba:tv_green', 'cba:cyan', 'cba:lightmagenta', 'cba:yellow',
+        'cba:salmon', 'cba:gray90', 'cba:slate', 'cba:orange',
+      ]);
       const set2 = byElem.children.find((c) => c.type === 'submenu' && c.label === 'set 2');
       expect(set2 && set2.type === 'submenu' && set2.children.length).toBe(8);
-      const custom = byElem.children.find((c) => c.type === 'submenu' && c.id === 'elem:custom');
-      expect(custom && custom.type === 'submenu' && custom.children.length).toBe(actions.elements.length);
+      const set6 = byElem.children.find((c) => c.type === 'submenu' && c.id === 'elem:set6');
+      expect(set6 && set6.type === 'submenu' && set6.children.length).toBe(8);
+      expect(
+        set6 && set6.type === 'submenu' && set6.children.every((c) => c.type === 'action' && c.id.startsWith('cbh:')),
+      ).toBe(true);
+    }
+  });
+
+  it('runs PyMOL\'s util.cnc / util.cba / util.cbss command lines', async () => {
+    const { buildColorMenu } = await import('@/components/common/colorMenuTree');
+    const scripts: string[] = [];
+    const nodes = buildColorMenu({ ...actions, runScript: (script) => scripts.push(script) });
+    const byElem = nodes.find((n) => n.type === 'submenu' && n.id === 'by-element');
+    const bySS = nodes.find((n) => n.type === 'submenu' && n.id === 'by-ss');
+    if (byElem && byElem.type === 'submenu' && bySS && bySS.type === 'submenu') {
+      (byElem.children[0] as { run: () => void }).run();
+      (byElem.children.find((c) => c.type === 'action' && c.id === 'cba:tv_green') as { run: () => void }).run();
+      (bySS.children[0] as { run: () => void }).run();
+    }
+    expect(scripts[0]).toBe('color element, (sele) and (not elem C)');
+    expect(scripts[1]).toBe('color element, (sele) and (not elem C)\ncolor tv_green, (sele) and elem C');
+    expect(scripts[2]).toBe(
+      'color red, (sele) and ss H\ncolor yellow, (sele) and ss S\ncolor green, (sele) and (not (ss S+H))',
+    );
+  });
+
+  it('offers an unset entry per representation and PyMOL\'s by-rep order', async () => {
+    const { buildColorMenu } = await import('@/components/common/colorMenuTree');
+    const cleared: string[] = [];
+    const nodes = buildColorMenu({ ...actions, clearRepColor: (kind) => cleared.push(kind) });
+    const byRep = nodes.find((n) => n.type === 'submenu' && n.id === 'by-rep');
+    if (byRep && byRep.type === 'submenu') {
+      const reps = byRep.children.filter((c) => c.type === 'submenu');
+      expect(reps.map((r) => (r.type === 'submenu' ? r.id : ''))).toEqual([
+        'rep:lines', 'rep:sticks', 'rep:cartoon', 'rep:spheres', 'rep:surface',
+      ]);
+      const cartoon = reps.find((r) => r.type === 'submenu' && r.id === 'rep:cartoon');
+      if (cartoon && cartoon.type === 'submenu') {
+        const unset = cartoon.children.find((c) => c.type === 'action' && c.label === 'unset');
+        expect(unset).toBeTruthy();
+        (unset as { run: () => void }).run();
+      }
+    }
+    expect(cleared).toEqual(['cartoon']);
+  });
+
+  it('shows an active <rep>_color override on its by-rep row', async () => {
+    const { buildColorMenu } = await import('@/components/common/colorMenuTree');
+    const nodes = buildColorMenu({ ...actions, repColors: { cartoon: ['#00ffff', '#ff00ff'] } });
+    const byRep = nodes.find((n) => n.type === 'submenu' && n.id === 'by-rep');
+    if (byRep && byRep.type === 'submenu') {
+      const cartoon = byRep.children.find((c) => c.type === 'submenu' && c.id === 'rep:cartoon');
+      const sticks = byRep.children.find((c) => c.type === 'submenu' && c.id === 'rep:sticks');
+      expect(cartoon && cartoon.type === 'submenu' && cartoon.swatches).toEqual(['#00ffff', '#ff00ff']);
+      expect(sticks && sticks.type === 'submenu' && sticks.swatches).toBeUndefined();
     }
   });
 
@@ -402,31 +459,75 @@ describe('PyMOL C-menu cascade tree', () => {
   });
 });
 
-describe('colorRep scopes coloring to a representation mask', () => {
-  it('colors only cartoon atoms and leaves other reps untouched', async () => {
+describe('atom-level <rep>_color overrides (PyMOL by rep)', () => {
+  it('overrides one representation, survives recoloring, and unsets cleanly', async () => {
     const session = new StudioSession();
     const text = readFileSync(resolve(process.cwd(), 'tests/e2e/fixtures/1hsg.pdb'), 'utf8');
     await session.openPdbText(text, '1hsg');
     await session.executeCommand('show cartoon, polymer');
-    await session.executeCommand('show sticks, resn MK1');
-    await session.executeCommand('select lig, resn MK1');
 
-    const domain = domainOf(session);
-    const cartoonMask = domain.masks.get('1hsg')!.cartoon;
-    const sticksMask = domain.masks.get('1hsg')!.sticks;
+    const before = domainOf(session);
+    const cartoonMask = before.masks.get('1hsg')!.cartoon;
     expect(cartoonMask.size).toBeGreaterThan(0);
-    expect(sticksMask.size).toBeGreaterThan(0);
 
-    // Coloring the cartoon of the whole object must not touch ligand sticks.
     await session.colorRep({ kind: 'object', objectId: '1hsg' }, 'cartoon', 'cyan');
-    const after = domainOf(session);
-    const colors = after.colors.get('1hsg')!;
-    for (const key of cartoonMask) expect(colors.get(key)).toBe('#00ffff');
-    for (const key of sticksMask) expect(colors.get(key)).toBeUndefined();
+    let domain = domainOf(session);
+    const overrides = domain.repColors.get('1hsg')!.get('cartoon')!;
+    // The setting is atom-level: every atom of the object carries it, and the
+    // cartoon simply ignores atom colors where it is set.
+    expect(overrides.size).toBe(domain.objects[0].atoms.length);
+    for (const key of cartoonMask) expect(overrides.get(key)).toBe('#00ffff');
+    // Atom colors are untouched: the override only wins for cartoon.
+    expect(domain.colors.get('1hsg')?.size ?? 0).toBe(0);
 
-    // A rep with no mask on the target errors instead of silently recoloring.
-    await expect(
-      session.colorRep({ kind: 'named-selection', selectionId: after.selections.find((s) => s.name === 'lig')!.id }, 'surface', 'red'),
-    ).rejects.toThrow(/surface/);
+    // A plain color must not clear the override (that is what color_deep is for).
+    await session.executeCommand('color red, polymer');
+    domain = domainOf(session);
+    expect(domain.repColors.get('1hsg')!.get('cartoon')!.size).toBe(domain.objects[0].atoms.length);
+    expect(domain.colors.get('1hsg')!.get([...cartoonMask][0])).toBe('#ff0000');
+
+    // color_deep unsets the atom-level override on the selection (PyMOL unset_deep).
+    await session.executeCommand('color_deep yellow, polymer');
+    domain = domainOf(session);
+    const afterDeep = domain.repColors.get('1hsg')?.get('cartoon');
+    for (const key of cartoonMask) expect(afterDeep?.has(key) ?? false).toBe(false);
+    expect(domain.colors.get('1hsg')!.get([...cartoonMask][0])).toBe('#ffff00');
+
+    // unset restores "follow atom colors" for that representation only.
+    await session.executeCommand('set cartoon_color, green, polymer');
+    const reSet = domainOf(session).repColors.get('1hsg')!.get('cartoon')!;
+    for (const key of cartoonMask) expect(reSet.get(key)).toBe('#00ff00');
+    await session.executeCommand('unset cartoon_color, polymer');
+    const afterUnset = domainOf(session).repColors.get('1hsg')?.get('cartoon');
+    for (const key of cartoonMask) expect(afterUnset?.has(key) ?? false).toBe(false);
+  });
+
+  it('rejects unknown colors and empty selections', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB_NO_H, 'tiny');
+    const bad = await session.executeCommand('set cartoon_color, notacolor, all');
+    expect(bad.status).toBe('error');
+    expect(bad.message).toMatch(/cartoon_color/);
+    const empty = await session.executeCommand('set cartoon_color, red, resn ZZZ');
+    expect(empty.status).toBe('error');
+  });
+
+  it('lets a set_color name win over a theme of the same name', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB_NO_H, 'tiny');
+    const defined = await session.executeCommand('set_color chain, [0.07, 0.2, 0.34]');
+    expect(defined.status).toBe('ok');
+    const hex = domainOf(session).customColors.get('chain')!;
+    await session.executeCommand('color chain, all');
+    const colors = domainOf(session).colors.get('tiny')!;
+    expect(new Set(colors.values())).toEqual(new Set([hex]));
+  });
+
+  it('shows an active override on the all row as well', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB_NO_H, 'tiny');
+    await session.colorRep({ kind: 'all' }, 'cartoon', 'cyan');
+    const all = session.getView().outliner.find((row) => row.kind === 'all');
+    expect(all?.repColors?.cartoon).toEqual(['#00ffff']);
   });
 });

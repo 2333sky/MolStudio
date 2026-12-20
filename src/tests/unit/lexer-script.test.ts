@@ -58,6 +58,17 @@ describe('splitScriptLines unterminated string handling', () => {
     expect(statements[1].column).toBe(text.indexOf('select y') + 1);
     expect(statements[2].column).toBe(text.indexOf('select z') + 1);
   });
+
+  it('keeps #rgb / #rrggbb color literals but still strips real comments', () => {
+    const statements = splitScriptLines(
+      'color #ff0000, polymer; set_color foo, #123456; color red # trailing comment',
+    );
+    expect(statements.map((statement) => statement.line)).toEqual([
+      'color #ff0000, polymer',
+      'set_color foo, #123456',
+      'color red',
+    ]);
+  });
 });
 
 describe('unterminated script literals report line/column and stop execution', () => {

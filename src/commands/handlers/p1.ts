@@ -1,8 +1,9 @@
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
-import { argText, parseFiniteNumber } from '../helpers';
+import { argText, parseFiniteNumber, requireNonEmptyTarget, resolveTarget } from '../helpers';
 import { clipCommandLine, clippingEquals, normalizeClipping } from '../../domain/clipping';
-import type { ClippingSettings } from '../../domain/types';
-import { findObject, findObjectByName } from '../../domain/state';
+import type { ClippingSettings, RepKind } from '../../domain/types';
+import { REP_COLOR_SETTINGS } from '../../domain/constants';
+import { ensureRepColors, findObject, findObjectByName, resolveColorHex } from '../../domain/state';
 import { applySuperposeToState } from '../../tools/superposeRun';
 import {
   applySceneToState,
@@ -15,6 +16,11 @@ import { cloneCameraSnapshot, type CameraSnapshot } from '../../domain/scenes';
 /** Whitelisted PyMOL settings accepted by `set` / `unset`. Anything else is rejected. */
 export const P1_SETTINGS = ['stick_radius', 'orthoscopic', 'bg_rgb'] as const;
 export type P1SettingKey = (typeof P1_SETTINGS)[number];
+
+/** PyMOL `<rep>_color` setting name → representation kind (atom-level scope). */
+const REP_KIND_BY_SETTING = new Map<string, RepKind>(
+  (Object.entries(REP_COLOR_SETTINGS) as [RepKind, string][]).map(([kind, setting]) => [setting, kind]),
+);
 
 function guardArgs(args: string[], min: number, max: number, usage: string): void {
   if (args.length < min || args.length > max) throw new Error(`Usage: ${usage}`);
@@ -56,7 +62,7 @@ function parseRgbSetting(raw: string): string {
 
 function settingError(key: string): never {
   throw new Error(
-    `Unsupported setting '${key}'. This build implements only: ${P1_SETTINGS.join(', ')} (global scope; no per-selection overrides).`,
+    `Unsupported setting '${key}'. This build implements: ${P1_SETTINGS.join(', ')} (global scope) and ${[...REP_KIND_BY_SETTING.keys()].join(', ')} (atom-level, optional selection).`,
   );
 }
 
@@ -88,11 +94,92 @@ function mutateSetting(ctx: CommandContext, rawKey: string, rawValue: string): {
   return { changed, detail: `bg_rgb = [${hex}]` };
 }
 
+/**
+ * PyMOL atom-level `<rep>_color` setting: the representation ignores the atom
+ * color on those atoms. `rawValue === null` means "follow the atom color"
+ * (`unset <rep>_color` / `set <rep>_color, -1`).
+ */
+function mutateRepColor(
+  ctx: CommandContext,
+  kind: RepKind,
+  rawValue: string | null,
+  selectionArg: string | undefined,
+): { changed: boolean; atoms: number; detail: string } {
+  const setting = REP_COLOR_SETTINGS[kind];
+  const state = ctx.state;
+  const target = resolveTarget(ctx, selectionArg);
+  requireNonEmptyTarget(ctx, target, setting);
+  let hex: string | null = null;
+  if (rawValue !== null) {
+    hex = resolveColorHex(rawValue, state.customColors);
+    if (!hex) {
+      throw new Error(
+        `${setting}: unknown color '${rawValue}'. Use a palette name, #rrggbb, or -1 to follow atom colors.`,
+      );
+    }
+  }
+  let changed = 0;
+  let atoms = 0;
+  for (const [objId, keys] of target.selection) {
+    const obj = findObject(state, objId);
+    if (!obj) continue;
+    let map = state.repColors.get(objId)?.get(kind);
+    for (const key of keys) {
+      if (!obj.byKey.has(key)) continue;
+      atoms++;
+      if (hex === null) {
+        if (map?.delete(key)) changed++;
+        continue;
+      }
+      if (map?.get(key) === hex) continue;
+      if (!map) map = ensureRepColors(state, objId, kind);
+      // Re-insert so the newest assignment is last: overpaint layers are
+      // applied in map order and later layers win.
+      map.delete(key);
+      map.set(key, hex);
+      changed++;
+    }
+    if (map && map.size === 0) {
+      const byKind = state.repColors.get(objId);
+      byKind?.delete(kind);
+      if (byKind && byKind.size === 0) state.repColors.delete(objId);
+    }
+  }
+  const detail =
+    hex === null
+      ? `${setting} = -1 (follow atom colors)`
+      : `${setting} = ${rawValue?.toLowerCase()} (${hex})`;
+  return { changed: changed > 0, atoms, detail };
+}
+
 export const setHandler: CommandHandler = (ctx, args): CommandRunResult => {
+  if (args.length < 2 || args.length > 3) {
+    throw new Error(
+      `Usage: set <${P1_SETTINGS.join('|')}>, <value> | set <${[...REP_KIND_BY_SETTING.keys()].join('|')}>, <color|-1>[, <selection>]`,
+    );
+  }
+  const key = argText(args[0]).toLowerCase();
+  const repKind = REP_KIND_BY_SETTING.get(key);
+  if (repKind) {
+    const rawValue = argText(args[1]);
+    if (!rawValue) throw new Error(`Usage: set ${key}, <color|-1>[, <selection>]`);
+    const selectionArg = args.length === 3 ? argText(args[2]) : undefined;
+    if (args.length === 3 && !selectionArg) {
+      throw new Error(`Usage: set ${key}, <color|-1>[, <selection>]`);
+    }
+    // PyMOL: -1 means "follow the atom color" for this representation.
+    const outcome = mutateRepColor(ctx, repKind, rawValue === '-1' ? null : rawValue, selectionArg);
+    if (outcome.changed) ctx.markChanged();
+    return {
+      status: outcome.changed ? 'ok' : 'noop',
+      message: outcome.changed
+        ? `Set ${outcome.detail} on ${outcome.atoms} atoms.`
+        : `No change: ${outcome.detail} already applies to ${outcome.atoms} atoms.`,
+    };
+  }
   if (args.length !== 2) {
     throw new Error(`Usage: set <${P1_SETTINGS.join('|')}>, <value> (global scope).`);
   }
-  const key = argText(args[0]);
   const outcome = mutateSetting(ctx, args[0], args[1]);
   if (outcome.changed) ctx.markChanged();
   return {
@@ -108,10 +195,30 @@ const SETTING_DEFAULTS: Record<P1SettingKey, string> = {
 };
 
 export const unsetHandler: CommandHandler = (ctx, args): CommandRunResult => {
+  if (args.length < 1 || args.length > 2) {
+    throw new Error(
+      `Usage: unset <${P1_SETTINGS.join('|')}> | unset <${[...REP_KIND_BY_SETTING.keys()].join('|')}>[, <selection>]`,
+    );
+  }
+  const key = argText(args[0]).toLowerCase() as P1SettingKey;
+  const repKind = REP_KIND_BY_SETTING.get(key);
+  if (repKind) {
+    const selectionArg = args.length === 2 ? argText(args[1]) : undefined;
+    if (args.length === 2 && !selectionArg) {
+      throw new Error(`Usage: unset ${key}[, <selection>]`);
+    }
+    const outcome = mutateRepColor(ctx, repKind, null, selectionArg);
+    if (outcome.changed) ctx.markChanged();
+    return {
+      status: outcome.changed ? 'ok' : 'noop',
+      message: outcome.changed
+        ? `Reset ${REP_COLOR_SETTINGS[repKind]} on ${outcome.atoms} atoms; those representations follow atom colors again.`
+        : `No change: ${REP_COLOR_SETTINGS[repKind]} already follows atom colors.`,
+    };
+  }
   if (args.length !== 1) {
     throw new Error(`Usage: unset <${P1_SETTINGS.join('|')}> (global scope).`);
   }
-  const key = argText(args[0]).toLowerCase() as P1SettingKey;
   if (!(P1_SETTINGS as readonly string[]).includes(key)) settingError(argText(args[0]));
   const outcome = mutateSetting(ctx, key, SETTING_DEFAULTS[key]);
   if (outcome.changed) ctx.markChanged();

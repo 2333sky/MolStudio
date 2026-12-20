@@ -9,6 +9,7 @@ import {
 import {
   bgColorHandler,
   centerHandler,
+  colorDeepHandler,
   colorHandler,
   countAtomsHandler,
   deleteHandler,
@@ -135,11 +136,21 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'color',
-    usage: 'color <color>[, <selection>]',
-    summary: 'Color atoms (palette name, custom set_color name, or #rrggbb; latest assignment wins).',
+    usage: 'color <color|theme>[, <selection>]',
+    summary:
+      'Color atoms (palette name, custom set_color name, #rrggbb, or a theme: chain, element, ss, bfactor, plddt, spectrum, segi, auto; latest assignment wins).',
     compatibility: 'exact',
     phase: 'p0',
     handler: colorHandler,
+  },
+  {
+    name: 'color_deep',
+    usage: 'color_deep <color|theme>[, <selection>]',
+    summary:
+      'Like color, but first clears the atom-level <rep>_color overrides on the selection so every representation shows the new atom color.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: colorDeepHandler,
   },
   {
     name: 'set_color',
@@ -316,16 +327,18 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'set',
-    usage: 'set <stick_radius|orthoscopic|bg_rgb>, <value>',
-    summary: 'Set a whitelisted global PyMOL setting: stick_radius (0.02–3 Å), orthoscopic (on/off) or bg_rgb ([r, g, b] in 0..1). Other settings and per-selection scope are rejected.',
+    usage: 'set <stick_radius|orthoscopic|bg_rgb>, <value> | set <cartoon_color|stick_color|sphere_color|surface_color|line_color>, <color|-1>[, <selection>]',
+    summary:
+      'Set a whitelisted global PyMOL setting (stick_radius 0.02–3 Å, orthoscopic on/off, bg_rgb [r, g, b] in 0..1) or an atom-level <rep>_color override, which makes that representation ignore the atom color on the selected atoms (-1 follows atom colors).',
     compatibility: 'approximate',
     phase: 'p1',
     handler: setHandler,
   },
   {
     name: 'unset',
-    usage: 'unset <stick_radius|orthoscopic|bg_rgb>',
-    summary: 'Reset one whitelisted setting to its default (stick_radius 0.2, orthoscopic off, bg_rgb [1, 1, 1]).',
+    usage: 'unset <stick_radius|orthoscopic|bg_rgb> | unset <cartoon_color|stick_color|sphere_color|surface_color|line_color>[, <selection>]',
+    summary:
+      'Reset one whitelisted setting to its default (stick_radius 0.2, orthoscopic off, bg_rgb [1, 1, 1]) or drop a <rep>_color override so the representation follows atom colors again.',
     compatibility: 'approximate',
     phase: 'p1',
     handler: unsetHandler,

@@ -249,6 +249,18 @@ export const REP_INFO: RepInfo[] = [
   { kind: 'lines', label: 'Lines', hint: 'Bond lines' },
 ];
 
+/**
+ * PyMOL's per-representation color settings (`by rep` in the C menu). They are
+ * atom-level settings: where set, the representation ignores the atom color.
+ */
+export const REP_COLOR_SETTINGS: Record<RepKind, string> = {
+  cartoon: 'cartoon_color',
+  sticks: 'stick_color',
+  spheres: 'sphere_color',
+  surface: 'surface_color',
+  lines: 'line_color',
+};
+
 export const REP_LABEL: Record<RepKind, string> = {
   cartoon: 'Cartoon',
   sticks: 'Sticks',

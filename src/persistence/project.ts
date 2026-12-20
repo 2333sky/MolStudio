@@ -16,6 +16,7 @@ import {
 } from '../domain/atoms';
 import {
   REP_KINDS,
+  ensureRepColors,
   type AnalysisResultInternal,
   type DomainCounters,
   type DomainObject,
@@ -59,6 +60,8 @@ export interface ProjectObjectData {
   masks: Partial<Record<RepKind, string[]>>;
   colors: Record<string, string>;
   labels: Record<string, string>;
+  /** Atom-level `<rep>_color` overrides (PyMOL settings), keyed by atom key. */
+  repColors?: Partial<Record<RepKind, Record<string, string>>>;
   superpose?: SuperposeMetadata;
 }
 
@@ -172,6 +175,10 @@ export function serializeProject(
     for (const [key, hex] of state.colors.get(obj.id) ?? []) colors[key] = hex;
     const labels: Record<string, string> = {};
     for (const [key, text] of state.labels.get(obj.id) ?? []) labels[key] = text;
+    const repColors: Partial<Record<RepKind, Record<string, string>>> = {};
+    for (const [kind, map] of state.repColors.get(obj.id) ?? []) {
+      if (map.size) repColors[kind] = Object.fromEntries(map);
+    }
     return {
       id: obj.id,
       name: obj.name,
@@ -185,6 +192,7 @@ export function serializeProject(
       masks: masksByObject.get(obj.id) ?? {},
       colors,
       labels,
+      ...(Object.keys(repColors).length ? { repColors } : {}),
       ...(obj.superpose ? { superpose: obj.superpose } : {}),
     };
   });
@@ -241,6 +249,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function fail(message: string): never {
   throw new Error(`Invalid project file: ${message}`);
+}
+
+/** Parse an optional `<rep>_color` override map (rep kind → atom key → hex). */
+function parseRepColors(
+  raw: unknown,
+  where: string,
+): Partial<Record<RepKind, Record<string, string>>> | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) fail(`${where} must be an object`);
+  const out: Partial<Record<RepKind, Record<string, string>>> = {};
+  for (const kind of REP_KINDS) {
+    const mapRaw = raw[kind];
+    if (mapRaw === undefined) continue;
+    if (!isRecord(mapRaw)) fail(`${where}.${kind} must be an object`);
+    const map: Record<string, string> = {};
+    for (const [key, value] of Object.entries(mapRaw)) {
+      if (typeof value !== 'string') fail(`${where}.${kind}.${key} must be a string`);
+      map[key] = value;
+    }
+    out[kind] = map;
+  }
+  return out;
 }
 
 function requireString(rec: Record<string, unknown>, key: string, where: string): string {
@@ -376,7 +406,14 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
       if (isRecord(styleRaw.labels)) {
         for (const [k, v] of Object.entries(styleRaw.labels)) if (typeof v === 'string') labels[k] = v;
       }
-      objects[objectId] = { visible: styleRaw.visible !== false, masks, colors, labels };
+      const repColors = parseRepColors(styleRaw.repColors, `${where}.objects.${objectId}.repColors`);
+      objects[objectId] = {
+        visible: styleRaw.visible !== false,
+        masks,
+        colors,
+        labels,
+        ...(repColors ? { repColors } : {}),
+      };
     }
     return { id, name, createdAt, camera, cameraMode, clipping, stickRadius, lighting, objects };
   });
@@ -437,6 +474,7 @@ export function parseProjectJson(text: string): ProjectFile {
         labels[k] = v;
       }
     }
+    const repColors = parseRepColors(entry.repColors, `${where}.repColors`);
     return {
       id: requireString(entry, 'id', where),
       name: requireString(entry, 'name', where),
@@ -450,6 +488,7 @@ export function parseProjectJson(text: string): ProjectFile {
       masks,
       colors,
       labels,
+      ...(repColors ? { repColors } : {}),
       ...(entry.superpose !== undefined
         ? (() => {
             const superpose = normalizeStoredSuperpose(entry.superpose);
@@ -745,6 +784,7 @@ export function buildDomainFromProject(
     currentSelection: pruneSelection(entriesToSelection(file.currentSelection)),
     masks: new Map(),
     colors: new Map(),
+    repColors: new Map(),
     objectVisible: new Map(),
     labels: new Map(),
     measurements: [],
@@ -787,6 +827,14 @@ export function buildDomainFromProject(
       for (const [key, text] of Object.entries(data.labels)) if (live.has(key)) labels.set(key, text);
       if (labels.size) state.labels.set(data.id, labels);
     }
+    for (const kind of REP_KINDS) {
+      const overrides = data.repColors?.[kind];
+      if (!overrides) continue;
+      const entries = Object.entries(overrides).filter(([key]) => live.has(key));
+      if (!entries.length) continue;
+      const map = ensureRepColors(state, data.id, kind);
+      for (const [key, hex] of entries) map.set(key, hex);
+    }
   }
   for (const scene of file.scenes ?? []) {
     const objectsStyle: Record<string, SceneObjectStyle> = {};
@@ -801,7 +849,20 @@ export function buildDomainFromProject(
       for (const [key, value] of Object.entries(style.colors)) if (live.has(key)) colors[key] = value;
       const labels: Record<string, string> = {};
       for (const [key, value] of Object.entries(style.labels)) if (live.has(key)) labels[key] = value;
-      objectsStyle[objectId] = { visible: style.visible, masks, colors, labels };
+      const repColors: Partial<Record<RepKind, Record<string, string>>> = {};
+      for (const kind of REP_KINDS) {
+        const overrides = style.repColors?.[kind];
+        if (!overrides) continue;
+        const entries = Object.entries(overrides).filter(([key]) => live.has(key));
+        if (entries.length) repColors[kind] = Object.fromEntries(entries);
+      }
+      objectsStyle[objectId] = {
+        visible: style.visible,
+        masks,
+        colors,
+        labels,
+        ...(Object.keys(repColors).length ? { repColors } : {}),
+      };
     }
     state.scenes.push(
       cloneScene({

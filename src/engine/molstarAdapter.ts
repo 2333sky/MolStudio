@@ -212,6 +212,8 @@ export class MolstarAdapter implements ViewerPort {
   private interactionNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Per-structure base-key → element positions index (built once at load). */
   private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
+  /** Per-structure set of base keys that are the trace (cartoon) atom of their residue. */
+  private traceAnchorKeys = new WeakMap<Structure, Set<string>>();
   private latestProjection: ViewerProjection | null = null;
   private objectVisible = new Map<string, boolean>();
   private pendingProjection: ViewerProjection | null = null;
@@ -1280,9 +1282,10 @@ export class MolstarAdapter implements ViewerPort {
     });
   }
 
-  private colorSignature(obj: ViewerProjectionObject): string {
-    const colors = [...obj.colors.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-    return JSON.stringify(colors);
+  private colorSignature(obj: ViewerProjectionObject, kind: RepKind): string {
+    // Insertion order matters: duplicate-suffixed keys collapse to one base key
+    // and the newest assignment wins, so a reorder must invalidate the cell.
+    return JSON.stringify([[...obj.colors.entries()], [...(obj.repColors?.get(kind) ?? [])]]);
   }
 
   private overpaintRefFor(objectId: string, kind: RepKind): string {
@@ -1337,7 +1340,7 @@ export class MolstarAdapter implements ViewerPort {
       for (const kind of REP_KINDS) {
         const maskKeys = obj.masks[kind];
         const wantedMask = maskKeys && maskKeys.size > 0 ? this.maskSignature(obj, kind) : null;
-        const wantedColor = this.colorSignature(obj);
+        const wantedColor = this.colorSignature(obj, kind);
         const existing = nodes.kinds[kind];
         if (wantedMask === null) {
           if (existing) {
@@ -1422,7 +1425,7 @@ export class MolstarAdapter implements ViewerPort {
           refs.unshift(transRef);
         }
       }
-      const layers = this.colorLayers(record.structure, obj.colors, null);
+      const layers = this.colorLayers(record.structure, obj.colors, null, kind, obj.repColors?.get(kind));
       if (layers.length > 0) {
         const overRef = `ms/proj/${record.objectId}/surface/overpaint`;
         b.to(repRef).apply(
@@ -1460,7 +1463,7 @@ export class MolstarAdapter implements ViewerPort {
       // overpaint transform, so build them from the root structure as well
       // (matching the surface branch). Building from the component
       // sub-structure would mix hash/unit ids and only paint some atoms.
-      const layers = this.colorLayers(record.structure, obj.colors, maskKeys);
+      const layers = this.colorLayers(record.structure, obj.colors, maskKeys, kind, obj.repColors?.get(kind));
       if (layers.length > 0) {
         const overRef = `ms/proj/${record.objectId}/${kind}/overpaint`;
         const b2 = plugin.state.data.build();
@@ -1496,6 +1499,8 @@ export class MolstarAdapter implements ViewerPort {
       record.structure,
       obj.colors,
       kind === 'surface' ? null : (maskKeys ?? new Set<string>()),
+      kind,
+      obj.repColors?.get(kind),
     );
     const overRef = this.overpaintRefFor(obj.objectId, kind);
     const repRef = this.repRefFor(obj.objectId, kind);
@@ -1591,19 +1596,78 @@ export class MolstarAdapter implements ViewerPort {
     }
   }
 
+  /**
+   * Mol* paints the cartoon per residue: the overpaint marking of a residue is
+   * resolved through its trace atom (`derived.residue.traceElementIndex`), and
+   * later layers win. Per-atom layers therefore fight each other and the last
+   * layer that touches a residue decides its color. PyMOL instead takes the
+   * cartoon color from the residue's trace atom, so only trace atoms go into
+   * cartoon layers and every residue lands in exactly one layer.
+   */
+  private isTraceAtom(unit: Unit, elementIndex: number): boolean {
+    if (!Unit.isAtomic(unit)) return false;
+    const atomIndex = unit.elements[elementIndex];
+    if (atomIndex === undefined) return false;
+    const hierarchy = unit.model.atomicHierarchy;
+    const residueIndex = hierarchy.residueAtomSegments.index[atomIndex];
+    if (residueIndex === undefined || residueIndex < 0) return false;
+    return hierarchy.derived.residue.traceElementIndex[residueIndex] === atomIndex;
+  }
+
+  private traceAnchorsFor(structure: Structure): Set<string> {
+    const cached = this.traceAnchorKeys.get(structure);
+    if (cached) return cached;
+    const anchors = new Set<string>();
+    const indexed = this.structureKeyIndex.get(structure);
+    if (indexed) {
+      for (const [base, hits] of indexed) {
+        if (hits.some((hit) => this.isTraceAtom(hit.unit, hit.element))) anchors.add(base);
+      }
+    } else {
+      for (const unit of structure.units) {
+        if (!Unit.isAtomic(unit)) continue;
+        for (let i = 0; i < unit.elements.length; i++) {
+          if (!this.isTraceAtom(unit, i)) continue;
+          anchors.add(stripDuplicateSuffix(this.keyAtLocation(structure, unit, unit.elements[i])));
+        }
+      }
+    }
+    this.traceAnchorKeys.set(structure, anchors);
+    return anchors;
+  }
+
   private colorLayers(
     structure: Structure,
     colors: ReadonlyMap<string, string>,
     restrictKeys: ReadonlySet<string> | null,
+    kind: RepKind,
+    repOverrides?: ReadonlyMap<string, string>,
   ): { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] {
-    if (colors.size === 0) return [];
+    if (colors.size === 0 && (!repOverrides || repOverrides.size === 0)) return [];
     const restrict = restrictKeys
       ? new Set([...restrictKeys].map(stripDuplicateSuffix))
       : null;
-    const byColor = new Map<string, Set<string>>();
+    // Collapse to one hex per base key, newest assignment last: later overpaint
+    // layers win, so a base key must never appear in two layers.
+    const finalHex = new Map<string, string>();
     for (const [key, hex] of colors) {
       const base = stripDuplicateSuffix(key);
       if (restrict && !restrict.has(base)) continue;
+      finalHex.delete(base);
+      finalHex.set(base, hex);
+    }
+    if (repOverrides) {
+      for (const [key, hex] of repOverrides) {
+        const base = stripDuplicateSuffix(key);
+        if (restrict && !restrict.has(base)) continue;
+        finalHex.delete(base);
+        finalHex.set(base, hex);
+      }
+    }
+    const anchors = kind === 'cartoon' ? this.traceAnchorsFor(structure) : null;
+    const byColor = new Map<string, Set<string>>();
+    for (const [base, hex] of finalHex) {
+      if (anchors && !anchors.has(base)) continue;
       let set = byColor.get(hex);
       if (!set) {
         set = new Set<string>();

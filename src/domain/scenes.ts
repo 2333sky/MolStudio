@@ -23,6 +23,8 @@ export interface SceneObjectStyle {
   masks: Record<RepKind, string[]>;
   colors: Record<string, string>;
   labels: Record<string, string>;
+  /** Atom-level `<rep>_color` overrides (absent means "follow atom colors"). */
+  repColors?: Partial<Record<RepKind, Record<string, string>>>;
 }
 
 export interface SceneRecord {
@@ -68,6 +70,13 @@ export function cloneScene(scene: SceneRecord): SceneRecord {
           masks: Object.fromEntries(REP_KINDS.map((kind) => [kind, [...(style.masks[kind] ?? [])]])) as Record<RepKind, string[]>,
           colors: { ...style.colors },
           labels: { ...style.labels },
+          ...(style.repColors
+            ? {
+                repColors: Object.fromEntries(
+                  Object.entries(style.repColors).map(([kind, map]) => [kind, { ...(map ?? {}) }]),
+                ) as Partial<Record<RepKind, Record<string, string>>>,
+              }
+            : {}),
         },
       ]),
     ),
@@ -180,11 +189,23 @@ function normalizeSceneStyle(value: unknown): SceneObjectStyle {
     }
     return out;
   };
+  let repColors: Partial<Record<RepKind, Record<string, string>>> | undefined;
+  if (raw.repColors !== undefined) {
+    if (!raw.repColors || typeof raw.repColors !== 'object' || Array.isArray(raw.repColors)) {
+      throw new Error('Scene file representation colors are invalid.');
+    }
+    repColors = {};
+    for (const [kind, map] of Object.entries(raw.repColors as Record<string, unknown>)) {
+      if (!REP_KINDS.includes(kind as RepKind)) continue;
+      repColors[kind as RepKind] = asStringRecord(map, `repColors.${kind}`);
+    }
+  }
   return {
     visible: raw.visible,
     masks,
     colors: asStringRecord(raw.colors, 'colors'),
     labels: asStringRecord(raw.labels, 'labels'),
+    ...(repColors ? { repColors } : {}),
   };
 }
 

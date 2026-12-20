@@ -25,7 +25,7 @@ import {
   type AtomSelection,
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
-import { MULTI_MODEL_WARNING } from '../domain/constants';
+import { MULTI_MODEL_WARNING, REP_COLOR_SETTINGS } from '../domain/constants';
 import { detectMmcifModelCount } from '../domain/mmcif';
 import {
   mergePdbAnnotations,
@@ -2600,35 +2600,13 @@ export class StudioSession implements StudioApi {
   }
 
   async colorRep(target: TargetRef, kind: RepKind, color: string): Promise<void> {
-    const hex = resolveColorHex(color, this.domain.customColors);
-    if (!hex) throw new Error(`Unknown color '${color}'. Use a palette name or #rrggbb.`);
     const expression = this.targetExpression(target);
-    const base = this.pruneSelection(resolveTargetSelection(target, this.domain));
-    let changed = 0;
-    const mutated = this.runDomainMutation((work) => {
-      for (const [objId, keys] of base) {
-        const mask = work.masks.get(objId)?.[kind];
-        if (!mask || mask.size === 0) continue;
-        const obj = findObject(work, objId);
-        if (!obj) continue;
-        const map = ensureColors(work, objId);
-        for (const key of keys) {
-          if (!mask.has(key) || !obj.byKey.has(key)) continue;
-          if (map.get(key) !== hex) {
-            map.set(key, hex);
-            changed++;
-          }
-        }
-      }
-      return changed > 0;
-    }, true);
-    if (!mutated) {
-      throw new Error(`No ${kind} representation on the target to color.`);
-    }
-    this.noteCommand(
-      `color ${quoteWord(color)}, ${kind} of ${expression}`,
-      `Colored ${changed} atoms ${color.toLowerCase()} (${hex}) in ${kind}.`,
-    );
+    await this.runGuiCommand(`set ${REP_COLOR_SETTINGS[kind]}, ${quoteWord(color)}, ${expression}`);
+  }
+
+  async clearRepColor(target: TargetRef, kind: RepKind): Promise<void> {
+    const expression = this.targetExpression(target);
+    await this.runGuiCommand(`unset ${REP_COLOR_SETTINGS[kind]}, ${expression}`);
   }
 
   async removeRepChip(rowId: string, kind: RepKind): Promise<void> {

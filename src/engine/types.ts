@@ -25,6 +25,11 @@ export interface ViewerProjectionObject {
   masks: Record<RepKind, ReadonlySet<string>>;
   /** Per-atom color overrides (hex), latest assignment already applied in domain state. */
   colors: ReadonlyMap<string, string>;
+  /**
+   * PyMOL atom-level `<rep>_color` overrides: they win over the atom color for
+   * that representation only. Absent keys follow the atom color.
+   */
+  repColors?: ReadonlyMap<RepKind, ReadonlyMap<string, string>>;
   /** Final label text per atom key. */
   labels: ReadonlyMap<string, string>;
 }
