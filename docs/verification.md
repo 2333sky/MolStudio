@@ -819,3 +819,27 @@ BUILD_EXIT:0
 | `npx playwright test --config=playwright.bench.config.ts tests/bench/lifecycle.bench.ts`（回归复核） | exit 0，1 passed (1.0m)；5 轮加载/删除、4 对象 deleteAll 750 ms、unmount/remount 两轮 canvas 0→1、pageErrors 空 | `/tmp/bench-lifecycle2.log` |
 
 - 新增单测 `src/tests/unit/review-fixes-2.test.ts`（18 项）：CIF tokenizer 跨行/一行多记录/空行/`;` 文本/引号/save_/stop_/global_/注释/截断/行内 tag、身份对账拒绝与 auth/label 回退、PDB 身份对账、多链并列歧义 warning 传播与无歧义不告警、atomic 内 undo 拒绝与整批回滚、单命令/非原子 undo 保留、focus/reset/png 延迟与失败丢弃、openProjectFile 单次加载/失败保相机保场景/碰撞 probe+单次重载。
+
+## PR #4 / PR #5：PyMOL 忠实菜单、序列多位点选择、着色保几何与左栏重设计
+
+- **PR #4**（`qoder/molstar-native-ui`，功能提交 `5dee0f2`，合并提交 `8771954`）：C/L 菜单按 PyMOL `menu.py` 重建（C 含方案行与九组命名色、L 为 `mol_labels` 纯文本项，label 模板支持完整 printf 规格）；序列栏单击整残基 + Shift 锚点范围选择；sticks 显示时侧链拾取经共享 model/element 索引解析克隆部分单元 locus；Interactions 改经 Mol* 原生 `extensions/interactions`（ComputeContacts → InteractionsShape → ShapeRepresentation3D）渲染，Results 增加 Angle (°) 列与 3D 键长标签开关，overlay 参数随项目持久化。其新增单测/E2E 均包含在下述 PR #5 门禁的全量运行中。
+- **PR #5**（`qoder/pymol-color-cascade`，功能提交 `26e713b`，合并提交 `090ba35`）：
+  1. **级联 C 菜单**：新增 `colorMenuTree.ts`（`buildColorMenu`，直接移植 PyMOL `mol_color`/`all_colors` 层级与三位色码）与 `ColorCascadeMenu.tsx`（钻取栈 + 面包屑返回 + 混色指示），删除旧 `ColorMenuContent.tsx`/`colorMenu.css`。`by ss` 用 `util.cbss` 语义 `ss L+''`（1HSG 的 coil 多为未指派 `ss ''`，旧写法 `ss L` 匹配 0 原子导致原子批回滚，已修复并加注释）；`by rep` 走新增 `session.colorRep(target, kind, color)`（交集 `masks[kind]`，PML 回显 `color X, <kind> of <expr>`）。
+  2. **Ctrl/Cmd 加选**：`SequenceBar` 残基与链按钮传 `event.ctrlKey || event.metaKey` → 选择 mode `'add'`；普通单击替换、Shift 范围不变；title 提示同步更新（对应旧 E2E 断言同步修改）。
+  3. **着色保几何修复**：`molstarAdapter` 将 kind 签名拆为 `maskSignature` + `colorSignature`；`syncProjection` 仅在 mask/stickRadius 变化时重建表示，颜色变化只调 `updateOverpaint()` 原位更新（`b.to(ref).update({layers})` 或增删 overpaint cell）。探针脚本验证 `ms/proj/1hsg/cartoon/rep` 在连续 3 次着色后仍存在；E2E 新用例断言 Ctrl 加选 1→2→3 位点、普通单击回 1，且三次 `color` 后 cartoon rep cell 与 `activeReps` 均在。
+  4. **左栏面板重设计**（参考 ProteinIQ PDB Viewer）：`panels.css`/`common.css`/`SelectionBuilder.css` 统一升级——分层玻璃壳 + 头部 accent 刻度线、渐变图标徽章、抬升选项卡（Lighting/Background/Recipes）、白色分段滑块、accent 表达式预览、`--ms-range-pct` 滑杆实时填充（`ClippingPanel` 内联设置）、面板配色滚动条、大写微标签分节。Pick/Clipping/Lighting/Recipes/Scenes/More/C 菜单逐面板真实浏览器截图核验，pageErrors/console error 均为 0。
+
+### 门禁（PR #5，合并前）
+
+| 命令 | 结果 |
+| --- | --- |
+| `npx tsc --noEmit` | exit 0，无错误 |
+| `npx vitest run` | exit 0，`Test Files 21 passed (21)`、`Tests 238 passed (238)`（基线 231 + 级联树×3 + colorRep×1 等） |
+| `npm run build` | exit 0，`built in 8.75s`（仅既有 chunk >2500 kB 提示） |
+| `npx playwright test`（全量） | 首轮 27 passed / 2 failed（两处旧断言：链 title 文案、`ss L` 空匹配）；修复后定向重跑 `core-flows.spec.ts` 全量 `7 passed (3.4m)`、`right-panel-selection-builder.spec.ts` 全量 `4 passed (41.8s)`，其余 22 条首轮已通过且不受修复影响 |
+
+### 部署（gh-pages）
+
+- 提交 `c6cb399`：`/pr5/` 子路径部署 PR #5 构建（`vite build --base=/MolStudio/pr5/`），根路径同步刷新为同一代码（`--base=/MolStudio/`）；`/pr4/` 历史预览保留。
+- 线上冒烟（curl）：`/MolStudio/`、`/MolStudio/pr5/` 及两者入口 JS/CSS 资产均 HTTP 200。
+- 已知边界：浏览器内验证均在本沙箱真实 Chromium + SwiftShader 完成；线上站点仅做 HTTP 冒烟，未做线上浏览器交互回归。
