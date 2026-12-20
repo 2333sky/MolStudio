@@ -7,7 +7,6 @@ import {
   Eye,
   EyeOff,
   Plus,
-  Table2,
   Tag,
   Trash2,
   TriangleAlert,
@@ -207,10 +206,7 @@ export function ResultsSection() {
             )}
 
             {active.rows.length === 0 ? (
-              <div className="ms-results__empty">
-                <Table2 size={16} />
-                <span>No rows matched the analysis thresholds.</span>
-              </div>
+              <p className="ms-results__empty">No rows matched the analysis thresholds.</p>
             ) : (
               <div className="ms-results__table-wrap">
                 <table className="ms-results__table">

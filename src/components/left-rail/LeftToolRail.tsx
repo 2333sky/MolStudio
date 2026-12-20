@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import {
@@ -14,6 +14,18 @@ interface TooltipState {
   tool: ToolMeta;
   left: number;
   top: number;
+  instant: boolean;
+}
+
+/** Tooltips that follow another one within this window appear without delay. */
+const TOOLTIP_CHAIN_MS = 400;
+
+const RAIL_GROUPS: Array<{ name: string; tools: ToolMeta[] }> = [];
+for (const tool of RAIL_TOOLS) {
+  const name = tool.railGroup ?? 'tools';
+  const last = RAIL_GROUPS[RAIL_GROUPS.length - 1];
+  if (last && last.name === name) last.tools.push(tool);
+  else RAIL_GROUPS.push({ name, tools: [tool] });
 }
 
 export function LeftToolRail() {
@@ -25,6 +37,7 @@ export function LeftToolRail() {
 
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const tooltipTimer = useRef<number | null>(null);
+  const lastShownAt = useRef(0);
   // Touch taps must not leave a hover/focus tooltip behind: only click pins the panel.
   const suppressFocusTooltip = useRef(false);
 
@@ -34,7 +47,9 @@ export function LeftToolRail() {
     if (toolPanel !== null) return;
     if (tooltipTimer.current) window.clearTimeout(tooltipTimer.current);
     const rect = element.getBoundingClientRect();
-    setTooltip({ tool, left: rect.right + 8, top: rect.top + rect.height / 2 });
+    const instant = performance.now() - lastShownAt.current < TOOLTIP_CHAIN_MS;
+    lastShownAt.current = performance.now();
+    setTooltip({ tool, left: rect.right + 8, top: rect.top + rect.height / 2, instant });
   };
 
   useEffect(() => {
@@ -109,53 +124,53 @@ export function LeftToolRail() {
   return (
     <>
       <nav className="ms-rail" aria-label="Tools" data-testid="left-rail">
-        {RAIL_TOOLS.map((tool, index) => {
-          const previous = RAIL_TOOLS[index - 1];
-          const divider = previous && previous.railGroup !== tool.railGroup;
-          const active =
-            tool.action === 'sequence'
-              ? sequenceVisible
-              : tool.action === 'tool'
-                ? activeTool === tool.id
-                : toolPanel === tool.id;
-          const overlayKind = tool.toolId ? TOOL_OVERLAY_KIND[tool.toolId] : undefined;
-          const hasOverlay = overlayKind
-            ? overlays.some((overlay) => overlay.kind === overlayKind)
-            : false;
-          const Icon = tool.icon;
-          return (
-            <Fragment key={tool.id}>
-              {divider ? <span className="ms-rail__divider" role="separator" /> : null}
-              <button
-                type="button"
-                className={classNames(
-                  'ms-rail__btn',
-                  tool.action === 'sequence' ? active && 'is-toggled' : active && 'is-active',
-                )}
-                aria-label={`${tool.label}: ${tool.hint}`}
-                aria-pressed={active}
-                aria-haspopup={tool.action === 'sequence' ? undefined : 'dialog'}
-                aria-expanded={tool.action === 'sequence' ? undefined : toolPanel === tool.id}
-                aria-controls={toolPanel === tool.id ? `ms-tool-panel-${tool.id}` : undefined}
-                data-rail-tool={tool.id}
-                data-overlay-dot={hasOverlay ? 'true' : undefined}
-                onClick={() => handleClick(tool)}
-                onPointerEnter={(event) => handlePointerEnter(event, tool)}
-                onPointerLeave={() => hideTooltip()}
-                onPointerDown={handlePointerDown}
-                onFocus={(event) => {
-                  if (suppressFocusTooltip.current) return;
-                  showTooltip(tool, event.currentTarget);
-                }}
-                onBlur={() => hideTooltip()}
-              >
-                <Icon size={16} strokeWidth={1.5} />
-                {hasOverlay ? <span className="ms-rail__dot" aria-hidden="true" /> : null}
-                {active ? <span className="ms-sr-only">Active</span> : null}
-              </button>
-            </Fragment>
-          );
-        })}
+        {RAIL_GROUPS.map((group) => (
+          <div key={group.name} className="ms-rail__group" role="group" aria-label={`${group.name} tools`}>
+            {group.tools.map((tool) => {
+              const active =
+                tool.action === 'sequence'
+                  ? sequenceVisible
+                  : tool.action === 'tool'
+                    ? activeTool === tool.id
+                    : toolPanel === tool.id;
+              const overlayKind = tool.toolId ? TOOL_OVERLAY_KIND[tool.toolId] : undefined;
+              const hasOverlay = overlayKind
+                ? overlays.some((overlay) => overlay.kind === overlayKind)
+                : false;
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  className={classNames(
+                    'ms-rail__btn',
+                    tool.action === 'sequence' ? active && 'is-toggled' : active && 'is-active',
+                  )}
+                  aria-label={`${tool.label}: ${tool.hint}`}
+                  aria-pressed={active}
+                  aria-haspopup={tool.action === 'sequence' ? undefined : 'dialog'}
+                  aria-expanded={tool.action === 'sequence' ? undefined : toolPanel === tool.id}
+                  aria-controls={toolPanel === tool.id ? `ms-tool-panel-${tool.id}` : undefined}
+                  data-rail-tool={tool.id}
+                  data-overlay-dot={hasOverlay ? 'true' : undefined}
+                  onClick={() => handleClick(tool)}
+                  onPointerEnter={(event) => handlePointerEnter(event, tool)}
+                  onPointerLeave={() => hideTooltip()}
+                  onPointerDown={handlePointerDown}
+                  onFocus={(event) => {
+                    if (suppressFocusTooltip.current) return;
+                    showTooltip(tool, event.currentTarget);
+                  }}
+                  onBlur={() => hideTooltip()}
+                >
+                  <Icon size={16} strokeWidth={1.5} />
+                  {hasOverlay ? <span className="ms-rail__dot" aria-hidden="true" /> : null}
+                  {active ? <span className="ms-sr-only">Active</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
       {tooltip
@@ -163,6 +178,7 @@ export function LeftToolRail() {
             <div
               className="ms-tooltip"
               role="tooltip"
+              data-instant={tooltip.instant ? 'true' : undefined}
               style={{
                 left: tooltip.left,
                 top: tooltip.top,

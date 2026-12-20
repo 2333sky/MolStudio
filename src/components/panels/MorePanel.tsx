@@ -5,7 +5,6 @@ import { safeCall } from '@/app/actions';
 import {
   MORE_CATALOG,
   MORE_GROUPS,
-  availabilityLabel,
   type ToolMeta,
 } from '@/app/toolCatalog';
 import { studioApi, useStudio } from '@/stores/studioStore';
@@ -121,13 +120,7 @@ export function MorePanel() {
       toolId="more"
       title="More"
       icon={Search}
-      note={
-        <>
-          Available tools live on the left rail — search here to find any of them. P2 analyses
-          (SASA, pocket finding, validation, mutation, electrostatics, density, MSA and
-          trajectories) and P3 integrations are planned and not implemented in this build.
-        </>
-      }
+      note={<>Search covers the full catalogue, including the tools on the left rail.</>}
     >
       <div className="ms-more-filters">
         <label className="ms-search-box">
@@ -187,18 +180,17 @@ export function MorePanel() {
                       data-more-availability={meta.availability}
                     >
                       <span className="ms-more-item__icon" aria-hidden="true">
-                        <Icon size={16} strokeWidth={1.85} />
+                        <Icon size={16} strokeWidth={1.5} />
                       </span>
                       <div className="ms-more-item__text">
                         <div className="ms-more-item__head">
                           <span className="ms-more-item__label">{meta.label}</span>
-                          <span className="ms-more-item__phase">{meta.phase}</span>
                           {available ? null : (
                             <span
                               className="ms-badge"
                               title="Planned P2/P3 analysis; not implemented in this build."
                             >
-                              {availabilityLabel(meta)}
+                              Planned
                             </span>
                           )}
                         </div>

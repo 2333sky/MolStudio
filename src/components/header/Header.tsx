@@ -141,7 +141,7 @@ export function Header() {
 
       <button
         type="button"
-        className="ms-header__btn ms-header__capture"
+        className="ms-header__btn"
         onClick={() => setCaptureOpen(true)}
         title="Capture PNG"
       >

@@ -425,7 +425,7 @@ export function ObjectPanel() {
                   <div className='ms-outliner__reps'>
                     {row.activeReps.map((kind) => (
                       <span key={kind} className='ms-rep-chip'>
-                        <RepGlyph kind={kind} size={16} />
+                        <RepGlyph kind={kind} size={14} />
                         <span className='ms-rep-chip__label'>{REP_LABEL[kind]}</span>
                         <button
                           type='button'
@@ -436,7 +436,7 @@ export function ObjectPanel() {
                             void safeCall(() => studioApi.removeRepChip(row.id, kind as RepKind))
                           }
                         >
-                          <X size={16} />
+                          <X size={14} />
                         </button>
                       </span>
                     ))}

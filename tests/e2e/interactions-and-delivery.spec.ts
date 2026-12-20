@@ -357,13 +357,24 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   // (software WebGL is slow, so allow a large timeout).
   await runCommand(page, 'bg_color "#e2e8f0"');
   await expect.poll(async () => (await getState(page)).lighting.background).toBe('#e2e8f0');
-  const canvasSize = await page
-    .locator('#molstudio-viewport canvas')
-    .first()
-    .evaluate((element) => {
-      const canvas = element as HTMLCanvasElement;
-      return { width: canvas.width, height: canvas.height };
-    });
+  // The sequence bar grows asynchronously after a project reopen and that
+  // resizes the viewport canvas, so measure only once the size has settled.
+  const readCanvasSize = () =>
+    page
+      .locator('#molstudio-viewport canvas')
+      .first()
+      .evaluate((element) => {
+        const canvas = element as HTMLCanvasElement;
+        return { width: canvas.width, height: canvas.height };
+      });
+  let canvasSize = await readCanvasSize();
+  let stableReads = 0;
+  for (let attempt = 0; attempt < 40 && stableReads < 3; attempt += 1) {
+    await page.waitForTimeout(250);
+    const next = await readCanvasSize();
+    stableReads = next.width === canvasSize.width && next.height === canvasSize.height ? stableReads + 1 : 0;
+    canvasSize = next;
+  }
   await page.getByRole('button', { name: /^Capture$/ }).click();
   const captureModal = page.getByRole('dialog', { name: 'Capture PNG' });
   await expect(captureModal).toBeVisible();

@@ -1,14 +1,19 @@
+/* Sequence and 1D analysis track.
+ *
+ * Residues sit on a fixed 12px pitch: one monospaced letter per cell, with the
+ * position tick above it. Chain chips and the (sele) chip are flat tags. */
+
 .ms-seq {
   position: relative;
   z-index: 5;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
+  gap: var(--ms-space-2);
   flex: none;
   min-width: 0;
   min-height: var(--ms-sequence-h);
-  padding: 8px 12px 8px;
+  padding: var(--ms-space-2) var(--ms-space-3);
   background: var(--ms-bg-1);
   border-bottom: 1px solid var(--ms-border-1);
 }
@@ -22,17 +27,17 @@
 .ms-seq__head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   min-width: 0;
 }
 
 .ms-seq__badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   flex: none;
-  height: 20px;
-  padding: 0 4px;
+  height: var(--ms-space-5);
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-accent-strong);
@@ -43,15 +48,15 @@
 
 .ms-seq__title {
   flex: none;
-  color: var(--ms-text-2);
-  font-size: var(--ms-fs-2xs);
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
 }
 
 .ms-seq__objects {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--ms-space-3);
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
@@ -74,13 +79,12 @@
 .ms-seq__object {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   flex: none;
 }
 
 .ms-seq__object-name {
   max-width: 72px;
-  margin-right: 2px;
   overflow: hidden;
   color: var(--ms-text-3);
   font-family: var(--ms-font-mono);
@@ -89,63 +93,67 @@
   white-space: nowrap;
 }
 
+/* Chain chip: one surface step, no ring. */
 .ms-seq__chain {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
+  min-width: var(--ms-space-5);
+  height: var(--ms-space-5);
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
-  background: var(--ms-bg-2);
-  box-shadow: inset 0 0 0 1px var(--ms-border-1);
+  background: var(--ms-bg-3);
   color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-seq__chain:hover {
-  background: var(--ms-bg-3);
-  color: var(--ms-text-1);
-}
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-seq__chain:hover {
+    background: var(--ms-bg-4);
+    color: var(--ms-text-1);
+  }
+}
 
 .ms-seq__chain.is-active {
   background: var(--ms-bg-accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 45%, transparent);
   color: var(--ms-accent-strong);
 }
 
 .ms-seq__spacer {
-  flex: 0 1 8px;
-  min-width: 4px;
+  flex: 0 1 var(--ms-space-2);
+  min-width: var(--ms-space-1);
 }
 
 .ms-seq__selection {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   flex: none;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-bg-2);
-  box-shadow: inset 0 0 0 1px var(--ms-border-1);
-  color: var(--ms-text-2);
-  font-size: var(--ms-fs-2xs);
-  white-space: nowrap;
-  transition: background var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-seq__selection:hover {
+  height: var(--ms-space-5);
+  padding: 0 var(--ms-space-2);
+  border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
-  color: var(--ms-text-1);
-}
+  color: var(--ms-text-2);
+  font-size: var(--ms-fs-xs);
+  white-space: nowrap;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-seq__selection:hover {
+    background: var(--ms-bg-4);
+    color: var(--ms-text-1);
+  }
+}
 
 .ms-seq__selection-dot {
   width: 5px;
@@ -154,19 +162,20 @@
   background: var(--ms-selection);
 }
 
+/* Analysis marker track. */
 .ms-seq__track {
   position: relative;
   display: flex;
   align-items: center;
   flex: none;
-  min-height: 18px;
+  min-height: var(--ms-space-5);
   border-radius: var(--ms-radius-xs);
   color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
 }
 
 .ms-seq__track--empty {
-  padding: 0 2px;
+  padding: 0 var(--ms-space-1);
 }
 
 /* Real per-chain residue sequences ---------------------------------------- */
@@ -174,7 +183,7 @@
 .ms-seq__rows {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--ms-space-1);
   min-width: 0;
   max-height: 104px;
   overflow-y: auto;
@@ -184,14 +193,14 @@
 .ms-seq__row {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: var(--ms-space-2);
   min-width: 0;
 }
 
 .ms-seq__row-label {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--ms-space-1);
   flex: none;
   max-width: 120px;
   overflow: hidden;
@@ -205,22 +214,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
+  min-width: var(--ms-space-5);
+  height: var(--ms-space-5);
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
-  background: var(--ms-bg-2);
-  box-shadow: inset 0 0 0 1px var(--ms-border-1);
+  background: var(--ms-bg-3);
   color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
 }
 
 .ms-seq__residues {
   display: flex;
   align-items: flex-end;
-  gap: 1px;
+  gap: 0;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -230,7 +238,9 @@
   display: none;
 }
 
-/* One residue column: position number on top (PyMOL-style), code below. */
+/* One residue column: position number on top (PyMOL-style), code below.
+ * Every column is exactly one letter wide, so the tick is laid out in a
+ * zero-width box centred on the column and can never widen it. */
 .ms-seq__cell {
   display: inline-flex;
   flex-direction: column;
@@ -239,47 +249,51 @@
 }
 
 .ms-seq__resnum {
-  height: 10px;
-  color: var(--ms-text-3);
+  display: flex;
+  justify-content: center;
+  width: 0;
+  height: var(--ms-icon-sm);
+  overflow: visible;
+  color: var(--ms-text-4);
   font-family: var(--ms-font-mono);
-  font-size: 8px;
-  line-height: 10px;
-  letter-spacing: 0;
+  font-size: var(--ms-fs-2xs);
+  line-height: var(--ms-icon-sm);
   white-space: nowrap;
   pointer-events: none;
 }
 
 .ms-seq__residue {
   flex: none;
-  min-width: 14px;
-  height: 18px;
+  min-width: var(--ms-space-3);
+  height: var(--ms-space-5);
   padding: 0;
-  border-radius: 3px;
+  border-radius: var(--ms-radius-xs);
   color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
-  line-height: 18px;
+  font-size: var(--ms-fs-sm);
+  line-height: 1;
   text-align: center;
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .ms-seq__residue:hover {
-    background: var(--ms-bg-3);
+    background: var(--ms-bg-hover);
     color: var(--ms-text-1);
   }
 }
 
-.ms-seq__residue.is-selected {
-  background: var(--ms-bg-accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 45%, transparent);
-  color: var(--ms-accent-strong);
-  font-weight: var(--ms-fw-medium);
+.ms-seq__residue.is-ligand {
+  padding: 0 var(--ms-space-1);
+  color: var(--ms-warning-strong);
 }
 
-.ms-seq__residue.is-ligand {
-  padding: 0 3px;
-  color: var(--ms-warning-strong);
+.ms-seq__residue.is-selected {
+  background: var(--ms-bg-accent-soft);
+  color: var(--ms-accent-strong);
 }
 
 @media (max-width: 900px) {
@@ -290,7 +304,7 @@
 
 @media (max-width: 720px) {
   .ms-seq {
-    padding: 8px 8px 8px;
+    padding: var(--ms-space-2);
   }
 
   .ms-seq__object-name {

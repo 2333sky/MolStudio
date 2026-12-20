@@ -1,3 +1,10 @@
+/* 3D viewport shell and its floating chrome.
+ *
+ * Every overlay inside the viewport is the same object: a white card, one
+ * hairline (carried by --ms-shadow-float), radius md, and a 28–32px row.
+ * Chrome only ever uses the blue accent — measure / pocket / interaction hues
+ * belong to the 3D scene annotations and to data, never to buttons or fills. */
+
 .ms-viewport {
   position: relative;
   flex: 1 1 auto;
@@ -12,24 +19,36 @@
 .ms-viewport__canvas {
   position: absolute;
   inset: 0;
-  z-index: 0;
+  z-index: var(--ms-z-base);
 }
 
 .ms-viewport__canvas canvas {
   display: block;
 }
 
+/* ---------- Shared floating card ---------- */
+.ms-mode-strip,
+.ms-measure-strip,
+.ms-busy,
+.ms-vp-btn,
+.ms-peek-chip,
+.ms-snap {
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-float);
+}
+
 /* Top-center status strips ------------------------------------------------ */
 .ms-viewport__top {
   position: absolute;
-  top: 10px;
+  top: var(--ms-space-3);
   left: 50%;
   z-index: var(--ms-z-hud);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  max-width: calc(100% - 48px);
+  gap: var(--ms-space-2);
+  max-width: calc(100% - var(--ms-space-6) * 2);
   transform: translateX(-50%);
   pointer-events: none;
 }
@@ -38,21 +57,12 @@
   pointer-events: auto;
 }
 
-.ms-mode-strip,
-.ms-measure-strip,
-.ms-busy {
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-float);
-  backdrop-filter: blur(10px);
-}
-
 .ms-mode-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   height: 32px;
-  padding: 0 12px;
+  padding: 0 var(--ms-space-3);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-xs);
   white-space: nowrap;
@@ -66,10 +76,6 @@
   background: var(--ms-accent);
 }
 
-.ms-mode-strip__dot--measure {
-  background: var(--ms-measure);
-}
-
 .ms-mode-strip__title {
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
@@ -80,26 +86,26 @@
   color: var(--ms-accent-strong);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
-  text-transform: capitalize;
 }
 
 .ms-mode-strip__hint {
   color: var(--ms-text-3);
 }
 
+/* Measure strip: same card, one row of controls plus the picked-atom list. */
 .ms-measure-strip {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px 8px 4px 12px;
+  gap: var(--ms-space-1);
   max-width: 100%;
+  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-1) var(--ms-space-3);
 }
 
 .ms-measure-strip__row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 28px;
+  gap: var(--ms-space-2);
+  height: var(--ms-row-h);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-xs);
   white-space: nowrap;
@@ -110,10 +116,13 @@
 }
 
 .ms-measure-strip__count {
-  padding: 1px 8px;
-  border-radius: var(--ms-radius-pill);
-  background: color-mix(in srgb, var(--ms-measure) 14%, transparent);
-  color: var(--ms-measure);
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 var(--ms-space-1);
+  border-radius: var(--ms-radius-xs);
+  background: var(--ms-bg-accent-soft);
+  color: var(--ms-accent-strong);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
 }
@@ -125,9 +134,9 @@
   gap: 2px;
   flex: none;
   padding: 2px;
+  border: 1px solid var(--ms-border-1);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-3);
-  box-shadow: inset 0 0 0 1px var(--ms-border-1);
 }
 
 .ms-measure-kind__seg {
@@ -135,8 +144,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 24px;
-  padding: 0 8px;
+  height: var(--ms-control-h-sm);
+  padding: 0 var(--ms-space-2);
   border-radius: var(--ms-radius-xs);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
@@ -145,7 +154,9 @@
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  transition: color var(--ms-dur-fast) var(--ms-ease), background var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
 
 .ms-measure-kind__seg input {
@@ -157,20 +168,19 @@
   opacity: 0;
   cursor: pointer;
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-measure-kind__seg:hover {
-  color: var(--ms-text-1);
-  background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+    background: var(--ms-bg-hover);
+  }
 }
-}
-
 
 .ms-measure-kind__seg:has(input:checked),
 .ms-measure-kind__seg.is-active {
-  background: color-mix(in srgb, var(--ms-measure) 22%, transparent);
-  color: var(--ms-text-1);
-  font-weight: var(--ms-fw-medium);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-measure) 32%, transparent);
+  background: var(--ms-bg-accent-soft);
+  color: var(--ms-accent-strong);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ms-accent) 30%, transparent);
 }
 
 .ms-measure-kind__seg:has(input:focus-visible) {
@@ -180,18 +190,18 @@
 .ms-measure-strip__picks {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 8px 2px 0;
+  gap: var(--ms-space-1);
+  padding: 0 var(--ms-space-2) var(--ms-space-1) 0;
 }
 
 .ms-measure-pick {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   max-width: 260px;
-  height: 24px;
-  padding: 0 8px 0 4px;
-  border-radius: var(--ms-radius-pill);
+  height: var(--ms-control-h-sm);
+  padding: 0 var(--ms-space-2) 0 var(--ms-space-1);
+  border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-text-1);
   font-family: var(--ms-font-mono);
@@ -205,8 +215,8 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--ms-measure) 20%, transparent);
-  color: var(--ms-measure);
+  background: var(--ms-bg-accent-soft);
+  color: var(--ms-accent-strong);
   font-size: var(--ms-fs-2xs);
 }
 
@@ -216,12 +226,13 @@
   white-space: nowrap;
 }
 
+/* Busy strip -------------------------------------------------------------- */
 .ms-busy {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 12px;
+  gap: var(--ms-space-2);
+  height: var(--ms-row-h);
+  padding: 0 var(--ms-space-3);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-xs);
 }
@@ -242,22 +253,23 @@
 /* Snap + X-ray peek ------------------------------------------------------- */
 .ms-snap {
   position: absolute;
-  z-index: 26;
+  z-index: var(--ms-z-hud);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   max-width: 280px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-float);
-  color: var(--ms-ligand);
+  height: var(--ms-row-h);
+  padding: 0 var(--ms-space-2);
+  color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-xs);
   white-space: nowrap;
-  transform: translate(12px, -140%);
+  transform: translate(var(--ms-space-3), -140%);
   pointer-events: none;
+}
+
+.ms-snap svg {
+  color: var(--ms-accent);
 }
 
 .ms-snap span {
@@ -267,41 +279,38 @@
 
 .ms-peek-chip {
   position: absolute;
-  left: calc(var(--ms-rail-w) + 22px);
-  top: 10px;
+  top: var(--ms-space-3);
+  left: calc(var(--ms-rail-w) + var(--ms-space-5));
   z-index: var(--ms-z-hud);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-surface-float);
-  box-shadow: inset 0 0 0 1px var(--ms-border-1);
+  gap: var(--ms-space-1);
+  height: var(--ms-row-h);
+  padding: 0 var(--ms-space-2);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-2xs);
-  backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
 /* Axis indicator ---------------------------------------------------------- */
 .ms-axis {
   position: absolute;
-  right: 12px;
-  bottom: 58px;
+  right: var(--ms-space-3);
+  bottom: calc(var(--ms-space-8) + var(--ms-space-6));
   z-index: var(--ms-z-hud);
   pointer-events: none;
-  filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.14));
 }
 
 /* Viewer state overlays --------------------------------------------------- */
+/* No card: a centred column that the pointer passes straight through, so the
+ * canvas under it stays clickable while the viewer prepares or is empty. */
 .ms-viewport__state {
   position: absolute;
   inset: 0;
-  z-index: 12;
+  z-index: var(--ms-z-overlay);
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: var(--ms-space-6);
   pointer-events: none;
 }
 
@@ -309,20 +318,14 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   max-width: 380px;
-  padding: 24px 28px;
-  border-radius: var(--ms-radius-lg);
-  background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-float);
   text-align: center;
-  backdrop-filter: blur(12px);
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .ms-state--empty {
   max-width: 400px;
-  padding: 28px 28px;
 }
 
 .ms-state__spinner {
@@ -332,25 +335,26 @@
 .ms-state__icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  margin-bottom: 2px;
+  width: var(--ms-space-8);
+  height: var(--ms-space-8);
+  margin-bottom: var(--ms-space-1);
+  border: 1px solid var(--ms-border-2);
   border-radius: var(--ms-radius-md);
-  background: var(--ms-bg-accent-soft);
-  color: var(--ms-accent-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 24%, transparent);
+  background: var(--ms-bg-1);
+  color: var(--ms-text-3);
 }
 
 .ms-state__icon--error {
+  border-color: color-mix(in srgb, var(--ms-danger) 32%, transparent);
   background: var(--ms-bg-danger-soft);
   color: var(--ms-danger);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-danger) 24%, transparent);
 }
 
 .ms-state__title {
   color: var(--ms-text-1);
-  font-size: var(--ms-fs-lg);
+  font-size: var(--ms-fs-md);
   font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-tight);
 }
 
 .ms-state__text {
@@ -360,12 +364,12 @@
 }
 
 .ms-state__text code {
-  padding: 1px 4px;
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-accent-strong);
   font-family: var(--ms-font-mono);
-  font-size: 0.92em;
+  font-size: var(--ms-fs-2xs);
 }
 
 .ms-state__hint {
@@ -375,25 +379,29 @@
 
 .ms-state__actions {
   display: flex;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--ms-space-2);
+  margin-top: var(--ms-space-2);
+  pointer-events: auto;
 }
 
 /* Shared small button / popover note styles (measure strip close, mouse menu) */
 .ms-hud__btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   flex: none;
-  height: 28px;
-  padding: 0 8px;
+  height: var(--ms-row-h);
+  padding: 0 var(--ms-space-2);
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   white-space: nowrap;
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-hud__btn:hover {
     background: var(--ms-bg-hover);
@@ -402,9 +410,9 @@
 }
 
 .ms-hud__btn--close {
-  padding: 0 8px;
   color: var(--ms-text-3);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-hud__btn--close:hover {
     background: var(--ms-bg-danger-soft);
@@ -413,7 +421,7 @@
 }
 
 .ms-hud__menu-note {
-  margin: 4px 8px 8px;
+  margin: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
   line-height: var(--ms-lh-snug);
@@ -422,39 +430,37 @@
 /* Bottom-right view controls ---------------------------------------------- */
 .ms-viewport__controls {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
+  right: var(--ms-space-3);
+  bottom: var(--ms-space-3);
   z-index: var(--ms-z-hud);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: var(--ms-space-1);
 }
 
 .ms-vp-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   justify-content: flex-start;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-float);
+  gap: var(--ms-space-1);
+  height: var(--ms-row-h);
+  padding: 0 var(--ms-space-2);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   white-space: nowrap;
-  backdrop-filter: blur(10px);
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-vp-btn:hover:not(:disabled) {
-  background: var(--ms-bg-3);
-  color: var(--ms-text-1);
-}
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-vp-btn:hover:not(:disabled) {
+    background: var(--ms-bg-3);
+    color: var(--ms-text-1);
+  }
+}
 
 .ms-vp-btn:disabled {
   opacity: 0.4;
@@ -464,24 +470,23 @@
 .ms-vp-btn.is-active {
   background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
-  box-shadow: var(--ms-shadow-float);
 }
 
 .ms-vp-btn__label {
-  max-width: 150px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .ms-vp-btn__chevron {
-  opacity: 0.55;
+  color: var(--ms-text-4);
 }
 
 /* Viewport hint ----------------------------------------------------------- */
 .ms-viewport__hint {
   position: absolute;
-  left: 12px;
-  bottom: 14px;
+  left: var(--ms-space-3);
+  bottom: var(--ms-space-3);
   z-index: var(--ms-z-hud);
   max-width: calc(100% - 220px);
   overflow: hidden;
@@ -492,28 +497,35 @@
   pointer-events: none;
 }
 
+/* A pinned tool panel owns the left edge of the stage; the hint would only be
+ * clipped by it, so it steps aside entirely while one is open. */
+.ms-app__stage:has(.ms-tool-panel) .ms-viewport__hint {
+  display: none;
+}
+
 /* Context menu (portalled to body) ---------------------------------------- */
+/* Same language as .ms-menu: 28px rows, radius sm, flat hover tint. */
 .ms-context-menu {
-  transform-origin: var(--ms-menu-origin, top left);
-  animation: ms-pop-in var(--ms-dur-fast) var(--ms-ease);
   position: fixed;
   z-index: var(--ms-z-popover);
   width: 248px;
-  max-width: calc(100vw - 16px);
-  padding: 4px;
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-bg-2);
-  box-shadow: var(--ms-shadow-float);
+  max-width: calc(100vw - var(--ms-space-4));
+  padding: 6px;
+  border-radius: var(--ms-radius-lg);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-pop);
+  transform-origin: var(--ms-menu-origin, top left);
+  animation: ms-pop-in var(--ms-dur-fast) var(--ms-ease);
 }
 
 .ms-context-menu__header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  padding: 8px 8px 8px;
+  gap: var(--ms-space-1) var(--ms-space-2);
+  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
+  margin-bottom: var(--ms-space-1);
   border-bottom: 1px solid var(--ms-border-1);
-  margin-bottom: 4px;
 }
 
 .ms-context-menu__title {
@@ -536,14 +548,14 @@
   min-width: 0;
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
-  line-height: 1.4;
+  line-height: var(--ms-lh-snug);
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
 .ms-context-menu__hit {
   order: 2;
-  padding: 1px 4px;
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-text-3);
@@ -551,13 +563,14 @@
   font-size: var(--ms-fs-2xs);
 }
 
+/* The hit kind is data about what was picked, so the role hue is allowed. */
 .ms-context-menu__hit[data-hit='ligand'] {
   background: color-mix(in srgb, var(--ms-ligand) 12%, transparent);
   color: var(--ms-ligand);
 }
 
 .ms-context-menu__hit[data-hit='residue'] {
-  background: color-mix(in srgb, var(--ms-accent) 10%, transparent);
+  background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
 }
 
@@ -576,13 +589,9 @@
 @media (max-width: 700px) {
   .ms-viewport__controls {
     flex-direction: row;
-    right: 8px;
-    bottom: 56px;
-    gap: 4px;
-  }
-
-  .ms-vp-btn {
-    padding: 0 8px;
+    right: var(--ms-space-2);
+    bottom: calc(var(--ms-space-8) + var(--ms-space-6));
+    gap: var(--ms-space-1);
   }
 
   .ms-vp-btn__label,
@@ -595,8 +604,8 @@
   }
 
   .ms-axis {
-    right: 8px;
-    bottom: 96px;
+    right: var(--ms-space-2);
+    bottom: calc(var(--ms-space-8) * 3);
   }
 
   .ms-measure-strip__hint,
@@ -613,17 +622,13 @@
 
 @media (max-width: 460px) {
   .ms-measure-strip {
-    max-width: calc(100vw - 70px);
-    gap: 4px;
-    padding: 4px 8px 4px 8px;
-  }
-
-  .ms-measure-strip__row {
-    gap: 8px;
+    max-width: calc(100vw - var(--ms-rail-w) - var(--ms-space-6) - var(--ms-space-1));
+    gap: var(--ms-space-1);
+    padding: var(--ms-space-1) var(--ms-space-2);
   }
 
   .ms-measure-kind__seg {
-    padding: 0 4px;
+    padding: 0 var(--ms-space-1);
   }
 }
 
@@ -634,10 +639,12 @@
   }
 
   .ms-measure-strip__row {
-    gap: 4px;
+    gap: var(--ms-space-1);
   }
+}
 
-  .ms-measure-kind__seg {
-    padding: 0 4px;
+@media (prefers-reduced-motion: reduce) {
+  .ms-context-menu {
+    animation: none;
   }
 }

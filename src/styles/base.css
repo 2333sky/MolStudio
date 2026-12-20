@@ -191,6 +191,9 @@ button:not(:disabled):active,
 @media (max-width: 640px), (pointer: coarse) {
   :root {
     --ms-drawer-collapsed-h: 40px;
+    /* 40px button + 4px group padding each side + the 1px card ring. */
+    --ms-rail-btn: 40px;
+    --ms-rail-w: 50px;
   }
 
   .ms-btn {
@@ -256,11 +259,6 @@ button:not(:disabled):active,
   .ms-app .ms-header__search {
     flex: 0 0 40px;
     width: 40px;
-  }
-
-  .ms-rail__btn {
-    width: 40px;
-    height: 40px;
   }
 
   .ms-outliner__eye {

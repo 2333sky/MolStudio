@@ -5,11 +5,19 @@
  * grey, calm and exact. One neutral ramp, three text roles, one accent; the
  * only saturated colours are the molecule and quantitative data.
  *
+ * Rules that the whole UI obeys:
+ * - Elevation is a hairline plus one surface step. Shadows exist only on true
+ *   overlays (popover, modal, toast) and never carry colour.
+ * - Controls are flat: no gradients, no inset highlights, no glows.
+ * - Radii come from this file only: 4 / 6 / 8 / 12. Nested radius = outer − pad.
+ * - Spacing is the 4px grid. Row heights are tokens, not per-component numbers.
+ *
  * Sources:
  * - docs/plan-v0.4.md §3.1 layout spec and §16.1 responsive rules.
  * - docs/ui-light-redesign-plan.md §4 light token specification.
  * - Motion rules adapted from emilkowalski/skills (MIT) and heydamir/unslop
- *   (CC BY 4.0).
+ *   (CC BY 4.0, unslop by @heydamir).
+ * - Density and row language adapted from Mol* (MIT) and ProteinIQ's viewer.
  *
  * All component styles consume these semantic variables only; no ad-hoc colours
  * or spacing numbers should be introduced inside component CSS files.
@@ -25,9 +33,10 @@
   --ms-bg-4: #e9edf2;
   --ms-bg-viewport: #ffffff;
   --ms-bg-input: #f8fafc;
-  --ms-surface-float: rgba(255, 255, 255, 0.95);
+  --ms-surface-float: #ffffff;
   --ms-bg-hover: rgba(15, 23, 42, 0.045);
   --ms-bg-pressed: rgba(15, 23, 42, 0.085);
+  --ms-bg-selected: rgba(15, 23, 42, 0.07);
   --ms-bg-accent-soft: rgba(3, 105, 161, 0.1);
   --ms-bg-accent-softer: rgba(3, 105, 161, 0.055);
   --ms-bg-danger-soft: rgba(185, 28, 28, 0.08);
@@ -109,26 +118,32 @@
   --ms-radius-lg: 12px;
   --ms-radius-pill: 999px;
 
-  /* ---- Shadows (neutral only, no coloured glow) ---- */
-  --ms-shadow-pop: 0 8px 24px rgba(15, 23, 42, 0.1), 0 0 0 1px var(--ms-border-2);
-  --ms-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--ms-border-2);
-  --ms-shadow-panel: 0 -8px 24px rgba(15, 23, 42, 0.07);
-  --ms-shadow-float: 0 4px 16px rgba(15, 23, 42, 0.1), inset 0 0 0 1px var(--ms-border-2);
-  --ms-shadow-raise: 0 2px 8px rgba(15, 23, 42, 0.08);
+  /* ---- Shadows: two neutral tiers, hairline ring for overlays ---- */
+  --ms-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --ms-shadow-pop: 0 0 0 1px var(--ms-border-2), 0 8px 24px rgba(15, 23, 42, 0.1);
+  --ms-shadow-modal: 0 0 0 1px var(--ms-border-2), 0 24px 64px rgba(15, 23, 42, 0.16);
+  --ms-shadow-float: 0 0 0 1px var(--ms-border-2), 0 4px 16px rgba(15, 23, 42, 0.1);
+
+  /* ---- Control + row metrics (shared so lists align across panels) ---- */
+  --ms-control-h: 28px;
+  --ms-control-h-sm: 24px;
+  --ms-row-h: 28px;
+  --ms-row-h-sm: 24px;
+  --ms-rail-btn: 28px;
+  --ms-icon: 16px;
+  --ms-icon-sm: 14px;
+  --ms-tree-indent: 24px;
 
   /* ---- Layout dimensions (plan §3.1) ---- */
   --ms-header-h: 48px;
   --ms-rail-w: 44px;
   --ms-right-w: 360px;
-  --ms-right-min: 320px;
-  --ms-right-max: 480px;
   --ms-right-collapsed-w: 40px;
-  --ms-drawer-h: 240px;
   --ms-drawer-collapsed-h: 36px;
   --ms-drawer-handle-h: 5px;
   --ms-command-h: 44px;
   --ms-sequence-h: 48px;
-  --ms-panel-w: 340px;
+  --ms-panel-w: 320px;
   --ms-hud-bottom: 12px;
   --ms-hud-height: 40px;
 

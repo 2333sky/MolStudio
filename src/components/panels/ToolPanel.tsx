@@ -82,7 +82,7 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note }: ToolPan
     >
       <header className="ms-tool-panel__header">
         <span className="ms-tool-panel__icon" aria-hidden="true">
-          <Icon size={16} strokeWidth={1.9} />
+          <Icon size={16} strokeWidth={1.5} />
         </span>
         <h2 className="ms-tool-panel__title">{title}</h2>
         <button

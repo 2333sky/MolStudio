@@ -80,10 +80,7 @@ export function PickPanel() {
         <h3 className="ms-builder__section-title" id="pick-pointer-heading">
           Pointer pick
         </h3>
-        <p className="ms-hint">
-          Pointer picks follow the active mouse preset. Granularity and set operation apply when
-          picking in the 3D view.
-        </p>
+        <p className="ms-hint">Granularity and set operation apply to picks made in the 3D view.</p>
 
         {activeTool === 'pick' ? (
           <div className="ms-tool-status" role="status">

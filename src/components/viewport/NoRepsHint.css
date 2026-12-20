@@ -1,25 +1,26 @@
-/* Loaded structures without a visible representation --------------------- */
+/* Loaded structures without a visible representation.
+ *
+ * A prompt, not a card: an outlined 32px glyph, a title, one sentence and a
+ * single primary action, centred on the canvas. Nothing is boxed, and the
+ * pointer passes straight through everything except the button. */
+
 .ms-viewport__noreps {
   position: absolute;
   inset: 0;
-  z-index: 12;
+  z-index: var(--ms-z-overlay);
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: var(--ms-space-4);
   pointer-events: none;
 }
 
 .ms-noreps {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px 12px;
-  max-width: 460px;
-  padding: 12px 12px 12px 12px;
-  border-radius: var(--ms-radius-lg);
-  background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-float);
-  backdrop-filter: blur(12px);
+  gap: var(--ms-space-2);
+  max-width: 380px;
+  text-align: center;
   pointer-events: none;
 }
 
@@ -27,66 +28,60 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-3);
-  color: var(--ms-text-2);
+  width: var(--ms-space-8);
+  height: var(--ms-space-8);
+  margin-bottom: var(--ms-space-1);
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-bg-1);
+  color: var(--ms-text-3);
 }
 
 .ms-noreps__copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-1);
   min-width: 0;
 }
 
 .ms-noreps__title {
   color: var(--ms-text-1);
-  font-size: var(--ms-fs-sm);
+  font-size: var(--ms-fs-md);
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-tight);
 }
 
 .ms-noreps__text {
-  margin-top: 2px;
   color: var(--ms-text-2);
-  font-size: var(--ms-fs-xs);
+  font-size: var(--ms-fs-sm);
   line-height: var(--ms-lh-snug);
 }
 
 .ms-noreps__text code {
-  padding: 1px 4px;
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-accent-strong);
   font-family: var(--ms-font-mono);
-  font-size: 0.92em;
+  font-size: var(--ms-fs-2xs);
   white-space: nowrap;
 }
 
 .ms-noreps__action {
   flex: none;
+  margin-top: var(--ms-space-2);
   pointer-events: auto;
 }
 
-/* Keep the hint readable when a tool panel is open over the viewport. */
+/* Keep the prompt clear of an open tool panel instead of behind it. */
 @media (min-width: 900px) {
   .ms-app__stage:has(.ms-tool-panel-host) .ms-viewport__noreps {
-    padding-left: 336px;
+    padding-left: calc(var(--ms-panel-w) + var(--ms-space-4));
   }
 }
 
 @media (max-width: 899px) {
   .ms-app__stage:has(.ms-tool-panel-host) .ms-viewport__noreps {
     visibility: hidden;
-  }
-}
-
-@media (max-width: 520px) {
-  .ms-noreps {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .ms-noreps__action {
-    grid-column: 2;
-    justify-self: start;
   }
 }

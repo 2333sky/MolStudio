@@ -1,19 +1,23 @@
-/* Persistent single-line PyMOL> bar with completions, history and ghost echo. */
+/* Persistent single-line PyMOL> bar with completions, history and ghost echo.
+ *
+ * The field and its two buttons are flat 28px controls; Run is the only solid
+ * accent in the whole footer. The error strip is a status line, not a banner:
+ * soft danger wash plus the 2px ruler tick that marks every active thing. */
 
 .ms-cmd {
   position: relative;
   z-index: 40;
   flex: none;
-  border-top: 1px solid var(--ms-border-2);
+  border-top: 1px solid var(--ms-border-1);
   background: var(--ms-bg-1);
 }
 
 .ms-cmd__bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   height: var(--ms-command-h);
-  padding: 0 8px 0 12px;
+  padding: 0 var(--ms-space-2) 0 var(--ms-space-3);
 }
 
 .ms-cmd__prompt {
@@ -30,19 +34,24 @@
   display: flex;
   align-items: center;
   flex: 1;
-  gap: 8px;
+  gap: var(--ms-space-2);
   min-width: 0;
-  height: 32px;
-  padding: 0 8px;
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-2);
   border: 1px solid var(--ms-border-2);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-input);
-  transition: border-color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition:
+    border-color var(--ms-dur-fast) var(--ms-ease),
+    box-shadow var(--ms-dur-fast) var(--ms-ease),
+    background var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
 .ms-cmd__field:focus-within {
   border-color: var(--ms-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ms-accent) 10%, transparent);
+  background: var(--ms-bg-1);
+  box-shadow: 0 0 0 3px var(--ms-bg-accent-soft);
 }
 
 .ms-cmd__input {
@@ -62,10 +71,11 @@
   color: var(--ms-text-4);
 }
 
+/* Ghost echo: plain muted text inside the field, no chip, no fill. */
 .ms-cmd__ghost {
   flex: 0 1 auto;
   max-width: 44%;
-  padding: 2px 4px;
+  padding: 2px var(--ms-space-1);
   overflow: hidden;
   border-radius: var(--ms-radius-xs);
   color: var(--ms-text-4);
@@ -74,75 +84,97 @@
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color var(--ms-dur-fast) var(--ms-ease), background var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-cmd__ghost:hover {
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-2);
-}
+  transition:
+    color var(--ms-dur-fast) var(--ms-ease),
+    background var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-cmd__ghost:hover {
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-2);
+  }
+}
 
 .ms-cmd__btn {
   display: inline-flex;
   align-items: center;
   flex: none;
-  gap: 4px;
-  height: 32px;
-  padding: 0 8px;
+  gap: var(--ms-space-1);
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-2);
   border: 1px solid var(--ms-border-2);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-2);
+  background: var(--ms-bg-1);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-2xs);
   font-weight: var(--ms-fw-medium);
-  transition: background var(--ms-dur-fast) var(--ms-ease), border-color var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    border-color var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-cmd__btn:hover:not(:disabled) {
-  border-color: var(--ms-border-3);
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-1);
+    border-color: var(--ms-border-3);
+    background: var(--ms-bg-3);
+    color: var(--ms-text-1);
+  }
 }
-}
-
 
 .ms-cmd__btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
+  border-color: var(--ms-border-1);
+  background: var(--ms-bg-1);
+  color: var(--ms-text-4);
 }
 
+/* The single primary action of the footer. */
 .ms-cmd__btn--run {
-  border-color: transparent;
+  border-color: var(--ms-accent-strong);
   background: var(--ms-accent);
   color: var(--ms-accent-ink);
-  font-weight: var(--ms-fw-medium);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-cmd__btn--run:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--ms-accent-strong);
-  color: var(--ms-accent-ink);
-}
+    border-color: var(--ms-accent-strong);
+    background: var(--ms-accent-strong);
+    color: var(--ms-accent-ink);
+  }
 }
 
+.ms-cmd__btn--run:disabled {
+  border-color: var(--ms-border-1);
+  background: var(--ms-bg-3);
+  color: var(--ms-text-4);
+}
 
-/* Inline command error (above the bar, never hidden by the drawer) */
-/* In normal flow above the PyMOL> bar: a failed command grows the footer
+/* Inline command error (above the bar, never hidden by the drawer).
+   In normal flow above the PyMOL> bar: a failed command grows the footer
    instead of overlaying (and blocking) the drawer's controls. */
 .ms-cmd__error {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
-  border-top: 1px solid color-mix(in srgb, var(--ms-danger) 35%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--ms-danger) 22%, transparent);
-  background: color-mix(in srgb, var(--ms-bg-danger-soft) 84%, var(--ms-bg-1));
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-1) var(--ms-space-3);
+  background: var(--ms-bg-danger-soft);
   color: var(--ms-danger-strong);
   font-size: var(--ms-fs-xs);
-  line-height: 1.4;
+  line-height: var(--ms-lh-snug);
+}
+
+.ms-cmd__error::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--ms-tick);
+  background: var(--ms-danger);
 }
 
 .ms-cmd__error-text {
@@ -152,8 +184,8 @@
 }
 
 .ms-cmd__error-compat {
-  margin-left: 8px;
-  padding: 0 4px;
+  margin-left: var(--ms-space-2);
+  padding: 0 var(--ms-space-1);
   border: 1px solid currentColor;
   border-radius: var(--ms-radius-xs);
   font-family: var(--ms-font-mono);
@@ -170,16 +202,19 @@
   border-radius: var(--ms-radius-xs);
   color: inherit;
   opacity: 0.75;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    opacity var(--ms-dur-fast) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-cmd__error-close:hover {
-  background: var(--ms-bg-danger-soft);
-  opacity: 1;
-}
+    background: color-mix(in srgb, var(--ms-danger) 12%, transparent);
+    opacity: 1;
+  }
 }
 
-
-/* Completion popup */
+/* Completion popup: a true float, hairline ring carried by the shadow tier. */
 .ms-cmd__pop {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -190,9 +225,8 @@
   width: min(560px, calc(100vw - 20px));
   max-height: min(320px, 46vh);
   overflow: hidden;
-  border: 1px solid var(--ms-border-2);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-bg-2);
+  border-radius: var(--ms-radius-lg);
+  background: var(--ms-surface-float);
   box-shadow: var(--ms-shadow-pop);
 }
 
@@ -203,32 +237,44 @@
   flex: 1;
   min-height: 0;
   margin: 0;
-  padding: 4px;
+  padding: var(--ms-space-1);
   overflow-y: auto;
   list-style: none;
 }
 
 .ms-completion {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   width: 100%;
-  padding: 4px 8px;
+  padding: var(--ms-space-1) var(--ms-space-2);
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-2);
   text-align: left;
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-completion:hover {
-  background: var(--ms-bg-hover);
-}
+    background: var(--ms-bg-hover);
+  }
 }
 
-
+/* Active completion: accent wash plus the ruler tick on the leading edge. */
 .ms-completion.is-active {
   background: var(--ms-bg-accent-soft);
-  box-shadow: inset 2px 0 0 var(--ms-accent);
   color: var(--ms-text-1);
+}
+
+.ms-completion.is-active::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  width: var(--ms-tick);
+  border-radius: var(--ms-radius-pill);
+  background: var(--ms-accent);
 }
 
 .ms-completion__value {
@@ -248,7 +294,7 @@
 
 .ms-completion__tag {
   flex: none;
-  padding: 0 4px;
+  padding: 0 var(--ms-space-1);
   border: 1px solid var(--ms-border-2);
   border-radius: var(--ms-radius-xs);
   color: var(--ms-text-3);
@@ -270,10 +316,10 @@
 .ms-cmd__pop-foot {
   display: flex;
   flex: none;
-  gap: 12px;
-  padding: 4px 12px;
+  gap: var(--ms-space-3);
+  padding: var(--ms-space-1) var(--ms-space-3);
   border-top: 1px solid var(--ms-border-1);
-  background: var(--ms-bg-1);
+  background: var(--ms-surface-float);
   color: var(--ms-text-4);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
@@ -283,8 +329,8 @@
 .ms-history {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 4px;
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-1);
 }
 
 .ms-history__search {
@@ -303,9 +349,10 @@
 }
 
 .ms-history__item {
+  position: relative;
   display: block;
   width: 100%;
-  padding: 4px 8px;
+  padding: var(--ms-space-1) var(--ms-space-2);
   overflow: hidden;
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-2);
@@ -314,43 +361,53 @@
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
 
 .ms-history__item:focus-visible {
   background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-history__item:hover {
-  background: var(--ms-bg-accent-soft);
-  color: var(--ms-accent-strong);
-}
+  outline: none;
 }
 
+.ms-history__item:focus-visible::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  width: var(--ms-tick);
+  border-radius: var(--ms-radius-pill);
+  background: var(--ms-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-history__item:hover {
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+  }
+}
 
 .ms-history__empty {
   margin: 0;
-  padding: 8px;
+  padding: var(--ms-space-2);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
 }
 
 .ms-history__hint {
   margin: 0;
-  padding: 0 4px;
+  padding: 0 var(--ms-space-1);
   color: var(--ms-text-4);
   font-size: var(--ms-fs-2xs);
 }
 
 @media (max-width: 640px) {
   .ms-cmd__bar {
-    gap: 4px;
-    padding: 0 8px;
-  }
-
-  .ms-cmd__btn-label,
-  .ms-cmd__btn:not(.ms-cmd__btn--run) {
-    padding: 0 8px;
+    gap: var(--ms-space-1);
+    padding: 0 var(--ms-space-2);
   }
 
   .ms-cmd__btn-label {
@@ -362,8 +419,8 @@
   }
 
   .ms-cmd__pop {
-    left: 8px;
-    right: 8px;
+    left: var(--ms-space-2);
+    right: var(--ms-space-2);
     width: auto;
   }
 }

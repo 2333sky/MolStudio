@@ -146,14 +146,17 @@ function PaletteDialog() {
         if (!haystack.includes(q)) continue;
       }
       const Icon = meta.icon;
+      const unavailable = meta.availability === 'unimplemented';
       result.push({
         key: `tool-${meta.id}`,
         group: 'Tools',
         title: meta.label,
         detail: meta.description || meta.hint,
-        hint: `${meta.phase} · ${availabilityLabel(meta)}`,
+        // availabilityLabel already carries the phase for unavailable tools
+        // ("P2 · not implemented"); available rows need no badge at all.
+        hint: unavailable ? availabilityLabel(meta) : undefined,
         icon: <Icon size={16} />,
-        disabled: meta.availability === 'unimplemented',
+        disabled: unavailable,
         run: () => openToolFromPalette(meta),
       });
     }
@@ -335,9 +338,6 @@ function PaletteDialog() {
           </span>
           <span>
             <kbd className="ms-kbd">Esc</kbd> close
-          </span>
-          <span className="ms-palette__footer-note">
-            Unavailable tools are listed with their phase and reason.
           </span>
         </div>
       </div>

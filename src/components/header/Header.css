@@ -1,12 +1,18 @@
+/* App header: brand, file actions, ⌘K search, capture.
+ *
+ * Every control is a flat 28px ghost; the search field is the only boxed
+ * element and stays quieter than the content it searches. Capture is a
+ * secondary action, so it wears the same ghost treatment as Open/Save. */
+
 .ms-header {
   position: relative;
   z-index: 50;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   flex: none;
   height: var(--ms-header-h);
-  padding: 0 12px 0 12px;
+  padding: 0 var(--ms-space-3);
   background: var(--ms-bg-1);
   border-bottom: 1px solid var(--ms-border-1);
   min-width: 0;
@@ -15,7 +21,7 @@
 .ms-header__brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   flex: none;
   min-width: 0;
 }
@@ -23,12 +29,12 @@
 .ms-header__mark {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--ms-control-h);
+  height: var(--ms-control-h);
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 22%, transparent);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-accent-soft);
   color: var(--ms-accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 22%, transparent);
 }
 
 .ms-header__name {
@@ -38,28 +44,27 @@
   white-space: nowrap;
 }
 
+/* Version reads as a mono label, not a chip: no fill, no padding. */
 .ms-header__version {
-  padding: 1px 4px;
-  border-radius: var(--ms-radius-xs);
-  background: var(--ms-bg-3);
   color: var(--ms-text-3);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
-  line-height: 1.4;
+  line-height: var(--ms-lh-snug);
+  white-space: nowrap;
 }
 
 .ms-header__divider {
   flex: none;
   width: 1px;
   height: 20px;
-  margin: 0 4px;
+  margin: 0 var(--ms-space-1);
   background: var(--ms-border-1);
 }
 
 .ms-header__project {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   min-width: 0;
   max-width: 160px;
 }
@@ -92,23 +97,26 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
+  gap: var(--ms-space-1);
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-2);
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-sm);
   font-weight: var(--ms-fw-medium);
   white-space: nowrap;
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-header__btn:hover:not(:disabled) {
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-1);
-}
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-header__btn:hover:not(:disabled) {
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+  }
+}
 
 .ms-header__btn.is-active,
 .ms-header__btn[aria-expanded='true'] {
@@ -126,33 +134,38 @@
 }
 
 .ms-header__spacer {
-  flex: 1 1 12px;
-  min-width: 4px;
+  flex: 1 1 var(--ms-space-3);
+  min-width: var(--ms-space-1);
 }
 
+/* The search trigger is a quiet input-shaped button, never a primary action. */
 .ms-header__search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ms-space-2);
   flex: 0 1 340px;
   min-width: 140px;
-  height: 32px;
-  padding: 0 8px 0 12px;
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-2) 0 var(--ms-space-3);
   border: 1px solid var(--ms-border-1);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-2);
+  background: var(--ms-bg-input);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-sm);
-  transition: background var(--ms-dur-fast) var(--ms-ease), border-color var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-header__search:hover {
-  background: var(--ms-bg-3);
-  border-color: var(--ms-border-2);
-  color: var(--ms-text-2);
-}
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    border-color var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-header__search:hover {
+    background: var(--ms-bg-3);
+    border-color: var(--ms-border-2);
+    color: var(--ms-text-2);
+  }
+}
 
 .ms-header__search-label {
   flex: 1;
@@ -163,57 +176,49 @@
   white-space: nowrap;
 }
 
-.ms-header__capture {
-  color: var(--ms-accent-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 26%, transparent);
-  background: var(--ms-bg-accent-softer);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-header__capture:hover:not(:disabled) {
-  background: var(--ms-bg-accent-soft);
-  color: var(--ms-accent-strong);
-}
-}
-
-
 /* Open popover */
 .ms-open-menu {
   display: flex;
   flex-direction: column;
 }
 
-.ms-open-menu__fetch {
+.ms-open-menu .ms-open-menu__fetch {
   width: 100%;
-  padding: 12px 12px 8px;
+  padding: var(--ms-space-3) var(--ms-space-3) var(--ms-space-2);
 }
 
 .ms-open-menu__examples {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   flex-wrap: wrap;
 }
 
 .ms-open-menu__example {
   height: 20px;
-  padding: 0 8px;
+  padding: 0 var(--ms-space-2);
+  border: 1px solid var(--ms-border-1);
   border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
-  transition: background var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  line-height: 1;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-open-menu__example:hover:not(:disabled) {
-  background: var(--ms-bg-4);
-  color: var(--ms-text-1);
+    background: var(--ms-bg-4);
+    color: var(--ms-text-1);
+  }
 }
-}
-
 
 .ms-open-menu .ms-menu {
-  padding: 2px 4px 4px;
+  padding: var(--ms-space-1);
 }
 
 .ms-spin-icon {
@@ -237,7 +242,7 @@
   }
 
   .ms-header__btn {
-    padding: 0 8px;
+    padding: 0 var(--ms-space-2);
   }
 
   .ms-header__chevron {
@@ -247,8 +252,8 @@
 
 @media (max-width: 680px) {
   .ms-header {
-    gap: 4px;
-    padding: 0 8px 0 8px;
+    gap: var(--ms-space-1);
+    padding: 0 var(--ms-space-2);
   }
 
   .ms-header__divider {
@@ -256,9 +261,9 @@
   }
 
   .ms-header__search {
-    flex: 0 0 30px;
-    min-width: 32px;
-    width: 32px;
+    flex: 0 0 var(--ms-space-8);
+    min-width: var(--ms-space-8);
+    width: var(--ms-space-8);
     padding: 0;
     justify-content: center;
   }
@@ -276,7 +281,7 @@
 @media (max-width: 430px) {
   .ms-header {
     gap: 2px;
-    padding: 0 4px;
+    padding: 0 var(--ms-space-1);
   }
 }
 

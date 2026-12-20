@@ -116,7 +116,7 @@ export function SceneContextMenu({ menu }: SceneContextMenuProps) {
           {menu.hitKind}
         </span>
       </div>
-      <div className="ms-context-menu__items">
+      <div className="ms-context-menu__items ms-menu">
         {menu.actions.map((action, index) => (
           <div key={action.id}>
             {action.divider && index > 0 ? <hr className="ms-menu__divider" /> : null}

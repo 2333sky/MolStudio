@@ -33,7 +33,7 @@ export function NoRepsHint() {
         </div>
         <button
           type="button"
-          className="ms-btn ms-btn--primary ms-btn--sm ms-noreps__action"
+          className="ms-btn ms-btn--primary ms-noreps__action"
           data-testid="no-reps-show"
           onClick={() => {
             void reportOutcome(

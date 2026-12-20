@@ -39,17 +39,8 @@ export function RecipesPanel() {
       toolId="recipes"
       title="Recipes"
       icon={Sparkles}
-      note={
-        <>
-          Each run is recorded as replayable PML (Open → Export PML) and echoes the last command
-          next to PyMOL&gt;. Running a recipe is one undoable transaction.
-        </>
-      }
+      note={<>Each run is one undoable step, recorded as replayable PML (Open → Export PML).</>}
     >
-      <p className="ms-tool-panel__desc">
-        One-click scientific views compiled from standard commands into a single undo step.
-      </p>
-
       {recipes.length === 0 ? (
         <div className="ms-empty">
           <span className="ms-empty__icon">
@@ -75,7 +66,7 @@ export function RecipesPanel() {
               >
                 <header className="ms-recipe__top">
                   <span className="ms-recipe__icon" aria-hidden="true">
-                    <CategoryIcon size={16} strokeWidth={1.85} />
+                    <CategoryIcon size={16} strokeWidth={1.5} />
                   </span>
                   <div className="ms-recipe__titles">
                     <h3 className="ms-recipe__title">{recipe.title}</h3>

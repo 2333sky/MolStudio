@@ -1,4 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useEscapeLayer } from '@/app/escapeStack';
@@ -17,7 +24,15 @@ interface ModalProps {
   showCloseButton?: boolean;
 }
 
-/** Centered modal dialog: Escape layer, backdrop dismissal, focus trap, focus restore. */
+/** Exit transition budget; must match the CSS in colorCascade.css. */
+const EXIT_MS = 140;
+
+/**
+ * Centered modal dialog: Escape layer, backdrop dismissal, focus trap, focus
+ * restore. Dismissal requests play a short exit transition before the parent is
+ * asked to unmount; while exiting the dialog stops intercepting input so a new
+ * dialog can open on top of it immediately.
+ */
 export function Modal({
   title,
   subtitle,
@@ -30,8 +45,54 @@ export function Modal({
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const closeTimer = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-  useEscapeLayer(true, onClose);
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+
+  const finishClose = useCallback(() => {
+    clearCloseTimer();
+    closingRef.current = false;
+    onCloseRef.current();
+  }, [clearCloseTimer]);
+
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    const reduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      finishClose();
+      return;
+    }
+    closeTimer.current = window.setTimeout(finishClose, EXIT_MS);
+  }, [finishClose]);
+
+  const cancelClose = useCallback(() => {
+    clearCloseTimer();
+    closingRef.current = false;
+    setClosing(false);
+  }, [clearCloseTimer]);
+
+  useEffect(() => clearCloseTimer, [clearCloseTimer]);
+
+  // A different dialog swapped into this slot interrupts the exit.
+  useEffect(() => {
+    cancelClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title, className]);
+
+  useEscapeLayer(!closing, requestClose);
 
   useEffect(() => {
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -60,13 +121,15 @@ export function Modal({
   return createPortal(
     <div
       className="ms-modal-overlay"
+      data-state={closing ? 'closed' : 'open'}
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
       <div
         ref={dialogRef}
         className={classNames('ms-modal', className)}
+        data-state={closing ? 'closed' : 'open'}
         style={width ? { width: `min(${width}px, 100%)` } : undefined}
         role="dialog"
         aria-modal="true"
@@ -81,7 +144,12 @@ export function Modal({
             {subtitle ? <p className="ms-modal__subtitle">{subtitle}</p> : null}
           </div>
           {showCloseButton ? (
-            <button type="button" className="ms-icon-btn" onClick={onClose} aria-label="Close dialog">
+            <button
+              type="button"
+              className="ms-icon-btn"
+              onClick={requestClose}
+              aria-label="Close dialog"
+            >
               <X size={16} />
             </button>
           ) : null}
