@@ -2,16 +2,35 @@
 
 MolStudio 是一个基于 [Mol* 5.0.0](https://molstar.org/) 的浏览器分子可视化工作台，面向结构生物学用户提供现代 GUI 交互，同时保留可复现的 PyMOL 风格单行命令、Script 会话与 Recipes。界面采用单一浅色主题（`color-scheme: light`），默认白色背景，不提供暗色主题选项。方案与验收基线见 `docs/plan-v0.4.md`，本次集成的验证记录见 [`docs/verification.md`](docs/verification.md)。
 
-在线 Demo（GitHub Pages，随 main 更新）：<https://2333sky.github.io/MolStudio/>；历史 PR 预览保留在 `/pr4/`、`/pr5/` 子路径。
+在线演示：<https://2333sky.github.io/MolStudio/>（GitHub Pages 部署，与 main 分支同步）。
 
-## 近期更新（PR #4 / PR #5）
+## 交互参考
 
-- **PyMOL 忠实级联 C 菜单**（PR #5）：右栏 `C` 菜单完整复刻 PyMOL 开源版 `mol_color` / `all_colors` 层级——`by element / by chain / by ss / by rep / spectrum / auto` 六个方案子菜单 + 九个带三位色码的命名颜色组（reds、greens、blues、yellows、magentas、cyans、oranges、tints、grays），钻取式导航带面包屑返回与混色指示。`by ss` 采用 PyMOL `util.cbss` 语义（`ss L+''`，包含未指派 coil）；`by rep` 经新增 `session.colorRep(target, kind, color)` 只着色该表示可见原子并回显 PML。
-- **序列栏多位点选择**（PR #4/#5）：单击选中整残基，Shift+单击按锚点→点击做 PyMOL 式范围选择（`resi lo-hi`），Ctrl/Cmd+单击/链按钮**加选**多个位点；普通单击仍替换选区。
-- **着色不再破坏几何**（PR #5 修复）：投影同步拆分 mask/color 签名，颜色变化只原位更新 Mol* overpaint 层，绝不重建/删除表示细胞；连续多次 `color` 后 cartoon 等表示保持存在（E2E 断言）。
-- **L 菜单与标签**（PR #4）：复刻 PyMOL `mol_labels` 纯文本项；label 模板支持完整 printf 规格（如 `%1.2f`）。
-- **原生 Interactions**（PR #4）：经 Mol* `extensions/interactions` 原生渲染接触；Results 表新增 Angle (°) 列，可开关 3D 键长标签；ligand/cutoff/showLabels 随项目持久化。
-- **左侧工具面板高级感重设计**（PR #5，参考 ProteinIQ PDB Viewer）：分层玻璃面板、头部 accent 刻度线、渐变图标徽章、悬浮抬升选项卡、白色分段滑块、着色表达式预览、滑杆实时 accent 填充、面板配色滚动条与大写微标签分节。
+### 序列选择
+
+序列栏与命令行、3D 视图共享同一选择模型（AtomSet），操作语义如下：
+
+| 操作 | 行为 |
+| --- | --- |
+| 单击残基 | 选中整个残基，替换当前选区 |
+| Shift + 单击残基 | 以锚点残基到点击残基做范围选择（等价 `resi lo-hi`） |
+| Ctrl/Cmd + 单击残基 | 加选：将该残基并入当前选区，支持多位点选择 |
+| 单击链标识 | 选中整条链；配合 Ctrl/Cmd 为加选 |
+
+### 着色（C 菜单）
+
+右栏对象/选区的 `C` 菜单层级与开源 PyMOL `menu.py`（`mol_color` / `all_colors`）一致：
+
+- **方案子菜单**：`by element`（CPK、碳原子预设与 set 2–6）、`by chain`、`by ss`、`by rep`、`spectrum`（rainbow / b-factors / pLDDT）、`auto`。
+- **命名颜色组**：reds、greens、blues、yellows、magentas、cyans、oranges、tints、grays 共九组，逐项标注 PyMOL 三位色码与色样。
+- `by ss` 与 PyMOL `util.cbss` 等价：helix 取 `ss H`，sheet 取 `ss S`，loop 取 `ss L+''`（包含未指派的 coil 残基）。
+- `by rep` 仅着色指定表示中可见的原子，并在 Script 面板回显等价 PML 命令。
+
+着色通过原位更新 Mol* overpaint 层实现，不重建表示几何；连续执行 `color` 不影响已存在的 cartoon 等表示（E2E 回归覆盖）。
+
+### 标签（L 菜单）
+
+`L` 菜单提供与 PyMOL `mol_labels` 一致的标签项；自定义标签模板支持完整 printf 格式规格（如 `%1.2f`）。
 
 ## 启动方法
 
@@ -41,7 +60,7 @@ E2E 测试说明：
   - `1hsg.cif` SHA-256 `d2ba73b5c4be05c45275571bbb4dd042347927f91c6c05038c0df5d1ce23c268`（212,124 bytes）
 - 若本机 Playwright 自带浏览器版本缺失，会回退到 `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome` 中最新的 Chromium；也可用 `E2E_CHROMIUM_PATH` 显式指定。
 - 选择/加载 fixture 位于 `tests/fixtures/selection/`（`1ubq.pdb`、`4hhb.pdb`、人工 `alt_ins.pdb`、`dist3.pdb`、`multimodel.pdb`/`.cif`，来源与 SHA-256 见该目录 `README.md`）；固定 PyMOL oracle 与兼容等级见 [`docs/support-matrix.md`](docs/support-matrix.md)。
-- 无 GPU 环境使用 SwiftShader 软件 WebGL，真实 Mol* 渲染很慢：完整 E2E 共 29 条（8 个 spec，含阶段 6 的 Superpose/Clipping/Scenes、Script 编辑器与 PML 往返，阶段 8 的 Superpose 非恒等变换、多模型拒绝与旧项目加载回归，以及 PR #4/#5 新增的序列范围选择、级联 C 菜单、Interactions 标签/Angle 列、Ctrl/Cmd 加选与着色后 cartoon 持久化）；单次实测耗时与完整日志记在 [`docs/verification.md`](docs/verification.md) 的阶段 5–8 与 PR #5 记录；PNG 截图 1× 约 20–25 秒，2× 约 1–2 分钟。建议单进程（`workers: 1`）运行，并给 Capture 用例留足超时。
+- 无 GPU 环境使用 SwiftShader 软件 WebGL，真实 Mol* 渲染很慢：完整 E2E 共 29 条（8 个 spec），覆盖结构加载与选择语言、双鼠标预设、Measure、Pocket/Interactions（含 Angle 列与 3D 标签）、Superpose/Clipping/Scenes、Script 编辑器与 PML 往返、序列范围与加选、级联 C 菜单，以及着色后表示持久化；单次实测耗时与完整日志见 [`docs/verification.md`](docs/verification.md)。PNG 截图 1× 约 20–25 秒，2× 约 1–2 分钟。建议单进程（`workers: 1`）运行，并给 Capture 用例留足超时。
 
 ## 操作示例（§13.1 / 1HSG）
 
@@ -69,9 +88,9 @@ bg_color white
 | 能力 | 状态 | 说明 |
 | --- | --- | --- |
 | 加载本地 PDB / mmCIF、多对象 | ✅ | 稳定对象 ID（`1hsg`、`1hsg2`…），对象可独立删除；`fetch` 可从 RCSB 获取（需要网络） |
-| 选择语言（链/残基/名称/布尔/`byres`/`within`/命名选择） | ✅ | CLI、Sequence、3D 拾取、HUD、ASHLC、Recipe 共用同一 AtomSet；命名选择支持嵌套、重命名、删除；序列栏单击整残基、Shift+单击范围、Ctrl/Cmd+单击加选多位点 |
-| 表示与颜色（cartoon/sticks/spheres/surface/lines） | ✅ | `show`/`hide`/`show_as`/`as`/`color`/`set_color`；Surface 以局部补丁投影，不产生子集气泡；颜色变化只原位更新 overpaint 层，不重建表示（连续着色不丢 cartoon，E2E 断言） |
-| Selection HUD 与右栏 ASHLC / Rep Chips | ✅ | 非空选区自动出现；右侧逐行/逐表示控制独立于当前选区；`C` 菜单为 PyMOL 忠实级联（六个方案子菜单 + 九个带三位码颜色组，`by ss` 含 `ss L+''`，`by rep` 走 `colorRep`）；`L` 菜单复刻 `mol_labels` |
+| 选择语言（链/残基/名称/布尔/`byres`/`within`/命名选择） | ✅ | CLI、Sequence、3D 拾取、HUD、ASHLC、Recipe 共用同一 AtomSet；命名选择支持嵌套、重命名、删除；序列栏支持整残基、范围与多位点加选（见「交互参考」） |
+| 表示与颜色（cartoon/sticks/spheres/surface/lines） | ✅ | `show`/`hide`/`show_as`/`as`/`color`/`set_color`；Surface 以局部补丁投影，不产生子集气泡；着色原位更新 overpaint 层，不重建表示几何（E2E 回归覆盖） |
+| Selection HUD 与右栏 ASHLC / Rep Chips | ✅ | 非空选区自动出现；右侧逐行/逐表示控制独立于当前选区；`C`/`L` 菜单层级与开源 PyMOL 一致（见「交互参考」） |
 | 双鼠标预设（Modern / PyMOL Classic） | ✅ | 真实浏览器 E2E 验证 Modern 单击原生聚焦/高亮且不写 `(sele)`、空白重置、Shift+单击加入；PyMOL 单击按粒度切换 `(sele)`、250 ms 内双击回滚且不留下多余 Undo；两预设共享左拖旋转、中键/Shift+左拖平移、滚轮缩放、右键菜单 |
 | 磁吸 Measure 与类型切换 | ✅ | 工具条提供 Distance / Angle / Dihedral 分段（原生 radio、支持键盘切换、切换清空已有 picks），悬停 Cartoon 优先磁吸 `CA`；独立坐标公式单元测试覆盖距离/角度/二面角，T13 会话测试覆盖 2/3/4 picks、取消与切换，真实浏览器 E2E 通过同一拾取路径完成 Distance、3 点 Angle 与 4 点 Dihedral 并验证结果/overlay |
 | 无表示提示与 390 窄屏空态 | ✅ / ◐ | 载入对象但无可见表示时，视口居中显示 `Nothing shown yet` 卡片，`Show cartoon` 按钮经 `executeCommand('show cartoon, polymer')` 执行；工具面板打开时提示右移避让（`<900px` 暂时隐藏，关闭后恢复）。390px 空态标题自动换行完整显示，Measure 条在 480/320px 不溢出。以上由真实浏览器探针与改前/改后实拍验证，**未加入 E2E 断言** |
