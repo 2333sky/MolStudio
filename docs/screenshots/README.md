@@ -1,25 +1,27 @@
 # MolStudio UI 实拍与验证记录（feat/ui）
 
+> 本目录截图已于 2026-12-20 由 PNG 转为 WebP（cwebp q85，尺寸与画面内容不变），仅为减小仓库体积；文件名保持一致，仅扩展名变化。
+
 ## Light UI（当前主题，16a66a7）
 
-当前官方主题截图为以下 14 张 `light-*.png`（最终代码 `16a66a71a945ddd48e681690cac38a2770f4ae41`，真实 Chromium 1248 + 真实 Mol*，无 demo、无 mock，DPR 1；除 13/14 为 390×844 外均为 1440×900）。采集脚本为 `obs-molstudio/scripts/capture-light-baseline.mjs`；改前基线取自 `light-baseline/`（`21e619f`）同脚本同场景，量测与复核结论见 `obs-molstudio/reports/light-after-report.md` 与 `obs-molstudio/light-after/`。
+当前官方主题截图为以下 14 张 `light-*.webp`（最终代码 `16a66a71a945ddd48e681690cac38a2770f4ae41`，真实 Chromium 1248 + 真实 Mol*，无 demo、无 mock，DPR 1；除 13/14 为 390×844 外均为 1440×900）。采集脚本为 `obs-molstudio/scripts/capture-light-baseline.mjs`；改前基线取自 `light-baseline/`（`21e619f`）同脚本同场景，量测与复核结论见 `obs-molstudio/reports/light-after-report.md` 与 `obs-molstudio/light-after/`。
 
 | 场景 | 文件 | 视口 | 说明 |
 | --- | --- | --- | --- |
-| 空状态 | `light-01-empty-1440x900.png` | 1440×900 | 空状态与引导卡片 |
-| 载入 1HSG（无表示） | `light-02-loaded-no-reps-1440x900.png` | 1440×900 | 载入结构后的无表示提示 |
-| §13.1 脚本结果 | `light-03-section-13-1-1440x900.png` | 1440×900 | §13.1 脚本结果、cartoon + sticks 与选区 HUD |
-| 3D 右键菜单 | `light-04-context-menu-1440x900.png` | 1440×900 | 配体右键菜单 |
-| 命令面板 | `light-05-command-palette-1440x900.png` | 1440×900 | 命令面板 |
-| Lighting 面板 | `light-06-lighting-panel-1440x900.png` | 1440×900 | 单一浅色主题；White/自定义 hex 与 Reset |
-| Capture 对话框 | `light-07-capture-dialog-1440x900.png` | 1440×900 | Capture PNG（Current scene / White） |
-| Pocket 结果 | `light-08-results-pocket-1440x900.png` | 1440×900 | Pocket 工具与 Results 抽屉 |
-| Interactions 结果 | `light-09-results-interactions-1440x900.png` | 1440×900 | Ligand interactions 结果与单行 Results 头部 |
-| Recipes 面板 | `light-10-recipes-panel-1440x900.png` | 1440×900 | Recipes 面板 |
-| Measure | `light-11-measure-1440x900.png` | 1440×900 | 磁吸 CA 距离测量与 overlay |
-| Console 抽屉 | `light-12-console-drawer-1440x900.png` | 1440×900 | Console 抽屉 |
-| 390 空状态 | `light-13-empty-390x844.png` | 390×844 | 窄屏空状态 |
-| 390 载入状态 | `light-14-loaded-390x844.png` | 390×844 | 窄屏载入状态 |
+| 空状态 | `light-01-empty-1440x900.webp` | 1440×900 | 空状态与引导卡片 |
+| 载入 1HSG（无表示） | `light-02-loaded-no-reps-1440x900.webp` | 1440×900 | 载入结构后的无表示提示 |
+| §13.1 脚本结果 | `light-03-section-13-1-1440x900.webp` | 1440×900 | §13.1 脚本结果、cartoon + sticks 与选区 HUD |
+| 3D 右键菜单 | `light-04-context-menu-1440x900.webp` | 1440×900 | 配体右键菜单 |
+| 命令面板 | `light-05-command-palette-1440x900.webp` | 1440×900 | 命令面板 |
+| Lighting 面板 | `light-06-lighting-panel-1440x900.webp` | 1440×900 | 单一浅色主题；White/自定义 hex 与 Reset |
+| Capture 对话框 | `light-07-capture-dialog-1440x900.webp` | 1440×900 | Capture PNG（Current scene / White） |
+| Pocket 结果 | `light-08-results-pocket-1440x900.webp` | 1440×900 | Pocket 工具与 Results 抽屉 |
+| Interactions 结果 | `light-09-results-interactions-1440x900.webp` | 1440×900 | Ligand interactions 结果与单行 Results 头部 |
+| Recipes 面板 | `light-10-recipes-panel-1440x900.webp` | 1440×900 | Recipes 面板 |
+| Measure | `light-11-measure-1440x900.webp` | 1440×900 | 磁吸 CA 距离测量与 overlay |
+| Console 抽屉 | `light-12-console-drawer-1440x900.webp` | 1440×900 | Console 抽屉 |
+| 390 空状态 | `light-13-empty-390x844.webp` | 390×844 | 窄屏空状态 |
+| 390 载入状态 | `light-14-loaded-390x844.webp` | 390×844 | 窄屏载入状态 |
 
 ## 阶段 7：视觉与可用性收尾（MOL-24-7，当前实拍）
 
@@ -41,16 +43,16 @@
 
 | 场景 | 改前 | 改后 |
 | --- | --- | --- |
-| Superpose 应用结果 + Results 抽屉，1440×900 | `mol24-7-before-1440-superpose-result-open.png` | `mol24-7-after-1440-superpose-result-open.png` |
-| Superpose 面板滚动，1440×900 | `mol24-7-before-1440-superpose-scrolled.png` | `mol24-7-after-1440-superpose-scrolled.png` |
-| Clipping 空态/布局，1440×900 | `mol24-7-before-1440-clipping.png` | `mol24-7-after-1440-clipping.png` |
-| Scenes 面板滚动，1440×900 | `mol24-7-before-1440-scenes.png` | `mol24-7-after-1440-scenes.png` |
-| Script 抽屉，1440×900 | `mol24-7-before-1440-script.png` | `mol24-7-after-1440-script.png` |
-| More 列表，1440×900 | `mol24-7-before-1440-more.png` | `mol24-7-after-1440-more.png` |
-| Superpose 空态，1440×900 | `mol24-7-before-1440-empty-superpose.png` | `mol24-7-after-1440-empty-superpose.png` |
-| Script 抽屉，390×844 | `mol24-7-before-390-script.png` | `mol24-7-after-390-script.png` |
-| Scenes 面板，390×844 | `mol24-7-before-390-scenes.png` | `mol24-7-after-390-scenes.png` |
-| Superpose 面板，390×844 | `mol24-7-before-390-superpose.png` | `mol24-7-after-390-superpose.png` |
+| Superpose 应用结果 + Results 抽屉，1440×900 | `mol24-7-before-1440-superpose-result-open.webp` | `mol24-7-after-1440-superpose-result-open.webp` |
+| Superpose 面板滚动，1440×900 | `mol24-7-before-1440-superpose-scrolled.webp` | `mol24-7-after-1440-superpose-scrolled.webp` |
+| Clipping 空态/布局，1440×900 | `mol24-7-before-1440-clipping.webp` | `mol24-7-after-1440-clipping.webp` |
+| Scenes 面板滚动，1440×900 | `mol24-7-before-1440-scenes.webp` | `mol24-7-after-1440-scenes.webp` |
+| Script 抽屉，1440×900 | `mol24-7-before-1440-script.webp` | `mol24-7-after-1440-script.webp` |
+| More 列表，1440×900 | `mol24-7-before-1440-more.webp` | `mol24-7-after-1440-more.webp` |
+| Superpose 空态，1440×900 | `mol24-7-before-1440-empty-superpose.webp` | `mol24-7-after-1440-empty-superpose.webp` |
+| Script 抽屉，390×844 | `mol24-7-before-390-script.webp` | `mol24-7-after-390-script.webp` |
+| Scenes 面板，390×844 | `mol24-7-before-390-scenes.webp` | `mol24-7-after-390-scenes.webp` |
+| Superpose 面板，390×844 | `mol24-7-before-390-superpose.webp` | `mol24-7-after-390-superpose.webp` |
 
 ### 证据边界
 
@@ -76,18 +78,18 @@
 
 | 场景 | 改前 | 改后 |
 | --- | --- | --- |
-| Superpose 面板 1440×900 | `mol24-6-before-superpose-1440x900.png` | `mol24-6-after-superpose-1440x900.png` |
-| Superpose 面板 390×844 | `mol24-6-before-superpose-390x844.png` | `mol24-6-after-superpose-390x844.png` |
-| Superpose 预览/匹配对 1440×900 | （基线无预览功能） | `mol24-6-after-superpose-preview-1440x900.png` |
-| Superpose 预览/匹配对 390×844 | （基线无预览功能） | `mol24-6-after-superpose-preview-390x844.png` |
-| Clipping 面板 1440×900 | `mol24-6-before-clipping-1440x900.png` | `mol24-6-after-clipping-1440x900.png` |
-| Clipping 面板 390×844 | `mol24-6-before-clipping-390x844.png` | `mol24-6-after-clipping-390x844.png` |
-| Script 抽屉 1440×900 | `mol24-6-before-script-1440x900.png` | `mol24-6-after-script-1440x900.png` |
-| Script 抽屉 390×844 | `mol24-6-before-script-390x844.png` | `mol24-6-after-script-390x844.png` |
-| Script 错误/Atomic 回滚 1440×900 | （基线无脚本编辑器） | `mol24-6-after-script-error-1440x900.png` |
-| Script 错误/Atomic 回滚 390×844 | （基线无脚本编辑器） | `mol24-6-after-script-error-390x844.png` |
-| Scenes 面板 1440×900 | `mol24-6-before-scenes-1440x900.png` | `mol24-6-after-scenes-1440x900.png` |
-| Scenes 面板 390×844 | `mol24-6-before-scenes-390x844.png` | `mol24-6-after-scenes-390x844.png` |
+| Superpose 面板 1440×900 | `mol24-6-before-superpose-1440x900.webp` | `mol24-6-after-superpose-1440x900.webp` |
+| Superpose 面板 390×844 | `mol24-6-before-superpose-390x844.webp` | `mol24-6-after-superpose-390x844.webp` |
+| Superpose 预览/匹配对 1440×900 | （基线无预览功能） | `mol24-6-after-superpose-preview-1440x900.webp` |
+| Superpose 预览/匹配对 390×844 | （基线无预览功能） | `mol24-6-after-superpose-preview-390x844.webp` |
+| Clipping 面板 1440×900 | `mol24-6-before-clipping-1440x900.webp` | `mol24-6-after-clipping-1440x900.webp` |
+| Clipping 面板 390×844 | `mol24-6-before-clipping-390x844.webp` | `mol24-6-after-clipping-390x844.webp` |
+| Script 抽屉 1440×900 | `mol24-6-before-script-1440x900.webp` | `mol24-6-after-script-1440x900.webp` |
+| Script 抽屉 390×844 | `mol24-6-before-script-390x844.webp` | `mol24-6-after-script-390x844.webp` |
+| Script 错误/Atomic 回滚 1440×900 | （基线无脚本编辑器） | `mol24-6-after-script-error-1440x900.webp` |
+| Script 错误/Atomic 回滚 390×844 | （基线无脚本编辑器） | `mol24-6-after-script-error-390x844.webp` |
+| Scenes 面板 1440×900 | `mol24-6-before-scenes-1440x900.webp` | `mol24-6-after-scenes-1440x900.webp` |
+| Scenes 面板 390×844 | `mol24-6-before-scenes-390x844.webp` | `mol24-6-after-scenes-390x844.webp` |
 
 ### 证据边界
 
@@ -104,7 +106,7 @@
 - **改前**取自干净 HEAD `0cc9fa2` 的只读副本（`git archive HEAD` 到 `/tmp/molstudio-before`，Vite 5184）；**改后**取自 `feat/ui` 工作树（Vite 5183）。两端都设 `VITE_UI_DEMO=1`，同一 `?ui=<scenario>` 加载同一份 mock seed；同数据、同视口、DPR 1。
 - Playwright 无头 Chromium 1248（headless shell）真实渲染；1440×900（另 390×844 成对）。两端均以 `ignoreDefaultArgs: ['--hide-scrollbars']` 启动，截图可见真实 10px 滚动条（`body.clientWidth 292 / offsetWidth 302`）。
 - `?ui=<scenario>` 是临时 mock seed，不是 Mol* 3D 渲染；这些图只验收布局、可读性、对比度与交互呈现，**不验收 3D 场景**。
-- demo 路径删除后的默认状态另拍 `mol04b-after-app-default-1440x900.png`、`mol04b-after-app-default-390x844.png`（无 `?ui`、无 seed、无徽标）。
+- demo 路径删除后的默认状态另拍 `mol04b-after-app-default-1440x900.webp`、`mol04b-after-app-default-390x844.webp`（无 `?ui`、无 seed、无徽标）。
 
 ### 逐项变化（元素 → 属性 → 改前值 → 改后值）
 
@@ -119,16 +121,16 @@
 
 | 场景 | 改前 | 改后 |
 | --- | --- | --- |
-| `?ui=recipes` 初始 | `mol04b-before-recipes-1440x900.png` | `mol04b-after-recipes-1440x900.png` |
-| `?ui=recipes` 滚到底 | `mol04b-before-recipes-scrolled-1440x900.png` | `mol04b-after-recipes-scrolled-1440x900.png` |
-| `?ui=more` 初始 | `mol04b-before-more-1440x900.png` | `mol04b-after-more-1440x900.png` |
-| `?ui=more` 滚到底 | `mol04b-before-more-scrolled-1440x900.png` | `mol04b-after-more-scrolled-1440x900.png` |
-| `?ui=context` 右键菜单 | `mol04b-before-context-1440x900.png` | `mol04b-after-context-1440x900.png` |
-| `?ui=overview`（HUD + markers） | `mol04b-before-overview-1440x900.png` | `mol04b-after-overview-1440x900.png` |
-| `?ui=empty`（空序列提示对比度） | `mol04b-before-empty-1440x900.png` | `mol04b-after-empty-1440x900.png` |
-| `?ui=more` 390×844 | `mol04b-before-more-390x844.png` | `mol04b-after-more-390x844.png` |
+| `?ui=recipes` 初始 | `mol04b-before-recipes-1440x900.webp` | `mol04b-after-recipes-1440x900.webp` |
+| `?ui=recipes` 滚到底 | `mol04b-before-recipes-scrolled-1440x900.webp` | `mol04b-after-recipes-scrolled-1440x900.webp` |
+| `?ui=more` 初始 | `mol04b-before-more-1440x900.webp` | `mol04b-after-more-1440x900.webp` |
+| `?ui=more` 滚到底 | `mol04b-before-more-scrolled-1440x900.webp` | `mol04b-after-more-scrolled-1440x900.webp` |
+| `?ui=context` 右键菜单 | `mol04b-before-context-1440x900.webp` | `mol04b-after-context-1440x900.webp` |
+| `?ui=overview`（HUD + markers） | `mol04b-before-overview-1440x900.webp` | `mol04b-after-overview-1440x900.webp` |
+| `?ui=empty`（空序列提示对比度） | `mol04b-before-empty-1440x900.webp` | `mol04b-after-empty-1440x900.webp` |
+| `?ui=more` 390×844 | `mol04b-before-more-390x844.webp` | `mol04b-after-more-390x844.webp` |
 
-删除 demo 后的默认 app（仅改后，不带 seed）：`mol04b-after-app-default-1440x900.png`、`mol04b-after-app-default-390x844.png`。
+删除 demo 后的默认 app（仅改后，不带 seed）：`mol04b-after-app-default-1440x900.webp`、`mol04b-after-app-default-390x844.webp`。
 
 ### 实测量测（Playwright 探针，/tmp 下一次性脚本）
 
@@ -184,28 +186,28 @@ dist/assets/index-DinvEURa.js   301.77 kB │ gzip: 87.87 kB
 
 | 场景 URL | 文件 | 验收要点 |
 | --- | --- | --- |
-| `?ui=overview` | `ui-overview.png` | 整体布局：48px Header、48px 左工具轨、48px 序列栏、底 HUD（选 96 atoms / 12 res）、右侧 360px Objects & Overlays（ASHLC 字母、Rep chips、Active Overlays）、底部 PyMOL> 命令栏（42px + ghost echo） |
-| `?ui=results` | `ui-results.png` | 抽屉展开（240px）显示 Results 宽表与结果切换/CSV/Save/Show sticks/Delete；视口同时保持可用 |
-| `?ui=console` | `ui-console.png` | Console 日志、兼容性标签（EXACT）、时间戳 |
-| `?ui=script` | `ui-script.png` | Script 会话 PML 列表与 Copy 按钮 |
-| `?ui=measure` | `ui-measure.png` | 测量模式：mode strip（Distance/Pick 2 atoms）、已选 1/2 拾取、Snap 标签 `Snap → A:ASP25:CA`、X-Ray peek 指示；HUD 在测量时隐藏 |
-| `?ui=pocket` | `ui-pocket.png` | Pocket 面板（cutoff 5.0、参考配体）、Results 含 pocket 行与 category 提示、Overlay 显示 |
-| `?ui=interactions` | `ui-interactions.png` | Interactions 面板（4.0 Å）、Results 行（H-bond 等）与几何推断 caveat |
-| `?ui=recipes` | `ui-recipes.png` | Recipes 面板：两可用 + pLDDT 不可用及原因说明 |
-| `?ui=lighting` | `ui-lighting.png` | Lighting 面板 5 个预设、Dark/White 背景、自定义 hex 输入、Reset；面板内降级说明 |
-| `?ui=pick` | `ui-pick.png` | Pick 面板（粒度/集合操作）、pick mode strip；抽屉折叠 |
-| `?ui=more` | `ui-more.png` | More 搜索与 All/Available/Planned 过滤（历史基线；当时 P1 工具为占位，阶段 6 已替换为真实面板） |
-| `?ui=context` | `ui-context.png` | 3D 右键菜单（配体命中）：7 项动作、焦点在首项 |
-| `?ui=toast` | `ui-toast.png` | Toast 提示及关闭按钮 |
-| `?ui=palette` | `ui-palette.png` | 命令面板：PDB 结构/对象/工具/命令分组与相位/可用性徽标 |
-| `?ui=capture` | `ui-capture.png` | Capture PNG 对话框；mock 模式下明确显示“不生成真实图像文件”的警示 |
-| `?ui=multi` | `ui-multi.png` | 多结构状态：序列栏、Outliner 两个对象与各自链 |
-| `?ui=empty` | `ui-empty.png` | 空状态：无结构时的引导卡片、白色视口、禁用 Fit、无 demo 占位背景 |
+| `?ui=overview` | `ui-overview.webp` | 整体布局：48px Header、48px 左工具轨、48px 序列栏、底 HUD（选 96 atoms / 12 res）、右侧 360px Objects & Overlays（ASHLC 字母、Rep chips、Active Overlays）、底部 PyMOL> 命令栏（42px + ghost echo） |
+| `?ui=results` | `ui-results.webp` | 抽屉展开（240px）显示 Results 宽表与结果切换/CSV/Save/Show sticks/Delete；视口同时保持可用 |
+| `?ui=console` | `ui-console.webp` | Console 日志、兼容性标签（EXACT）、时间戳 |
+| `?ui=script` | `ui-script.webp` | Script 会话 PML 列表与 Copy 按钮 |
+| `?ui=measure` | `ui-measure.webp` | 测量模式：mode strip（Distance/Pick 2 atoms）、已选 1/2 拾取、Snap 标签 `Snap → A:ASP25:CA`、X-Ray peek 指示；HUD 在测量时隐藏 |
+| `?ui=pocket` | `ui-pocket.webp` | Pocket 面板（cutoff 5.0、参考配体）、Results 含 pocket 行与 category 提示、Overlay 显示 |
+| `?ui=interactions` | `ui-interactions.webp` | Interactions 面板（4.0 Å）、Results 行（H-bond 等）与几何推断 caveat |
+| `?ui=recipes` | `ui-recipes.webp` | Recipes 面板：两可用 + pLDDT 不可用及原因说明 |
+| `?ui=lighting` | `ui-lighting.webp` | Lighting 面板 5 个预设、Dark/White 背景、自定义 hex 输入、Reset；面板内降级说明 |
+| `?ui=pick` | `ui-pick.webp` | Pick 面板（粒度/集合操作）、pick mode strip；抽屉折叠 |
+| `?ui=more` | `ui-more.webp` | More 搜索与 All/Available/Planned 过滤（历史基线；当时 P1 工具为占位，阶段 6 已替换为真实面板） |
+| `?ui=context` | `ui-context.webp` | 3D 右键菜单（配体命中）：7 项动作、焦点在首项 |
+| `?ui=toast` | `ui-toast.webp` | Toast 提示及关闭按钮 |
+| `?ui=palette` | `ui-palette.webp` | 命令面板：PDB 结构/对象/工具/命令分组与相位/可用性徽标 |
+| `?ui=capture` | `ui-capture.webp` | Capture PNG 对话框；mock 模式下明确显示“不生成真实图像文件”的警示 |
+| `?ui=multi` | `ui-multi.webp` | 多结构状态：序列栏、Outliner 两个对象与各自链 |
+| `?ui=empty` | `ui-empty.webp` | 空状态：无结构时的引导卡片、白色视口、禁用 Fit、无 demo 占位背景 |
 
 响应式抽拍：
 
-- `ui-responsive-1024x768-overview.png`（1024×768）：右面板自动折叠为窄条，无页面溢出。
-- `ui-responsive-390x844-overview.png`、`ui-responsive-390x844-results.png`（390×844）：Header 紧凑、左轨隐藏高级工具、HUD 图标化、右面板折叠、移动端结果抽屉标题不与标签重叠；结果表格/序列 markers 在各自容器内横向滚动。
+- `ui-responsive-1024x768-overview.webp`（1024×768）：右面板自动折叠为窄条，无页面溢出。
+- `ui-responsive-390x844-overview.webp`、`ui-responsive-390x844-results.webp`（390×844）：Header 紧凑、左轨隐藏高级工具、HUD 图标化、右面板折叠、移动端结果抽屉标题不与标签重叠；结果表格/序列 markers 在各自容器内横向滚动。
 
 ## 已执行的验证
 
