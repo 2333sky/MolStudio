@@ -47,10 +47,6 @@ export function InteractionsPanel() {
             <Network size={18} />
           </span>
           <div className="ms-empty__title">No structures to analyze</div>
-          <p>
-            Interactions classifies hydrogen bonds, salt bridges and hydrophobic contacts. Open a
-            PDB structure first, then choose a cutoff.
-          </p>
           <div className="ms-empty__actions">
             <OpenStructureButton />
           </div>
@@ -64,20 +60,7 @@ export function InteractionsPanel() {
       toolId="interactions"
       title="Interactions"
       icon={Network}
-      note={
-        <>
-          Contacts are computed by Mol*&apos;s native non-covalent interaction providers and drawn
-          with its interaction visuals. The Results table lists each contact&apos;s distance and
-          donor–H···acceptor angle; toggle the label button to read bond lengths directly in 3D.
-          Missing hydrogens or protonation states can change the classification.
-        </>
-      }
     >
-      <p className="ms-tool-panel__desc">
-        Classify non-covalent contacts for the current scope — hydrogen bonds, salt bridges,
-        hydrophobic and metal contacts — rendered natively in the 3D scene.
-      </p>
-
       <div className="ms-tool-stat">
         <span className="ms-tool-stat__label">Scope</span>
         <span className="ms-tool-stat__value">{scopeLabel}</span>
@@ -111,17 +94,7 @@ export function InteractionsPanel() {
           </p>
         ) : null}
 
-        {!hasScope ? (
-          <p className="ms-hint">
-            No ligand was detected and (sele) is empty. Select a group of atoms in the viewport, or
-            load a structure that contains a ligand.
-          </p>
-        ) : (
-          <p className="ms-hint">
-            Rows appear in the Results section on the right; toggle the contact overlay with its
-            eye button.
-          </p>
-        )}
+        {!hasScope ? <p className="ms-hint">Select atoms, or load a structure with a ligand.</p> : null}
 
         <button
           type="submit"

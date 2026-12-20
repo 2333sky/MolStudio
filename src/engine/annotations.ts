@@ -1,12 +1,13 @@
 /**
- * Native Mol* annotation shapes (labels, measurement/interaction lines,
- * pocket markers). Everything here lives in the 3D scene graph — attached
- * under the structure cell — so it is rigidly fixed to the atoms: rotating,
- * zooming or panning the camera never drags or lags the annotations, exactly
- * like PyMOL's CGO/label objects and Mol*'s own interaction visuals.
+ * Native Mol* annotation shapes (labels and pocket markers). Everything here
+ * lives in the 3D scene graph — attached under the structure cell — so it is
+ * rigidly fixed to the atoms: rotating, zooming or panning the camera never
+ * drags or lags the annotations, exactly like PyMOL's CGO/label objects.
+ *
+ * Lines are deliberately absent: measurement and non-covalent interaction
+ * visuals are drawn by Mol*'s own measurement manager and interactions
+ * representation, never by hand-built line geometry.
  */
-import { LinesBuilder } from 'molstar/lib/mol-geo/geometry/lines/lines-builder.js';
-import { Lines } from 'molstar/lib/mol-geo/geometry/lines/lines.js';
 import { TextBuilder } from 'molstar/lib/mol-geo/geometry/text/text-builder.js';
 import { Text } from 'molstar/lib/mol-geo/geometry/text/text.js';
 import { SpheresBuilder } from 'molstar/lib/mol-geo/geometry/spheres/spheres-builder.js';
@@ -17,7 +18,6 @@ import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js';
 import { StateTransformer } from 'molstar/lib/mol-state/index.js';
 import { ParamDefinition as PD } from 'molstar/lib/mol-util/param-definition.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
-import { Vec3 } from 'molstar/lib/mol-math/linear-algebra.js';
 
 
 export interface AnnotationText {
@@ -27,18 +27,6 @@ export interface AnnotationText {
   z: number;
   /** Optional per-label color (defaults to a readable ink color). */
   color?: string;
-}
-
-export interface AnnotationLine {
-  ax: number;
-  ay: number;
-  az: number;
-  bx: number;
-  by: number;
-  bz: number;
-  dashed?: boolean;
-  color: string;
-  label?: string;
 }
 
 export interface AnnotationMarker {
@@ -77,34 +65,6 @@ export function buildTextShape(entries: AnnotationText[], sizeFactor = 1): Shape
   );
 }
 
-export function buildLinesShape(segments: AnnotationLine[]): Shape<Lines> | null {
-  if (segments.length === 0) return null;
-  const builder = LinesBuilder.create(segments.length * 4, segments.length);
-  const colors: Color[] = [];
-  const start = Vec3();
-  const end = Vec3();
-  segments.forEach((s, i) => {
-    Vec3.set(start, s.ax, s.ay, s.az);
-    Vec3.set(end, s.bx, s.by, s.bz);
-    if (s.dashed) {
-      // Mol*'s interaction style: short fixed-length dashes along the bond.
-      builder.addFixedLengthDashes(start, end, 0.35, i);
-    } else {
-      builder.addVec(start, end, i);
-    }
-    colors.push(hexColor(s.color, INK));
-  });
-  const geometry = builder.getLines();
-  return Shape.create(
-    'molstudio-lines',
-    segments,
-    geometry,
-    (group) => colors[group] ?? INK,
-    () => 1,
-    (group) => segments[group]?.label ?? '',
-  );
-}
-
 export function buildMarkersShape(markers: AnnotationMarker[]): Shape<Spheres> | null {
   if (markers.length === 0) return null;
   const builder = SpheresBuilder.create(markers.length * 2, markers.length);
@@ -124,18 +84,14 @@ export function buildMarkersShape(markers: AnnotationMarker[]): Shape<Spheres> |
   );
 }
 
-type AnyShape = Shape<Text> | Shape<Lines> | Shape<Spheres>;
+type AnyShape = Shape<Text> | Shape<Spheres>;
 
 function geometryUtilsFor(shape: AnyShape) {
-  if (shape.geometry.kind === 'text') return Text.Utils;
-  if (shape.geometry.kind === 'lines') return Lines.Utils;
-  return Spheres.Utils;
+  return shape.geometry.kind === 'text' ? Text.Utils : Spheres.Utils;
 }
 
 function geometryParamsFor(shape: AnyShape) {
-  if (shape.geometry.kind === 'text') return Text.Params;
-  if (shape.geometry.kind === 'lines') return Lines.Params;
-  return Spheres.Params;
+  return shape.geometry.kind === 'text' ? Text.Params : Spheres.Params;
 }
 
 const MolStudioShape = StateTransformer.builderFactory('molstudio')({

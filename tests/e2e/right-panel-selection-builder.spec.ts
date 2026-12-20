@@ -4,7 +4,6 @@ import {
   getState,
   loadStructure,
   openApp,
-  openPanel,
   runCommand,
   runScript,
 } from './helpers';
@@ -94,7 +93,6 @@ test.describe('stage 3 right panel and selection builder', () => {
   test('selection builder preview matches HUD, outliner, sequence and chain chips', async ({ page }) => {
     await openApp(page);
     await loadStructure(page);
-    await openPanel(page, 'pick');
 
     const builderRoot = builder(page);
     await expect(builderRoot).toBeVisible();
@@ -134,31 +132,23 @@ test.describe('stage 3 right panel and selection builder', () => {
     const chainB = seqBar.locator('.ms-seq__chain').filter({ hasText: /^B$/ });
     const chainA = seqBar.locator('.ms-seq__chain').filter({ hasText: /^A$/ });
     await expect(chainB).toHaveAttribute('aria-pressed', 'true');
-    await expect(chainB).toHaveAttribute(
-      'title',
-      /^Chain B · \d+\/\d+ atoms selected — click to replace, Ctrl\/Cmd\+click to add$/,
-    );
+    await expect(chainB).toHaveAttribute('title', /^Chain B · \d+\/\d+ atoms$/);
     await expect(chainA).toHaveAttribute('aria-pressed', 'false');
-    await expect(chainA).toHaveAttribute('title', /^Chain A · \d+ atoms — click to select, Ctrl\/Cmd\+click to add$/);
+    await expect(chainA).toHaveAttribute('title', /^Chain A · \d+ atoms$/);
 
-    // One undo reverts the whole apply.
+    // One undo reverts the whole apply. The builder now lives in the right
+    // panel, so its draft survives the undo instead of being torn down.
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
     await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
     await expect(chainB).toHaveAttribute('aria-pressed', 'false');
     await expect(seqBar.locator('.ms-seq__selection')).toHaveCount(0);
-
-    // Undo is an outside click, so the pinned builder panel closes (§4.2) and
-    // reopens with a fresh draft. Clearing from the pick panel's own button
-    // keeps it open so the filled clauses and preview survive the change.
-    await expect(page.getByTestId('tool-panel-host')).toBeHidden();
-    await openPanel(page, 'pick');
-    await expect(builder(page)).toBeVisible();
-    await page.getByTestId('builder-clause-0').locator('[data-builder-field="resn"]').fill('MK1');
     await expect(preview).toContainText('1 res · 45 atoms');
+
+    // Clearing from the right panel keeps the filled clauses and preview alive.
     await apply.click();
     await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(45);
-    await page.getByTestId('tool-panel-host').getByRole('button', { name: 'Clear selection' }).click();
+    await page.getByTestId('sele-clear').click();
     await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
     await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
     await expect(chainB).toHaveAttribute('aria-pressed', 'false');
@@ -201,7 +191,6 @@ test.describe('stage 3 right panel and selection builder', () => {
   test('selection builder empty, zero-match and syntax-error states', async ({ page }) => {
     await openApp(page);
     await loadStructure(page);
-    await openPanel(page, 'pick');
     const builderRoot = builder(page);
     const preview = page.getByTestId('builder-preview');
     const apply = page.getByTestId('builder-apply');
@@ -287,11 +276,11 @@ test.describe('stage 3 responsive touch layout', () => {
     expect(letterBox.y).toBeGreaterThanOrEqual(labelBox.y + labelBox.height - 1);
     await page.getByRole('button', { name: 'Collapse Objects & overlays panel' }).click();
 
-    // The pick panel and its builder stay inside the 390px viewport.
-    await openPanel(page, 'pick');
+    // The right panel's selection builder stays inside the 390px viewport.
+    await page.getByRole('button', { name: 'Expand Objects & overlays panel' }).click();
     const builderRoot = page.getByTestId('selection-builder');
     await expect(builderRoot).toBeVisible();
-    const panelBox = (await page.getByTestId('tool-panel-host').boundingBox())!;
+    const panelBox = (await page.getByTestId('right-panel').boundingBox())!;
     expect(panelBox.x).toBeGreaterThanOrEqual(0);
     expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(391);
     const builderBox = (await builderRoot.boundingBox())!;

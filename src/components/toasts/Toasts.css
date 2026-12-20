@@ -4,7 +4,7 @@
  * between them, and every card behind the front one scales by 1 + n·0.05 and
  * lifts by one step so it peeks over the card in front. Motion is a transition
  * (interruptible, retargetable), never a keyframe; a dismissed card fades out
- * before it unmounts. Tone is a 2px ruler tick on a neutral white card. */
+ * before it unmounts. A card is one hairline on white, with a 2px tone tick. */
 
 .ms-toasts {
   position: fixed;
@@ -30,9 +30,9 @@
   gap: var(--ms-space-2);
   max-width: 100%;
   padding: var(--ms-space-2) var(--ms-space-2) var(--ms-space-2) var(--ms-space-3);
-  border-radius: var(--ms-radius-md);
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-1);
-  box-shadow: var(--ms-shadow-float);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   line-height: var(--ms-lh-snug);

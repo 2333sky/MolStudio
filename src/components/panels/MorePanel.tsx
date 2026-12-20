@@ -18,6 +18,7 @@ const SCOPE_FILTERS: { id: ScopeFilter; label: string }[] = [
   { id: 'planned', label: 'Planned' },
 ];
 
+/** Catalogue groups are titled "P2 · Planned analysis"; drop the phase jargon. */
 function matchesQuery(meta: ToolMeta, query: string): boolean {
   if (!query) return true;
   const haystack = [
@@ -116,12 +117,7 @@ export function MorePanel() {
   };
 
   return (
-    <ToolPanel
-      toolId="more"
-      title="More"
-      icon={Search}
-      note={<>Search covers the full catalogue, including the tools on the left rail.</>}
-    >
+    <ToolPanel toolId="more" title="More" icon={Search}>
       <div className="ms-more-filters">
         <label className="ms-search-box">
           <Search size={16} aria-hidden="true" />
@@ -156,7 +152,6 @@ export function MorePanel() {
             <Search size={16} />
           </span>
           <div className="ms-empty__title">No matching tools</div>
-          <p>Try a different keyword or clear the filters.</p>
           <div className="ms-empty__actions">
             <button type="button" className="ms-btn ms-btn--sm" onClick={resetFilters}>
               Clear filters
@@ -178,6 +173,7 @@ export function MorePanel() {
                       className={classNames('ms-more-item', !available && 'is-unavailable')}
                       data-more-id={meta.id}
                       data-more-availability={meta.availability}
+                      title={meta.description}
                     >
                       <span className="ms-more-item__icon" aria-hidden="true">
                         <Icon size={16} strokeWidth={1.5} />
@@ -186,15 +182,11 @@ export function MorePanel() {
                         <div className="ms-more-item__head">
                           <span className="ms-more-item__label">{meta.label}</span>
                           {available ? null : (
-                            <span
-                              className="ms-badge"
-                              title="Planned P2/P3 analysis; not implemented in this build."
-                            >
+                            <span className="ms-badge" title="Not available yet">
                               Planned
                             </span>
                           )}
                         </div>
-                        <p className="ms-more-item__desc">{meta.description}</p>
                       </div>
                       {available ? (
                         <button

@@ -31,9 +31,6 @@
   place-items: center;
   width: var(--ms-control-h);
   height: var(--ms-control-h);
-  border: 1px solid color-mix(in srgb, var(--ms-accent) 22%, transparent);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-accent-soft);
   color: var(--ms-accent);
 }
 
@@ -83,7 +80,6 @@
   height: 6px;
   border-radius: 50%;
   background: var(--ms-warning);
-  box-shadow: 0 0 0 2px var(--ms-bg-warning-soft);
 }
 
 .ms-header__group {
@@ -184,7 +180,7 @@
 
 .ms-open-menu .ms-open-menu__fetch {
   width: 100%;
-  padding: var(--ms-space-3) var(--ms-space-3) var(--ms-space-2);
+  padding: var(--ms-space-2) var(--ms-space-2) var(--ms-space-1);
 }
 
 .ms-open-menu__examples {
@@ -194,31 +190,44 @@
   flex-wrap: wrap;
 }
 
+/* Example ids are plain mono text, not chips: no border, no fill. */
 .ms-open-menu__example {
   height: 20px;
-  padding: 0 var(--ms-space-2);
-  border: 1px solid var(--ms-border-1);
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
-  background: var(--ms-bg-3);
-  color: var(--ms-text-2);
+  color: var(--ms-text-3);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
   line-height: 1;
   transition:
     background var(--ms-dur-fast) var(--ms-ease),
-    color var(--ms-dur-fast) var(--ms-ease),
-    transform var(--ms-dur) var(--ms-ease);
+    color var(--ms-dur-fast) var(--ms-ease);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .ms-open-menu__example:hover:not(:disabled) {
-    background: var(--ms-bg-4);
+    background: var(--ms-bg-hover);
     color: var(--ms-text-1);
   }
 }
 
 .ms-open-menu .ms-menu {
   padding: var(--ms-space-1);
+}
+
+.ms-open-menu .ms-menu__detail {
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+}
+
+/* Touch: the example ids stay tappable (base.css sets the 40px floor for the
+ * shared controls; these are header-owned). */
+@media (max-width: 640px), (pointer: coarse) {
+  .ms-open-menu__example {
+    min-width: 44px;
+    min-height: 40px;
+    height: auto;
+  }
 }
 
 .ms-spin-icon {

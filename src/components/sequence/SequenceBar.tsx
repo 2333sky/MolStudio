@@ -1,5 +1,4 @@
 import { useRef } from 'react';
-import { Activity } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
@@ -87,19 +86,20 @@ export function SequenceBar() {
   return (
     <section
       className={classNames('ms-seq', activeTool === 'sequence' && 'is-focused')}
-      aria-label="Sequence and 1D analysis track"
+      aria-label="Sequence"
       data-testid="sequence-bar"
     >
       <div className="ms-seq__head">
-        <span className="ms-seq__badge">
-          <Activity size={16} />
-          1D
+        <span
+          className="ms-seq__title"
+          title="Click a residue to select it · Shift+click for a range · Ctrl/⌘+click to add"
+        >
+          Sequence
         </span>
-        <span className="ms-seq__title">Sequence</span>
 
         <div className="ms-seq__objects">
           {objects.length === 0 ? (
-            <span className="ms-seq__empty">No structure loaded — chain map appears after fetch or load.</span>
+            <span className="ms-seq__empty">No structure loaded</span>
           ) : (
             objects.map((object) => (
               <div className="ms-seq__object" key={object.id}>
@@ -114,8 +114,8 @@ export function SequenceBar() {
                   const atomCount = chainSummary?.atomCount ?? 0;
                   const selectedAtomCount = chainSummary?.selectedAtomCount ?? 0;
                   const title = active
-                    ? `Chain ${chain} · ${selectedAtomCount}/${atomCount} atoms selected — click to replace, Ctrl/Cmd+click to add`
-                    : `Chain ${chain} · ${atomCount} atoms — click to select, Ctrl/Cmd+click to add`;
+                    ? `Chain ${chain} · ${selectedAtomCount}/${atomCount} atoms`
+                    : `Chain ${chain} · ${atomCount} atoms`;
                   return (
                     <button
                       key={chain}
@@ -140,7 +140,7 @@ export function SequenceBar() {
           <button
             type="button"
             className="ms-seq__selection"
-            title="Current selection — click to focus"
+            title="Focus the selection"
             onClick={() => {
               const target: TargetRef = { kind: 'current-selection' };
               void safeCall(() => studioApi.focusTarget(target), 'Focus selection');
@@ -163,7 +163,7 @@ export function SequenceBar() {
                   <button
                     type="button"
                     className="ms-seq__row-chain"
-                    title={`Select chain ${seq.chain} (Ctrl/Cmd+click to add)`}
+                    title={`Chain ${seq.chain}`}
                     onClick={(event) => selectChain(seq.objectId, seq.chain, event.ctrlKey || event.metaKey)}
                   >
                     {seq.chain}
@@ -186,7 +186,7 @@ export function SequenceBar() {
                           )}
                           aria-label={`${residue.resn} ${seq.chain}:${residue.resi}`}
                           aria-pressed={residue.selected}
-                          title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select, Shift+click for range, Ctrl/Cmd+click to add`}
+                          title={`${residue.resn} ${seq.chain}:${residue.resi}`}
                           onClick={(event) =>
                             selectResidue(
                               seq.objectId,
@@ -210,7 +210,7 @@ export function SequenceBar() {
         </div>
       ) : (
         <div className="ms-seq__track ms-seq__track--empty" data-testid="sequence-empty">
-          Residue sequences appear here once a structure is loaded.
+          No sequence yet
         </div>
       )}
     </section>

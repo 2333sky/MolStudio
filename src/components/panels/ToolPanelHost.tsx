@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { useEscapeLayer } from '@/app/escapeStack';
+import { RailExtensionPanel, getRailExtension } from '@/app/railExtensions';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { InteractionsPanel } from './InteractionsPanel';
 import { LightingPanel } from './LightingPanel';
@@ -59,9 +60,20 @@ export function ToolPanelHost() {
     case 'scenes':
       content = <ScenesPanel />;
       break;
-    default:
-      // ToolIds outside the switch have no panel of their own (e.g. `sasa`).
-      return null;
+    default: {
+      // ToolIds outside the switch have no panel of their own (e.g. `sasa`),
+      // but a rail extension may have registered one under its own id.
+      const extension = getRailExtension(toolPanel);
+      if (!extension?.panel) return null;
+      content = (
+        <div className="ms-tool-panel-host__ext" data-tool-panel={toolPanel}>
+          <RailExtensionPanel
+            extension={extension}
+            onClose={() => studioApi.openToolPanel(null)}
+          />
+        </div>
+      );
+    }
   }
 
   return (

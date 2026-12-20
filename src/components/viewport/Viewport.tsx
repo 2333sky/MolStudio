@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Check,
-  ChevronDown,
   Eye,
   LoaderCircle,
   Magnet,
   Maximize2,
-  MousePointer2,
+  Mouse,
   X,
 } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
@@ -77,9 +76,6 @@ export function Viewport() {
   const lighting = useStudio((state) => state.lighting);
   const contextMenu = useStudio((state) => state.contextMenu);
 
-  const pickGranularity = useStudio((state) => state.pickGranularity);
-  const pickMode = useStudio((state) => state.pickMode);
-
   const [mountError, setMountError] = useState<string | null>(null);
   const [mouseAnchor, setMouseAnchor] = useState<HTMLElement | null>(null);
   const [fetchPending, setFetchPending] = useState(false);
@@ -145,7 +141,6 @@ export function Viewport() {
 
   const requiredPicks = MEASURE_REQUIRED[measureKind] ?? 2;
   const selectedColor = backgroundStyle(lighting.background);
-  const showHint = activeTool !== 'measure' && activeTool !== 'pick';
   const showWaiting = !viewerReady;
   const showEmpty = viewerReady && objects.length === 0;
 
@@ -161,19 +156,6 @@ export function Viewport() {
       <div id="molstudio-viewport" ref={containerRef} className="ms-viewport__canvas" />
 
       <div className="ms-viewport__top">
-        {activeTool === 'pick' ? (
-          <div className="ms-mode-strip" role="status" aria-live="polite">
-            <span className="ms-mode-strip__dot" aria-hidden="true" />
-            <span className="ms-mode-strip__title">Pick mode</span>
-            <span className="ms-mode-strip__detail">
-              {pickGranularity} · {pickMode}
-            </span>
-            <span className="ms-mode-strip__hint">
-              Click in 3D to select, <kbd className="ms-kbd">Esc</kbd> to exit
-            </span>
-          </div>
-        ) : null}
-
         {activeTool === 'measure' ? (
           <div className="ms-measure-strip" role="status" aria-live="polite" data-testid="measure-strip">
             <div className="ms-measure-strip__row">
@@ -320,12 +302,6 @@ export function Viewport() {
 
       <NoRepsHint />
 
-      {showHint ? (
-        <div className="ms-viewport__hint" aria-hidden="true">
-          Drag to rotate · Shift-drag to pan · Wheel to zoom
-        </div>
-      ) : null}
-
       <div className="ms-viewport__controls" role="group" aria-label="View controls">
         <button
           type="button"
@@ -333,16 +309,14 @@ export function Viewport() {
           aria-haspopup="menu"
           aria-expanded={Boolean(mouseAnchor)}
           aria-label={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
-          title="Mouse preset"
+          title={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
           data-testid="mouse-preset"
           onClick={(event) => {
             const button = event.currentTarget;
             setMouseAnchor((anchor) => (anchor ? null : button));
           }}
         >
-          <MousePointer2 size={16} />
-          <span className="ms-vp-btn__label">Mouse: {MOUSE_PRESET_LABEL[profile.mousePreset]}</span>
-          <ChevronDown size={16} className="ms-vp-btn__chevron" />
+          <Mouse size={16} />
         </button>
         <button
           type="button"
@@ -353,7 +327,6 @@ export function Viewport() {
           onClick={handleFit}
         >
           <Maximize2 size={16} />
-          <span className="ms-vp-btn__label">Fit</span>
         </button>
       </div>
 
@@ -399,9 +372,6 @@ export function Viewport() {
               );
             })}
           </div>
-          <p className="ms-hud__menu-note">
-            Switch applies immediately · PyMOL double-click focus window: 250 ms.
-          </p>
         </Popover>
       ) : null}
 

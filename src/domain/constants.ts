@@ -247,6 +247,10 @@ export const REP_INFO: RepInfo[] = [
   { kind: 'spheres', label: 'Spheres', hint: 'Atoms as space-filling spheres' },
   { kind: 'surface', label: 'Surface', hint: 'Molecular surface (full-context patch)' },
   { kind: 'lines', label: 'Lines', hint: 'Bond lines' },
+  { kind: 'ribbon', label: 'Ribbon', hint: 'Polymer backbone ribbon (approximate: backbone cylinders)' },
+  { kind: 'labels', label: 'Labels', hint: 'Atom labels (text comes from the label command)' },
+  { kind: 'dots', label: 'Dots', hint: 'Atom dots (approximate: one point per atom)' },
+  { kind: 'mesh', label: 'Mesh', hint: 'Wireframe molecular surface' },
 ];
 
 /**
@@ -259,6 +263,10 @@ export const REP_COLOR_SETTINGS: Record<RepKind, string> = {
   spheres: 'sphere_color',
   surface: 'surface_color',
   lines: 'line_color',
+  ribbon: 'ribbon_color',
+  labels: 'label_color',
+  dots: 'dot_color',
+  mesh: 'mesh_color',
 };
 
 export const REP_LABEL: Record<RepKind, string> = {
@@ -267,6 +275,10 @@ export const REP_LABEL: Record<RepKind, string> = {
   spheres: 'Spheres',
   surface: 'Surface',
   lines: 'Lines',
+  ribbon: 'Ribbon',
+  labels: 'Labels',
+  dots: 'Dots',
+  mesh: 'Mesh',
 };
 
 export const LIGHTING_PRESETS: { id: LightingPreset; label: string; hint: string }[] = [

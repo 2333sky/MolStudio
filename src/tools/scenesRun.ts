@@ -13,7 +13,8 @@ import type { RepKind } from '../domain/types';
 export function snapshotScene(state: DomainState, name: string, rawCamera: unknown): SceneRecord {
   const objects: Record<string, SceneObjectStyle> = {};
   for (const obj of state.objects) {
-    const masks: Record<RepKind, string[]> = { cartoon: [], sticks: [], spheres: [], surface: [], lines: [] };
+    // Built from REP_KINDS so representations added later are always captured.
+    const masks = Object.fromEntries(REP_KINDS.map((kind) => [kind, [] as string[]])) as Record<RepKind, string[]>;
     const mask = state.masks.get(obj.id);
     if (mask) {
       for (const kind of REP_KINDS) masks[kind] = [...(mask[kind] ?? [])].sort();
@@ -28,6 +29,7 @@ export function snapshotScene(state: DomainState, name: string, rawCamera: unkno
       colors: Object.fromEntries(state.colors.get(obj.id) ?? []),
       labels: Object.fromEntries(state.labels.get(obj.id) ?? []),
       ...(Object.keys(repColors).length ? { repColors } : {}),
+      ...(state.objectColors.has(obj.id) ? { objectColor: state.objectColors.get(obj.id) as string } : {}),
     };
   }
   return {
@@ -86,6 +88,8 @@ export function applySceneToState(state: DomainState, scene: SceneRecord): void 
     for (const [key, value] of Object.entries(style.labels)) if (live.byKey.has(key)) labels.set(key, value);
     if (labels.size) state.labels.set(objectId, labels);
     else state.labels.delete(objectId);
+    if (style.objectColor) state.objectColors.set(objectId, style.objectColor);
+    else state.objectColors.delete(objectId);
     state.repColors.delete(objectId);
     for (const kind of REP_KINDS) {
       const overrides = style.repColors?.[kind];

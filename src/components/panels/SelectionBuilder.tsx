@@ -636,7 +636,6 @@ export function SelectionBuilder() {
               spellCheck={false}
               autoComplete='off'
               aria-invalid={saveError ? true : undefined}
-              aria-describedby='builder-sel-hint'
               onChange={(event) => {
                 setSaveName(event.target.value);
                 if (saveError) setSaveError(null);
@@ -647,11 +646,7 @@ export function SelectionBuilder() {
                 <CircleAlert size={16} aria-hidden='true' />
                 <span>{saveError}</span>
               </p>
-            ) : (
-              <p className='ms-hint' id='builder-sel-hint'>
-                Saved as a reusable named selection; atoms stay in the structure.
-              </p>
-            )}
+            ) : null}
             <div className='ms-panel-form__actions'>
               <button
                 type='button'

@@ -1,11 +1,14 @@
 import type { StudioViewState } from '@/domain/types';
 import { PYMOL_COLOR_SWATCHES, REP_INFO } from '@/domain/constants';
+import { COLOR_THEMES } from '@/tools/colorThemes';
 
 /**
  * UI-side completion catalogue mirroring docs/plan-v0.4.md §7.1 and §17.1.
  * The engine's CommandRegistry is the execution authority; this catalogue only
  * drives completion candidates (command, argument position, selection/object/
- * colour context). Unknown commands produce no candidates and are executed
+ * colour context) and the help shown while typing (`syntax` + `example` mirror
+ * the registry `usage` string exactly — src/tests/unit/command-bar.dom.test.tsx
+ * asserts that). Unknown commands produce no candidates and are executed
  * verbatim so the engine can report a proper error.
  */
 
@@ -13,66 +16,426 @@ type ArgKind =
   | 'none'
   | 'pdb'
   | 'selection'
+  | 'nameOrSelection'
   | 'rep'
   | 'color'
+  | 'palette'
   | 'bgcolor'
   | 'name'
   | 'number'
-  | 'property';
+  | 'property'
+  | 'command'
+  | 'choice';
+
+interface ArgChoice {
+  value: string;
+  detail: string;
+}
 
 interface CommandSpec {
   name: string;
   stage: 'P0' | 'P1' | 'EXT';
   summary: string;
+  /** Exact input format — mirrors the handler's own `Usage:` string. */
+  syntax: string;
+  /** One concrete line the handler accepts, shown next to the format. */
+  example: string;
   args: ArgKind[];
+  /** Fixed values offered for a `choice` argument position. */
+  choices?: ArgChoice[];
+  /** Registered, but the handler only reports "not available in this build". */
+  unsupported?: boolean;
 }
 
 const P1_PROPERTIES = ['stick_radius', 'orthoscopic', 'bg_rgb'];
+/** Atom-level `<rep>_color` settings accepted by `set` / `unset`. */
+const REP_COLOR_PROPERTIES = [
+  'cartoon_color',
+  'stick_color',
+  'sphere_color',
+  'surface_color',
+  'line_color',
+  'ribbon_color',
+  'label_color',
+  'dot_color',
+  'mesh_color',
+];
 
 export const COMMAND_SPECS: CommandSpec[] = [
-  { name: 'fetch', stage: 'P0', summary: 'Fetch a structure from RCSB by PDB ID', args: ['pdb'] },
-  { name: 'load', stage: 'P0', summary: 'Load a local PDB / mmCIF file', args: ['none'] },
-  { name: 'select', stage: 'P0', summary: 'Save the current selection as a named selection', args: ['name', 'selection'] },
-  { name: 'deselect', stage: 'P0', summary: 'Clear the current selection', args: ['selection'] },
-  { name: 'count_atoms', stage: 'P0', summary: 'Count atoms in a selection', args: ['selection'] },
-  { name: 'show', stage: 'P0', summary: 'Show a representation on a selection', args: ['rep', 'selection'] },
-  { name: 'hide', stage: 'P0', summary: 'Hide a representation on a selection', args: ['rep', 'selection'] },
-  { name: 'show_as', stage: 'P0', summary: 'Replace representations with a single one', args: ['rep', 'selection'] },
-  { name: 'as', stage: 'P0', summary: 'Alias of show_as', args: ['rep', 'selection'] },
-  { name: 'color', stage: 'P0', summary: 'Apply a color to a selection', args: ['color', 'selection'] },
-  { name: 'set_color', stage: 'P0', summary: 'Define a custom color', args: ['name'] },
-  { name: 'zoom', stage: 'P0', summary: 'Zoom the camera to a selection', args: ['selection', 'number'] },
-  { name: 'center', stage: 'P0', summary: 'Center the camera on a selection', args: ['selection'] },
-  { name: 'reset', stage: 'P0', summary: 'Reset the camera', args: [] },
-  { name: 'bg_color', stage: 'P0', summary: 'Set the viewport background color', args: ['bgcolor'] },
-  { name: 'enable', stage: 'P0', summary: 'Enable visibility of a target', args: ['selection'] },
-  { name: 'disable', stage: 'P0', summary: 'Disable visibility of a target', args: ['selection'] },
-  { name: 'delete', stage: 'P0', summary: 'Delete an object, selection, measurement or overlay', args: ['selection'] },
-  { name: 'set_name', stage: 'P0', summary: 'Rename a selection', args: ['name', 'selection'] },
-  { name: 'label', stage: 'P0', summary: 'Show or clear labels on a selection', args: ['selection', 'name'] },
-  { name: 'distance', stage: 'P0', summary: 'Create a distance measurement', args: ['name', 'selection', 'selection'] },
-  { name: 'angle', stage: 'P0', summary: 'Create an angle measurement', args: ['name', 'selection', 'selection', 'selection'] },
-  { name: 'dihedral', stage: 'P0', summary: 'Create a dihedral measurement', args: ['name', 'selection', 'selection', 'selection', 'selection'] },
-  { name: 'png', stage: 'P0', summary: 'Render the current viewport to PNG', args: ['name'] },
-  { name: 'help', stage: 'P0', summary: 'Show command help', args: ['none'] },
-  { name: 'undo', stage: 'P0', summary: 'Undo the last committed command', args: [] },
-  { name: 'redo', stage: 'P0', summary: 'Redo the last undone command', args: [] },
-  { name: 'set', stage: 'P1', summary: 'Set a whitelisted PyMOL setting (stick_radius, orthoscopic, bg_rgb)', args: ['property'] },
-  { name: 'unset', stage: 'P1', summary: 'Reset a whitelisted setting', args: ['property'] },
-  { name: 'clip', stage: 'P1', summary: 'Set clipping (off/near/far/slab)', args: [] },
-  { name: 'orient', stage: 'P1', summary: 'Not available in this build', args: ['selection'] },
-  { name: 'scene', stage: 'P1', summary: 'Store, recall, rename, delete or list scenes', args: ['name'] },
-  { name: 'view', stage: 'P1', summary: 'Not available in this build', args: ['name'] },
-  { name: 'save', stage: 'P1', summary: 'Not available in this build', args: ['name'] },
-  { name: 'align', stage: 'P1', summary: 'Not available in this build', args: ['selection', 'selection'] },
-  { name: 'superpose', stage: 'EXT', summary: 'Rigid-fit mobile onto reference by sequence matching (MolStudio extension)', args: ['name', 'name'] },
-  { name: 'interactions', stage: 'EXT', summary: 'Analyze ligand interactions (MolStudio extension)', args: ['selection'] },
-  { name: 'pocket', stage: 'EXT', summary: 'Compute a binding pocket around a selection (MolStudio extension)', args: ['selection'] },
-  { name: 'style', stage: 'EXT', summary: 'Apply a scene style preset (MolStudio extension)', args: [] },
-  { name: 'h_add', stage: 'EXT', summary: 'Add hydrogens (pH 7 templates + valence rules, MolStudio extension)', args: ['selection'] },
+  {
+    name: 'fetch',
+    stage: 'P0',
+    summary: 'Fetch a structure from RCSB by PDB ID',
+    syntax: 'fetch <pdbId|url>',
+    example: 'fetch 1hsg',
+    args: ['pdb'],
+  },
+  {
+    name: 'load',
+    stage: 'P0',
+    summary: 'Load a local PDB / mmCIF file (no argument opens the picker)',
+    syntax: 'load [url]',
+    example: 'load https://files.rcsb.org/download/1ubq.pdb',
+    args: ['none'],
+  },
+  {
+    name: 'select',
+    stage: 'P0',
+    summary: 'Select atoms; with a name it also saves a named selection',
+    syntax: 'select [name,] selection',
+    example: 'select pocket, resn MK1',
+    args: ['nameOrSelection', 'selection'],
+  },
+  {
+    name: 'deselect',
+    stage: 'P0',
+    summary: 'Clear the current selection (no argument or "all" clears it)',
+    syntax: 'deselect [selection|all]',
+    example: 'deselect all',
+    args: ['selection'],
+  },
+  {
+    name: 'count_atoms',
+    stage: 'P0',
+    summary: 'Count atoms in a selection (defaults to all atoms)',
+    syntax: 'count_atoms [selection]',
+    example: 'count_atoms polymer',
+    args: ['selection'],
+  },
+  {
+    name: 'show',
+    stage: 'P0',
+    summary: 'Show a representation on a selection',
+    syntax: 'show <cartoon|sticks|spheres|surface|lines|ribbon|labels|dots|mesh>[, <selection>]',
+    example: 'show cartoon, polymer',
+    args: ['rep', 'selection'],
+  },
+  {
+    name: 'hide',
+    stage: 'P0',
+    summary: 'Hide a representation, or everything, on a selection',
+    syntax: 'hide <representation|everything>[, <selection>]',
+    example: 'hide everything',
+    args: ['rep', 'selection'],
+  },
+  {
+    name: 'show_as',
+    stage: 'P0',
+    summary: 'Replace representations with a single one',
+    syntax: 'show_as <representation>[, <selection>]',
+    example: 'show_as sticks, resn MK1',
+    args: ['rep', 'selection'],
+  },
+  {
+    name: 'as',
+    stage: 'P0',
+    summary: 'Alias of show_as',
+    syntax: 'as <representation>[, <selection>]',
+    example: 'as sticks, resn MK1',
+    args: ['rep', 'selection'],
+  },
+  {
+    name: 'color',
+    stage: 'P0',
+    summary: 'Apply a color or theme to a selection',
+    syntax: 'color <color|theme>[, <selection>]',
+    example: 'color yellow, resn MK1',
+    args: ['color', 'selection'],
+  },
+  {
+    name: 'color_deep',
+    stage: 'P0',
+    summary: 'Like color, but first drops the per-representation color overrides',
+    syntax: 'color_deep <color|theme>[, <selection>]',
+    example: 'color_deep chain',
+    args: ['color', 'selection'],
+  },
+  {
+    name: 'set_color',
+    stage: 'P0',
+    summary: 'Define a custom named color',
+    syntax: 'set_color <name>, [r, g, b] | #rrggbb | <color>',
+    example: 'set_color brand, [0.20, 0.45, 0.90]',
+    args: ['name', 'palette'],
+  },
+  {
+    name: 'set_object_color',
+    stage: 'P0',
+    summary: 'Set only the object-level color; uncolored atoms inherit it',
+    syntax: 'set_object_color <object>, <color|none|-1>',
+    example: 'set_object_color 1hsg, red',
+    args: ['name', 'color'],
+  },
+  {
+    name: 'zoom',
+    stage: 'P0',
+    summary: 'Zoom the camera to a selection (buffer in Å)',
+    syntax: 'zoom [selection[, buffer]]',
+    example: 'zoom resn MK1, 4',
+    args: ['selection', 'number'],
+  },
+  {
+    name: 'center',
+    stage: 'P0',
+    summary: 'Center the camera on a selection without changing zoom',
+    syntax: 'center [selection]',
+    example: 'center chain A',
+    args: ['selection'],
+  },
+  {
+    name: 'reset',
+    stage: 'P0',
+    summary: 'Reset the camera',
+    syntax: 'reset',
+    example: 'reset',
+    args: [],
+  },
+  {
+    name: 'bg_color',
+    stage: 'P0',
+    summary: 'Set the viewport background color',
+    syntax: 'bg_color <white|color>',
+    example: 'bg_color white',
+    args: ['bgcolor'],
+  },
+  {
+    name: 'enable',
+    stage: 'P0',
+    summary: 'Enable visibility of a target',
+    syntax: 'enable <object|selection>',
+    example: 'enable 1hsg',
+    args: ['selection'],
+  },
+  {
+    name: 'disable',
+    stage: 'P0',
+    summary: 'Disable visibility of a target',
+    syntax: 'disable <object|selection>',
+    example: 'disable 1hsg',
+    args: ['selection'],
+  },
+  {
+    name: 'delete',
+    stage: 'P0',
+    summary: 'Delete an object, selection, measurement or overlay',
+    syntax: 'delete <object|named selection|measurement>',
+    example: 'delete 1hsg',
+    args: ['selection'],
+  },
+  {
+    name: 'set_name',
+    stage: 'P0',
+    summary: 'Rename an object or named selection',
+    syntax: 'set_name <old>, <new>',
+    example: 'set_name 1hsg, hiv_protease',
+    args: ['name', 'name'],
+  },
+  {
+    name: 'label',
+    stage: 'P0',
+    summary: 'Show or clear labels on a selection ("" clears)',
+    syntax: 'label <selection>, <format>',
+    example: 'label polymer, resn+resi',
+    args: ['selection', 'name'],
+  },
+  {
+    name: 'distance',
+    stage: 'P0',
+    summary: 'Create a distance measurement in Å',
+    syntax: 'distance [name,] <selection1>, <selection2>',
+    example: 'distance resi 25 and name CA, resi 30 and name CA',
+    args: ['nameOrSelection', 'selection', 'selection'],
+  },
+  {
+    name: 'angle',
+    stage: 'P0',
+    summary: 'Create an angle measurement (one atom per selection)',
+    syntax: 'angle [name,] <selection1>, <selection2>, <selection3>',
+    example: 'angle resi 25 and name N, resi 25 and name CA, resi 25 and name C',
+    args: ['nameOrSelection', 'selection', 'selection', 'selection'],
+  },
+  {
+    name: 'dihedral',
+    stage: 'P0',
+    summary: 'Create a dihedral measurement (one atom per selection)',
+    syntax: 'dihedral [name,] <selection1>, <selection2>, <selection3>, <selection4>',
+    example:
+      'dihedral resi 25 and name N, resi 25 and name CA, resi 25 and name C, resi 25 and name O',
+    args: ['nameOrSelection', 'selection', 'selection', 'selection', 'selection'],
+  },
+  {
+    name: 'png',
+    stage: 'P0',
+    summary: 'Render the current viewport to PNG',
+    syntax: 'png [filename]',
+    example: 'png figure1.png',
+    args: ['name'],
+  },
+  {
+    name: 'help',
+    stage: 'P0',
+    summary: 'Show command help',
+    syntax: 'help [command]',
+    example: 'help color',
+    args: ['command'],
+  },
+  {
+    name: 'undo',
+    stage: 'P0',
+    summary: 'Undo the last committed command',
+    syntax: 'undo',
+    example: 'undo',
+    args: [],
+  },
+  {
+    name: 'redo',
+    stage: 'P0',
+    summary: 'Redo the last undone command',
+    syntax: 'redo',
+    example: 'redo',
+    args: [],
+  },
+  {
+    name: 'set',
+    stage: 'P1',
+    summary: 'Set a whitelisted PyMOL setting or a <rep>_color override',
+    syntax:
+      'set <stick_radius|orthoscopic|bg_rgb>, <value> | set <cartoon_color|stick_color|sphere_color|surface_color|line_color|ribbon_color|label_color|dot_color|mesh_color>, <color|-1>[, <selection>]',
+    example: 'set stick_radius, 0.3',
+    args: ['property', 'palette', 'selection'],
+  },
+  {
+    name: 'unset',
+    stage: 'P1',
+    summary: 'Reset a whitelisted setting or drop a <rep>_color override',
+    syntax:
+      'unset <stick_radius|orthoscopic|bg_rgb> | unset <cartoon_color|stick_color|sphere_color|surface_color|line_color|ribbon_color|label_color|dot_color|mesh_color>[, <selection>]',
+    example: 'unset stick_radius',
+    args: ['property', 'selection'],
+  },
+  {
+    name: 'clip',
+    stage: 'P1',
+    summary: 'Set clipping (off/near/far/slab); distances in Å',
+    syntax: 'clip off | clip near|far, <distance> | clip slab, <near>, <far>',
+    example: 'clip slab, 20, 60',
+    args: ['choice'],
+    choices: [
+      { value: 'off', detail: 'Disable clipping' },
+      { value: 'near', detail: 'Clip the near plane: clip near, <distance>' },
+      { value: 'far', detail: 'Clip the far plane: clip far, <distance>' },
+      { value: 'slab', detail: 'Clip both planes: clip slab, <near>, <far>' },
+    ],
+  },
+  {
+    name: 'orient',
+    stage: 'P1',
+    summary: 'Not available in this build',
+    syntax: 'orient [selection]',
+    example: 'orient polymer',
+    args: ['selection'],
+    unsupported: true,
+  },
+  {
+    name: 'scene',
+    stage: 'P1',
+    summary: 'Store, recall, rename, delete or list scenes',
+    syntax: 'scene store|recall|rename|delete|list[, names]',
+    example: 'scene store, front',
+    args: ['choice', 'name'],
+    choices: [
+      { value: 'store', detail: 'Save the current view: scene store, <name>' },
+      { value: 'recall', detail: 'Restore a stored view: scene recall, <name>' },
+      { value: 'rename', detail: 'Rename a scene: scene rename, <old>, <new>' },
+      { value: 'delete', detail: 'Delete a scene: scene delete, <name>' },
+      { value: 'list', detail: 'List stored scenes' },
+    ],
+  },
+  {
+    name: 'view',
+    stage: 'P1',
+    summary: 'Not available in this build',
+    syntax: 'view <alignment|store|recall|reset>[, args]',
+    example: 'view store, v1',
+    args: ['name'],
+    unsupported: true,
+  },
+  {
+    name: 'save',
+    stage: 'P1',
+    summary: 'Not available in this build',
+    syntax: 'save <path>',
+    example: 'save session.pse',
+    args: ['name'],
+    unsupported: true,
+  },
+  {
+    name: 'align',
+    stage: 'P1',
+    summary: 'Not available in this build',
+    syntax: 'align <mobile>, <target>',
+    example: 'align 1hsg, 1ubq',
+    args: ['selection', 'selection'],
+    unsupported: true,
+  },
+  {
+    name: 'superpose',
+    stage: 'EXT',
+    summary: 'Rigid-fit mobile onto reference by sequence matching (MolStudio extension)',
+    syntax: 'superpose <mobile>, <reference>[, fit=backbone|ca]',
+    example: 'superpose 1ubq, 1hsg, fit=ca',
+    args: ['name', 'name', 'choice'],
+    choices: [
+      { value: 'fit=backbone', detail: 'Fit on backbone atoms (default)' },
+      { value: 'fit=ca', detail: 'Fit on CA atoms only' },
+    ],
+  },
+  {
+    name: 'interactions',
+    stage: 'EXT',
+    summary: 'Analyze ligand interactions (MolStudio extension)',
+    syntax: 'interactions [selection[, cutoff]]',
+    example: 'interactions resn MK1, 5',
+    args: ['selection', 'number'],
+  },
+  {
+    name: 'pocket',
+    stage: 'EXT',
+    summary: 'Compute a binding pocket around a selection (MolStudio extension)',
+    syntax: 'pocket [selection[, cutoff]]',
+    example: 'pocket resn MK1, 5',
+    args: ['selection', 'number'],
+  },
+  {
+    name: 'style',
+    stage: 'EXT',
+    summary: 'Apply a lighting or background preset (MolStudio extension)',
+    syntax: 'style <lighting|background>, <value>',
+    example: 'style lighting, flat',
+    args: ['choice'],
+    choices: [
+      { value: 'lighting', detail: 'classic, flat, outline, soft-shadows, publication' },
+      { value: 'background', detail: 'white, a palette name or #rrggbb' },
+    ],
+  },
+  {
+    name: 'h_add',
+    stage: 'EXT',
+    summary: 'Add hydrogens (pH 7 templates + valence rules, MolStudio extension)',
+    syntax: 'h_add [selection]',
+    example: 'h_add polymer',
+    args: ['selection'],
+  },
 ];
 
 const SPEC_BY_NAME = new Map(COMMAND_SPECS.map((spec) => [spec.name, spec]));
+
+/** UI-side lookup of a catalogue entry (the engine registry stays the authority). */
+export function getCatalogSpec(name: string): CommandSpec | undefined {
+  return SPEC_BY_NAME.get(name.trim().toLowerCase());
+}
+
+export type CommandSpecEntry = CommandSpec;
 
 export type CompletionKind =
   | 'command'
@@ -92,6 +455,10 @@ export interface CompletionItem {
   detail?: string;
   tag?: string;
   kind: CompletionKind;
+  /** Input format of the command (command candidates only). */
+  syntax?: string;
+  /** One runnable example line (command candidates only). */
+  example?: string;
 }
 
 export interface CompletionResult {
@@ -144,8 +511,16 @@ function commandPositionItems(token: string): CompletionItem[] {
       value: spec.name,
       label: spec.name,
       detail: spec.summary,
-      tag: spec.stage === 'P0' ? undefined : spec.stage === 'EXT' ? 'ext' : 'P1',
+      tag: spec.unsupported
+        ? 'n/a'
+        : spec.stage === 'P0'
+          ? undefined
+          : spec.stage === 'EXT'
+            ? 'ext'
+            : 'P1',
       kind: 'command' as const,
+      syntax: spec.syntax,
+      example: spec.example,
     }));
 }
 
@@ -208,15 +583,34 @@ function colorItems(token: string, kind: CompletionKind): CompletionItem[] {
   }));
 }
 
+/** Color themes accepted by `color` / `color_deep` (src/tools/colorThemes.ts). */
+function themeItems(token: string): CompletionItem[] {
+  const query = token.toLowerCase();
+  return COLOR_THEMES.filter((theme) => theme.startsWith(query)).map((theme) => ({
+    value: theme,
+    label: theme,
+    detail: 'Theme · colors the selection by this property',
+    kind: 'keyword' as const,
+  }));
+}
+
 function propertyItems(token: string): CompletionItem[] {
   const query = token.toLowerCase();
-  return P1_PROPERTIES.filter((name) => name.startsWith(query)).map((name) => ({
+  const global = P1_PROPERTIES.filter((name) => name.startsWith(query)).map((name) => ({
     value: name,
     label: name,
-    detail: 'P1 property',
+    detail: 'Global setting',
     tag: 'P1',
     kind: 'property' as const,
   }));
+  const repColor = REP_COLOR_PROPERTIES.filter((name) => name.startsWith(query)).map((name) => ({
+    value: name,
+    label: name,
+    detail: 'Per-representation color override',
+    tag: 'P1',
+    kind: 'property' as const,
+  }));
+  return [...global, ...repColor];
 }
 
 function argItems(
@@ -231,7 +625,7 @@ function argItems(
   const query = token.toLowerCase();
 
   // Context-sensitive selection tokens: `chain A`, `resn MK1`.
-  if (argKind === 'selection') {
+  if (argKind === 'selection' || argKind === 'nameOrSelection') {
     if (/(?:^|[\s(])chain\s+$/i.test(prefix)) {
       const seen = new Set<string>();
       const items: CompletionItem[] = [];
@@ -270,15 +664,28 @@ function argItems(
 
   switch (argKind) {
     case 'selection':
+    case 'nameOrSelection':
       return selectionItems(state, token);
     case 'rep':
       return repItems(token);
     case 'color':
-      return colorItems(token, 'color');
+      return [...themeItems(token), ...colorItems(token, 'color')];
+    case 'palette':
     case 'bgcolor':
       return colorItems(token, 'color');
     case 'property':
       return propertyItems(token);
+    case 'command':
+      return commandPositionItems(token);
+    case 'choice':
+      return (spec.choices ?? [])
+        .filter((choice) => choice.value.toLowerCase().startsWith(query))
+        .map((choice) => ({
+          value: choice.value,
+          label: choice.value,
+          detail: choice.detail,
+          kind: 'keyword' as const,
+        }));
     case 'pdb':
       return EXAMPLE_PDBS.filter((id) => id.startsWith(query)).map((id) => ({
         value: id,
@@ -291,7 +698,18 @@ function argItems(
   }
 }
 
-export function getCompletions(line: string, cursor: number, state: StudioViewState): CompletionResult {
+interface LineScan {
+  start: number;
+  end: number;
+  token: string;
+  prefix: string;
+  commandName: string | null;
+  atCommandPosition: boolean;
+  argIndex: number;
+}
+
+/** Splits the line around the caret: current token, command and argument index. */
+function scanLine(line: string, cursor: number): LineScan {
   const clamped = Math.max(0, Math.min(cursor, line.length));
   let start = clamped;
   let end = clamped;
@@ -303,18 +721,52 @@ export function getCompletions(line: string, cursor: number, state: StudioViewSt
   const commandMatch = /^\s*(\S+)/.exec(line);
   const atCommandPosition =
     !commandMatch || (start <= commandMatch[0].length && /^\s*$/.test(line.slice(0, start)));
+  const between = commandMatch ? line.slice(commandMatch[0].length, start) : '';
+
+  return {
+    start,
+    end,
+    token,
+    prefix,
+    commandName: commandMatch ? commandMatch[1].toLowerCase() : null,
+    atCommandPosition,
+    argIndex: countTopLevelCommas(between),
+  };
+}
+
+export function getCompletions(line: string, cursor: number, state: StudioViewState): CompletionResult {
+  const scan = scanLine(line, cursor);
+  const { start, end, token, prefix, atCommandPosition } = scan;
 
   if (atCommandPosition) {
     return { start, end, items: commandPositionItems(token) };
   }
 
-  const commandName = commandMatch[1].toLowerCase();
-  const spec = SPEC_BY_NAME.get(commandName);
+  const spec = scan.commandName ? SPEC_BY_NAME.get(scan.commandName) : undefined;
   if (!spec) return { start, end, items: [] };
 
-  const between = line.slice(commandMatch[0].length, start);
-  const argIndex = countTopLevelCommas(between);
-  return { start, end, items: argItems(spec, argIndex, token, prefix, state) };
+  return { start, end, items: argItems(spec, scan.argIndex, token, prefix, state) };
+}
+
+export interface CommandHelp {
+  spec: CommandSpec;
+  /** True while the caret still sits on the command name itself. */
+  atCommandPosition: boolean;
+  /** 0-based index of the argument the caret sits in. */
+  argIndex: number;
+}
+
+/**
+ * Catalogue entry for the command being typed, so the bar can show its exact
+ * input format, description and example. Unknown commands return null (the
+ * engine then reports the real error).
+ */
+export function describeCommand(line: string, cursor: number): CommandHelp | null {
+  const scan = scanLine(line, cursor);
+  if (!scan.commandName) return null;
+  const spec = SPEC_BY_NAME.get(scan.commandName);
+  if (!spec) return null;
+  return { spec, atCommandPosition: scan.atCommandPosition, argIndex: scan.argIndex };
 }
 
 /** Replaces the token range with the given completion value. */

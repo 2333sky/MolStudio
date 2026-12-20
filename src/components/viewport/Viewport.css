@@ -27,7 +27,6 @@
 }
 
 /* ---------- Shared floating card ---------- */
-.ms-mode-strip,
 .ms-measure-strip,
 .ms-busy,
 .ms-vp-btn,
@@ -57,17 +56,6 @@
   pointer-events: auto;
 }
 
-.ms-mode-strip {
-  display: flex;
-  align-items: center;
-  gap: var(--ms-space-2);
-  height: 32px;
-  padding: 0 var(--ms-space-3);
-  color: var(--ms-text-2);
-  font-size: var(--ms-fs-xs);
-  white-space: nowrap;
-}
-
 .ms-mode-strip__dot {
   flex: none;
   width: 6px;
@@ -80,16 +68,6 @@
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   font-weight: var(--ms-fw-medium);
-}
-
-.ms-mode-strip__detail {
-  color: var(--ms-accent-strong);
-  font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
-}
-
-.ms-mode-strip__hint {
-  color: var(--ms-text-3);
 }
 
 /* Measure strip: same card, one row of controls plus the picked-atom list. */
@@ -420,36 +398,28 @@
   }
 }
 
-.ms-hud__menu-note {
-  margin: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
-  line-height: var(--ms-lh-snug);
-}
-
 /* Bottom-right view controls ---------------------------------------------- */
+/* A matched pair of square icon buttons: same size, no labels. */
 .ms-viewport__controls {
   position: absolute;
   right: var(--ms-space-3);
   bottom: var(--ms-space-3);
   z-index: var(--ms-z-hud);
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  flex-direction: row;
+  align-items: center;
   gap: var(--ms-space-1);
 }
 
 .ms-vp-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: var(--ms-space-1);
+  justify-content: center;
+  flex: none;
+  width: var(--ms-row-h);
   height: var(--ms-row-h);
-  padding: 0 var(--ms-space-2);
+  padding: 0;
   color: var(--ms-text-2);
-  font-size: var(--ms-fs-xs);
-  font-weight: var(--ms-fw-medium);
-  white-space: nowrap;
   transition:
     background var(--ms-dur-fast) var(--ms-ease),
     color var(--ms-dur-fast) var(--ms-ease);
@@ -470,37 +440,6 @@
 .ms-vp-btn.is-active {
   background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
-}
-
-.ms-vp-btn__label {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ms-vp-btn__chevron {
-  color: var(--ms-text-4);
-}
-
-/* Viewport hint ----------------------------------------------------------- */
-.ms-viewport__hint {
-  position: absolute;
-  left: var(--ms-space-3);
-  bottom: var(--ms-space-3);
-  z-index: var(--ms-z-hud);
-  max-width: calc(100% - 220px);
-  overflow: hidden;
-  color: var(--ms-text-4);
-  font-size: var(--ms-fs-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-/* A pinned tool panel owns the left edge of the stage; the hint would only be
- * clipped by it, so it steps aside entirely while one is open. */
-.ms-app__stage:has(.ms-tool-panel) .ms-viewport__hint {
-  display: none;
 }
 
 /* Context menu (portalled to body) ---------------------------------------- */
@@ -540,19 +479,6 @@
   white-space: nowrap;
 }
 
-/* Subtitle gets a full row below the title + hit badge, so the target
- * description is never ellipsized away in a narrow menu. */
-.ms-context-menu__subtitle {
-  order: 3;
-  flex: 1 0 100%;
-  min-width: 0;
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
-  line-height: var(--ms-lh-snug);
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
 .ms-context-menu__hit {
   order: 2;
   padding: 0 var(--ms-space-1);
@@ -588,19 +514,8 @@
 /* Responsive -------------------------------------------------------------- */
 @media (max-width: 700px) {
   .ms-viewport__controls {
-    flex-direction: row;
     right: var(--ms-space-2);
     bottom: calc(var(--ms-space-8) + var(--ms-space-6));
-    gap: var(--ms-space-1);
-  }
-
-  .ms-vp-btn__label,
-  .ms-vp-btn__chevron {
-    display: none;
-  }
-
-  .ms-viewport__hint {
-    display: none;
   }
 
   .ms-axis {
@@ -608,8 +523,7 @@
     bottom: calc(var(--ms-space-8) * 3);
   }
 
-  .ms-measure-strip__hint,
-  .ms-mode-strip__hint {
+  .ms-measure-strip__hint {
     display: none;
   }
 }

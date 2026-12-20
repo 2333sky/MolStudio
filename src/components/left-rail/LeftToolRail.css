@@ -93,6 +93,30 @@
   outline-offset: 1px;
 }
 
+/* Pick: the pointer plus a small badge that encodes the current granularity
+ * (dot = atom, hexagon = residue, link = chain, cube = object). */
+.ms-rail__glyph {
+  position: relative;
+  display: block;
+  width: var(--ms-icon);
+  height: var(--ms-icon);
+}
+
+.ms-rail__glyph-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  color: var(--ms-accent);
+}
+
+.ms-rail__btn.is-active .ms-rail__glyph-badge {
+  color: var(--ms-accent-strong);
+}
+
+.ms-rail__btn[data-rail-granularity='atom'] .ms-rail__glyph-badge {
+  fill: currentColor;
+}
+
 .ms-rail__dot {
   position: absolute;
   top: 4px;

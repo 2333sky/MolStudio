@@ -190,17 +190,13 @@ function objectKeys(object: DomainObject): Set<string> {
 export function deriveOutliner(domain: DomainState): OutlinerRow[] {
   const rows: OutlinerRow[] = [];
   const anyVisible = domain.objects.some((o) => domain.objectVisible.get(o.id) !== false);
-  const allMasks: Record<RepKind, Set<string>> = {
-    cartoon: new Set(),
-    sticks: new Set(),
-    spheres: new Set(),
-    surface: new Set(),
-    lines: new Set(),
-  };
+  const allMasks = Object.fromEntries(
+    REP_KINDS.map((kind) => [kind, new Set<string>()]),
+  ) as Record<RepKind, Set<string>>;
   for (const obj of domain.objects) {
     const rec = domain.masks.get(obj.id);
     if (!rec) continue;
-    for (const kind of REP_KINDS) for (const key of rec[kind]) allMasks[kind].add(`${obj.id}|${key}`);
+    for (const kind of REP_KINDS) for (const key of rec[kind] ?? []) allMasks[kind].add(`${obj.id}|${key}`);
   }
   const allReps: RepKind[] = [];
   for (const kind of REP_KINDS) if (allMasks[kind].size > 0) allReps.push(kind);
@@ -228,6 +224,11 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
     const visible = domain.objectVisible.get(obj.id) !== false;
     const keys = objectKeys(obj);
     const dom = dominantColor(objColors, keys);
+    // PyMOL's object-level color only reaches atoms that carry no atom color,
+    // so an object row with uncolored atoms shows a mixed chip when the two
+    // layers disagree, and the object color itself when nothing is atom-colored.
+    const objectColor = domain.objectColors.get(obj.id) ?? null;
+    const inherits = objectColor !== null && obj.atoms.some((atom) => !objColors?.has(atom.key));
     rows.push({
       id: `obj:${obj.id}`,
       kind: 'object',
@@ -235,8 +236,9 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       depth: 0,
       target: { kind: 'object', objectId: obj.id },
       visible,
-      color: dom.color,
-      colorMixed: dom.mixed,
+      color: dom.color ?? objectColor,
+      colorMixed: dom.mixed || (inherits && dom.color !== null && dom.color !== objectColor),
+      objectColor,
       activeReps: activeRepsFor(objMasks),
       repColors: repOverridesFor(domain, [[obj.id, keys]]),
       selectionActive: selectionTouches(domain.currentSelection, obj.id),
@@ -603,13 +605,8 @@ function overlayMarkers(domain: DomainState, overlayId: string): ViewerOverlayMa
 export function deriveProjection(domain: DomainState): ViewerProjection {
   const objects: ViewerProjectionObject[] = domain.objects.map((obj) => {
     const rec = domain.masks.get(obj.id);
-    const masks: Record<RepKind, ReadonlySet<string>> = {
-      cartoon: rec ? rec.cartoon : new Set<string>(),
-      sticks: rec ? rec.sticks : new Set<string>(),
-      spheres: rec ? rec.spheres : new Set<string>(),
-      surface: rec ? rec.surface : new Set<string>(),
-      lines: rec ? rec.lines : new Set<string>(),
-    };
+    const masks = {} as Record<RepKind, ReadonlySet<string>>;
+    for (const kind of REP_KINDS) masks[kind] = rec ? (rec[kind] ?? new Set<string>()) : new Set<string>();
     return {
       objectId: obj.id,
       visible: domain.objectVisible.get(obj.id) !== false,
@@ -617,6 +614,10 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
       colors: domain.colors.get(obj.id) ?? new Map<string, string>(),
       repColors: domain.repColors.get(obj.id) ?? new Map<RepKind, ReadonlyMap<string, string>>(),
       labels: domain.labels.get(obj.id) ?? new Map<string, string>(),
+      // PyMOL object-level color: the lowest-priority color layer.
+      ...(domain.objectColors.has(obj.id)
+        ? { objectColor: domain.objectColors.get(obj.id) as string }
+        : {}),
     };
   });
   const overlays: ViewerProjectionOverlay[] = domain.overlays.map((o) => ({

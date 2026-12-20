@@ -13,6 +13,13 @@
   pointer-events: none;
 }
 
+/* An extension panel brings its own shell; the host only keeps it clickable. */
+.ms-tool-panel-host__ext {
+  display: flex;
+  max-height: 100%;
+  pointer-events: auto;
+}
+
 /* The selection HUD sits at the bottom center of the viewport. A floating
  * tool panel must end above it instead of covering its left segment. */
 .ms-app__stage:has(.ms-hud) .ms-tool-panel-host {
@@ -134,13 +141,6 @@
  * short or narrow screens instead of letting flex shrink buttons. */
 .ms-tool-panel__body > * {
   flex-shrink: 0;
-}
-
-.ms-tool-panel__desc {
-  margin: 0;
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-xs);
-  line-height: var(--ms-lh-snug);
 }
 
 .ms-tool-panel__fade {
@@ -284,6 +284,15 @@
   padding: 0 var(--ms-space-1);
 }
 
+/* Pick granularity glyphs: the same shapes the rail draws on its Pick badge. */
+.ms-seg__glyph {
+  flex: none;
+}
+
+.ms-seg__btn[data-pick-granularity='atom'] .ms-seg__glyph {
+  fill: currentColor;
+}
+
 .ms-unit-input {
   position: relative;
   display: block;
@@ -374,16 +383,6 @@
   background: transparent;
 }
 
-.ms-recipe.is-unavailable .ms-recipe__desc {
-  color: var(--ms-text-3);
-}
-
-.ms-recipe__top {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--ms-space-2);
-}
-
 .ms-recipe__icon {
   display: grid;
   place-items: center;
@@ -417,13 +416,6 @@
 .ms-recipe__category {
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
-}
-
-.ms-recipe__desc {
-  margin: 0;
-  color: var(--ms-text-2);
-  font-size: var(--ms-fs-xs);
-  line-height: var(--ms-lh-snug);
 }
 
 .ms-recipe__run {
@@ -521,12 +513,6 @@
   line-height: var(--ms-lh-snug);
 }
 
-.ms-lighting-option__hint {
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
-  line-height: var(--ms-lh-snug);
-}
-
 .ms-lighting-option__check {
   flex: none;
   color: var(--ms-accent);
@@ -585,13 +571,6 @@
   font-size: var(--ms-fs-sm);
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-snug);
-}
-
-.ms-bg-btn__code {
-  color: var(--ms-text-3);
-  font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
-  line-height: 1.3;
 }
 
 .ms-bg-btn__check {
@@ -703,13 +682,6 @@
   font-size: var(--ms-fs-sm);
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-snug);
-}
-
-.ms-more-item__desc {
-  margin: 0;
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-xs);
-  line-height: 1.4;
 }
 
 .ms-more-item__action {

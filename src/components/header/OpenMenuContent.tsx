@@ -101,7 +101,6 @@ export function OpenMenuContent({
   return (
     <div className="ms-open-menu">
       <form className="ms-pop-form ms-open-menu__fetch" onSubmit={handleSubmit}>
-        <span className="ms-pop-form__title">Fetch from RCSB</span>
         <div className="ms-pop-form__row">
           <input
             className="ms-input ms-input--mono"
@@ -110,7 +109,7 @@ export function OpenMenuContent({
               setQuery(event.target.value);
               if (error) setError(null);
             }}
-            placeholder="PDB ID, e.g. 1hsg"
+            placeholder="PDB ID"
             aria-label="PDB ID"
             data-autofocus
             disabled={pending}
@@ -123,7 +122,6 @@ export function OpenMenuContent({
           </button>
         </div>
         <div className="ms-open-menu__examples">
-          <span className="ms-hint">Try</span>
           {EXAMPLE_IDS.map((id) => (
             <button
               key={id}
@@ -148,18 +146,24 @@ export function OpenMenuContent({
 
       <hr className="ms-menu__divider" />
 
-      <div className="ms-menu" role="group" aria-label="Local files and project">
+      <div className="ms-menu" role="group" aria-label="Files">
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickStructureFile}>
           <span className="ms-menu__icon">
             <FileUp size={16} />
           </span>
-          <span className="ms-menu__label">Open PDB / mmCIF file…</span>
+          <span className="ms-menu__label">Open structure…</span>
+          <span className="ms-menu__detail" aria-hidden="true">
+            PDB · mmCIF
+          </span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickProjectFile}>
           <span className="ms-menu__icon">
             <FolderOpen size={16} />
           </span>
-          <span className="ms-menu__label">Open project (.json)…</span>
+          <span className="ms-menu__label">Open project…</span>
+          <span className="ms-menu__detail" aria-hidden="true">
+            JSON
+          </span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onNewProject}>
           <span className="ms-menu__icon">
@@ -171,31 +175,40 @@ export function OpenMenuContent({
 
       <hr className="ms-menu__divider" />
 
-      <div className="ms-menu" role="group" aria-label="Export and replay">
+      <div className="ms-menu" role="group" aria-label="Export and import">
         <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportPml}>
           <span className="ms-menu__icon">
             <FileDown size={16} />
           </span>
-          <span className="ms-menu__label">Export PML (.pml)</span>
+          <span className="ms-menu__label">Export PML</span>
+          <span className="ms-menu__detail" aria-hidden="true">
+            .pml
+          </span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportLog}>
           <span className="ms-menu__icon">
             <ScrollText size={16} />
           </span>
-          <span className="ms-menu__label">Export event log (.json)</span>
+          <span className="ms-menu__label">Export event log</span>
+          <span className="ms-menu__detail" aria-hidden="true">
+            .json
+          </span>
         </button>
         <button
           type="button"
           role="menuitem"
           className="ms-menu__item"
           disabled={importing}
-          title="Import a whitelisted PML file (no Python, nested scripts, filesystem or network commands)"
+          title="Runs safe PML commands only"
           onClick={() => pmlInputRef.current?.click()}
         >
           <span className="ms-menu__icon">
             {importing ? <LoaderCircle size={16} className="ms-spin-icon" /> : <FileText size={16} />}
           </span>
-          <span className="ms-menu__label">{importing ? 'Importing…' : 'Import PML file…'}</span>
+          <span className="ms-menu__label">{importing ? 'Importing…' : 'Import PML…'}</span>
+          <span className="ms-menu__detail" aria-hidden="true">
+            .pml
+          </span>
         </button>
       </div>
 

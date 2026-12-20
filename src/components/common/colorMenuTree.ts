@@ -9,9 +9,8 @@ import { ELEMENT_COLORS } from '@/tools/colorThemes';
  * runs, so a menu choice and the equivalent PML line behave identically.
  *
  * Two deliberate MolStudio differences: pLDDT is an extra spectrum entry
- * (AlphaFold), and `util.cba`/`util.cbh`'s trailing `color …, flags=1` call is
- * dropped because MolStudio has no object-level color: atoms that were never
- * colored keep the representation's default instead of inheriting a new one.
+ * (AlphaFold), and the `area (molecular)` / `area (solvent)` rows run the
+ * `area_molecular` / `area_solvent` color themes that back `util.color_by_area`.
  */
 export type ColorMenuNode =
   | { type: 'separator' }
@@ -231,15 +230,17 @@ function bySS(a: ColorMenuActions): ColorMenuNode {
   };
 }
 
-/** PyMOL's by-rep order for the representations MolStudio draws. */
-const REP_MENU_ORDER: RepKind[] = ['lines', 'sticks', 'cartoon', 'spheres', 'surface'];
+/** PyMOL's by-rep order (menu.py `rep_setting_lists`) for the representations MolStudio draws. */
+const REP_MENU_ORDER: RepKind[] = ['lines', 'sticks', 'ribbon', 'cartoon', 'labels', 'dots', 'spheres', 'mesh', 'surface'];
+/** Rows PyMOL separates from the group above them. */
+const REP_MENU_SEPARATOR_BEFORE: RepKind[] = ['labels', 'dots', 'mesh'];
 
 function byRep(a: ColorMenuActions): ColorMenuNode {
   const nodes: ColorMenuNode[] = [];
   for (const kind of REP_MENU_ORDER) {
     const rep = REP_INFO.find((r) => r.kind === kind);
     if (!rep) continue;
-    if (kind === 'spheres') nodes.push({ type: 'separator' });
+    if (REP_MENU_SEPARATOR_BEFORE.includes(kind)) nodes.push({ type: 'separator' });
     const override = a.repColors?.[kind];
     nodes.push({
       type: 'submenu',
@@ -285,6 +286,9 @@ function spectrum(a: ColorMenuActions): ColorMenuNode {
       { type: 'separator' },
       { type: 'action', id: 'sp-b', label: 'b-factors', run: () => a.runScript(`color bfactor, ${t}`) },
       { type: 'action', id: 'sp-bca', label: 'b-factors (*/CA)', run: () => a.runScript(`color bfactor, (${t}) and name CA`) },
+      { type: 'separator' },
+      { type: 'action', id: 'sp-area-mol', label: 'area (molecular)', run: () => a.runScript(`color area_molecular, ${t}`) },
+      { type: 'action', id: 'sp-area-sol', label: 'area (solvent)', run: () => a.runScript(`color area_solvent, ${t}`) },
       { type: 'separator' },
       {
         type: 'action',

@@ -62,6 +62,8 @@ export interface ProjectObjectData {
   labels: Record<string, string>;
   /** Atom-level `<rep>_color` overrides (PyMOL settings), keyed by atom key. */
   repColors?: Partial<Record<RepKind, Record<string, string>>>;
+  /** PyMOL's object-level color (`CObject::Color`). */
+  objectColor?: string;
   superpose?: SuperposeMetadata;
 }
 
@@ -193,6 +195,7 @@ export function serializeProject(
       colors,
       labels,
       ...(Object.keys(repColors).length ? { repColors } : {}),
+      ...(state.objectColors.has(obj.id) ? { objectColor: state.objectColors.get(obj.id) as string } : {}),
       ...(obj.superpose ? { superpose: obj.superpose } : {}),
     };
   });
@@ -380,13 +383,9 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
     const objects: Record<string, SceneObjectStyle> = {};
     for (const [objectId, styleRaw] of Object.entries(entry.objects)) {
       if (!isRecord(styleRaw)) fail(`${where}.objects.${objectId} must be an object`);
-      const masks: Record<RepKind, string[]> = {
-        cartoon: [],
-        sticks: [],
-        spheres: [],
-        surface: [],
-        lines: [],
-      };
+      const masks = Object.fromEntries(
+        REP_KINDS.map((kind) => [kind, [] as string[]]),
+      ) as Record<RepKind, string[]>;
       if (styleRaw.masks !== undefined) {
         if (!isRecord(styleRaw.masks)) fail(`${where}.objects.${objectId}.masks must be an object`);
         for (const kind of REP_KINDS) {
@@ -413,6 +412,7 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
         colors,
         labels,
         ...(repColors ? { repColors } : {}),
+        ...(typeof styleRaw.objectColor === 'string' ? { objectColor: styleRaw.objectColor } : {}),
       };
     }
     return { id, name, createdAt, camera, cameraMode, clipping, stickRadius, lighting, objects };
@@ -489,6 +489,7 @@ export function parseProjectJson(text: string): ProjectFile {
       colors,
       labels,
       ...(repColors ? { repColors } : {}),
+      ...(typeof entry.objectColor === 'string' ? { objectColor: entry.objectColor } : {}),
       ...(entry.superpose !== undefined
         ? (() => {
             const superpose = normalizeStoredSuperpose(entry.superpose);
@@ -718,13 +719,9 @@ function buildMasks(
   objectId: string,
   validKeys: Map<string, Set<string>>,
 ): Record<RepKind, Set<string>> {
-  const rec: Record<RepKind, Set<string>> = {
-    cartoon: new Set(),
-    sticks: new Set(),
-    spheres: new Set(),
-    surface: new Set(),
-    lines: new Set(),
-  };
+  const rec = Object.fromEntries(
+    REP_KINDS.map((kind) => [kind, new Set<string>()]),
+  ) as Record<RepKind, Set<string>>;
   const data = file.objects.find((o) => o.id === objectId);
   if (!data) return rec;
   const live = validKeys.get(objectId) ?? new Set();
@@ -785,6 +782,7 @@ export function buildDomainFromProject(
     masks: new Map(),
     colors: new Map(),
     repColors: new Map(),
+    objectColors: new Map(),
     objectVisible: new Map(),
     labels: new Map(),
     measurements: [],
@@ -817,6 +815,7 @@ export function buildDomainFromProject(
     const rec = buildMasks(file, data.id, liveKeys);
     const hasAny = REP_KINDS.some((k) => rec[k].size > 0);
     if (hasAny || file.objects.length === 0) state.masks.set(data.id, rec);
+    if (data.objectColor) state.objectColors.set(data.id, data.objectColor);
     if (Object.keys(data.colors).length) {
       const colors = new Map<string, string>();
       for (const [key, hex] of Object.entries(data.colors)) if (live.has(key)) colors.set(key, hex);
@@ -862,6 +861,7 @@ export function buildDomainFromProject(
         colors,
         labels,
         ...(Object.keys(repColors).length ? { repColors } : {}),
+        ...(style.objectColor ? { objectColor: style.objectColor } : {}),
       };
     }
     state.scenes.push(

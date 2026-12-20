@@ -156,6 +156,12 @@
   white-space: nowrap;
 }
 
+/* Command rows show the exact input format, so they read as code. */
+.ms-palette__opt-detail--mono {
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+}
+
 .ms-palette__opt-hint {
   flex: none;
   color: var(--ms-text-4);

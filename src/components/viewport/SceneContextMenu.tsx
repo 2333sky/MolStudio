@@ -107,14 +107,11 @@ export function SceneContextMenu({ menu }: SceneContextMenuProps) {
     >
       <div className="ms-context-menu__header">
         <span className="ms-context-menu__title">{menu.title}</span>
-        {menu.subtitle ? (
-          <span className="ms-context-menu__subtitle" title={menu.subtitle}>
-            {menu.subtitle}
+        {menu.hitKind === 'blank' ? null : (
+          <span className="ms-context-menu__hit" data-hit={menu.hitKind}>
+            {menu.hitKind}
           </span>
-        ) : null}
-        <span className="ms-context-menu__hit" data-hit={menu.hitKind}>
-          {menu.hitKind}
-        </span>
+        )}
       </div>
       <div className="ms-context-menu__items ms-menu">
         {menu.actions.map((action, index) => (
@@ -125,7 +122,7 @@ export function SceneContextMenu({ menu }: SceneContextMenuProps) {
               role="menuitem"
               className={classNames('ms-menu__item', action.danger && 'ms-menu__item--danger')}
               disabled={action.disabled}
-              title={action.disabled ? 'Not available for this target' : undefined}
+              title={action.disabled ? 'Not available here' : undefined}
               onClick={() => handleAction(action.id, action.disabled)}
             >
               <span className="ms-menu__label">{action.label}</span>

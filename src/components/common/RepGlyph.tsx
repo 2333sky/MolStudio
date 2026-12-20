@@ -43,6 +43,37 @@ const GLYPHS: Record<RepKind, ReactNode> = {
       <circle cx="15.4" cy="6.8" r="1" fill="currentColor" />
     </>
   ),
+  ribbon: (
+    <>
+      <path d="M2.6 12.4c2-6.6 4.2-6.6 6.4 0s4.4 6.6 6.4 0" stroke="currentColor" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+      <path d="M2.6 12.4c2-6.6 4.2-6.6 6.4 0s4.4 6.6 6.4 0" stroke="currentColor" strokeWidth="1" fill="none" strokeLinecap="round" opacity=".4" />
+    </>
+  ),
+  labels: (
+    <>
+      <path d="M4.4 4.8h9.2M9 4.8v8.2" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+      <path d="M4.4 14.8h9.2" stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round" opacity=".55" />
+    </>
+  ),
+  dots: (
+    <>
+      <circle cx="4.2" cy="5" r="1.1" fill="currentColor" />
+      <circle cx="9" cy="4.2" r="1.1" fill="currentColor" opacity=".8" />
+      <circle cx="13.8" cy="5.4" r="1.1" fill="currentColor" opacity=".65" />
+      <circle cx="3.4" cy="9.8" r="1.1" fill="currentColor" opacity=".65" />
+      <circle cx="8.4" cy="9.2" r="1.1" fill="currentColor" />
+      <circle cx="13.2" cy="10.2" r="1.1" fill="currentColor" opacity=".8" />
+      <circle cx="5.4" cy="14" r="1.1" fill="currentColor" opacity=".8" />
+      <circle cx="10.4" cy="13.6" r="1.1" fill="currentColor" opacity=".65" />
+      <circle cx="14.8" cy="13.8" r="1.1" fill="currentColor" />
+    </>
+  ),
+  mesh: (
+    <>
+      <path d="M3 5.6 9 3l6 2.6v6.8L9 15l-6-2.6Z" stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinejoin="round" />
+      <path d="M3 5.6 9 8.3l6-2.7M9 8.3V15M6 4.3l6 2.7-6 2.7M12 4.3 6 7l6 2.7" stroke="currentColor" strokeWidth=".9" fill="none" strokeLinejoin="round" opacity=".55" />
+    </>
+  ),
 };
 
 export function RepGlyph({ kind, size = 16 }: { kind: RepKind; size?: number }) {

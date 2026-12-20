@@ -19,10 +19,15 @@ export interface ViewerLoadedObject {
   title?: string;
 }
 
+/** Representations every projection has carried since v1 (always present). */
+export type CoreRepKind = 'cartoon' | 'sticks' | 'spheres' | 'surface' | 'lines';
+/** Representations added later; headless fakes and older projections may omit them. */
+export type ExtendedRepKind = Exclude<RepKind, CoreRepKind>;
+
 export interface ViewerProjectionObject {
   objectId: string;
   visible: boolean;
-  masks: Record<RepKind, ReadonlySet<string>>;
+  masks: Record<CoreRepKind, ReadonlySet<string>> & Partial<Record<ExtendedRepKind, ReadonlySet<string>>>;
   /** Per-atom color overrides (hex), latest assignment already applied in domain state. */
   colors: ReadonlyMap<string, string>;
   /**
@@ -30,6 +35,11 @@ export interface ViewerProjectionObject {
    * that representation only. Absent keys follow the atom color.
    */
   repColors?: ReadonlyMap<RepKind, ReadonlyMap<string, string>>;
+  /**
+   * PyMOL's object-level color (`CObject::Color`): the lowest-priority layer,
+   * inherited only by atoms that carry no atom color for this representation.
+   */
+  objectColor?: string;
   /** Final label text per atom key. */
   labels: ReadonlyMap<string, string>;
 }

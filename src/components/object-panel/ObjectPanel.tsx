@@ -7,6 +7,7 @@ import type {
 } from 'react';
 import {
   Atom,
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronRight,
@@ -36,6 +37,7 @@ import { ColorCascadeMenu } from '@/components/common/ColorCascadeMenu';
 import { buildColorMenu } from '@/components/common/colorMenuTree';
 import { Popover } from '@/components/common/Popover';
 import { RepGlyph } from '@/components/common/RepGlyph';
+import { SelectionBuilder } from '@/components/panels/SelectionBuilder';
 import { ResultsSection } from '@/components/results/ResultsSection';
 
 type LetterKind = 'A' | 'S' | 'H' | 'L' | 'C';
@@ -168,6 +170,10 @@ export function ObjectPanel() {
   const rightWidth = useUiStore((s) => s.rightWidth);
   const [popover, setPopover] = useState<OpenPopover | null>(null);
   const [propsOpen, setPropsOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   // Close a letter popover if its row disappears (structure/selection deleted).
@@ -211,6 +217,30 @@ export function ObjectPanel() {
   };
 
   const closePopover = () => setPopover(null);
+
+  const clearSelection = () => {
+    void safeCall(() => studioApi.clearSelection(), 'Clear selection');
+  };
+
+  const submitSave = async (event: FormEvent) => {
+    event.preventDefault();
+    const name = saveName.trim();
+    if (!name) {
+      setSaveError('Enter a name for the selection.');
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await studioApi.saveSelectionAs(name);
+      setSaving(false);
+      setSaveOpen(false);
+      setSaveName('');
+    } catch (error) {
+      setSaving(false);
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -453,6 +483,93 @@ export function ObjectPanel() {
           </p>
         )}
 
+        <section className='ms-right__section ms-sele' aria-label='Selection'>
+          <div className='ms-sele__head'>
+            <h3 className='ms-sele__heading'>Selection</h3>
+            <div className='ms-sele__actions'>
+              <button
+                type='button'
+                className='ms-btn ms-btn--ghost ms-btn--sm'
+                data-testid='sele-clear'
+                disabled={selection.atomCount === 0}
+                title={
+                  selection.atomCount === 0 ? 'Nothing is selected yet' : 'Clear the current selection'
+                }
+                onClick={clearSelection}
+              >
+                <X size={14} aria-hidden='true' />
+                Clear selection
+              </button>
+              <button
+                type='button'
+                className='ms-btn ms-btn--ghost ms-btn--sm'
+                data-testid='sele-save'
+                disabled={selection.atomCount === 0}
+                title={
+                  selection.atomCount === 0
+                    ? 'Select some atoms before saving a named selection'
+                    : 'Save the current selection under a name'
+                }
+                aria-expanded={saveOpen}
+                aria-controls={saveOpen ? 'ms-sele-save-form' : undefined}
+                onClick={() => {
+                  setSaveOpen((open) => !open);
+                  setSaveError(null);
+                }}
+              >
+                <BookmarkPlus size={14} aria-hidden='true' />
+                Save as…
+              </button>
+            </div>
+          </div>
+
+          {saveOpen && (
+            <form
+              id='ms-sele-save-form'
+              className='ms-sele__form'
+              data-testid='sele-save-form'
+              onSubmit={submitSave}
+            >
+              <label className='ms-field__label' htmlFor='ms-sele-name'>
+                Selection name
+              </label>
+              <div className='ms-panel-form__row'>
+                <input
+                  id='ms-sele-name'
+                  className='ms-input ms-input--sm'
+                  data-testid='sele-save-name'
+                  value={saveName}
+                  placeholder='binding_site'
+                  autoFocus
+                  disabled={saving}
+                  spellCheck={false}
+                  autoComplete='off'
+                  aria-invalid={saveError ? true : undefined}
+                  onChange={(event) => {
+                    setSaveName(event.target.value);
+                    setSaveError(null);
+                  }}
+                />
+                <button
+                  type='submit'
+                  className='ms-btn ms-btn--primary ms-btn--sm'
+                  data-testid='sele-save-submit'
+                  disabled={saving || selection.atomCount === 0}
+                >
+                  {saving ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+              {saveError && (
+                <p className='ms-error-text' role='alert'>
+                  {saveError}
+                </p>
+              )}
+            </form>
+          )}
+
+          <SelectionBuilder />
+        </section>
+
         <ResultsSection />
       </div>
 
@@ -554,11 +671,17 @@ function RowPopoverContent({
 
   if (kind === 'C') {
     const colorTarget = expression ?? 'sele';
+    // pLDDT is per structure: an object row only offers it when that object
+    // carries the data; every other row spans the whole session.
+    const rowObjectId = row.target.kind === 'object' ? row.target.objectId : null;
+    const plddtAvailable = rowObjectId
+      ? Boolean(objects.find((o) => o.id === rowObjectId)?.hasPlddt)
+      : objects.some((o) => o.hasPlddt);
     const nodes = buildColorMenu({
       target: colorTarget,
       activeReps: row.activeReps as RepKind[],
       repColors: row.repColors,
-      plddtAvailable: objects.some((o) => o.hasPlddt),
+      plddtAvailable,
       pickColor: (name) => {
         onClose();
         // PyMOL's menu colors with color_deep so stale <rep>_color overrides
@@ -764,7 +887,6 @@ function RowPopoverContent({
           }}
         />
       )}
-      <div className='ms-menu__divider' role='separator' />
       <div className='ms-menu__heading'>Find</div>
       <MenuButton
         icon={<Search size={16} />}
@@ -783,7 +905,6 @@ function RowPopoverContent({
           if (polarExpr) void runCommandFromUi(`interactions ${polarExpr}, 3.5`, 'gui');
         }}
       />
-      <div className='ms-menu__divider' role='separator' />
       <div className='ms-menu__heading'>Modify</div>
       {canRename && <RenameForm row={row} onDone={onClose} />}
       {objectTarget && (

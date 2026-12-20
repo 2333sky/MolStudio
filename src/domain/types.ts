@@ -5,7 +5,16 @@
  */
 
 export type ObjectId = string;
-export type RepKind = 'cartoon' | 'sticks' | 'spheres' | 'surface' | 'lines';
+export type RepKind =
+  | 'cartoon'
+  | 'sticks'
+  | 'spheres'
+  | 'surface'
+  | 'lines'
+  | 'ribbon'
+  | 'labels'
+  | 'dots'
+  | 'mesh';
 export type CommandSource = 'gui' | 'cli' | 'script' | 'recipe' | 'agent';
 export type CommandStatus = 'ok' | 'noop' | 'error' | 'cancelled';
 export type Compatibility = 'exact' | 'approximate' | 'extension' | 'unsupported' | 'unverified';
@@ -148,6 +157,8 @@ export interface OutlinerRow {
   selectionActive: boolean;
   /** Distinct atom-level `<rep>_color` overrides on this row's atoms (PyMOL's by-rep colors). */
   repColors?: Partial<Record<RepKind, string[]>>;
+  /** PyMOL object-level color (`cColorObject`) for object rows; null when unset. */
+  objectColor?: string | null;
   atomCount?: number;
   residueCount?: number;
   expression?: string;
@@ -407,6 +418,10 @@ export interface StudioApi {
   setColor(target: TargetRef, color: string): Promise<void>;
   colorRep(target: TargetRef, kind: RepKind, color: string): Promise<void>;
   clearRepColor(target: TargetRef, kind: RepKind): Promise<void>;
+  /** PyMOL object-level color (`set_object_color`): uncolored atoms inherit it. */
+  setObjectColor(objectId: ObjectId, color: string): Promise<void>;
+  /** Drop the object-level color so uncolored atoms follow the representation default. */
+  clearObjectColor(objectId: ObjectId): Promise<void>;
   removeRepChip(rowId: string, kind: RepKind): Promise<void>;
 
   // Outliner object management

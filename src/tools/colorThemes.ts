@@ -1,4 +1,4 @@
-import type { AtomSelection } from '../domain/atoms';
+import type { AtomRecord, AtomSelection } from '../domain/atoms';
 import { COLOR_MAP } from '../domain/constants';
 import { ensureColors, findObject, type DomainState } from '../domain/state';
 
@@ -12,6 +12,8 @@ export const COLOR_THEMES = [
   'segi',
   'object',
   'auto',
+  'area_molecular',
+  'area_solvent',
 ] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number];
 
@@ -90,6 +92,152 @@ export function isColorTheme(name: string): name is ColorTheme {
 export interface ThemeColorResult {
   changed: number;
   atoms: number;
+  /** Non-fatal notes (e.g. atoms PyMOL would have refused to color). */
+  warnings?: string[];
+}
+
+/**
+ * van der Waals radii (Å) for the Shrake–Rupley area pass. Values follow the
+ * Bondi/Chothia tables Mol* uses (`VdwRadius` in
+ * mol-model/structure/model/properties/atomic/measures.js); anything unknown
+ * falls back to Mol*'s `DefaultVdwRadius` (1.7 Å, carbon).
+ */
+const VDW_RADII: Record<string, number> = {
+  H: 1.2,
+  D: 1.2,
+  C: 1.7,
+  N: 1.55,
+  O: 1.52,
+  F: 1.47,
+  P: 1.8,
+  S: 1.8,
+  CL: 1.75,
+  SE: 1.9,
+  BR: 1.85,
+  I: 1.98,
+  MG: 1.73,
+  CA: 2.31,
+  MN: 1.73,
+  FE: 1.8,
+  CO: 1.92,
+  NI: 1.63,
+  CU: 1.4,
+  ZN: 1.39,
+  NA: 2.27,
+  K: 2.75,
+};
+const DEFAULT_VDW_RADIUS = 1.7;
+
+/** Shrake & Rupley's original sampling density (also Mol*'s default). */
+const SPHERE_POINT_COUNT = 92;
+
+export function vdwRadiusOf(elem: string): number {
+  return VDW_RADII[(elem || '').toUpperCase()] ?? DEFAULT_VDW_RADIUS;
+}
+
+/** Golden-section spiral points on the unit sphere (Mol* `generateSpherePoints`). */
+function spherePoints(count: number): [number, number, number][] {
+  const inc = Math.PI * (3.0 - Math.sqrt(5.0));
+  const offset = 2.0 / count;
+  const points: [number, number, number][] = [];
+  for (let k = 0; k < count; k++) {
+    const y = k * offset - 1.0 + offset / 2.0;
+    const r = Math.sqrt(Math.max(0, 1.0 - y * y));
+    const phi = k * inc;
+    points.push([Math.cos(phi) * r, y, Math.sin(phi) * r]);
+  }
+  return points;
+}
+
+/**
+ * Per-atom accessible surface area in Å² (Shrake & Rupley, J. Mol. Biol. 79,
+ * 351–371, 1973), mirroring Mol*'s `AccessibleSurfaceArea` — golden-section
+ * spiral sampling plus the Eisenhaber et al. (1995) occlusion test.
+ *
+ * Mol*'s own implementation needs a Mol* `Structure` and a task runtime and
+ * accumulates area per residue, so it cannot run in the pure domain layer;
+ * this version works on plain `AtomRecord`s and reports per-atom areas.
+ *
+ * `probeRadius` is 1.4 Å for the solvent-accessible surface (PyMOL
+ * `dot_solvent=1`) and 0 for the plain molecular/van der Waals surface
+ * (PyMOL `dot_solvent=0`).
+ */
+export function shrakeRupleyAreas(
+  atoms: readonly AtomRecord[],
+  probeRadius: number,
+): Map<string, number> {
+  const areas = new Map<string, number>();
+  const n = atoms.length;
+  if (n === 0) return areas;
+  const radius = new Float64Array(n);
+  let maxRadius = 0;
+  for (let i = 0; i < n; i++) {
+    radius[i] = vdwRadiusOf(atoms[i].elem) + probeRadius;
+    if (radius[i] > maxRadius) maxRadius = radius[i];
+  }
+  // A cell as wide as the largest possible contact distance keeps every
+  // occluding neighbor inside the 27 surrounding cells.
+  const cell = Math.max(1e-3, 2 * maxRadius);
+  const grid = new Map<string, number[]>();
+  const cellKey = (ix: number, iy: number, iz: number) => `${ix}|${iy}|${iz}`;
+  for (let i = 0; i < n; i++) {
+    const a = atoms[i];
+    const key = cellKey(Math.floor(a.x / cell), Math.floor(a.y / cell), Math.floor(a.z / cell));
+    const list = grid.get(key);
+    if (list) list.push(i);
+    else grid.set(key, [i]);
+  }
+  const points = spherePoints(SPHERE_POINT_COUNT);
+  const scalingConstant = (4.0 * Math.PI) / SPHERE_POINT_COUNT;
+  for (let i = 0; i < n; i++) {
+    const a = atoms[i];
+    const radius1 = radius[i];
+    const cx = Math.floor(a.x / cell);
+    const cy = Math.floor(a.y / cell);
+    const cz = Math.floor(a.z / cell);
+    const neighbors: { d2: number; sqRadius: number; dx: number; dy: number; dz: number }[] = [];
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const list = grid.get(cellKey(cx + ox, cy + oy, cz + oz));
+          if (!list) continue;
+          for (const j of list) {
+            if (j === i) continue;
+            const b = atoms[j];
+            const radius2 = radius[j];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dz = b.z - a.z;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            const cutoff = radius1 + radius2;
+            if (d2 >= cutoff * cutoff) continue;
+            neighbors.push({
+              d2,
+              sqRadius: (d2 + radius1 * radius1 - radius2 * radius2) / (2 * radius1),
+              dx,
+              dy,
+              dz,
+            });
+          }
+        }
+      }
+    }
+    // Closest occluders first so the sphere-point loop exits early.
+    neighbors.sort((p, q) => p.d2 - q.d2);
+    let accessible = 0;
+    for (const [sx, sy, sz] of points) {
+      let occluded = false;
+      for (const nb of neighbors) {
+        if (sx * nb.dx + sy * nb.dy + sz * nb.dz > nb.sqRadius) {
+          occluded = true;
+          break;
+        }
+      }
+      if (!occluded) accessible++;
+    }
+    areas.set(a.key, scalingConstant * accessible * radius1 * radius1);
+  }
+  return areas;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -305,6 +453,49 @@ export function applyThemeColors(
     });
   }
 
+  // area themes: PyMOL's `util.color_by_area` builds a temporary object from
+  // `byobj <sele> & ! solvent`, computes the area there and transfers the
+  // resulting `spectrum b, rainbow` colors back to the selection. Every
+  // non-solvent atom of each touched object therefore occludes, even when only
+  // a few of them are selected.
+  const areaByAtom = new Map<string, number>();
+  const warnings: string[] = [];
+  let minArea = Infinity;
+  let maxArea = -Infinity;
+  if (theme === 'area_molecular' || theme === 'area_solvent') {
+    const probe = theme === 'area_solvent' ? 1.4 : 0;
+    let skippedSolvent = 0;
+    for (const objId of target.keys()) {
+      const obj = findObject(state, objId);
+      if (!obj) continue;
+      const occluders = obj.atoms.filter((atom) => !atom.isSolvent);
+      const areas = shrakeRupleyAreas(occluders, probe);
+      for (const key of target.get(objId) ?? []) {
+        const atom = obj.byKey.get(key);
+        if (!atom) continue;
+        if (atom.isSolvent) {
+          skippedSolvent++;
+          continue;
+        }
+        const area = areas.get(key);
+        if (area === undefined) continue;
+        areaByAtom.set(`${objId}|${key}`, area);
+        if (area < minArea) minArea = area;
+        if (area > maxArea) maxArea = area;
+      }
+    }
+    if (areaByAtom.size === 0) {
+      throw new Error(
+        `Color theme '${theme}' needs at least one non-solvent atom in the selection (PyMOL's util.color_by_area fails on solvent).`,
+      );
+    }
+    if (skippedSolvent > 0) {
+      warnings.push(
+        `Skipped ${skippedSolvent} solvent atom${skippedSolvent === 1 ? '' : 's'}: PyMOL's util.color_by_area refuses selections that contain solvent.`,
+      );
+    }
+  }
+
   for (const [objId, keys] of target) {
     const obj = findObject(state, objId);
     if (!obj) continue;
@@ -334,6 +525,17 @@ export function applyThemeColors(
         case 'segi':
           color = rampColor(SPECTRUM_STOPS, segiRank.get(atom.segi ?? '') ?? 0);
           break;
+        case 'area_molecular':
+        case 'area_solvent': {
+          const area = areaByAtom.get(`${objId}|${key}`);
+          if (area === undefined) continue;
+          const span = maxArea - minArea;
+          color = rampColor(
+            SPECTRUM_STOPS,
+            span > 1e-9 ? Math.max(0, Math.min(1, (area - minArea) / span)) : 0.5,
+          );
+          break;
+        }
         case 'object':
           color = objectColor.get(objId) ?? CHAIN_PALETTE[0];
           break;
@@ -359,5 +561,9 @@ export function applyThemeColors(
       changed++;
     }
   }
-  return { changed, atoms: entries.length };
+  return {
+    changed,
+    atoms: entries.length,
+    ...(warnings.length ? { warnings } : {}),
+  };
 }

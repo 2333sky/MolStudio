@@ -197,7 +197,9 @@ const DEFAULT_PROFILE: InteractionProfile = {
   mousePreset: 'modern',
   autoExpandDrawerOnCliUse: true,
   showGhostCommandEcho: true,
-  enableXRayMeasurePeek: true,
+  // Opt-in: the CA magnet snap + sidechain X-ray peek replace the atom the user
+  // actually points at, so a measurement pick is never the clicked atom.
+  enableXRayMeasurePeek: false,
 };
 
 interface UndoEntry {
@@ -614,7 +616,7 @@ export class StudioSession implements StudioApi {
     if (state.objectVisible.get(objectId) === false) return false;
     const rec = state.masks.get(objectId);
     if (!rec) return false;
-    return REP_KINDS.some((kind) => rec[kind].has(key));
+    return REP_KINDS.some((kind) => rec[kind]?.has(key) === true);
   }
 
   /**
@@ -1538,21 +1540,28 @@ export class StudioSession implements StudioApi {
     const v = this.viewer;
     if (!v || !this.viewerReady) return;
 
+    // Default: the atom under the cursor is the atom that gets measured. The CA
+    // magnet (and the sidechain X-ray peek that goes with it) is opt-in because
+    // it replaces the picked atom with a nearby one.
+    const magnet = this.profile.enableXRayMeasurePeek;
+
     let objectId: string | null = null;
     let atom: AtomRecord | null = null;
-    try {
-      const found = v.findAtom({
-        cssX: info.cssX,
-        cssY: info.cssY,
-        maxDistance: 24,
-        predicate: (candidate) => candidate.isPolymer && candidate.name === 'CA',
-      });
-      if (found) {
-        objectId = found.hit.objectId;
-        atom = found.atom;
+    if (magnet) {
+      try {
+        const found = v.findAtom({
+          cssX: info.cssX,
+          cssY: info.cssY,
+          maxDistance: 24,
+          predicate: (candidate) => candidate.isPolymer && candidate.name === 'CA',
+        });
+        if (found) {
+          objectId = found.hit.objectId;
+          atom = found.atom;
+        }
+      } catch {
+        // Snap lookup is best-effort.
       }
-    } catch {
-      // Snap lookup is best-effort.
     }
     if (!atom && info.hit) {
       const looked = this.lookupAtom(info.hit);
@@ -1562,7 +1571,7 @@ export class StudioSession implements StudioApi {
         // Hovering a backbone atom on Cartoon should still show the CA magnet
         // tag even when the nearest CA sits just outside the 24 px magnet
         // radius (common on sparse loops at full-protein zoom).
-        if (atom.isPolymer && BACKBONE_NAMES.has(atom.name) && atom.name !== 'CA') {
+        if (magnet && atom.isPolymer && BACKBONE_NAMES.has(atom.name) && atom.name !== 'CA') {
           try {
             const wider = v.findAtom({
               cssX: info.cssX,
@@ -1624,21 +1633,25 @@ export class StudioSession implements StudioApi {
     const snap: SnapInfo = { label, x: Math.round(px + 12), y: Math.round(py - 8) };
     const snapRef = { objectId, key: atom.key };
 
-    const nearResidues = new Set<string>();
-    for (const other of obj.atoms) {
-      const dx = other.x - atom.x;
-      const dy = other.y - atom.y;
-      const dz = other.z - atom.z;
-      if (dx * dx + dy * dy + dz * dz <= 25) nearResidues.add(other.residueKey);
+    let measureXray: Map<string, Set<string>> | null = null;
+    if (magnet) {
+      const nearResidues = new Set<string>();
+      for (const other of obj.atoms) {
+        const dx = other.x - atom.x;
+        const dy = other.y - atom.y;
+        const dz = other.z - atom.z;
+        if (dx * dx + dy * dy + dz * dz <= 25) nearResidues.add(other.residueKey);
+      }
+      const sideKeys = new Set<string>();
+      for (const other of obj.atoms) {
+        if (!nearResidues.has(other.residueKey)) continue;
+        if (other.isHydrogen || BACKBONE_NAMES.has(other.name)) continue;
+        sideKeys.add(other.key);
+      }
+      if (sideKeys.size > 0) measureXray = new Map([[objectId, sideKeys]]);
     }
-    const sideKeys = new Set<string>();
-    for (const other of obj.atoms) {
-      if (!nearResidues.has(other.residueKey)) continue;
-      if (other.isHydrogen || BACKBONE_NAMES.has(other.name)) continue;
-      sideKeys.add(other.key);
-    }
-    const showXray = this.profile.enableXRayMeasurePeek && sideKeys.size > 0;
-    this.measureXray = showXray ? new Map([[objectId, sideKeys]]) : null;
+    const showXray = measureXray !== null;
+    this.measureXray = measureXray;
     this.xrayPeek = showXray;
     this.snap = snap;
     this.snapRef = snapRef;
@@ -1667,14 +1680,18 @@ export class StudioSession implements StudioApi {
   }
 
   private resolveMeasureClickAtom(info: ViewerPointerInfo): { objectId: string; atom: AtomRecord } | null {
+    // The clicked atom wins: `info.hit` comes from Mol*'s own pick of the
+    // rendered representation, so the loci handed to the measurement manager
+    // are exactly the atoms the user clicked. `snapRef` only fills in when the
+    // click carried no hit (opt-in CA magnet, or a stale hover).
+    if (info.hit) {
+      const looked = this.lookupAtom(info.hit);
+      if (looked) return { objectId: looked.object.id, atom: looked.atom };
+    }
     if (this.snapRef) {
       const obj = findObject(this.domain, this.snapRef.objectId);
       const atom = obj?.byKey.get(this.snapRef.key);
       if (obj && atom) return { objectId: obj.id, atom };
-    }
-    if (info.hit) {
-      const looked = this.lookupAtom(info.hit);
-      if (looked) return { objectId: looked.object.id, atom: looked.atom };
     }
     return null;
   }
@@ -2573,7 +2590,17 @@ export class StudioSession implements StudioApi {
   // StudioApi: representations & colors
   // ---------------------------------------------------------------------------
 
-  private static readonly REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
+  private static readonly REP_KINDS: RepKind[] = [
+    'cartoon',
+    'sticks',
+    'spheres',
+    'surface',
+    'lines',
+    'ribbon',
+    'labels',
+    'dots',
+    'mesh',
+  ];
 
   async showRep(target: TargetRef, kind: RepKind): Promise<void> {
     const expression = this.targetExpression(target);
@@ -2607,6 +2634,19 @@ export class StudioSession implements StudioApi {
   async clearRepColor(target: TargetRef, kind: RepKind): Promise<void> {
     const expression = this.targetExpression(target);
     await this.runGuiCommand(`unset ${REP_COLOR_SETTINGS[kind]}, ${expression}`);
+  }
+
+  /** PyMOL object-level color: atoms that were never colored inherit it. */
+  async setObjectColor(objectId: string, color: string): Promise<void> {
+    const obj = findObject(this.domain, objectId);
+    if (!obj) throw new Error(`Object '${objectId}' was not found.`);
+    await this.runGuiCommand(`set_object_color ${quoteWord(obj.name)}, ${quoteWord(color)}`);
+  }
+
+  async clearObjectColor(objectId: string): Promise<void> {
+    const obj = findObject(this.domain, objectId);
+    if (!obj) throw new Error(`Object '${objectId}' was not found.`);
+    await this.runGuiCommand(`set_object_color ${quoteWord(obj.name)}, none`);
   }
 
   async removeRepChip(rowId: string, kind: RepKind): Promise<void> {
@@ -2732,16 +2772,17 @@ export class StudioSession implements StudioApi {
       work.objectVisible.set(createdId, true);
       const masks = work.masks.get(objectId);
       if (masks) {
-        work.masks.set(createdId, {
-          cartoon: new Set(masks.cartoon),
-          sticks: new Set(masks.sticks),
-          spheres: new Set(masks.spheres),
-          surface: new Set(masks.surface),
-          lines: new Set(masks.lines),
-        });
+        work.masks.set(
+          createdId,
+          Object.fromEntries(
+            REP_KINDS.map((kind) => [kind, new Set(masks[kind] ?? [])]),
+          ) as Record<RepKind, Set<string>>,
+        );
       }
       const colors = work.colors.get(objectId);
       if (colors) work.colors.set(createdId, new Map(colors));
+      const objectColor = work.objectColors.get(objectId);
+      if (objectColor) work.objectColors.set(createdId, objectColor);
       const labels = work.labels.get(objectId);
       if (labels) work.labels.set(createdId, new Map(labels));
       return true;
@@ -2791,7 +2832,7 @@ export class StudioSession implements StudioApi {
         return keys.size > 0;
       };
       const masks = work.masks.get(objectId);
-      if (masks) for (const kind of REP_KINDS) pruneKeys(masks[kind]);
+      if (masks) for (const kind of REP_KINDS) pruneKeys(masks[kind] ?? new Set<string>());
       const colors = work.colors.get(objectId);
       if (colors) for (const key of Array.from(colors.keys())) if (!alive.has(key)) colors.delete(key);
       const labels = work.labels.get(objectId);
@@ -3391,7 +3432,11 @@ export class StudioSession implements StudioApi {
     if (!row) return;
     const sel = this.pruneSelection(row.members);
     if (selectionSize(sel) === 0 || !this.viewer || !this.viewerReady) return;
-    this.viewer.focusSelection(sel, {});
+    // Center on the row without zooming: Mol*'s focusLoci shrinks the camera
+    // clip sphere to the locus radius (near/far = distance ∓ radius with
+    // clipFar), so a two-atom interaction row clipped the whole structure
+    // away. Re-centering keeps the current distance, radius and planes.
+    this.viewer.focusSelection(sel, { centerOnly: true });
   }
 
   async addResultRowToSelection(resultId: string, rowId: string): Promise<void> {

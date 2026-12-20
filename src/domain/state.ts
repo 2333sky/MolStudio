@@ -19,7 +19,17 @@ import { cloneScene } from './scenes';
 import { DEFAULT_CLIPPING } from './clipping';
 import { normalizeStoredSuperpose, type SuperposeMetadata } from './superpose';
 
-export const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
+export const REP_KINDS: RepKind[] = [
+  'cartoon',
+  'sticks',
+  'spheres',
+  'surface',
+  'lines',
+  'ribbon',
+  'labels',
+  'dots',
+  'mesh',
+];
 
 export interface LigandInstance {
   id: string;
@@ -204,6 +214,12 @@ export interface DomainState {
    * an absent key means "follow the atom color" (`cartoon_color = -1`).
    */
   repColors: Map<string, Map<RepKind, Map<string, string>>>;
+  /**
+   * PyMOL's object-level color (`CObject::Color`, the `cColorObject` layer):
+   * object id → hex. It is the lowest-priority layer — an atom only inherits it
+   * when it has no atom color and no `<rep>_color` override for the rep.
+   */
+  objectColors: Map<string, string>;
   objectVisible: Map<string, boolean>;
   labels: Map<string, Map<string, string>>;
   measurements: MeasurementInternal[];
@@ -221,13 +237,12 @@ export interface DomainState {
 }
 
 export function emptyMaskRecord(): Record<RepKind, Set<string>> {
-  return {
-    cartoon: new Set(),
-    sticks: new Set(),
-    spheres: new Set(),
-    surface: new Set(),
-    lines: new Set(),
-  };
+  // Built from REP_KINDS so every representation (including ones added later)
+  // always has a set, and no caller can forget a key.
+  return Object.fromEntries(REP_KINDS.map((kind) => [kind, new Set<string>()])) as Record<
+    RepKind,
+    Set<string>
+  >;
 }
 
 export function emptyDomain(projectName = 'Untitled'): DomainState {
@@ -238,6 +253,7 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     masks: new Map(),
     colors: new Map(),
     repColors: new Map(),
+    objectColors: new Map(),
     objectVisible: new Map(),
     labels: new Map(),
     measurements: [],
@@ -281,13 +297,9 @@ export function cloneDomain(s: DomainState): DomainState {
     masks: new Map(
       [...s.masks].map(([id, rec]) => [
         id,
-        {
-          cartoon: new Set(rec.cartoon),
-          sticks: new Set(rec.sticks),
-          spheres: new Set(rec.spheres),
-          surface: new Set(rec.surface),
-          lines: new Set(rec.lines),
-        },
+        Object.fromEntries(
+          REP_KINDS.map((kind) => [kind, new Set(rec[kind] ?? [])]),
+        ) as Record<RepKind, Set<string>>,
       ]),
     ),
     colors: new Map([...s.colors].map(([id, map]) => [id, new Map(map)])),
@@ -297,6 +309,7 @@ export function cloneDomain(s: DomainState): DomainState {
         new Map([...byKind].map(([kind, map]) => [kind, new Map(map)])),
       ]),
     ),
+    objectColors: new Map(s.objectColors),
     objectVisible: new Map(s.objectVisible),
     labels: new Map([...s.labels].map(([id, map]) => [id, new Map(map)])),
     measurements: s.measurements.map((m) => ({ ...m, atoms: m.atoms.map((a) => ({ ...a })) })),
@@ -421,6 +434,7 @@ export function removeObject(state: DomainState, objectId: string): void {
   state.masks.delete(objectId);
   state.colors.delete(objectId);
   state.repColors.delete(objectId);
+  state.objectColors.delete(objectId);
   state.labels.delete(objectId);
   state.objectVisible.delete(objectId);
   state.currentSelection.delete(objectId);

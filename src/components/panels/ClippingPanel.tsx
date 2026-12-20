@@ -12,9 +12,9 @@ type DraftMode = 'off' | ClippingMode;
 
 const MODES: { id: DraftMode; label: string; hint: string }[] = [
   { id: 'off', label: 'Off', hint: 'No clipping' },
-  { id: 'near', label: 'Front', hint: 'Hide atoms in front of the near plane' },
-  { id: 'far', label: 'Back', hint: 'Hide atoms behind the far plane' },
-  { id: 'slab', label: 'Slab', hint: 'Keep only a slab between near and far' },
+  { id: 'near', label: 'Front', hint: 'Cut away the front' },
+  { id: 'far', label: 'Back', hint: 'Cut away the back' },
+  { id: 'slab', label: 'Slab', hint: 'Keep a slice' },
 ];
 
 function draftModeOf(clipping: ClippingSettings): DraftMode {
@@ -97,10 +97,6 @@ export function ClippingPanel() {
             <Scissors size={18} />
           </span>
           <div className="ms-empty__title">No structures to clip</div>
-          <p>
-            Clipping sections the camera view without changing atoms. Open a PDB structure first,
-            then slide the front or back plane.
-          </p>
           <div className="ms-empty__actions">
             <OpenStructureButton />
           </div>
@@ -110,25 +106,7 @@ export function ClippingPanel() {
   }
 
   return (
-    <ToolPanel
-      toolId="clipping"
-      title="Clipping"
-      icon={Scissors}
-      note={
-        <>
-          Equivalent commands: <span className="ms-mono">clip near, d</span>,{' '}
-          <span className="ms-mono">clip far, d</span>,{' '}
-          <span className="ms-mono">clip slab, n, f</span>,{' '}
-          <span className="ms-mono">clip off</span>. Scenes store the clipping settings.
-        </>
-      }
-    >
-      <p className="ms-tool-panel__desc">
-        Section the view along the camera axis without changing atoms. Slide the{' '}
-        <strong>front</strong> plane to cut toward you, or the <strong>back</strong> plane to cut
-        away from you. Measurements always use full coordinates.
-      </p>
-
+    <ToolPanel toolId="clipping" title="Clipping" icon={Scissors}>
       <div className="ms-tool-stat" data-testid="clipping-current">
         <span className="ms-tool-stat__label">Current</span>
         <span className="ms-tool-stat__value">{current}</span>
@@ -155,7 +133,7 @@ export function ClippingPanel() {
           {needsNear ? (
             <label className="ms-clip-slider" htmlFor="clipping-near">
               <span className="ms-clip-slider__head">
-                <span className="ms-clip-slider__label">Front plane</span>
+                <span className="ms-clip-slider__label">Front</span>
                 <span className="ms-clip-slider__value">{near} Å</span>
               </span>
               <input
@@ -175,7 +153,7 @@ export function ClippingPanel() {
           {needsFar ? (
             <label className="ms-clip-slider" htmlFor="clipping-far">
               <span className="ms-clip-slider__head">
-                <span className="ms-clip-slider__label">Back plane</span>
+                <span className="ms-clip-slider__label">Back</span>
                 <span className="ms-clip-slider__value">{far} Å</span>
               </span>
               <input
@@ -193,20 +171,14 @@ export function ClippingPanel() {
             </label>
           ) : null}
         </div>
-      ) : (
-        <p className="ms-hint">Clipping is off — the whole structure is visible.</p>
-      )}
+      ) : null}
 
       <div className="ms-panel-form__actions--split">
         <button
           type="button"
           className="ms-btn ms-btn--sm"
           onClick={() => void onFit()}
-          title={
-            selectionCount > 0
-              ? 'Fit a slab around the current selection and focus it'
-              : 'Fit a slab around all loaded atoms and focus them'
-          }
+          title={selectionCount > 0 ? 'Clip around the selection' : 'Clip around everything'}
         >
           Fit {selectionCount > 0 ? 'selection' : 'all'}
         </button>
@@ -214,7 +186,7 @@ export function ClippingPanel() {
           type="button"
           className="ms-btn ms-btn--sm"
           onClick={() => void onReset()}
-          title="Disable clipping and restore the default near/far values"
+          title="Turn clipping off"
         >
           Reset
         </button>

@@ -196,7 +196,7 @@ test('T27 recipe, ghost echo and single-step undo/redo', async ({ page }) => {
   const scriptBeforeRecipe = (await getState(page)).scriptLines;
   const recipeCard = page.locator('[data-recipe-id="ligand-pocket-view"]');
   await expect(recipeCard).toBeVisible();
-  await recipeCard.getByRole('button', { name: 'Run recipe' }).click();
+  await recipeCard.getByRole('button', { name: /^Run / }).click();
   await expect
     .poll(async () => (await getState(page)).scriptLines.length, { timeout: 60_000 })
     .toBeGreaterThan(scriptBeforeRecipe.length + 5);
@@ -326,7 +326,7 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   // Reopen the saved project through the Open menu and file chooser.
   await page.getByRole('button', { name: /^Open/ }).click();
   const chooserPromise = page.waitForEvent('filechooser');
-  await page.getByRole('menuitem', { name: 'Open project (.json)…' }).click();
+  await page.getByRole('menuitem', { name: 'Open project…' }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles(savedPath!);
   await expect

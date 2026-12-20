@@ -138,7 +138,7 @@ describe('StudioSession object actions', () => {
     const view = session.getView();
     expect(view.objects.map((o) => o.name)).toEqual(['1hsg', '1hsg_copy']);
     const copy = view.outliner.find((row) => row.label === '1hsg_copy');
-    expect(copy?.activeReps).toEqual(['cartoon']);
+    expect(copy?.activeReps).toEqual(['cartoon', 'labels']);
     expect(copy?.color).toBe('#00ffff');
     expect(copy?.visible).toBe(true);
 
@@ -424,7 +424,8 @@ describe('PyMOL C-menu cascade tree', () => {
     if (byRep && byRep.type === 'submenu') {
       const reps = byRep.children.filter((c) => c.type === 'submenu');
       expect(reps.map((r) => (r.type === 'submenu' ? r.id : ''))).toEqual([
-        'rep:lines', 'rep:sticks', 'rep:cartoon', 'rep:spheres', 'rep:surface',
+        'rep:lines', 'rep:sticks', 'rep:ribbon', 'rep:cartoon', 'rep:labels',
+        'rep:dots', 'rep:spheres', 'rep:mesh', 'rep:surface',
       ]);
       const cartoon = reps.find((r) => r.type === 'submenu' && r.id === 'rep:cartoon');
       if (cartoon && cartoon.type === 'submenu') {

@@ -51,22 +51,6 @@
   line-height: var(--ms-lh-tight);
 }
 
-.ms-noreps__text {
-  color: var(--ms-text-2);
-  font-size: var(--ms-fs-sm);
-  line-height: var(--ms-lh-snug);
-}
-
-.ms-noreps__text code {
-  padding: 0 var(--ms-space-1);
-  border-radius: var(--ms-radius-xs);
-  background: var(--ms-bg-3);
-  color: var(--ms-accent-strong);
-  font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
-  white-space: nowrap;
-}
-
 .ms-noreps__action {
   flex: none;
   margin-top: var(--ms-space-2);

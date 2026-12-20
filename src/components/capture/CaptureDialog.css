@@ -1,8 +1,8 @@
 /* Capture PNG dialog.
  *
- * Inputs and selects are the shared .ms-input / .ms-select primitives, labels
- * are sentence case, and the explanatory note is one quiet line of text
- * instead of a boxed callout. The footer is a hairline, nothing more. */
+ * Two labelled fields and a two-column row; nothing else. Inputs and selects
+ * are the shared .ms-input / .ms-select primitives and the footer is a
+ * hairline, nothing more. */
 
 .ms-capture__form {
   display: flex;
@@ -14,24 +14,6 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--ms-space-3);
-}
-
-.ms-capture__note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--ms-space-2);
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-xs);
-  line-height: var(--ms-lh-snug);
-}
-
-.ms-capture__note > svg {
-  flex: none;
-  margin-top: 1px;
-}
-
-.ms-capture__note p {
-  margin: 0;
 }
 
 .ms-capture__blocker {

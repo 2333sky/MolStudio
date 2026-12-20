@@ -321,7 +321,7 @@ test.describe('Stage 6 P1 tools', () => {
     await page.getByRole('button', { name: /^Open/ }).click();
     const [pmlDownload] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('menuitem', { name: 'Export PML (.pml)' }).click(),
+      page.getByRole('menuitem', { name: 'Export PML' }).click(),
     ]);
     const pmlText = readFileSync(await pmlDownload.path(), 'utf8');
     expect(pmlText).toContain('# MolStudio P1 PML export');
@@ -331,7 +331,7 @@ test.describe('Stage 6 P1 tools', () => {
     await page.getByRole('button', { name: /^Open/ }).click();
     const [logDownload] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('menuitem', { name: 'Export event log (.json)' }).click(),
+      page.getByRole('menuitem', { name: 'Export event log' }).click(),
     ]);
     const log = JSON.parse(readFileSync(await logDownload.path(), 'utf8')) as {
       format: string;
@@ -437,7 +437,7 @@ test.describe('Stage 6 P1 tools', () => {
     await page.getByRole('button', { name: /^Open/ }).click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('menuitem', { name: 'Export PML (.pml)' }).click(),
+      page.getByRole('menuitem', { name: 'Export PML' }).click(),
     ]);
     const pml = readFileSync(await download.path(), 'utf8');
     expect(pml).toContain('select site, chain A');
