@@ -138,18 +138,21 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   await expect(resultsPanel.locator('thead')).toContainText('Distance');
   await expect(resultsPanel.locator('thead')).toContainText('Angle');
 
-  // The label toggle draws per-contact bond-length labels in the 3D scene.
+  // Per-contact distance labels are drawn by default; the toggle hides them.
   const labelToggle = page.getByTestId('result-overlay-labels');
+  await expect(labelToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(true);
+  await labelToggle.click();
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(false);
   await expect(labelToggle).toHaveAttribute('aria-pressed', 'false');
   await labelToggle.click();
   await expect
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
     .toBe(true);
-  await expect(labelToggle).toHaveAttribute('aria-pressed', 'true');
-  await labelToggle.click();
-  await expect
-    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
-    .toBe(false);
 
   // T26: while Results is open, right-panel ASHLC object toggle and Rep Chip removal work.
   const objectItem = page.locator(

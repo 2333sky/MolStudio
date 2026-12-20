@@ -117,7 +117,7 @@ function interactionsProjection(visible: boolean): ViewerProjection {
         markers: [],
         ligand: new Map([['obj', new Set(['B:1:MK1:C1'])]]),
         cutoff: 4,
-        showLabels: false,
+        showLabels: true,
       },
     ],
     measurements: [],

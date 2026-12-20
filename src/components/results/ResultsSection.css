@@ -255,6 +255,22 @@
   text-align: right;
 }
 
+/* Interaction type cell: Mol*'s own type color as a chip in front of the
+ * label, so the table and the 3D overlay read the same way. */
+.ms-results__type {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-1);
+}
+
+.ms-results__type-chip {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-pill);
+}
+
 .ms-results__row {
   cursor: pointer;
   outline: none;

@@ -321,13 +321,14 @@ describe('interactions overlay native plumbing', () => {
     expect(overlay).toBeTruthy();
     expect(overlay!.ligand).toBeTruthy();
     expect(overlay!.cutoff).toBe(4); // effective hbond-limited cutoff
-    expect(overlay!.showLabels).toBe(false);
+    // Distances are drawn as soon as the overlay appears.
+    expect(overlay!.showLabels).toBe(true);
 
     // The label toggle flips showLabels and is undoable.
     session.toggleOverlayLabels(overlay!.id);
-    expect(domainOf(session).overlays.find((o) => o.id === overlay!.id)!.showLabels).toBe(true);
-    session.toggleOverlayLabels(overlay!.id);
     expect(domainOf(session).overlays.find((o) => o.id === overlay!.id)!.showLabels).toBe(false);
+    session.toggleOverlayLabels(overlay!.id);
+    expect(domainOf(session).overlays.find((o) => o.id === overlay!.id)!.showLabels).toBe(true);
   });
 
   it('ignores label toggles for non-interaction overlays', async () => {

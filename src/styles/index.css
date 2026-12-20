@@ -3,7 +3,6 @@
 @import '../components/common/common.css';
 @import '../components/common/colorCascade.css';
 @import '../components/panels/panels.css';
-@import '../components/panels/SelectionBuilder.css';
 @import '../components/object-panel/ObjectPanel.css';
 @import '../components/command/CommandBar.css';
 @import '../components/palette/CommandPalette.css';

@@ -1,11 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ObjectPanel } from '@/components/object-panel/ObjectPanel';
 import type { OutlinerRow, RepKind } from '@/domain/types';
 
 /**
- * Right-panel DOM contract: rows carry no counts, the selection tools live in
- * the panel, and the C menu keeps PyMOL's scheme rows for every row kind.
+ * Right-panel DOM contract: rows carry no counts, the panel hosts no selection
+ * section or builder, and the C menu keeps PyMOL's scheme rows for every row
+ * kind.
  *
  * The store is mocked so the panel renders against a fixed view state without
  * booting a StudioSession or Mol*.
@@ -184,7 +185,7 @@ describe('right panel outliner', () => {
   });
 });
 
-describe('right panel selection tools', () => {
+describe('right panel sections', () => {
   beforeEach(() => {
     resetApi();
     setState();
@@ -194,48 +195,24 @@ describe('right panel selection tools', () => {
     cleanup();
   });
 
-  it('hosts the selection builder next to the outliner', () => {
+  it('renders no selection section, builder or save form', () => {
     render(<ObjectPanel />);
 
     const panel = screen.getByTestId('right-panel');
-    expect(within(panel).getByTestId('selection-builder')).toBeTruthy();
-    expect(within(panel).getByTestId('builder-apply')).toBeTruthy();
+    expect(within(panel).queryByTestId('selection-builder')).toBeNull();
+    expect(within(panel).queryByTestId('sele-clear')).toBeNull();
+    expect(within(panel).queryByTestId('sele-save')).toBeNull();
+    expect(within(panel).queryByTestId('sele-save-form')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Clear selection' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Save as…' })).toBeNull();
   });
 
-  it('clears the selection from the panel', async () => {
+  it('keeps the (sele) row, the Properties section and the Results section', () => {
     render(<ObjectPanel />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
-    await waitFor(() => expect(mocks.api.clearSelection).toHaveBeenCalledTimes(1));
-  });
-
-  it('saves the current selection under a name', async () => {
-    render(<ObjectPanel />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save as…' }));
-    const form = screen.getByTestId('sele-save-form');
-
-    fireEvent.submit(form);
-    expect((await within(form).findByRole('alert')).textContent).toContain(
-      'Enter a name for the selection.',
-    );
-    expect(mocks.api.saveSelectionAs).not.toHaveBeenCalled();
-
-    fireEvent.change(screen.getByTestId('sele-save-name'), { target: { value: 'binding_site' } });
-    fireEvent.submit(form);
-    await waitFor(() => expect(mocks.api.saveSelectionAs).toHaveBeenCalledWith('binding_site'));
-    await waitFor(() => expect(screen.queryByTestId('sele-save-form')).toBeNull());
-  });
-
-  it('disables both actions while nothing is selected', () => {
-    setState({
-      outliner: [ALL_ROW, OBJECT_ROW],
-      selection: { atomCount: 0, residueCount: 0 },
-    });
-    render(<ObjectPanel />);
-
-    expect((screen.getByRole('button', { name: 'Clear selection' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Save as…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(row('sele')).getByTestId('sele-count').textContent).toBe('1 res · 45 atoms');
+    expect(screen.getByTestId('right-properties')).toBeTruthy();
+    expect(screen.getByTestId('results-toggle')).toBeTruthy();
   });
 });
 

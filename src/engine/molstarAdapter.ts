@@ -65,6 +65,8 @@ import {
   type AnnotationText,
 } from './annotations';
 import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
+import { interactionColor } from '../app/interactionColors';
+import { clearInteractionTypes, setInteractionTypes } from '../app/interactionTypes';
 
 /**
  * Representations projected as Mol* structure representations. `labels` is
@@ -129,6 +131,29 @@ function buildInteractionProviders(
     };
   }
   return providers;
+}
+
+/**
+ * Provider params Mol* itself uses when the focus representation computes its
+ * contacts: the `InteractionsProvider` props attached to the structure (our own
+ * interactions overlay may have published a tool cutoff there). Mirroring them
+ * keeps the labels describing exactly the cylinders Mol* draws.
+ */
+function focusInteractionProps(structure: Structure): any {
+  try {
+    return InteractionsProvider.props(structure);
+  } catch {
+    return {};
+  }
+}
+
+/** One contact drawn by Mol*'s native focus representation, with its closest atom pair. */
+interface FocusContact {
+  /** Exactly what `interactionTypeLabel()` returns for the contact. */
+  category: string;
+  aKey: string;
+  bKey: string;
+  distance: number;
 }
 
 interface AdapterRecord {
@@ -272,6 +297,24 @@ export class MolstarAdapter implements ViewerPort {
    * request carries a generation so superseded builds clean up after themselves.
    */
   private xrayQueue: Promise<void> = Promise.resolve();
+
+  /**
+   * Mol*'s native focus representation draws ball-and-stick surroundings plus
+   * non-covalent interactions, but its contacts carry no distance labels. The
+   * labels below are native annotation text shapes under the focused structure
+   * cell, rebuilt whenever the focus entry changes and dropped when it clears.
+   * State-tree mutations run through a serial queue (as X-ray does) and every
+   * request carries a generation, so a superseded focus never leaves stale text
+   * or a stale legend behind.
+   */
+  private focusLabelRefs: string[] = [];
+  private focusLabelSignature = '';
+  private focusLabelObjectId: string | undefined;
+  private focusLabelGeneration = 0;
+  private focusLabelQueue: Promise<void> = Promise.resolve();
+  private lastFocusEntry: { loci?: unknown } | undefined;
+  private lastFocusObjectId: string | undefined;
+  private focusLabelsSuppressed = false;
 
   private pendingCamera: { snapshot?: unknown } | undefined;
   private cameraCommitSub: { unsubscribe(): void } | undefined;
@@ -417,6 +460,9 @@ export class MolstarAdapter implements ViewerPort {
         plugin.behaviors.interaction.click.subscribe((ev: any) => this.handleMolstarClick(ev)),
         plugin.behaviors.interaction.hover.subscribe((ev: any) => this.handleMolstarHover(ev)),
       );
+      // The native focus representation draws interactions without distance
+      // labels; follow its focus entry to label exactly what it draws.
+      this.subscribeFocusLabels();
     } catch (err) {
       this.cleanupDom();
       this.container = undefined;
@@ -474,6 +520,8 @@ export class MolstarAdapter implements ViewerPort {
       }
     }
     this.interactionSubs = [];
+    // The focus labels die with the plugin, so the legend must follow.
+    this.dropFocusInteractionLabels();
     this.behaviorQueue = Promise.resolve();
     this.pendingCamera = undefined;
     this.sceneFramed = false;
@@ -1229,6 +1277,9 @@ export class MolstarAdapter implements ViewerPort {
     if (!plugin || !record) return;
     this.records.delete(objectId);
     this.objectVisible.delete(objectId);
+    // Focus labels hang under the structure cell that is about to disappear,
+    // so they go with it — never delete them in a second, racing commit.
+    if (this.focusLabelObjectId === objectId) this.dropFocusInteractionLabels();
     if (this.latestProjection) {
       this.latestProjection = {
         ...this.latestProjection,
@@ -1278,6 +1329,7 @@ export class MolstarAdapter implements ViewerPort {
 
   project(projection: ViewerProjection): void {
     this.latestProjection = projection;
+    this.syncFocusLabelSuppression();
     this.background = projection.background || '#ffffff';
     this.lighting = projection.lighting || 'classic';
     this.clipping = normalizeClipping(projection.clipping);
@@ -2344,6 +2396,44 @@ export class MolstarAdapter implements ViewerPort {
   // ---------------------------------------------------------------------------
   // Native non-covalent interactions (Mol* computed providers)
 
+  /** Domain atom keys behind one interaction feature of `unit`. */
+  private interactionFeatureKeys(
+    record: AdapterRecord,
+    interactions: { unitsFeatures: { get(id: number): any } },
+    unit: Unit,
+    feature: number,
+  ): string[] {
+    const features = interactions.unitsFeatures.get(unit.id);
+    const keys = record.atomsByUnit.get(unit);
+    if (!features || !keys || feature < 0 || feature >= features.count) return [];
+    const result: string[] = [];
+    for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
+      const key = keys[features.members[i]];
+      if (key) result.push(key);
+    }
+    return result;
+  }
+
+  /** Closest heavy-atom pair between two interaction features (the drawn contact). */
+  private closestAtomPair(
+    record: AdapterRecord,
+    aKeys: string[],
+    bKeys: string[],
+  ): { aKey: string; bKey: string; distance: number } | undefined {
+    let best: { aKey: string; bKey: string; distance: number } | undefined;
+    for (const aKey of aKeys) {
+      const a = record.posByKey.get(aKey);
+      if (!a) continue;
+      for (const bKey of bKeys) {
+        const b = record.posByKey.get(bKey);
+        if (!b) continue;
+        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        if (!best || d < best.distance) best = { aKey, bKey, distance: d };
+      }
+    }
+    return best;
+  }
+
   /**
    * Ligand–environment contacts from Mol*'s native NCI stack (hydrogen bonds,
    * ionic, hydrophobic, metal coordination, halogen bonds, cation-pi,
@@ -2372,35 +2462,14 @@ export class MolstarAdapter implements ViewerPort {
       const unitById = new Map<number, Unit>();
       for (const unit of record.structure.units) unitById.set(unit.id, unit);
 
-      const featureKeys = (unit: Unit, feature: number): string[] => {
-        const features = interactions.unitsFeatures.get(unit.id);
-        const keys = record.atomsByUnit.get(unit);
-        if (!features || !keys || feature < 0 || feature >= features.count) return [];
-        const result: string[] = [];
-        for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
-          const key = keys[features.members[i]];
-          if (key) result.push(key);
-        }
-        return result;
-      };
+      const featureKeys = (unit: Unit, feature: number): string[] =>
+        this.interactionFeatureKeys(record, interactions, unit, feature);
       const isLigandSide = (keys: string[]): boolean => keys.some((key) => ligandKeys.has(key));
       const closestPair = (
         aKeys: string[],
         bKeys: string[],
-      ): { aKey: string; bKey: string; distance: number } | undefined => {
-        let best: { aKey: string; bKey: string; distance: number } | undefined;
-        for (const aKey of aKeys) {
-          const a = record.posByKey.get(aKey);
-          if (!a) continue;
-          for (const bKey of bKeys) {
-            const b = record.posByKey.get(bKey);
-            if (!b) continue;
-            const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-            if (!best || d < best.distance) best = { aKey, bKey, distance: d };
-          }
-        }
-        return best;
-      };
+      ): { aKey: string; bKey: string; distance: number } | undefined =>
+        this.closestAtomPair(record, aKeys, bKeys);
       const addContact = (
         type: number,
         flag: number,
@@ -2554,21 +2623,332 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   // ---------------------------------------------------------------------------
+  // Native focus interaction labels
+  //
+  // Mol*'s own `Representation.FocusLoci` behavior draws the focused residue,
+  // its surroundings and the non-covalent interactions between them, but its
+  // dashed cylinders carry no distance labels. These labels mirror exactly the
+  // contacts that representation draws: one text shape per contact, at the
+  // midpoint of its closest atom pair, in that contact's interaction-type color.
+
+  /** Follows Mol*'s focus entry; the labels exist only while a focus does. */
+  private subscribeFocusLabels(): void {
+    const focus: any = (this.plugin as any)?.managers?.structure?.focus;
+    const current = focus?.behaviors?.current;
+    if (!current || typeof current.subscribe !== 'function') return;
+    this.interactionSubs.push(current.subscribe((entry: any) => this.handleFocusEntry(entry)));
+  }
+
+  /** Maps a picked focus entry back to the domain atom keys it covers. */
+  private keysFromLoci(loci: any): { objectId: string; keys: Set<string> } | undefined {
+    if (!loci || loci.kind !== 'element-loci' || !Array.isArray(loci.elements)) return undefined;
+    let objectId: string | undefined;
+    const keys = new Set<string>();
+    for (const element of loci.elements) {
+      const unit = element?.unit as Unit | undefined;
+      const indices = element?.indices;
+      if (!unit || !indices) continue;
+      let record: AdapterRecord | undefined;
+      let unitKeys: string[] | undefined;
+      for (const candidate of this.records.values()) {
+        const candidateKeys = candidate.atomsByUnit.get(unit);
+        if (candidateKeys) {
+          record = candidate;
+          unitKeys = candidateKeys;
+          break;
+        }
+      }
+      // Representations such as partial-unit sticks clone units with new ids;
+      // resolve those via the shared model and the model element index.
+      let byElement = false;
+      if (!record && Unit.isAtomic(unit) && unit.model) {
+        for (const candidate of this.records.values()) {
+          if (candidate.model && candidate.model === unit.model) {
+            record = candidate;
+            byElement = true;
+            break;
+          }
+        }
+      }
+      if (!record || (!unitKeys && !byElement)) continue;
+      if (this.objectVisible.get(record.objectId) === false) continue;
+      // One focus entry labels one object; ignore loci that straddle objects.
+      if (objectId && objectId !== record.objectId) continue;
+      const count = OrderedSet.size(indices as any);
+      for (let i = 0; i < count; i++) {
+        const atomIndex = Number(OrderedSet.getAt(indices as any, i));
+        const key = byElement
+          ? record.keyByElement.get((unit as Unit.Atomic).elements[atomIndex])
+          : unitKeys![atomIndex];
+        if (!key) continue;
+        objectId = record.objectId;
+        keys.add(key);
+      }
+    }
+    if (!objectId || keys.size === 0) return undefined;
+    return { objectId, keys };
+  }
+
+  /**
+   * A new (or cleared) focus entry: drop the previous labels and rebuild them
+   * for the new focus. The NCI computation is slow, so it runs outside the
+   * serial mutation queue while a generation counter drops superseded results.
+   */
+  private handleFocusEntry(entry: { loci?: unknown } | undefined): void {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    this.lastFocusEntry = entry;
+    const target = entry ? this.keysFromLoci(entry.loci) : undefined;
+    this.lastFocusObjectId = target?.objectId;
+    this.focusLabelsSuppressed = this.overlayLabelsObject(target?.objectId);
+    if (this.focusLabelsSuppressed) {
+      // Our own interactions overlay already labels this object: drawing the
+      // focus labels too would stack two numbers on the same contact.
+      this.clearFocusInteractionLabels();
+      return;
+    }
+    const signature = target ? JSON.stringify([target.objectId, [...target.keys].sort()]) : '';
+    if (signature && signature === this.focusLabelSignature) return;
+    const generation = ++this.focusLabelGeneration;
+    const previous = this.focusLabelRefs;
+    this.focusLabelRefs = [];
+    this.focusLabelSignature = signature;
+    this.focusLabelObjectId = target?.objectId;
+    const computed = target
+      ? this.computeFocusContacts(plugin, target).catch((err) => {
+          this.reportError(`Failed to label focus interactions: ${errMessage(err)}`);
+          return [] as FocusContact[];
+        })
+      : Promise.resolve([] as FocusContact[]);
+    const task = async () => {
+      if (previous.length > 0) await this.deleteRefs(previous, plugin);
+      // Nothing is drawn until the new labels commit: never leave a stale legend.
+      clearInteractionTypes('focus');
+      if (!target || this.plugin !== plugin || this.focusLabelGeneration !== generation) return;
+      const contacts = await computed;
+      if (this.plugin !== plugin || this.focusLabelGeneration !== generation) return;
+      const { entries, types } = this.focusLabelEntries(target, contacts);
+      if (entries.length === 0) return;
+      const refs = await this.applyFocusLabels(plugin, target.objectId, entries);
+      if (this.plugin !== plugin || this.focusLabelGeneration !== generation) {
+        // A newer focus superseded this one while the shape was committing.
+        if (refs.length > 0) await this.deleteRefs(refs, plugin);
+        return;
+      }
+      this.focusLabelRefs = refs;
+      if (refs.length > 0) setInteractionTypes('focus', types);
+    };
+    this.focusLabelQueue = this.focusLabelQueue.then(task).catch((err) => {
+      this.reportError(`Failed to render focus interaction labels: ${errMessage(err)}`);
+    });
+  }
+
+  /** Drops every focus label and its published types (focus cleared / object gone). */
+  private clearFocusInteractionLabels(): void {
+    const plugin = this.plugin;
+    const previous = this.focusLabelRefs;
+    this.dropFocusInteractionLabels();
+    if (previous.length === 0) return;
+    const task = async () => {
+      await this.deleteRefs(previous, plugin);
+    };
+    this.focusLabelQueue = this.focusLabelQueue.then(task).catch((err) => {
+      this.reportError(`Failed to clear focus interaction labels: ${errMessage(err)}`);
+    });
+  }
+
+  /**
+   * Forgets the focus labels without touching the state tree: used when their
+   * parent cell is going away anyway (object removed) or the plugin is being
+   * disposed, so a late delete can never race another commit or a dead plugin.
+   */
+  private dropFocusInteractionLabels(): void {
+    this.focusLabelRefs = [];
+    this.focusLabelSignature = '';
+    this.focusLabelObjectId = undefined;
+    this.focusLabelGeneration++;
+    clearInteractionTypes('focus');
+  }
+
+  /**
+   * Contacts the native focus representation draws for `target`: every contact
+   * with at least one atom in the focused selection, in either direction.
+   */
+  private async computeFocusContacts(
+    plugin: PluginUIContext,
+    target: { objectId: string; keys: Set<string> },
+  ): Promise<FocusContact[]> {
+    const record = this.records.get(target.objectId);
+    if (!record || target.keys.size === 0) return [];
+    const interactions = await plugin.runTask(
+      Task.create('molstudio-focus-interactions', (runtime) =>
+        computeInteractions(
+          { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
+          record.structure,
+          focusInteractionProps(record.structure),
+        ),
+      ),
+    );
+    const units: Unit[] = (record.structure as any)?.units ?? [];
+    const unitById = new Map<number, Unit>();
+    for (const unit of units) unitById.set(unit.id, unit);
+
+    const out: FocusContact[] = [];
+    const seen = new Set<string>();
+    const addContact = (
+      type: number,
+      flag: number,
+      unitA: Unit,
+      featureA: number,
+      unitB: Unit,
+      featureB: number,
+    ): void => {
+      if (flag & InteractionFlag.Filtered) return;
+      const aKeys = this.interactionFeatureKeys(record, interactions, unitA, featureA);
+      const bKeys = this.interactionFeatureKeys(record, interactions, unitB, featureB);
+      const focused = target.keys;
+      if (!aKeys.some((key) => focused.has(key)) && !bKeys.some((key) => focused.has(key))) return;
+      const pair = this.closestAtomPair(record, aKeys, bKeys);
+      if (!pair) return;
+      const category = interactionTypeLabel(type as any);
+      // Order-independent so the same contact seen from both ends is drawn once.
+      const [first, second] = pair.aKey < pair.bKey ? [pair.aKey, pair.bKey] : [pair.bKey, pair.aKey];
+      const dedupe = `${category}|${first}|${second}`;
+      if (seen.has(dedupe)) return;
+      seen.add(dedupe);
+      out.push({ category, aKey: pair.aKey, bKey: pair.bKey, distance: pair.distance });
+    };
+
+    // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
+    for (const unit of units) {
+      const graph = interactions.unitsContacts.get(unit.id);
+      if (!graph) continue;
+      for (let e = 0; e < graph.a.length; e++) {
+        addContact(
+          graph.edgeProps.type[e],
+          graph.edgeProps.flag[e],
+          unit,
+          graph.a[e],
+          unit,
+          graph.b[e],
+        );
+      }
+    }
+    // Inter-unit contacts.
+    for (const edge of interactions.contacts.edges) {
+      const unitA = unitById.get(edge.unitA);
+      const unitB = unitById.get(edge.unitB);
+      if (!unitA || !unitB) continue;
+      addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
+    }
+    out.sort((a, b) => a.distance - b.distance);
+    return out;
+  }
+
+  /** True while a visible interactions overlay already labels `objectId`. */
+  private overlayLabelsObject(objectId: string | undefined): boolean {
+    if (!objectId) return false;
+    for (const overlay of this.latestProjection?.overlays ?? []) {
+      if (overlay.kind !== 'interactions' || !overlay.visible || !overlay.showLabels) continue;
+      if (overlay.segments.some((seg) => seg.from.objectId === objectId || seg.to.objectId === objectId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Keeps the focus labels in step with overlays that appear or disappear. */
+  private syncFocusLabelSuppression(): void {
+    const suppressed = this.overlayLabelsObject(this.lastFocusObjectId);
+    if (suppressed === this.focusLabelsSuppressed) return;
+    this.focusLabelsSuppressed = suppressed;
+    if (suppressed) {
+      this.clearFocusInteractionLabels();
+      return;
+    }
+    if (this.lastFocusEntry) {
+      this.focusLabelSignature = '';
+      this.handleFocusEntry(this.lastFocusEntry);
+    }
+  }
+
+  /** Atom pairs our own interactions overlay already labels (never draw twice). */
+  private overlayLabelPairs(objectId: string): Set<string> {
+    const pairs = new Set<string>();
+    for (const overlay of this.latestProjection?.overlays ?? []) {
+      if (overlay.kind !== 'interactions' || !overlay.visible || !overlay.showLabels) continue;
+      for (const seg of overlay.segments) {
+        if (!seg.text || seg.from.objectId !== objectId || seg.to.objectId !== objectId) continue;
+        const [first, second] =
+          seg.from.key < seg.to.key ? [seg.from.key, seg.to.key] : [seg.to.key, seg.from.key];
+        pairs.add(`${first}|${second}`);
+      }
+    }
+    return pairs;
+  }
+
+  /** Label text per drawn contact: Å to two decimals at the contact midpoint. */
+  private focusLabelEntries(
+    target: { objectId: string; keys: Set<string> },
+    contacts: FocusContact[],
+  ): { entries: AnnotationText[]; types: string[] } {
+    const entries: AnnotationText[] = [];
+    const types: string[] = [];
+    const record = this.records.get(target.objectId);
+    if (!record) return { entries, types };
+    const covered = this.overlayLabelPairs(target.objectId);
+    for (const contact of contacts) {
+      const a = record.posByKey.get(contact.aKey);
+      const b = record.posByKey.get(contact.bKey);
+      if (!a || !b) continue;
+      const [first, second] =
+        contact.aKey < contact.bKey ? [contact.aKey, contact.bKey] : [contact.bKey, contact.aKey];
+      if (covered.has(`${first}|${second}`)) continue;
+      entries.push({
+        text: `${contact.distance.toFixed(2)} Å`,
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+        z: (a.z + b.z) / 2,
+        color: interactionColor(contact.category),
+      });
+      if (!types.includes(contact.category)) types.push(contact.category);
+    }
+    return { entries, types };
+  }
+
+  private async applyFocusLabels(
+    plugin: PluginUIContext,
+    objectId: string,
+    entries: AnnotationText[],
+  ): Promise<string[]> {
+    // Strictly the focused object's own cell: the labels belong to its atoms,
+    // so they must never fall back to another structure.
+    const record = this.records.get(objectId);
+    if (!record) return [];
+    const shape = buildTextShape(entries, 0.8);
+    if (!shape) return [];
+    const b = plugin.state.data.build();
+    const refs = applyAnnotationShape(b, record.rootRef, 'ms/anno/focus/text', shape, {
+      sizeFactor: 0.8,
+      borderWidth: 0.3,
+      borderColor: Color(0xffffff),
+      background: false,
+    });
+    try {
+      await b.commit();
+    } catch (err) {
+      await this.deleteRefs(refs, plugin);
+      this.reportError(`Failed to render focus interaction labels: ${errMessage(err)}`);
+      return [];
+    }
+    return refs;
+  }
+
+  // ---------------------------------------------------------------------------
   // Native annotations (labels, measurement/interaction lines, pocket markers)
   //
   // Everything is a real Mol* shape attached under the structure cell, so it
   // is rigidly fixed to the atoms — camera moves never drag or lag it.
-
-  private static readonly INTERACTION_COLORS: Record<string, string> = {
-    'Hydrogen Bond': '#2b83ba',
-    'Hydrophobic Contact': '#808080',
-    'Halogen Bond': '#40ffbf',
-    'Ionic Interaction': '#f0c814',
-    'Metal Coordination': '#8c4099',
-    'Cation-Pi Interaction': '#ff8000',
-    'Pi Stacking': '#8cb366',
-    'Weak Hydrogen Bond': '#c5ddec',
-  };
 
   private annotationParentRef(objectId: string | undefined): string | null {
     if (objectId) {
@@ -2642,7 +3022,7 @@ export class MolstarAdapter implements ViewerPort {
           const to = posOf(seg.to.objectId, seg.to.key);
           if (!from || !to) continue;
           parentObjectId = parentObjectId ?? seg.from.objectId;
-          const color = MolstarAdapter.INTERACTION_COLORS[seg.label ?? ''] ?? overlay.color;
+          const color = interactionColor(seg.label, overlay.color);
           lineTexts.push({
             text: seg.text,
             x: (from.x + to.x) / 2,

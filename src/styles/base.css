@@ -306,26 +306,6 @@ button:not(:disabled):active,
     min-height: 40px;
   }
 
-  .ms-app .ms-builder__connector,
-  .ms-app .ms-builder__not {
-    height: 40px;
-    min-height: 40px;
-  }
-
-  .ms-app .ms-builder__clause-head {
-    padding-right: 44px;
-  }
-
-  .ms-app .ms-builder__remove {
-    top: 0;
-    right: 0;
-    width: 40px;
-    height: 40px;
-  }
-
-  .ms-app .ms-builder__apply {
-    min-height: 40px;
-  }
 }
 
 /* Visually hidden live region for the selection HUD announcements. */

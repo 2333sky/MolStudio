@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -15,6 +15,7 @@ import {
 import type { AnalysisResultView } from '@/domain/types';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { safeCall } from '@/app/actions';
+import { interactionColor } from '@/app/interactionColors';
 import { classNames } from '@/app/format';
 import './ResultsSection.css';
 
@@ -33,6 +34,33 @@ function statusBadgeClass(status: AnalysisResultView['status']): string {
   const tone = RESULT_STATUS[status].tone;
   if (tone === 'muted') return 'ms-badge';
   return `ms-badge ms-badge--${tone}`;
+}
+
+/**
+ * Interactions rows keep the raw analysis values, so the table formats them
+ * here: the distance in Å with two decimals, and the interaction type behind
+ * the same color chip Mol* uses for that type in 3D. Every other result
+ * renders as plain text.
+ */
+function resultCell(tool: string, columnKey: string, value: string | number | undefined): ReactNode {
+  if (tool === 'interactions') {
+    if (columnKey === 'distance' && typeof value === 'number') {
+      return `${value.toFixed(2)} Å`;
+    }
+    if (columnKey === 'interaction' && typeof value === 'string' && value !== '') {
+      return (
+        <span className="ms-results__type">
+          <span
+            className="ms-results__type-chip"
+            style={{ backgroundColor: interactionColor(value) }}
+            aria-hidden="true"
+          />
+          {value}
+        </span>
+      );
+    }
+  }
+  return String(value ?? '—');
 }
 
 /**
@@ -241,7 +269,7 @@ export function ResultsSection() {
                       >
                         {active.columns.map((col) => (
                           <td key={col.key} className={col.align === 'right' ? 'is-right' : undefined}>
-                            {String(row.values[col.key] ?? '—')}
+                            {resultCell(active.tool, col.key, row.values[col.key])}
                           </td>
                         ))}
                         <td className="is-actions">

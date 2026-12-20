@@ -19,6 +19,7 @@ import { useEscapeLayer } from '@/app/escapeStack';
 import { Popover } from '@/components/common/Popover';
 import { SceneContextMenu } from './SceneContextMenu';
 import { NoRepsHint } from './NoRepsHint';
+import { InteractionLegend } from './InteractionLegend';
 import './Viewport.css';
 
 const MEASURE_REQUIRED: Record<MeasurementKind, number> = {
@@ -301,6 +302,8 @@ export function Viewport() {
       ) : null}
 
       <NoRepsHint />
+
+      <InteractionLegend />
 
       <div className="ms-viewport__controls" role="group" aria-label="View controls">
         <button

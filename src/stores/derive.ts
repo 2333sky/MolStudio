@@ -40,6 +40,7 @@ import type {
 } from '../domain/types';
 import { countSelectionResidues } from '../selection/evaluate';
 import { residueOneLetter } from '../domain/constants';
+import { clearInteractionTypes, setInteractionTypes } from '../app/interactionTypes';
 import { computeMeasurement } from '../tools/geometry';
 import { listRecipes } from '../tools/recipes';
 import type {
@@ -632,6 +633,21 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     ...(o.cutoff !== undefined ? { cutoff: o.cutoff } : {}),
     ...(o.showLabels !== undefined ? { showLabels: o.showLabels } : {}),
   }));
+
+  // Mol* draws the interaction contacts itself, so the legend cannot read the
+  // drawn types from the domain state: publish what this projection shows.
+  // Segment labels are exactly `interactionTypeLabel()` strings. The store
+  // ignores no-op writes, so re-projecting an unchanged state costs nothing.
+  const drawnTypes = new Set<string>();
+  for (const overlay of overlays) {
+    if (overlay.kind !== 'interactions' || !overlay.visible) continue;
+    for (const segment of overlay.segments) {
+      if (segment.label) drawnTypes.add(segment.label);
+    }
+  }
+  if (drawnTypes.size > 0) setInteractionTypes('overlay', drawnTypes);
+  else clearInteractionTypes('overlay');
+
   const measurements: ViewerMeasurement[] = [];
   for (const m of domain.measurements) {
     const overlay = domain.overlays.find((o) => o.id === m.overlayId);
