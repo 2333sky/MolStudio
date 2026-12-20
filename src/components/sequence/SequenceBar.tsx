@@ -28,14 +28,17 @@ export function SequenceBar() {
   // Shift+click selects every residue between the anchor and the clicked one.
   const anchorRef = useRef<Map<string, number>>(new Map());
 
-  const selectChain = (objectId: string, chain: string) => {
+  const selectChain = (objectId: string, chain: string, additive = false) => {
     void safeCall(
       () =>
-        studioApi.selectTarget({
-          kind: 'expression',
-          expression: `(object ${quoteSel(objectId)} and chain ${quoteSel(chain)})`,
-          label: `Chain ${chain}`,
-        }),
+        studioApi.selectTarget(
+          {
+            kind: 'expression',
+            expression: `(object ${quoteSel(objectId)} and chain ${quoteSel(chain)})`,
+            label: `Chain ${chain}`,
+          },
+          additive ? 'add' : 'replace',
+        ),
       'Select chain',
     );
   };
@@ -46,6 +49,7 @@ export function SequenceBar() {
     residues: { resi: string }[],
     index: number,
     shift: boolean,
+    additive: boolean,
   ) => {
     const anchorKey = `${objectId}:${chain}`;
     const anchor = anchorRef.current.get(anchorKey);
@@ -63,6 +67,9 @@ export function SequenceBar() {
     // A plain click (or a shift-click without an anchor) moves the anchor;
     // a range selection keeps the anchor so further shift-clicks re-range.
     if (!useRange) anchorRef.current.set(anchorKey, index);
+    // Ctrl/Cmd+click adds to the current selection (multi-site picking);
+    // plain click replaces, Shift+click extends a range from the anchor.
+    const mode = additive ? 'add' : 'replace';
     void safeCall(
       () =>
         studioApi.selectTarget(
@@ -71,7 +78,7 @@ export function SequenceBar() {
             expression: `(object ${quoteSel(objectId)} and chain ${quoteSel(chain)} and resi ${resiExpr})`,
             label,
           },
-          'replace',
+          mode,
         ),
       'Select residue',
     );
@@ -107,8 +114,8 @@ export function SequenceBar() {
                   const atomCount = chainSummary?.atomCount ?? 0;
                   const selectedAtomCount = chainSummary?.selectedAtomCount ?? 0;
                   const title = active
-                    ? `Chain ${chain} · ${selectedAtomCount}/${atomCount} atoms selected — click to replace selection with this chain`
-                    : `Chain ${chain} · ${atomCount} atoms — click to select this chain`;
+                    ? `Chain ${chain} · ${selectedAtomCount}/${atomCount} atoms selected — click to replace, Ctrl/Cmd+click to add`
+                    : `Chain ${chain} · ${atomCount} atoms — click to select, Ctrl/Cmd+click to add`;
                   return (
                     <button
                       key={chain}
@@ -116,7 +123,7 @@ export function SequenceBar() {
                       className={classNames('ms-seq__chain', active && 'is-active')}
                       aria-pressed={active}
                       title={title}
-                      onClick={() => selectChain(object.id, chain)}
+                      onClick={(event) => selectChain(object.id, chain, event.ctrlKey || event.metaKey)}
                     >
                       {chain}
                     </button>
@@ -156,8 +163,8 @@ export function SequenceBar() {
                   <button
                     type="button"
                     className="ms-seq__row-chain"
-                    title={`Select chain ${seq.chain}`}
-                    onClick={() => selectChain(seq.objectId, seq.chain)}
+                    title={`Select chain ${seq.chain} (Ctrl/Cmd+click to add)`}
+                    onClick={(event) => selectChain(seq.objectId, seq.chain, event.ctrlKey || event.metaKey)}
                   >
                     {seq.chain}
                   </button>
@@ -179,8 +186,17 @@ export function SequenceBar() {
                           )}
                           aria-label={`${residue.resn} ${seq.chain}:${residue.resi}`}
                           aria-pressed={residue.selected}
-                          title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select residue, Shift+click for range`}
-                          onClick={(event) => selectResidue(seq.objectId, seq.chain, seq.residues, index, event.shiftKey)}
+                          title={`${residue.resn} ${seq.chain}:${residue.resi} — click to select, Shift+click for range, Ctrl/Cmd+click to add`}
+                          onClick={(event) =>
+                            selectResidue(
+                              seq.objectId,
+                              seq.chain,
+                              seq.residues,
+                              index,
+                              event.shiftKey,
+                              event.ctrlKey || event.metaKey,
+                            )
+                          }
                         >
                           {residue.code}
                         </button>

@@ -403,6 +403,7 @@ export interface StudioApi {
   hideRep(target: TargetRef, kind: RepKind): Promise<void>;
   hideEverything(target: TargetRef): Promise<void>;
   setColor(target: TargetRef, color: string): Promise<void>;
+  colorRep(target: TargetRef, kind: RepKind, color: string): Promise<void>;
   removeRepChip(rowId: string, kind: RepKind): Promise<void>;
 
   // Outliner object management
