@@ -32,6 +32,12 @@ const EXIT_MS = 140;
  * restore. Dismissal requests play a short exit transition before the parent is
  * asked to unmount; while exiting the dialog stops intercepting input so a new
  * dialog can open on top of it immediately.
+ *
+ * A pending exit belongs to this mounted instance and to the dismissal that
+ * requested it: unmounting clears it, and the timer calls the handler captured
+ * when the dismissal was requested. A different dialog swapped into the same
+ * slot must carry a distinct `key` so React remounts it — presentation props
+ * such as `title` and `className` are not identity.
  */
 export function Modal({
   title,
@@ -58,16 +64,18 @@ export function Modal({
     }
   }, []);
 
-  const finishClose = useCallback(() => {
-    clearCloseTimer();
-    closingRef.current = false;
-    onCloseRef.current();
-  }, [clearCloseTimer]);
-
   const requestClose = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
     setClosing(true);
+    // Captured at request time: a stale timer must finish the dismissal it was
+    // started for, never close a dialog that has since taken over this slot.
+    const close = onCloseRef.current;
+    const finishClose = () => {
+      clearCloseTimer();
+      closingRef.current = false;
+      close();
+    };
     const reduced =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -76,21 +84,9 @@ export function Modal({
       return;
     }
     closeTimer.current = window.setTimeout(finishClose, EXIT_MS);
-  }, [finishClose]);
-
-  const cancelClose = useCallback(() => {
-    clearCloseTimer();
-    closingRef.current = false;
-    setClosing(false);
   }, [clearCloseTimer]);
 
   useEffect(() => clearCloseTimer, [clearCloseTimer]);
-
-  // A different dialog swapped into this slot interrupts the exit.
-  useEffect(() => {
-    cancelClose();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, className]);
 
   useEscapeLayer(!closing, requestClose);
 

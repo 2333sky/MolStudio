@@ -26,7 +26,7 @@ import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint } 
 import { addHydrogensToSource } from '../../domain/sourceTransform';
 import { computeHydrogens } from '../../tools/hydrogens';
 import { countSelectionResidues } from '../../selection/evaluate';
-import { applyThemeColors, isColorTheme } from '../../tools/colorThemes';
+import { applyThemeColors, isColorTheme, type ColorTheme } from '../../tools/colorThemes';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
 import {
   argText,
@@ -276,6 +276,27 @@ export const hideHandler: CommandHandler = (ctx, args) => {
   return { status: 'ok', message: `Hid ${kind} on ${removed} atoms.` };
 };
 
+/**
+ * Resolves the color argument before any state is touched: a theme name takes
+ * the theme path, anything else must resolve to a hex, and an unknown color
+ * throws while the state is still untouched.
+ */
+function resolveColorArg(
+  state: DomainState,
+  rawColor: string,
+): { theme: true; name: ColorTheme } | { theme: false; hex: string } {
+  if (!state.customColors.has(rawColor.trim().toLowerCase()) && isColorTheme(rawColor)) {
+    return { theme: true, name: rawColor };
+  }
+  const hex = resolveColorHex(rawColor, state.customColors);
+  if (!hex) {
+    throw new Error(
+      `Unknown color '${rawColor}'. Use a palette name, #rrggbb, or define one with set_color.`,
+    );
+  }
+  return { theme: false, hex };
+}
+
 function applyColor(ctx: CommandContext, args: string[], deep: boolean): CommandRunResult {
   const command = deep ? 'color_deep' : 'color';
   const state = ctx.state;
@@ -287,6 +308,9 @@ function applyColor(ctx: CommandContext, args: string[], deep: boolean): Command
   // PyMOL's `flags & 0x1` suppresses the atom-coloring pass; the object-color
   // switch still runs, so only the object color changes.
   const objectOnly = (flags & 0x1) !== 0;
+  // Resolved first: `color_deep` clears representation overrides below, and an
+  // unknown color must not leave the state half-cleared.
+  const color = resolveColorArg(state, rawColor);
   // PyMOL `color_deep` unsets every object/atom-level color setting first, so
   // representation overrides (`cartoon_color`, `stick_color`, …) stop hiding
   // the new atom color.
@@ -301,14 +325,14 @@ function applyColor(ctx: CommandContext, args: string[], deep: boolean): Command
       if ([...byKind.values()].every((map) => map.size === 0)) state.repColors.delete(objId);
     }
   }
-  if (!state.customColors.has(rawColor.trim().toLowerCase()) && isColorTheme(rawColor)) {
+  if (color.theme) {
     if (objectOnly) {
       return {
         status: 'noop',
         message: `Nothing to do: flags=1 suppresses atom coloring and the ${rawColor} theme has no object-level color.`,
       };
     }
-    const result = applyThemeColors(state, target.selection, rawColor);
+    const result = applyThemeColors(state, target.selection, color.name);
     if (result.changed === 0 && cleared === 0) {
       return {
         status: 'noop',
@@ -323,12 +347,7 @@ function applyColor(ctx: CommandContext, args: string[], deep: boolean): Command
       warnings: result.warnings,
     };
   }
-  const hex = resolveColorHex(rawColor, state.customColors);
-  if (!hex) {
-    throw new Error(
-      `Unknown color '${rawColor}'. Use a palette name, #rrggbb, or define one with set_color.`,
-    );
-  }
+  const { hex } = color;
   let changed = 0;
   if (!objectOnly) {
     for (const [objId, keys] of target.selection) {

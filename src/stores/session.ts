@@ -2781,6 +2781,15 @@ export class StudioSession implements StudioApi {
       }
       const colors = work.colors.get(objectId);
       if (colors) work.colors.set(createdId, new Map(colors));
+      // Representation overrides (`cartoon_color`, …) are nested one level
+      // deeper than atom colors, so each per-rep map is copied as well.
+      const repColors = work.repColors.get(objectId);
+      if (repColors) {
+        work.repColors.set(
+          createdId,
+          new Map([...repColors].map(([kind, map]) => [kind, new Map(map)])),
+        );
+      }
       const objectColor = work.objectColors.get(objectId);
       if (objectColor) work.objectColors.set(createdId, objectColor);
       const labels = work.labels.get(objectId);

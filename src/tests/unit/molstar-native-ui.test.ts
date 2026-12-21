@@ -5,7 +5,10 @@ import { StudioSession } from '@/stores/session';
 import { stripHydrogensFromSource } from '@/domain/sourceTransform';
 import { MORE_CATALOG, MORE_GROUPS, RAIL_TOOLS } from '@/app/toolCatalog';
 import { COLOR_MAP, PYMOL_COLOR_GROUPS, PYMOL_COLOR_SWATCHES } from '@/domain/constants';
-import type { DomainState } from '@/domain/state';
+import { cloneDomain, type DomainState } from '@/domain/state';
+import { colorDeepHandler } from '@/commands/handlers/display';
+import type { CommandContext } from '@/commands/context';
+import { createSelectionEvalContext, evaluateSelectionText } from '@/selection/evaluate';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -149,6 +152,24 @@ describe('StudioSession object actions', () => {
     expect(session.getView().objects).toHaveLength(2);
     await session.undo();
     expect(session.getView().objects).toHaveLength(1);
+  });
+
+  it('copyObject carries representation color overrides onto an independent copy', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB_NO_H, '1hsg');
+    await session.executeScript('show cartoon, 1hsg\nset cartoon_color, red, 1hsg');
+    await session.copyObject('1hsg');
+    const domain = domainOf(session);
+    const copyId = domain.objects.find((obj) => obj.name === '1hsg_copy')!.id;
+    const source = domain.repColors.get('1hsg')!.get('cartoon')!;
+    const copy = domain.repColors.get(copyId)!.get('cartoon')!;
+    expect(source.size).toBeGreaterThan(0);
+    expect([...copy]).toEqual([...source]);
+    // Nested maps are copied, not shared: editing the copy leaves the source alone.
+    expect(domain.repColors.get(copyId)).not.toBe(domain.repColors.get('1hsg'));
+    expect(copy).not.toBe(source);
+    copy.clear();
+    expect(source.size).toBeGreaterThan(0);
   });
 
   it('removeHydrogens strips H atoms, bumps the revision and prunes dead selection keys', async () => {
@@ -512,6 +533,32 @@ describe('atom-level <rep>_color overrides (PyMOL by rep)', () => {
     expect(bad.message).toMatch(/cartoon_color/);
     const empty = await session.executeCommand('set cartoon_color, red, resn ZZZ');
     expect(empty.status).toBe('error');
+  });
+
+  it('color_deep validates the color before clearing representation overrides', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB_NO_H, 'tiny');
+    await session.executeCommand('set cartoon_color, green, all');
+    const committed = [...domainOf(session).repColors.get('tiny')!.get('cartoon')!];
+    expect(committed.length).toBeGreaterThan(0);
+
+    const rejected = await session.executeCommand('color_deep notacolor, all');
+    expect(rejected.status).toBe('error');
+    expect(rejected.message).toMatch(/Unknown color/);
+    expect([...domainOf(session).repColors.get('tiny')!.get('cartoon')!]).toEqual(committed);
+
+    // The handler itself must not touch the working state either: `color_deep`
+    // clears overrides before it colors, so the color has to resolve first.
+    const state = cloneDomain(domainOf(session));
+    const ctx = {
+      state,
+      resolveSelection: (expr: string) =>
+        evaluateSelectionText(expr, createSelectionEvalContext(state)),
+      markChanged: () => undefined,
+      isChanged: () => false,
+    } as unknown as CommandContext;
+    expect(() => colorDeepHandler(ctx, ['notacolor', 'all'], '')).toThrow(/Unknown color/);
+    expect([...state.repColors.get('tiny')!.get('cartoon')!]).toEqual(committed);
   });
 
   it('lets a set_color name win over a theme of the same name', async () => {

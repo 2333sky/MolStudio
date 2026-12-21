@@ -1,6 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { useEscapeLayer } from '@/app/escapeStack';
-import { RailExtensionPanel, getRailExtension } from '@/app/railExtensions';
+import { RailExtensionPanel, useRailExtensions } from '@/app/railExtensions';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { InteractionsPanel } from './InteractionsPanel';
 import { LightingPanel } from './LightingPanel';
@@ -14,6 +14,13 @@ import './panels.css';
 
 export function ToolPanelHost() {
   const toolPanel = useStudio((state) => state.toolPanel);
+  // Read the registry through its subscription: an extension that unregisters
+  // while its panel is open must drop the panel on the next render.
+  const railExtensions = useRailExtensions();
+  const activeExtension = useMemo(
+    () => (toolPanel ? railExtensions.find((extension) => extension.id === toolPanel) : undefined),
+    [railExtensions, toolPanel],
+  );
   // Escape closes the pinned popover as its own layer (plan §4.2); mouseleave
   // never closes it, so editing parameters cannot lose the panel.
   useEscapeLayer(toolPanel !== null, () => studioApi.openToolPanel(null));
@@ -63,12 +70,11 @@ export function ToolPanelHost() {
     default: {
       // ToolIds outside the switch have no panel of their own (e.g. `sasa`),
       // but a rail extension may have registered one under its own id.
-      const extension = getRailExtension(toolPanel);
-      if (!extension?.panel) return null;
+      if (!activeExtension?.panel) return null;
       content = (
         <div className="ms-tool-panel-host__ext" data-tool-panel={toolPanel}>
           <RailExtensionPanel
-            extension={extension}
+            extension={activeExtension}
             onClose={() => studioApi.openToolPanel(null)}
           />
         </div>
