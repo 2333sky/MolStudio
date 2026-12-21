@@ -381,12 +381,6 @@ export function ObjectPanel() {
                     {displayLabel(row)}
                   </button>
 
-                  {row.kind === 'selection' && row.atomCount ? (
-                    <span className='ms-outliner__count' data-testid='sele-count'>
-                      {row.residueCount} res · {row.atomCount} atoms
-                    </span>
-                  ) : null}
-
                   <span className={classNames('ms-outliner__letters', lettersDisabled && 'is-disabled')}>
                     {LETTERS.map(({ kind, label }) => (
                       <button

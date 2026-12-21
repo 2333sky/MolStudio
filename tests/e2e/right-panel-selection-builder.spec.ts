@@ -107,7 +107,7 @@ test.describe('stage 3 responsive touch layout', () => {
     // The right panel starts collapsed at narrow widths; open it to inspect rows.
     await page.getByRole('button', { name: 'Expand Objects & overlays panel' }).click();
     await expect(page.getByTestId('right-panel')).toBeVisible();
-    await expect(page.getByTestId('sele-count')).toHaveText(/\d+ res · \d+ atoms/);
+    await expect(page.getByTestId('sele-count')).toHaveCount(0);
 
     // Touch letter targets are 40×40 and wrap onto their own row.
     const objectRow = page.locator('[data-testid="outliner-row"][data-row-id="obj:1hsg"]');

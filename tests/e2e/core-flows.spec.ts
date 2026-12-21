@@ -53,7 +53,7 @@ test('loads local PDB/mmCIF and runs the §13.1 script against real Mol*', async
 
   const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
   await expect(seleRow).toBeVisible();
-  await expect(seleRow.getByTestId('sele-count')).toHaveText('33 res · 236 atoms');
+  await expect(seleRow.getByTestId('sele-count')).toHaveCount(0);
 
   // The count output is recorded in the console log; the replayable script keeps
   // every committed command line (Console/Script drawers were retired).
@@ -169,7 +169,7 @@ test('sequence/3D selection, outliner, ASHLC and named selection editing share o
   await expect
     .poll(async () => (await getState(page)).selection)
     .toEqual({ atomCount: 885, residueCount: 183 });
-  await expect(page.getByTestId('sele-count')).toHaveText('183 res · 885 atoms');
+  await expect(page.getByTestId('sele-count')).toHaveCount(0);
   await expect(sequence).toContainText('(sele) 183 res · 885 atoms');
 
   await runCommand(page, 'select testB, chain B');
@@ -224,7 +224,7 @@ test('sequence/3D selection, outliner, ASHLC and named selection editing share o
   // Outliner S/C actions on (sele) produce the same reps/colors as the CLI.
   await runCommand(page, 'select resn MK1');
   const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
-  await expect(seleRow.getByTestId('sele-count')).toHaveText('1 res · 45 atoms');
+  await expect(seleRow.getByTestId('sele-count')).toHaveCount(0);
   await seleRow.locator('button[aria-label="Show representation for (sele)"]').click();
   await page.getByRole('menuitem', { name: /^Spheres/ }).click();
   await expect

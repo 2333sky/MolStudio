@@ -161,18 +161,15 @@ describe('right panel outliner', () => {
     cleanup();
   });
 
-  it('shows no residue or atom counts on object and named-selection rows', () => {
+  it('shows no residue or atom counts on any outliner row', () => {
     render(<ObjectPanel />);
 
-    for (const rowId of ['obj:1hsg', 'sel:pocket']) {
+    for (const rowId of ['obj:1hsg', 'sel:pocket', 'sele']) {
       const text = row(rowId).textContent ?? '';
       expect(text).not.toMatch(/\d+\s*res/);
       expect(text).not.toMatch(/atoms/);
       expect(within(row(rowId)).queryByTestId('sele-count')).toBeNull();
     }
-
-    // (sele) keeps the count the e2e contract reads.
-    expect(within(row('sele')).getByTestId('sele-count').textContent).toBe('1 res · 45 atoms');
   });
 
   it('keeps the colour dot inside the C letter', () => {
@@ -210,7 +207,7 @@ describe('right panel sections', () => {
   it('keeps the (sele) row, the Properties section and the Results section', () => {
     render(<ObjectPanel />);
 
-    expect(within(row('sele')).getByTestId('sele-count').textContent).toBe('1 res · 45 atoms');
+    expect(row('sele').textContent).toContain('(sele)');
     expect(screen.getByTestId('right-properties')).toBeTruthy();
     expect(screen.getByTestId('results-toggle')).toBeTruthy();
   });
