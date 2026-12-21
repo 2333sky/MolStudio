@@ -17,7 +17,7 @@
   - MOL-07 `4d0a5121bd2ae44fc1b4199ebfa96b83d773012c`（3D overlay 标签碰撞避让；3 files，+351/−6）
   - MOL-07b `da0e4d91c982a1a5be7cf1aa5b06394dd4a2a376`（390 空态换行、无表示提示、Measure 类型切换；30 张改前/改后截图）→ `77ebacd59d137bb5e2de6d687ff501daa5c9ce83`（提示避让打开的工具面板；仅 CSS + 截图）
   - 合并 `fix/ui-mol07` → merge commit `aa2e1d28feb2123c7a2a8267e6898b3a8ff50e0a`
-- **最终被测代码/测试 SHA：`aa2e1d28feb2123c7a2a8267e6898b3a8ff50e0a`**（`feat/integration`；本记录中的类型检查、单测、构建与两次完整 E2E 都在该提交上执行；其上仅追加 `docs/verification.md`、`README.md` 与 `docs/screenshots/mol07-*.png` 的文档提交，不改变 `src/`、`tests/` 或 `package.json`）
+- **最终被测代码/测试 SHA：`aa2e1d28feb2123c7a2a8267e6898b3a8ff50e0a`**（`feat/integration`；本记录中的类型检查、单测、构建与两次完整 E2E 都在该提交上执行；其上仅追加 `docs/verification.md`、`README.md` 与 `docs/screenshots/mol07-*.webp` 的文档提交，不改变 `src/`、`tests/` 或 `package.json`）
 - 任务：MOL-04b 收尾 → MOL-07（overlay 标签避让）→ MOL-07b（UI 三项修复与避让）→ MOL-07c（最终验证记录与 README 同步）。按约定不 push，由 Chief 统一发布。
 
 ## 环境
@@ -38,7 +38,7 @@
    - `boxesOverlap` 带 `gap` 判断；`layoutOverlayLabels` 按优先级、再按输入下标贪心放置，返回的 `accepted` / `rejected` 都恢复输入顺序，不修改入参，同状态输出确定。
 2. **adapter 接入** `src/engine/molstarAdapter.ts`：`renderOverlay` 先按原顺序生成元素与标签候选（原子标签、measurement/pocket/interactions 标签）；`layoutOverlayLabels(labels, this.overlayViewport())` 后只跳过被拒绝的 `<text>` 标签。圆形 marker、`<line>`（含测量线、交互虚线）、`data-overlay-id` 与 `.ms-overlay-atom-label` / `.ms-overlay-marker-label` / `.ms-overlay-line-label` 类名保持不变。测量/二面角 overlay（`kind === 'measurement'`）的段标签使用 `measurement` 优先级，interactions 段标签使用 `interaction` 优先级；pocket marker 标签为 `pocketMarker`；`obj.labels` 原子标签为 `atom`。
 3. **新增单测** `src/tests/unit/overlayLayout.test.ts`（12 个用例）：盒子估算、gap 边界（12 vs 13 / 垂直 12.5）、视口边界与零视口、空列表、空/非有限值拒绝、同盒优先级、不同优先级分层、同优先级输入顺序、水平/垂直碰撞、混合优先级保持输入顺序、确定性且不修改输入。
-4. **真实浏览器证据**（`/tmp/mol07/capture.mjs` 一次性 Playwright 探针，1440×900、DPR 1、真实 1HSG、同一 fixture 与命令脚本；改前取自 `221fa24` 的 5250 服务，改后取自 5251 服务上的当前代码；两次采集不是同一时钟，场景与相机命令相同；截图已复制为 `docs/screenshots/mol07-before-*.png` / `mol07-after-*.png`）：
+4. **真实浏览器证据**（`/tmp/mol07/capture.mjs` 一次性 Playwright 探针，1440×900、DPR 1、真实 1HSG、同一 fixture 与命令脚本；改前取自 `221fa24` 的 5250 服务，改后取自 5251 服务上的当前代码；两次采集不是同一时钟，场景与相机命令相同；截图已复制为 `docs/screenshots/mol07-before-*.webp` / `mol07-after-*.webp`）：
 
 | 场景（1HSG，`show cartoon, polymer` + `interactions ligand, 4`；measure 追加 21.25 Å 两点测量） | 改前可见标签（atom / marker / line = 总数） | 改前重叠标签对 | 改后可见标签（atom / marker / line = 总数） | 改后重叠标签对 | 圆形 / 线段元素 |
 | --- | --- | --- | --- | --- | --- |
@@ -58,12 +58,12 @@
    - Measure：点击 Angle/Dihedral 后 `measureKind` 更新、提示变为 `Pick 3 atoms` / `Pick 4 atoms`、已有 `pickCount` 清零；方向键可切换 radio；radio 聚焦时按 `s` 不触发 Pick；无 picks 时 `Escape` 退出 measure；焦点环计算值可见。
    - 面板避让：1024/1440 面板打开时提示 `overlapX=0`；768/390/360 面板打开时提示 wrapper `visibility:hidden`，关闭后恢复。
    - Designer 在 `da0e4d9` 上运行 `core-flows.spec.ts` 4 passed（3.3m）与 `shortcuts-and-visibility.spec.ts` 1 passed（23.4s）；`77ebacd` 仅追加面板避让 CSS 与截图，未单独重跑全部 E2E；合并后的 `aa2e1d2` 由本记录的两次完整 E2E 覆盖。
-5. **截图**：`docs/screenshots/mol07b-*.png` 共 30 张（改前/改后在 1440×900、390×844、1024×768、768×900、480×800、320×740 的实拍），逐项实拍对照见 Designer 交付说明；仓库内另保存 MOL-07 的 4 张 `mol07-{before,after}-*.png`。
+5. **截图**：`docs/screenshots/mol07b-*.webp` 共 30 张（改前/改后在 1440×900、390×844、1024×768、768×900、480×800、320×740 的实拍），逐项实拍对照见 Designer 交付说明；仓库内另保存 MOL-07 的 4 张 `mol07-{before,after}-*.webp`。
 
 ### MOL-07c（本记录）：文档收尾
 
 - 更新 `docs/verification.md`（最终被测 SHA、合并链、单测/构建/两次完整 E2E 结果、T01–T27 对照、已知缺口、截图索引）与 `README.md`（支持矩阵去掉“Measure 无类型切换控件”，补充 Measure 分段、无表示提示/390 空态与验证边界，并引用 `mol07b-*` / `mol07-*` 截图）。
-- 仅新增/更新 `docs/verification.md`、`README.md`、`docs/screenshots/mol07-*.png` 四张证据截图；未修改应用代码、E2E 测试或依赖。
+- 仅新增/更新 `docs/verification.md`、`README.md`、`docs/screenshots/mol07-*.webp` 四张证据截图；未修改应用代码、E2E 测试或依赖。
 
 ## 历史：MOL-04b 代码改动
 
@@ -74,7 +74,7 @@
    - 绘制抛错时 `finally` 同样恢复两项。
 3. **空表示 mask 不可拾取/不可磁吸**：`pickInternal` 在 `visibleKeySet(objectId)` 返回空集合（对象可见但所有表示 mask 为空，例如 `hide everything`）时跳过整个对象；投影尚未就绪时返回 `undefined` 的既有语义保持不变（仍可拾取）。`findAtom`（Measure 磁吸）复用同一路径。
 4. **`openProjectFile` 失败回滚**：新增 `recoverViewerAfterProjectFailure(viewer)`——清空 viewer（best-effort）、清空 `loadedViewerIds` 后强制 `requestViewerSync(this.domain)` 重载已提交的旧 domain。打开项目的 `clearObjects` 失败和解析/构建失败两条路径都会调用它，再抛出原错误。
-5. **合并最终 `feat/ui`（`fcc5828`）**：34 files changed, +127/−733。包含 5 项视觉修复（工具面板避让 HUD、面板滚动+sticky 注记、对比度 `--ms-text-4`→`--ms-text-3`（3.24→4.90:1）、右键菜单副标题换行 + `title`、序列 marker 上限 150px→260px）以及删除已失效的 demo/mock 路径（`src/app/demoSeed.ts`、`src/app/env.ts`、`src/components/viewport/DemoBackdrop.tsx`、`DEMO_MODE`/`data-demo`/`.ms-demo-*`/`.ms-capture__demo`、`vite-env.d.ts` 声明）；`src/` 与 `dist/` 检索无 demo 残留。改前/改后 18 张实拍随提交进入 `docs/screenshots/mol04b-*.png`，逐项对照与索引见 `docs/screenshots/README.md`。
+5. **合并最终 `feat/ui`（`fcc5828`）**：34 files changed, +127/−733。包含 5 项视觉修复（工具面板避让 HUD、面板滚动+sticky 注记、对比度 `--ms-text-4`→`--ms-text-3`（3.24→4.90:1）、右键菜单副标题换行 + `title`、序列 marker 上限 150px→260px）以及删除已失效的 demo/mock 路径（`src/app/demoSeed.ts`、`src/app/env.ts`、`src/components/viewport/DemoBackdrop.tsx`、`DEMO_MODE`/`data-demo`/`.ms-demo-*`/`.ms-capture__demo`、`vite-env.d.ts` 声明）；`src/` 与 `dist/` 检索无 demo 残留。改前/改后 18 张实拍随提交进入 `docs/screenshots/mol04b-*.webp`，逐项对照与索引见 `docs/screenshots/README.md`。
 6. **E2E helper 清理**：`tests/e2e/helpers.ts` 的 `getState` 以动态 `import('/src/stores/studioStore.ts')` 取代 `new Function`。
 7. **文档**：`README.md` 移除 `VITE_UI_DEMO` mock 说明，声明默认即真实引擎、无 demo 分支；补充 E2E 8 条耗时、PNG 2× 能力与 `mol04b-*` 截图引用。
 
@@ -203,19 +203,19 @@ exit=0 elapsed=489s end_utc=2026-12-16T13:18:04Z
 
 | 编号 | 状态 | 证据与说明 |
 | --- | --- | --- |
-| T01 Header 不含传统菜单 | ✅ | E2E `palette, lighting...` 验证 Header 按钮与 Ctrl+K 命令面板；实拍 `integrated-13-1.png` 显示 Header 仅 MolStudio/Open/Save/Undo/Redo/⌘K/Capture |
+| T01 Header 不含传统菜单 | ✅ | E2E `palette, lighting...` 验证 Header 按钮与 Ctrl+K 命令面板；实拍 `integrated-13-1.webp` 显示 Header 仅 MolStudio/Open/Save/Undo/Redo/⌘K/Capture |
 | T02 加载 PDB/mmCIF、多对象 | ✅ | E2E `loads local PDB/mmCIF...`：`1hsg.pdb` 为 1686/326，再载入 `1hsg.cif` 得 `1hsg` + `1hsg2`，`delete 1hsg2` 只删除第二对象；载入后无可见表示时显示 `Nothing shown yet` 提示与 `Show cartoon` 按钮（真实浏览器探针，E2E 未断言） |
 | T03 3D / sequence / CLI 选择同一 AtomSet | ✅ | E2E `sequence/3D selection...`：Sequence 链 B 选中 885 atoms/183 res，与 CLI `select testB, chain B` 一致；单元测试覆盖 pick 粒度/模式 |
 | T04 named selection 嵌套、重命名、删除 | ✅ | 同上 E2E：`foo` 16/2、嵌套 `bar` 16/2；右栏重命名 foo→foo2、删除 foo2，bar 仍可解析且当前选区不被清空 |
 | T05 chain/resi/name/boolean/byres/within 与 PyMOL 原子集合一致 | ◐ | 已覆盖 chain/resi/resn/byres/within/嵌套命名选择与 1HSG 计数；**未执行固定 PyMOL oracle 原子级对照**，不能声明与 PyMOL 完全一致 |
 | T06 insertion code、altloc、多模型 | ✗ | 集成 E2E/单元没有针对 insertion code、altloc、多模型的专用 fixture 与断言；本项未验证 |
 | T07 show 同一目标两次幂等 | ◐ | 引擎 mask/表示层设计为幂等；集成 E2E 与现有单元测试未单独断言「同目标 show 两次无重复表示」，需补专门回归 |
-| T08 show/hide 重叠选择与 Surface 局部补丁 | ◐ | E2E 验证 `show surface, pocket` 后 pocket 行 activeReps 含 surface、选区 236/33，实拍 `integrated-surface.png` 显示局部 Surface 补丁；未逐一覆盖所有重叠 show/hide 集合差组合 |
+| T08 show/hide 重叠选择与 Surface 局部补丁 | ◐ | E2E 验证 `show surface, pocket` 后 pocket 行 activeReps 含 surface、选区 236/33，实拍 `integrated-surface.webp` 显示局部 Surface 补丁；未逐一覆盖所有重叠 show/hide 集合差组合 |
 | T09 color all 后局部覆盖 | ✅ | E2E 覆盖 `color yellow, ligand`、`color cyan, pocket`、`color red, all` 及右栏颜色核对；单元测试覆盖颜色主题/palette 契约 |
 | T10 disable / enable | ✅ | E2E 验证 `disable 1hsg` 后对象不可见但表示保留、命名选择保留；`enable 1hsg` 恢复；与命名高亮分离 |
 | T11 Selection HUD vs 右栏 ASHLC | ✅ | E2E 验证 HUD Show/Color 菜单操作后与右栏 activeReps/颜色一致；HUD 计数与右栏/序列同一选区一致 |
 | T12 popover hover/pin/Esc/触屏键盘可达 | ◐ | 集成 E2E 直接点击菜单项并用 Escape 关闭右键菜单/补全；hover/pin/触屏与完整键盘焦点链路未在集成 E2E 中全面重验 |
-| T13 measurement 2/3/4 picks 与独立计算一致 | ◐ | 交互 Measure 已验证 Distance 2 次 CA 磁吸拾取与 5.39 Å 结果/overlay；**工具条现已提供 Distance / Angle / Dihedral 分段切换**（原生 radio、键盘可切换、切换清空已有 picks），实测 `setMeasureKind` 状态与 1440/390/480/320 布局并附实拍 `mol07b-after-measure-*.png`（MOL-07b 真实浏览器探针，非 E2E）；MOL-07b 时 8 条 E2E、MOL-17 后 10 条 E2E 均只覆盖默认 Distance；CLI `angle`/`dihedral` 在早前真实浏览器探针中通过（`Angle ang 103.7°`、`Dihedral dih -95.0°`）；**未做独立坐标公式对照测试** |
+| T13 measurement 2/3/4 picks 与独立计算一致 | ◐ | 交互 Measure 已验证 Distance 2 次 CA 磁吸拾取与 5.39 Å 结果/overlay；**工具条现已提供 Distance / Angle / Dihedral 分段切换**（原生 radio、键盘可切换、切换清空已有 picks），实测 `setMeasureKind` 状态与 1440/390/480/320 布局并附实拍 `mol07b-after-measure-*.webp`（MOL-07b 真实浏览器探针，非 E2E）；MOL-07b 时 8 条 E2E、MOL-17 后 10 条 E2E 均只覆盖默认 Distance；CLI `angle`/`dihedral` 在早前真实浏览器探针中通过（`Angle ang 103.7°`、`Dihedral dih -95.0°`）；**未做独立坐标公式对照测试** |
 | T14 parser 括号、引号、列表、未知命令 | ✅ | E2E 验证未知命令报错、`unsupported` 兼容标记、脚本/选区/结果不提交；§13.1 覆盖括号嵌套、byres/within 与列表；单元测试覆盖 parser/命令失败路径 |
 | T15 补全、历史、折叠、输入焦点 | ✅ | E2E 验证参数级补全、Escape 关闭、History 面板回填、ArrowUp 历史、ghost echo 点击回填；新 E2E `shortcuts-and-visibility` 验证 `s` 在命令输入框内输入不触发 Pick 切换、焦点不在输入框时单次切换；未单独构造其他快捷键/触屏输入法边界 |
 | T16 async 执行失败、undo/redo | ✅ | E2E 验证异步失败不提交结果/overlay/script/selection；单元测试 `logs failures to Console and never commits partial state`；Recipe 单步 Undo/Redo 验证状态与 script 历史 |
@@ -233,8 +233,8 @@ exit=0 elapsed=489s end_utc=2026-12-16T13:18:04Z
 | — 新增：S 快捷键 / 隐藏原子不可拾取 | ✅ | 新 E2E `shortcuts-and-visibility`（RUN 2: 18.7s）与单元测试覆盖：S 单次切换 Pick+面板、输入框内不触发、`hide everything` 后点击原原子位置不产生选区且无磁吸；`adapter-picking-capture.test.ts` 覆盖空 mask/隐藏对象/无投影语义 |
 | — 新增：openProjectFile 失败回滚 | ✅（单测） | `session.test.ts:676` 的 id 冲突用例在 `4d256a2` 上失败（`mmcif` vs `pdb`），在修复后通过；无浏览器端失败项目文件 E2E |
 | — 新增：PNG capture scale/background | ✅（2× + white 覆盖 E2E） | MOL-07c 时第 7 条用例曾断言 2× + dark（1.9m / 1.6m）；**MOL-15/17 后**改为先 `bg_color "#e2e8f0"` 自定义浅色再 Capture `scale=2` + White，断言 2× 尺寸、左上接近白色 `#ffffff`（RGB 各 ≥243）、文件名、对话框关闭、背景恢复 `#e2e8f0`；MOL-17 该用例用时 2.3m。单元测试覆盖 scale/background、仅背景、默认不触碰、异常恢复、scale=1/NaN 及 legacy dark→white。**4× 未做 E2E**（仅代码路径与单测覆盖）；**不再提供或测试 dark 背景输出**（旧 capture background `dark` 由单测覆盖映射为 white） |
-| — 新增：3D overlay 标签碰撞避让（MOL-07） | ◐（单测 + 真实浏览器探针） | 单测 `overlayLayout.test.ts` 12 项覆盖优先级/边界/确定性；真实 1HSG 场景改前→改后：Pocket+Interactions 可见标签 59→20、重叠对 98→0，加 Measure 60→21、98→0（`mol07-before/after-*.png`）；原子标签在 1HSG 场景为 0，仅单测覆盖；390px overlay 未单独截图 |
-| — 新增：390 空态换行 / 无表示提示 / Measure 分段（MOL-07b） | ◐（真实浏览器探针 + 实拍） | 探针覆盖 7 断点、390 空态 `sw=cw=231` 两行、提示卡片避让与 `<900px` 隐藏、点击 `Show cartoon` 后 hint 消失、Recipe/hide/delete 切换、Measure 类型切换清空 picks/方向键/`s` 不触发/焦点环；30 张 `mol07b-*.png`；**MOL-07b 时未加入 8 条 E2E 断言；MOL-17 后为 10 条，仍未加入 E2E 断言**，提示失败 toast 分支未在浏览器中显式触发 |
+| — 新增：3D overlay 标签碰撞避让（MOL-07） | ◐（单测 + 真实浏览器探针） | 单测 `overlayLayout.test.ts` 12 项覆盖优先级/边界/确定性；真实 1HSG 场景改前→改后：Pocket+Interactions 可见标签 59→20、重叠对 98→0，加 Measure 60→21、98→0（`mol07-before/after-*.webp`）；原子标签在 1HSG 场景为 0，仅单测覆盖；390px overlay 未单独截图 |
+| — 新增：390 空态换行 / 无表示提示 / Measure 分段（MOL-07b） | ◐（真实浏览器探针 + 实拍） | 探针覆盖 7 断点、390 空态 `sw=cw=231` 两行、提示卡片避让与 `<900px` 隐藏、点击 `Show cartoon` 后 hint 消失、Recipe/hide/delete 切换、Measure 类型切换清空 picks/方向键/`s` 不触发/焦点环；30 张 `mol07b-*.webp`；**MOL-07b 时未加入 8 条 E2E 断言；MOL-17 后为 10 条，仍未加入 E2E 断言**，提示失败 toast 分支未在浏览器中显式触发 |
 
 ## 已知缺口与未验证项（MOL-07c 历史快照）
 
@@ -248,7 +248,7 @@ exit=0 elapsed=489s end_utc=2026-12-16T13:18:04Z
 6. **P1 未包含项**：Superpose、Clipping、Scenes、PML 导出/导入未实现；Script 历史不随项目持久化。Angle/Dihedral 已具备引擎/CLI 与交互式类型切换 UI（验证边界见 T13）。
 7. **Capture 限制**：仅在 SwiftShader 软件 WebGL 实测；MOL-17 后 E2E 实测 2× + White 覆盖（先设自定义浅色 `#e2e8f0`，第 7 条用例 2.3m，Capture 本身约 1–2 分钟），**未验证 4× 的浏览器端输出**；旧 capture background `dark` 只由单测验证映射为 white；`capturePng` 仍需 viewer 已挂载。
 8. **项目打开失败回滚**：只有单元测试（id 冲突 + 第二对象解析失败），无 E2E；仅验证 viewer 对象重载与 loadedViewerIds 清理，不覆盖异步相机/UI 通知的更多组合。
-9. **截图边界**：`docs/screenshots/mol04b-*.png` 为 Designer 的 UI 改前/改后实拍，其中成对图依赖临时 mock seed 打开面板，seed 已在 `fcc5828` 删除；删除 demo 后的默认 app 只能提供「仅改后」空状态图（见 `docs/screenshots/README.md`）。`docs/screenshots/mol07-{before,after}-*.png` 是 MOL-07 同一 1HSG fixture/脚本、1440×900、DPR 1 的改前（`221fa24`）与改后（`4d0a512`）实拍，两次采集不是同一时钟。`docs/screenshots/mol07b-*.png`（30 张）是 MOL-07b 在真实 app（无 mock seed）上的改前（`221fa24` 基线）与改后实拍，覆盖 1440×900 / 390×844 / 1024×768 / 768×900 / 480×800 / 320×740。真实 3D 场景截图另见 `integrated-*.png`（MOL-04 时采集，1HSG、1440×900、DPR 1）。
+9. **截图边界**：`docs/screenshots/mol04b-*.webp` 为 Designer 的 UI 改前/改后实拍，其中成对图依赖临时 mock seed 打开面板，seed 已在 `fcc5828` 删除；删除 demo 后的默认 app 只能提供「仅改后」空状态图（见 `docs/screenshots/README.md`）。`docs/screenshots/mol07-{before,after}-*.webp` 是 MOL-07 同一 1HSG fixture/脚本、1440×900、DPR 1 的改前（`221fa24`）与改后（`4d0a512`）实拍，两次采集不是同一时钟。`docs/screenshots/mol07b-*.webp`（30 张）是 MOL-07b 在真实 app（无 mock seed）上的改前（`221fa24` 基线）与改后实拍，覆盖 1440×900 / 390×844 / 1024×768 / 768×900 / 480×800 / 320×740。真实 3D 场景截图另见 `integrated-*.webp`（MOL-04 时采集，1HSG、1440×900、DPR 1）。
 10. **性能数字只代表本机 SwiftShader**：MOL-07c 时完整 8 条 E2E 连续两次实测 8.7m / 8.1m；MOL-17 时 10 条 E2E 修复后实测 9.8m（修复前那次 9 通过 / 1 失败共 11.2m）；PNG 1× 单测探针约 24 秒，2× E2E 用例 MOL-17 为 2.3m；非通用性能承诺。
 11. **overlay 标签避让边界**：按固定字符尺寸保守估算（7 px/字符 + 2 px、ascent 10、descent 4、gap 3 px），按 `atom > measurement > pocketMarker > interaction` 优先级贪心接受，只跳过重叠或越界文本，不移动标签、不合并文案；1HSG 场景下 pocket 残基标签 33→17、interaction 类别标签 26→3 属主动跳过。该场景原子标签为 0，`atom` 优先级仅由单测覆盖；390px 视口 overlay 未单独实拍；真实浏览器证据由一次性 `/tmp/mol07/capture.mjs` 采集，未纳入仓库 E2E。
 12. **MOL-07b 验证边界**：390 空态换行、NoRepsHint（含 `<900px` 打开工具面板时隐藏、`Show cartoon`/Recipe/`hide everything`/删除对象状态切换）、Measure 分段切换及 480/320 断点由 Designer 一次性真实浏览器探针 + 30 张截图验证，未写成仓库 E2E 断言；提示失败 toast 分支复用既有 `reportOutcome`，未在浏览器显式触发；`77ebacd` 只改 CSS/截图，未单独跑完整 E2E（合并后 `aa2e1d2` 的全量 E2E 覆盖该 CSS）。
@@ -257,21 +257,21 @@ exit=0 elapsed=489s end_utc=2026-12-16T13:18:04Z
 
 | 文件 | 场景 |
 | --- | --- |
-| `docs/screenshots/integrated-13-1.png` | §13.1 1HSG 脚本完成：灰卡通 + 黄色 MK1 sticks + 青色口袋 sticks，HUD `33 res · 236 atoms`，右栏 ASHLC/Rep Chips |
-| `docs/screenshots/integrated-surface.png` | `show surface, pocket` 局部 Surface 补丁 |
-| `docs/screenshots/integrated-context-menu.png` | 配体 3D 右键菜单 `MK1 B:902 · Ligand` 及动作 |
-| `docs/screenshots/integrated-measure.png` | Measure 磁吸 `B:ILE84:CA` / `B:ALA22:CA`，Results `Distance distance 1 5.39 Å` 与 overlay |
-| `docs/screenshots/integrated-results-tools.png` | Pocket（33 行）+ Interactions（79 行）宽表抽屉，右栏对象/Active Overlays 并行 |
-| `docs/screenshots/integrated-recipe.png` | `ligand-pocket-view` Recipe 运行后画面与 Script 面板（含 ghost echo） |
-| `docs/screenshots/integrated-reopened.png` | 保存项目后 New project + 重新载入恢复状态 |
-| `docs/screenshots/mol04b-*.png`（18 张） | MOL-04b 5 项视觉修复与前/后实拍 + 删除 demo 后默认 app；逐项属性对照、同一 seed/视口条件与文件清单见 `docs/screenshots/README.md` |
-| `docs/screenshots/mol07-before-pocket-interactions-1440x900.png` / `mol07-after-pocket-interactions-1440x900.png` | MOL-07 改前/改后：Pocket + Interactions overlay；可见标签 59→20，重叠对 98→0 |
-| `docs/screenshots/mol07-before-measure-1440x900.png` / `mol07-after-measure-1440x900.png` | MOL-07 改前/改后：上述场景 + 21.25 Å 测量；可见标签 60→21，重叠对 98→0 |
-| `docs/screenshots/mol07b-*.png`（30 张） | MOL-07b 改前/改后：390 空态换行、无表示提示及按钮/Recipe/隐藏/删除、Measure Distance/Angle/Dihedral 分段与 480/320 断点、工具面板打开时提示避让（1440/1024/768×900） |
+| `docs/screenshots/integrated-13-1.webp` | §13.1 1HSG 脚本完成：灰卡通 + 黄色 MK1 sticks + 青色口袋 sticks，HUD `33 res · 236 atoms`，右栏 ASHLC/Rep Chips |
+| `docs/screenshots/integrated-surface.webp` | `show surface, pocket` 局部 Surface 补丁 |
+| `docs/screenshots/integrated-context-menu.webp` | 配体 3D 右键菜单 `MK1 B:902 · Ligand` 及动作 |
+| `docs/screenshots/integrated-measure.webp` | Measure 磁吸 `B:ILE84:CA` / `B:ALA22:CA`，Results `Distance distance 1 5.39 Å` 与 overlay |
+| `docs/screenshots/integrated-results-tools.webp` | Pocket（33 行）+ Interactions（79 行）宽表抽屉，右栏对象/Active Overlays 并行 |
+| `docs/screenshots/integrated-recipe.webp` | `ligand-pocket-view` Recipe 运行后画面与 Script 面板（含 ghost echo） |
+| `docs/screenshots/integrated-reopened.webp` | 保存项目后 New project + 重新载入恢复状态 |
+| `docs/screenshots/mol04b-*.webp`（18 张） | MOL-04b 5 项视觉修复与前/后实拍 + 删除 demo 后默认 app；逐项属性对照、同一 seed/视口条件与文件清单见 `docs/screenshots/README.md` |
+| `docs/screenshots/mol07-before-pocket-interactions-1440x900.webp` / `mol07-after-pocket-interactions-1440x900.webp` | MOL-07 改前/改后：Pocket + Interactions overlay；可见标签 59→20，重叠对 98→0 |
+| `docs/screenshots/mol07-before-measure-1440x900.webp` / `mol07-after-measure-1440x900.webp` | MOL-07 改前/改后：上述场景 + 21.25 Å 测量；可见标签 60→21，重叠对 98→0 |
+| `docs/screenshots/mol07b-*.webp`（30 张） | MOL-07b 改前/改后：390 空态换行、无表示提示及按钮/Recipe/隐藏/删除、Measure Distance/Angle/Dihedral 分段与 480/320 断点、工具面板打开时提示避让（1440/1024/768×900） |
 
 ## 验证后提交
 
-- **被测代码/测试 SHA：`aa2e1d28feb2123c7a2a8267e6898b3a8ff50e0a`**（`feat/integration`；其上仅追加 `docs/verification.md`、`README.md` 与 `docs/screenshots/mol07-{before,after}-*.png` 的文档提交，不改变 `src/`、`tests/` 或 `package.json`）。
+- **被测代码/测试 SHA：`aa2e1d28feb2123c7a2a8267e6898b3a8ff50e0a`**（`feat/integration`；其上仅追加 `docs/verification.md`、`README.md` 与 `docs/screenshots/mol07-{before,after}-*.webp` 的文档提交，不改变 `src/`、`tests/` 或 `package.json`）。
 - 验证结论（最终被测代码树）：`npm run typecheck` 退出 0；`npm test` 4 files / 38 tests passed；`npm run build` 退出 0（3133 modules）；`npm run test:e2e` 在同一提交上连续两次各 8 passed（8.7m / 8.1m，exit=0）。
 - 未 push；PR/远端发布由 Chief 执行。
 
@@ -405,7 +405,7 @@ BUILD_EXIT:0
 
 #### MOL-21 在 `16a66a7` 上的终版复拍
 
-- Observer 于 2026-12-17 02:52–03:15（Asia/Shanghai）从 `16a66a7` 工作树启动新端口 5255 重拍 14/14 场景与 5 张专项图：`errors=0`、`groupFailures=0`、0 溢出、0 demo 残留；报告 `obs-molstudio/reports/light-after-report.md`，量测 JSON 与截图在 `obs-molstudio/light-after/`。14 张 `01..14-*.png` 复制并改名为本仓 `docs/screenshots/light-*.png`（不含专项图和 JSON）。
+- Observer 于 2026-12-17 02:52–03:15（Asia/Shanghai）从 `16a66a7` 工作树启动新端口 5255 重拍 14/14 场景与 5 张专项图：`errors=0`、`groupFailures=0`、0 溢出、0 demo 残留；报告 `obs-molstudio/reports/light-after-report.md`，量测 JSON 与截图在 `obs-molstudio/light-after/`。14 张 `01..14-*.png` 复制并改名为本仓 `docs/screenshots/light-*.webp`（不含专项图和 JSON）。
 - V1 通过：1440×900 右栏展开与折叠两种状态下 Lighting 面板 304×650.6，body 608=608 不可滚；`Reset to Classic · white`（157×24，y719.6–743.6）初始在可见区内，中心 (149.5,731.6) `elementFromPoint` 命中 `BUTTON`；滚到底后 scrollTop 仍为 0（06a=06b、06c=06d 哈希一致）。
 - V2 通过：1440×900 右栏展开/折叠下 Results header 分别为 1022×48.2 / 1342×48.2，tabs、标题/副标题、Ready、CSV、Save as selection、Show sticks、Delete 全部同一行（中心线 675.5），Delete 最右对齐（到 actions 右缘 0px、到 header 右缘 12px）；390×844 header 292×162.2，操作区整组换成 2 行（CSV + Save as selection / Show sticks + Delete），无水平溢出，副标题按 ≤640 规则截断。
 - HUD 回归通过：右栏展开（视口宽 1032）与折叠（视口宽 1352）时 HUD 与 View controls 重叠面积均为 0；展开态 HUD 图标化（0 标签），清空按钮点击命中 `path` 且选择由 236 atoms/33 res 清为 0/0；折叠态标签完整。
@@ -478,7 +478,7 @@ BUILD_EXIT:0
   - `stage5-fixtures-and-boundaries.spec.ts`（2 条）：1ubq/4hhb/altins/multimodel 真实加载与选择、altloc/inscode/多模型警告；T19 保存项目→改坐标→新建→重开项目后结果变为 `stale` 且 Results 显示 `Stale` 与重跑提示。
   - `core-flows.spec.ts` 交互 Measure 用例扩展 3 点 Angle、4 点 Dihedral 真实点击拾取，校验 measurePickCount、结果标题与带 `°` 的 overlay，并覆盖类型切换清空 picks。
   - 既有 T23 双鼠标预设/X-Ray、T25 右键菜单/磁吸、T26 并行 ASHLC 用例继续通过。
-- 调色板对齐的视觉影响（改前/改后实拍）：`COLOR_PALETTE` 的 19 个 swatch hex 从旧值改为 PyMOL 3.2 的 8-bit 量化值（如 gray80 `#cccccc→#cecece`、blue `#0000cc→#0000ff`、orange `#ff8800→#ff8000`），配方里的 `color gray80, polymer` 随之变为 `#cecece`。同一 `1hsg.pdb`、同一 1440×900 / DPR 1 视口与同一 `Color for 1hsg` 菜单的改前（`298524e`，基线 worktree）与改后（代码候选）实拍见 `docs/screenshots/mol24-5-palette-before-page.png` / `mol24-5-palette-after-page.png` 与 `...-before-menu.png` / `...-after-menu.png`；采集使用 `/tmp/mol24-stage5/capture-palette.cjs`，两侧均输出 26 个 swatch 的 computed backgroundColor，共 19 项变化（gray80 `rgb(204,204,204)→rgb(206,206,206)`、blue `rgb(0,0,204)→rgb(0,0,255)`、orange `rgb(255,136,0)→rgb(255,128,0)`、lime `rgb(191,255,0)→rgb(128,255,128)`、teal `rgb(0,128,128)→rgb(0,191,191)`、lightblue `rgb(173,216,230)→rgb(191,191,255)`、marine、slate、purple、pink、salmon、wheat、brown、olive、forest、tv_green、hotpink、gold，日志 `palette-before.log` / `palette-after.log`）。
+- 调色板对齐的视觉影响（改前/改后实拍）：`COLOR_PALETTE` 的 19 个 swatch hex 从旧值改为 PyMOL 3.2 的 8-bit 量化值（如 gray80 `#cccccc→#cecece`、blue `#0000cc→#0000ff`、orange `#ff8800→#ff8000`），配方里的 `color gray80, polymer` 随之变为 `#cecece`。同一 `1hsg.pdb`、同一 1440×900 / DPR 1 视口与同一 `Color for 1hsg` 菜单的改前（`298524e`，基线 worktree）与改后（代码候选）实拍见 `docs/screenshots/mol24-5-palette-before-page.webp` / `mol24-5-palette-after-page.webp` 与 `...-before-menu.webp` / `...-after-menu.webp`；采集使用 `/tmp/mol24-stage5/capture-palette.cjs`，两侧均输出 26 个 swatch 的 computed backgroundColor，共 19 项变化（gray80 `rgb(204,204,204)→rgb(206,206,206)`、blue `rgb(0,0,204)→rgb(0,0,255)`、orange `rgb(255,136,0)→rgb(255,128,0)`、lime `rgb(191,255,0)→rgb(128,255,128)`、teal `rgb(0,128,128)→rgb(0,191,191)`、lightblue `rgb(173,216,230)→rgb(191,191,255)`、marine、slate、purple、pink、salmon、wheat、brown、olive、forest、tv_green、hotpink、gold，日志 `palette-before.log` / `palette-after.log`）。
 - T22 生命周期基准：`npx playwright test --config=playwright.bench.config.ts`（日志 `/tmp/mol24-bench/bench.log`）：exit 0，1 passed (52.2s)。5 轮 4HHB 4779-atom 加载/删除：load 201–2133 ms、delete 175–4051 ms（首轮 322/3911 ms）；空场景 canvas 恒为 1（viewer 自身的 WebGL canvas，不是泄漏的对象画布）；循环后 JS heap 32.96→41.01 MB（Δ+8.06 MB，含 undo 历史保留的域快照）；`newProject` 后 35.91 MB（Δ+2.96 MB）。四对象同时加载（1hsg+1hsg.cif+1ubq+4hhb，8811 atoms）deleteAll 692 ms 后空场景 heap 38.60 MB、canvas 1；viewer unmount/remount 两轮（unmount 860/201 ms，remount 6106/6296 ms）：unmount 后 canvas 0，remount 后 canvas 1、对象恢复 1，pageErrors 为空。该方法测 JS heap（CDP `collectGarbage` + `Runtime.getHeapUsage`），不提供 GPU 显存指标。
 - 未运行项：无 CI（仓库无 CI 配置）；无 GPU 硬件路径、无 4× PNG E2E、无跨浏览器（Safari/Firefox）验证；这些仍是有意保留的边界，不声称通过。
 
@@ -622,7 +622,7 @@ BUILD_EXIT:0
 
 ### 阶段 6 实拍证据
 
-改前/改后同数据、同视口、同 DPR 的 20 张真实渲染截图位于 `docs/screenshots/mol24-6-*.png`，逐项变化、索引与证据边界见 `docs/screenshots/README.md` 的阶段 6 章节。
+改前/改后同数据、同视口、同 DPR 的 20 张真实渲染截图位于 `docs/screenshots/mol24-6-*.webp`，逐项变化、索引与证据边界见 `docs/screenshots/README.md` 的阶段 6 章节。
 
 ## MOL-24-7：阶段 7（浅色 UI 视觉与可用性收尾）验证记录
 
@@ -652,7 +652,7 @@ BUILD_EXIT:0
 
 ### 实拍与证据边界
 
-- 仓库入库 10 组（20 张）`docs/screenshots/mol24-7-{before,after}-*.png`（约 2.2 MB）：1440×900 的 Superpose 结果打开/滚动、Clipping、Scenes、Script、More、Superpose 空态，以及 390×844 的 Script/Scenes/Superpose；索引与逐项变化见 `docs/screenshots/README.md` 阶段 7 章节。
+- 仓库入库 10 组（20 张）`docs/screenshots/mol24-7-{before,after}-*.webp`（约 2.2 MB）：1440×900 的 Superpose 结果打开/滚动、Clipping、Scenes、Script、More、Superpose 空态，以及 390×844 的 Script/Scenes/Superpose；索引与逐项变化见 `docs/screenshots/README.md` 阶段 7 章节。
 - 完整 31 组及采集脚本、量测原始记录保存在仓库外 `obs-molstudio/designer-stage7/`，未纳入 Git 以控制仓库体积；仓库内 10 组为代表性证据，不是逐像素视觉回归基线。
 - 环境边界：headless Chromium 1248 + SwiftShader 软件 WebGL，无 GPU、无真实触屏/软键盘、无 Safari/Firefox、无屏幕阅读器；390×844 为桌面 Chromium 视口模拟，键盘/焦点/触控尺寸来自 Playwright 探针。
 - 阶段 7 不改变 T01–T27 的功能判定或 §19.2 门禁结论；最终汇总见下节。
@@ -662,7 +662,7 @@ BUILD_EXIT:0
 ### 基线与最终改动
 
 - 工作树 `/home/agentuser/.dsh/bot/workspace/MolStudio-align-final`，分支 `feat/align-final`，基线 `7091e42d194e5d9d496119da748f2b01c0b73d34`（阶段 7 收尾）。
-- 代码/测试提交 `bb031c2ee8c8c49e8daf83d59f2a1ba4bb1c7ef9`（`5 files changed, 322 insertions(+), 4 deletions(-)`）；其后仅追加文档与 `docs/screenshots/mol24-7-*.png`（最终 HEAD 与本记录由 Chief 统一发布，本地不 push、不开 PR、不合并）。
+- 代码/测试提交 `bb031c2ee8c8c49e8daf83d59f2a1ba4bb1c7ef9`（`5 files changed, 322 insertions(+), 4 deletions(-)`）；其后仅追加文档与 `docs/screenshots/mol24-7-*.webp`（最终 HEAD 与本记录由 Chief 统一发布，本地不 push、不开 PR、不合并）。
 - 改动范围：
   1. **清理死占位文案**：`src/components/sequence/SequenceBar.tsx` 的 1D 轨道 `aria-label`/`title` 由“1D analysis track placeholder …”改为准确的只读说明（列出活跃 result/selection markers；sequence annotations 未实现）；非文档代码/测试全仓扫描 `engine pending` / `coming soon` / `placeholder`，除该处外仅剩表单输入 `placeholder` 属性与 CSS 伪元素类名，保留不动。
   2. **旧项目加载保护**：`superposeRun.ts` 导出 `superposeRewriteError`；`session.ts` 的 `openProjectFile` 在解析后、提交 `this.domain` 前对所有带 `superpose` 元数据的对象校验坐标源是否可改写，失败（如多模型 PDB/mmCIF）时抛出明确错误并保持当前项目/视图不变；`Header.tsx` 通过既有 `safeCall` 以 `Open project: <error>` toast 展示文案。`viewerSourceFor` 不再静默回退；此处只把已存在的 `viewerSourceFor` 抛错接到加载入口 UI，未改其他 session 逻辑。
@@ -675,9 +675,9 @@ BUILD_EXIT:0
 | 阶段 / 批次 | 交付内容 | 证代码候选 / 证据 |
 | --- | --- | --- |
 | 阶段 1–2：v0.4 集成与收尾（MOL-01/02/04/04b/07/07b/07c） | 真实 Mol* 引擎层、UI 层、§13.1 工作流、3D overlay 标签避让、空态/Measure/面板避让与文档收尾；删 demo 路径，浅色化前基线 | merge `2dd8e48` → 收尾 `aa2e1d2`；MOL-07c 时 4 files/38 单测、8 条 E2E（8.7m/8.1m）；历史快照见前文 MOL-07c 与 Light UI 章节 |
-| 阶段 3–4：Light UI 重设计与终审（MOL-15/16/17/20/21/22） | 全白浅色主题、HUD/视图控制避让、甜点修复与终版复拍；10 条 E2E、45 条单测、build 通过 | `16a66a7`；日志 `/tmp/mol22/e2e.log`；14 张 `light-*.png` |
+| 阶段 3–4：Light UI 重设计与终审（MOL-15/16/17/20/21/22） | 全白浅色主题、HUD/视图控制避让、甜点修复与终版复拍；10 条 E2E、45 条单测、build 通过 | `16a66a7`；日志 `/tmp/mol22/e2e.log`；14 张 `light-*.webp` |
 | 阶段 5：P0 硬门禁与 PyMOL oracle（MOL-24-5） | 125 条选择 oracle、32 场景/120 命令 oracle、独立 pocket/interactions 几何 oracle、T01–T27/§19.2 对照、T22 生命周期基准、双鼠标预设 E2E、调色板对齐 | `e6abc16` + 测试候选 `4372192`；16 files/161 tests、20 E2E 13.8m；T18/T21 收尾见阶段 5 章节 |
-| 阶段 6：P1 Superpose / Clipping / Scenes / PML（MOL-24-6-P1） | 四个 P1 模块与三个真实面板（移除 ComingSoon 占位）、场景/项目持久化、PML 白名单子集与 Script 编辑器；修复 B1/B2（不可改写源拒绝、未闭合引号/续行解析） | 实现 `6c4a3be`，修复 `97d3caa`；19 files/204 tests、阶段 6 5 E2E、完整 25 E2E 16.0m（`6c4a3be`）；20 张 `mol24-6-*.png` |
+| 阶段 6：P1 Superpose / Clipping / Scenes / PML（MOL-24-6-P1） | 四个 P1 模块与三个真实面板（移除 ComingSoon 占位）、场景/项目持久化、PML 白名单子集与 Script 编辑器；修复 B1/B2（不可改写源拒绝、未闭合引号/续行解析） | 实现 `6c4a3be`，修复 `97d3caa`；19 files/204 tests、阶段 6 5 E2E、完整 25 E2E 16.0m（`6c4a3be`）；20 张 `mol24-6-*.webp` |
 | 阶段 7：浅色 UI 视觉/可用性收尾（MOL-24-7） | 浮层抑制、面板滚动/底栏、空态卡片与 CTA、触控目标 40×40、焦点/Escape、390 Script 抽屉；10 组实拍入库 | 候选 `7091e42`（基线 `97d3caa`）；`980f69f` 上 19 files/204 tests、build exit 0、25 E2E 16.8m；完整 31 组在仓库外 obs 目录 |
 | 阶段 8：最终收尾（MOL-24-8-FINAL） | SequenceBar 占位文案清理、旧项目 Superpose 源预校验与 UI 提示、单测 + 真实浏览器回归、文档/截图同步、最终全量门禁 | 代码/测试 `bb031c2` + 文档提交；单测 19 files/205 tests、E2E 26 条（最终门禁日志 `/tmp/mol24-8-final/`，见 PR 正文） |
 

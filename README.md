@@ -142,41 +142,41 @@ bg_color white
 
 ### 当前主题：Light UI（主题基线 `16a66a7`，阶段 7 视觉收尾 `7091e42`）
 
-Light UI 主题的 14 张基线实拍位于 `docs/screenshots/light-*.png`（真实 Chromium 1248 + 真实 Mol*，无 demo/无 mock，1440×900 或 390×844，DPR 1；采集于 `16a66a71a945ddd48e681690cac38a2770f4ae41`，改前基线为 `21e619f`）：
+Light UI 主题的 14 张基线实拍位于 `docs/screenshots/light-*.webp`（真实 Chromium 1248 + 真实 Mol*，无 demo/无 mock，1440×900 或 390×844，DPR 1；采集于 `16a66a71a945ddd48e681690cac38a2770f4ae41`，改前基线为 `21e619f`）：
 
-- `light-01-empty-1440x900.png` — 空状态与引导卡片
-- `light-02-loaded-no-reps-1440x900.png` — 载入 1HSG、无表示提示
-- `light-03-section-13-1-1440x900.png` — §13.1 脚本结果与选区 HUD
-- `light-04-context-menu-1440x900.png` — 3D 配体右键菜单
-- `light-05-command-palette-1440x900.png` — 命令面板
-- `light-06-lighting-panel-1440x900.png` — Lighting 面板（White/自定义 hex 与 Reset）
-- `light-07-capture-dialog-1440x900.png` — Capture PNG 对话框（Current scene / White）
-- `light-08-results-pocket-1440x900.png` — Pocket 工具与 Results 抽屉
-- `light-09-results-interactions-1440x900.png` — Ligand interactions 结果与单行 Results 头部
-- `light-10-recipes-panel-1440x900.png` — Recipes 面板
-- `light-11-measure-1440x900.png` — 磁吸 CA 距离测量与 overlay
-- `light-12-console-drawer-1440x900.png` — Console 抽屉
-- `light-13-empty-390x844.png` — 390×844 空状态
-- `light-14-loaded-390x844.png` — 390×844 载入状态
+- `light-01-empty-1440x900.webp` — 空状态与引导卡片
+- `light-02-loaded-no-reps-1440x900.webp` — 载入 1HSG、无表示提示
+- `light-03-section-13-1-1440x900.webp` — §13.1 脚本结果与选区 HUD
+- `light-04-context-menu-1440x900.webp` — 3D 配体右键菜单
+- `light-05-command-palette-1440x900.webp` — 命令面板
+- `light-06-lighting-panel-1440x900.webp` — Lighting 面板（White/自定义 hex 与 Reset）
+- `light-07-capture-dialog-1440x900.webp` — Capture PNG 对话框（Current scene / White）
+- `light-08-results-pocket-1440x900.webp` — Pocket 工具与 Results 抽屉
+- `light-09-results-interactions-1440x900.webp` — Ligand interactions 结果与单行 Results 头部
+- `light-10-recipes-panel-1440x900.webp` — Recipes 面板
+- `light-11-measure-1440x900.webp` — 磁吸 CA 距离测量与 overlay
+- `light-12-console-drawer-1440x900.webp` — Console 抽屉
+- `light-13-empty-390x844.webp` — 390×844 空状态
+- `light-14-loaded-390x844.webp` — 390×844 载入状态
 
 逐场景说明与量测见 [`docs/screenshots/README.md`](docs/screenshots/README.md)；Light UI 期完整验证（MOL-22，`16a66a7`）的 typecheck、45 条单测、build 与 10 条 E2E（10 passed，9.8m，端口 5200，日志 `/tmp/mol22/e2e.log`）记录在 [`docs/verification.md`](docs/verification.md) 的 Light UI 章节。
-- 阶段 7（MOL-24-7，代码候选 `7091e42d194e5d9d496119da748f2b01c0b73d34`，基线 `97d3caadd1aba2c33e6a3fa3f925a84abeea61cd`）是浅色 UI 的视觉与可用性收尾：工具面板打开时抑制左栏提示浮层；Superpose/Scenes 面板滚动区与底部说明固定；Superpose/Clipping/Scenes/Pocket/Interactions 空态改为紧凑引导卡片与可用 CTA（不再展示禁用表单）；More 列表、紧凑控件 40×40 触控尺寸、禁用控件 `title` 说明；键盘焦点停在面板内并由 Escape 返回工具轨（Scenes 重命名先取消再关闭）；390×844 Script 抽屉逐行结果完整可见。`docs/screenshots/mol24-7-*.png` 收录 10 组（20 张）改前/改后同数据实拍，完整 31 组与量测在仓库外 `obs-molstudio/designer-stage7/`；阶段 7 验证与证据边界见 [`docs/verification.md`](docs/verification.md) 阶段 7 章节。
+- 阶段 7（MOL-24-7，代码候选 `7091e42d194e5d9d496119da748f2b01c0b73d34`，基线 `97d3caadd1aba2c33e6a3fa3f925a84abeea61cd`）是浅色 UI 的视觉与可用性收尾：工具面板打开时抑制左栏提示浮层；Superpose/Scenes 面板滚动区与底部说明固定；Superpose/Clipping/Scenes/Pocket/Interactions 空态改为紧凑引导卡片与可用 CTA（不再展示禁用表单）；More 列表、紧凑控件 40×40 触控尺寸、禁用控件 `title` 说明；键盘焦点停在面板内并由 Escape 返回工具轨（Scenes 重命名先取消再关闭）；390×844 Script 抽屉逐行结果完整可见。`docs/screenshots/mol24-7-*.webp` 收录 10 组（20 张）改前/改后同数据实拍，完整 31 组与量测在仓库外 `obs-molstudio/designer-stage7/`；阶段 7 验证与证据边界见 [`docs/verification.md`](docs/verification.md) 阶段 7 章节。
 - 阶段 8（MOL-24-8-FINAL，代码/测试候选 `bb031c2ee8c8c49e8daf83d59f2a1ba4bb1c7ef9`，基线 `7091e42d194e5d9d496119da748f2b01c0b73d34`）为最终收尾：序列栏 1D 占位文案改为准确的只读说明；旧项目加载在提交前校验 Superpose 源可改写性，失败时保留原项目并通过 `Open project` 提示明确错误；新增旧项目单测与三条真实浏览器回归（非恒等 Superpose 真实坐标、多模型 PDB/mmCIF 拒绝、旧项目 UI 提示）；同步全部文档与 10 组阶段 7 截图。最终门禁命令与结果见 [`docs/verification.md`](docs/verification.md) 阶段 8 章节和 `/tmp/mol24-8-final/`。
-- 阶段 6（MOL-24-6-P1，代码候选 `6c4a3be3adb0db7e43b02827abcfe320c5f5251c`）实现 P1 Superpose / Clipping / Scenes / PML 子集并移除左栏 ComingSoon 占位：typecheck/build exit 0、单测 18 files/187 tests、25 条真实浏览器 E2E（25 passed，16.0m，exit 0，端口 5290，日志 `/tmp/mol24-6-p1/e2e-final.log`）；20 张改前/改后实拍位于 `docs/screenshots/mol24-6-*.png`。详见 [`docs/verification.md`](docs/verification.md) 的阶段 6 章节与 [`docs/screenshots/README.md`](docs/screenshots/README.md)。
-- 阶段 5（MOL-24-5，代码候选 `e6abc16f59d28dee755b762317f274b89c133318`）的终版验证：typecheck/build exit 0、159 条单测、20 条真实浏览器 E2E（20 passed，13.8m，端口 5289，日志 `/tmp/mol24-stage5/e2e-final.log`）、固定 PyMOL 3.2.0a 的 125 条选择查询与 32 场景/120 条命令 oracle、T22 生命周期基准，以及调色板对齐的改前/改后实拍 `docs/screenshots/mol24-5-palette-*.png`。T18/T21 收尾测试候选 `437219269a9b8ed1c293a3edcd9276cc963a3656`（不 import `src/` 的独立 pocket/interactions 几何 oracle + 2 条单测；T21 的 Capture PNG 2× 尺寸/左上白像素/捕获后视口背景断言写入证据行）使单测增至 16 files/161 tests，typecheck exit 0；该候选不改生产代码（`git diff --name-status e6abc16..4372192 -- src` 仅有新增测试文件 `src/tests/unit/pocket-interactions-oracle.test.ts`，生产源码无 diff），全量 E2E 20 passed 对应 `e6abc16`。详见 [`docs/verification.md`](docs/verification.md) 的阶段 5 章节。
+- 阶段 6（MOL-24-6-P1，代码候选 `6c4a3be3adb0db7e43b02827abcfe320c5f5251c`）实现 P1 Superpose / Clipping / Scenes / PML 子集并移除左栏 ComingSoon 占位：typecheck/build exit 0、单测 18 files/187 tests、25 条真实浏览器 E2E（25 passed，16.0m，exit 0，端口 5290，日志 `/tmp/mol24-6-p1/e2e-final.log`）；20 张改前/改后实拍位于 `docs/screenshots/mol24-6-*.webp`。详见 [`docs/verification.md`](docs/verification.md) 的阶段 6 章节与 [`docs/screenshots/README.md`](docs/screenshots/README.md)。
+- 阶段 5（MOL-24-5，代码候选 `e6abc16f59d28dee755b762317f274b89c133318`）的终版验证：typecheck/build exit 0、159 条单测、20 条真实浏览器 E2E（20 passed，13.8m，端口 5289，日志 `/tmp/mol24-stage5/e2e-final.log`）、固定 PyMOL 3.2.0a 的 125 条选择查询与 32 场景/120 条命令 oracle、T22 生命周期基准，以及调色板对齐的改前/改后实拍 `docs/screenshots/mol24-5-palette-*.webp`。T18/T21 收尾测试候选 `437219269a9b8ed1c293a3edcd9276cc963a3656`（不 import `src/` 的独立 pocket/interactions 几何 oracle + 2 条单测；T21 的 Capture PNG 2× 尺寸/左上白像素/捕获后视口背景断言写入证据行）使单测增至 16 files/161 tests，typecheck exit 0；该候选不改生产代码（`git diff --name-status e6abc16..4372192 -- src` 仅有新增测试文件 `src/tests/unit/pocket-interactions-oracle.test.ts`，生产源码无 diff），全量 E2E 20 passed 对应 `e6abc16`。详见 [`docs/verification.md`](docs/verification.md) 的阶段 5 章节。
 
 ### v0.4 历史记录（旧主题集成期）
 
-以下 `integrated-*.png`、`mol04b-*.png`、`mol07-*.png` / `mol07b-*.png` 均为 v0.4 集成期的历史记录，不再代表当前浅色主题：
+以下 `integrated-*.webp`、`mol04b-*.webp`、`mol07-*.webp` / `mol07b-*.webp` 均为 v0.4 集成期的历史记录，不再代表当前浅色主题：
 
-- `integrated-13-1.png` — §13.1 1HSG 脚本结果
-- `integrated-surface.png` — 口袋局部 Surface 补丁
-- `integrated-context-menu.png` — 3D 配体右键菜单
-- `integrated-measure.png` — 磁吸 CA 距离测量与 Results 抽屉
-- `integrated-results-tools.png` — Pocket / Interactions 宽表与右栏并行
-- `integrated-recipe.png` — Recipe 运行后画面与 Script 面板
-- `integrated-reopened.png` — 项目保存后重新载入
+- `integrated-13-1.webp` — §13.1 1HSG 脚本结果
+- `integrated-surface.webp` — 口袋局部 Surface 补丁
+- `integrated-context-menu.webp` — 3D 配体右键菜单
+- `integrated-measure.webp` — 磁吸 CA 距离测量与 Results 抽屉
+- `integrated-results-tools.webp` — Pocket / Interactions 宽表与右栏并行
+- `integrated-recipe.webp` — Recipe 运行后画面与 Script 面板
+- `integrated-reopened.webp` — 项目保存后重新载入
 
-MOL-04b 的 5 项视觉修复与 demo 路径删除的改前/改后实拍（1440×900、DPR 1）位于 `docs/screenshots/mol04b-*.png`，逐条属性对照见 [`docs/screenshots/README.md`](docs/screenshots/README.md)。
+MOL-04b 的 5 项视觉修复与 demo 路径删除的改前/改后实拍（1440×900、DPR 1）位于 `docs/screenshots/mol04b-*.webp`，逐条属性对照见 [`docs/screenshots/README.md`](docs/screenshots/README.md)。
 
-MOL-07 的 3D overlay 标签避让改前/改后实拍（1440×900、DPR 1，同一 1HSG 场景）位于 `docs/screenshots/mol07-before-*.png` 与 `docs/screenshots/mol07-after-*.png`；MOL-07b 的空态换行、无表示提示、Measure 类型切换、窄屏断点与工具面板避让改前/改后实拍（30 张，1440×900 / 390×844 / 1024×768 / 768×900 / 480×800 / 320×740，DPR 1）位于 `docs/screenshots/mol07b-*.png`。对应标签计数、重叠面积与验证层级见 [`docs/verification.md`](docs/verification.md)。
+MOL-07 的 3D overlay 标签避让改前/改后实拍（1440×900、DPR 1，同一 1HSG 场景）位于 `docs/screenshots/mol07-before-*.webp` 与 `docs/screenshots/mol07-after-*.webp`；MOL-07b 的空态换行、无表示提示、Measure 类型切换、窄屏断点与工具面板避让改前/改后实拍（30 张，1440×900 / 390×844 / 1024×768 / 768×900 / 480×800 / 320×740，DPR 1）位于 `docs/screenshots/mol07b-*.webp`。对应标签计数、重叠面积与验证层级见 [`docs/verification.md`](docs/verification.md)。
