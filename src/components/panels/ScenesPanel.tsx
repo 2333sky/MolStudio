@@ -139,10 +139,6 @@ export function ScenesPanel() {
             <PanelsTopLeft size={18} />
           </span>
           <div className="ms-empty__title">No structures yet</div>
-          <p>
-            Scenes save the camera, clipping, styles and visibility as a named view. Open a PDB
-            structure first, then capture views to recall later.
-          </p>
           <div className="ms-empty__actions">
             <OpenStructureButton />
           </div>
@@ -152,25 +148,10 @@ export function ScenesPanel() {
   }
 
   return (
-    <ToolPanel
-      toolId="scenes"
-      title="Scenes"
-      icon={PanelsTopLeft}
-      note={
-        <>
-          Scene files carry a checksum plus object fingerprints (name, atom count, coordinate
-          signature); importing requires the same structures to be loaded.
-        </>
-      }
-    >
-      <p className="ms-tool-panel__desc">
-        Save camera, clipping, stick radius, lighting and per-object visibility / styles as a named
-        scene, then recall them with one click or <span className="ms-mono">scene recall, name</span>.
-      </p>
-
+    <ToolPanel toolId="scenes" title="Scenes" icon={PanelsTopLeft}>
       <form className="ms-panel-form" onSubmit={onCapture}>
         <label className="ms-field" htmlFor="scene-name">
-          <span className="ms-field__label">New scene name</span>
+          <span className="ms-field__label">Scene name</span>
           <input
             id="scene-name"
             className="ms-input"
@@ -179,7 +160,7 @@ export function ScenesPanel() {
               setName(event.target.value);
               setError(null);
             }}
-            placeholder="e.g. binding site"
+            placeholder="binding site"
             spellCheck={false}
           />
         </label>
@@ -200,10 +181,6 @@ export function ScenesPanel() {
             <PanelsTopLeft size={18} />
           </span>
           <div className="ms-empty__title">No saved scenes</div>
-          <p>
-            Name a view above and capture it. Scenes store camera, clipping, styles and visibility
-            in the project file.
-          </p>
         </div>
       ) : (
         <ul className="ms-p1-list" data-testid="scenes-list">
@@ -324,7 +301,7 @@ export function ScenesPanel() {
         disabled={busy}
         onClick={() => fileInputRef.current?.click()}
       >
-        <Upload size={14} /> Import scene file…
+        <Upload size={14} /> Import scene…
       </button>
     </ToolPanel>
   );

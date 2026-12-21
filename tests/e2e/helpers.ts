@@ -200,7 +200,7 @@ export async function loadStructure(
   if (options.viaMenu) {
     await page.getByRole('button', { name: /^Open/ }).click();
     const chooserPromise = page.waitForEvent('filechooser');
-    await page.getByRole('menuitem', { name: 'Open PDB / mmCIF file…' }).click();
+    await page.getByRole('menuitem', { name: 'Open structure…' }).click();
     const chooser = await chooserPromise;
     await chooser.setFiles(fixturePath(name));
   } else {

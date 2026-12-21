@@ -52,11 +52,6 @@ export function LightingPanel() {
 
   return (
     <ToolPanel toolId="lighting" title="Lighting" icon={Sun}>
-      <p className="ms-tool-panel__desc">
-        Scene-style presets and viewport background. Presets are raster approximations — ray-traced
-        output is not claimed.
-      </p>
-
       <div className="ms-field">
         <span className="ms-field__label" id="lighting-preset-label">
           Preset
@@ -76,21 +71,18 @@ export function LightingPanel() {
                 aria-checked={active}
                 className={classNames('ms-lighting-option', active && 'is-active')}
                 data-lighting-preset={preset.id}
+                title={preset.hint}
                 onClick={() => choosePreset(preset.id)}
               >
                 <span className={classNames('ms-lighting-swatch', `ms-lighting-swatch--${preset.id}`)} aria-hidden="true" />
                 <span className="ms-lighting-option__text">
                   <span className="ms-lighting-option__label">{preset.label}</span>
-                  <span className="ms-lighting-option__hint">{preset.hint}</span>
                 </span>
                 {active ? <Check size={16} className="ms-lighting-option__check" aria-hidden="true" /> : null}
               </button>
             );
           })}
         </div>
-        <p className="ms-hint">
-          If the GPU cannot render a preset, the engine falls back and reports a warning.
-        </p>
       </div>
 
       <div className="ms-field">
@@ -112,7 +104,6 @@ export function LightingPanel() {
                 <span className="ms-bg-btn__swatch" style={{ background: bg.code }} aria-hidden="true" />
                 <span className="ms-bg-btn__text">
                   <span className="ms-bg-btn__label">{bg.label}</span>
-                  <span className="ms-bg-btn__code">{bg.code}</span>
                 </span>
                 {active ? <Check size={16} className="ms-bg-btn__check" aria-hidden="true" /> : null}
               </button>
@@ -123,7 +114,7 @@ export function LightingPanel() {
 
       <form className="ms-field" onSubmit={applyHex}>
         <label className="ms-field__label" htmlFor="lighting-hex">
-          Custom background
+          Custom color
         </label>
         <div className="ms-panel-form__row">
           <span
@@ -153,9 +144,7 @@ export function LightingPanel() {
           <p className="ms-error-text" role="alert">
             <CircleAlert size={16} /> {hexError}
           </p>
-        ) : (
-          <p className="ms-hint">Six-digit hex color; accepts #rgb shorthand.</p>
-        )}
+        ) : null}
       </form>
 
       <button

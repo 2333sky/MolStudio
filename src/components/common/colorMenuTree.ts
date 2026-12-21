@@ -1,12 +1,16 @@
 import { COLOR_MAP, PYMOL_COLOR_GROUPS, REP_INFO } from '@/domain/constants';
 import type { RepKind } from '@/domain/types';
+import { ELEMENT_COLORS } from '@/tools/colorThemes';
 
 /**
- * A faithful transcription of PyMOL's C (color) menu hierarchy — `mol_color`,
- * `by_elem`, `by_chain`, `by_ss`, `by_rep`, `spectrum`, `color_auto` and
- * `all_colors_generic` in modules/pymol/menu.py — expressed as a cascade tree.
- * Each submenu opens its own level; named-color groups carry PyMOL's 3-digit
- * color codes exactly as the open-source menu renders them.
+ * PyMOL's C (color) menu — `mol_color`, `by_elem`, `by_chain`, `by_ss`,
+ * `by_rep`, `spectrum`, `color_auto` and `all_colors` in modules/pymol/menu.py
+ * — transcribed as a cascade tree. Every entry runs the same commands PyMOL
+ * runs, so a menu choice and the equivalent PML line behave identically.
+ *
+ * Two deliberate MolStudio differences: pLDDT is an extra spectrum entry
+ * (AlphaFold), and the `area (molecular)` / `area (solvent)` rows run the
+ * `area_molecular` / `area_solvent` color themes that back `util.color_by_area`.
  */
 export type ColorMenuNode =
   | { type: 'separator' }
@@ -16,6 +20,8 @@ export type ColorMenuNode =
       label: string;
       code?: string;
       hex?: string;
+      /** Multi-color chip (PyMOL draws these entries as colored letters). */
+      swatches?: string[];
       hint?: string;
       disabled?: boolean;
       run: () => void;
@@ -26,6 +32,7 @@ export type ColorMenuNode =
       label: string;
       code?: string;
       hex?: string;
+      swatches?: string[];
       hint?: string;
       title: string;
       children: ColorMenuNode[];
@@ -34,13 +41,16 @@ export type ColorMenuNode =
 export interface ColorMenuActions {
   /** Command-layer expression for the row being colored. */
   target: string;
-  elements: string[];
   activeReps: RepKind[];
+  /** Active atom-level `<rep>_color` overrides on the row, per rep. */
+  repColors?: Partial<Record<RepKind, string[]>>;
   plddtAvailable: boolean;
+  /** Named color on the whole row (PyMOL `color_deep`). */
   pickColor: (name: string) => void;
-  pickTheme: (theme: string) => void;
-  pickElementColor: (elem: string, name: string) => void;
+  /** Atom-level `<rep>_color` override (PyMOL `set <rep>_color`). */
   pickRepColor: (kind: RepKind, name: string) => void;
+  /** Drop the override so the rep follows atom colors (PyMOL `unset`). */
+  clearRepColor: (kind: RepKind) => void;
   runScript: (script: string) => void;
 }
 
@@ -65,6 +75,11 @@ const COLOR_CODES: Record<string, string> = {
 
 const hexOf = (name: string): string => COLOR_MAP[name] ?? '#b8c0cc';
 
+const elemHex = (elem: string): string => ELEMENT_COLORS[elem] ?? '#94a3b8';
+
+/** PyMOL labels element presets with the letters C H N O S, each in its color. */
+const HETERO_SWATCHES = ['H', 'N', 'O', 'S'].map(elemHex);
+
 /** The nine named-color ramp groups, each a submenu of coded color items. */
 function paletteNodes(apply: (name: string) => void): ColorMenuNode[] {
   return PYMOL_COLOR_GROUPS.map((group) => ({
@@ -85,69 +100,82 @@ function paletteNodes(apply: (name: string) => void): ColorMenuNode[] {
   }));
 }
 
-/** CPK with a chosen carbon color (PyMOL util.cba): element theme + carbon override. */
-function carbonPreset(a: ColorMenuActions, carbon: string, hydrogen?: string): ColorMenuNode {
-  const lines = [`color element, ${a.target}`, `color ${carbon}, (${a.target}) and elem C`];
-  if (hydrogen) lines.push(`color ${hydrogen}, (${a.target}) and elem H`);
+/**
+ * PyMOL `util.cba`: element colors on everything but carbon, then the chosen
+ * carbon color. `util.cbh` is the mirror image for hydrogens.
+ */
+function carbonPreset(a: ColorMenuActions, carbon: string): ColorMenuNode {
+  const t = a.target;
   return {
     type: 'action',
-    id: `cba:${carbon}${hydrogen ? `:${hydrogen}` : ''}`,
-    label: hydrogen ? `${carbon} / H ${hydrogen}` : carbon,
-    hex: hexOf(carbon),
-    hint: `CPK with ${carbon} carbon`,
-    run: () => a.runScript(lines.join('\n')),
+    id: `cba:${carbon}`,
+    label: 'C H N O S…',
+    swatches: [hexOf(carbon), ...HETERO_SWATCHES],
+    hint: `Element colors, ${carbon} carbon`,
+    run: () =>
+      a.runScript(
+        [`color element, (${t}) and (not elem C)`, `color ${carbon}, (${t}) and elem C`].join('\n'),
+      ),
   };
 }
 
-const CARBON_SETS: { id: string; label: string; colors: [string, string?][] }[] = [
-  { id: 'set1', label: 'set 1', colors: [['tv_green'], ['cyan'], ['lightmagenta'], ['yellow'], ['salmon'], ['gray90'], ['slate'], ['orange']] },
-  { id: 'set2', label: 'set 2', colors: [['lime'], ['deepteal'], ['hotpink'], ['yelloworange'], ['violetpurple'], ['gray70'], ['marine'], ['olive']] },
-  { id: 'set3', label: 'set 3', colors: [['smudge'], ['teal'], ['dirtyviolet'], ['wheat'], ['deepsalmon'], ['lightpink'], ['aquamarine'], ['paleyellow']] },
-  { id: 'set4', label: 'set 4', colors: [['limegreen'], ['skyblue'], ['warmpink'], ['limon'], ['violet'], ['bluewhite'], ['greencyan'], ['sand']] },
-  { id: 'set5', label: 'set 5', colors: [['forest'], ['lightteal'], ['darksalmon'], ['splitpea'], ['raspberry'], ['gray50'], ['deepblue'], ['brown']] },
-  { id: 'set6', label: 'set 6/H', colors: [['tv_red', 'lightmagenta'], ['tv_red', 'tv_blue'], ['tv_red', 'orange'], ['tv_red', 'olive'], ['tv_red', 'teal'], ['tv_red', 'chocolate'], ['tv_red', 'black']] },
+function hydrogenPreset(a: ColorMenuActions, hydrogen: string): ColorMenuNode {
+  const t = a.target;
+  return {
+    type: 'action',
+    id: `cbh:${hydrogen}`,
+    label: 'C H N O S…',
+    swatches: [elemHex('C'), hexOf(hydrogen), elemHex('N'), elemHex('O'), elemHex('S')],
+    hint: `Element colors, ${hydrogen} hydrogen`,
+    run: () =>
+      a.runScript(
+        [`color element, (${t}) and (not elem H)`, `color ${hydrogen}, (${t}) and elem H`].join('\n'),
+      ),
+  };
+}
+
+const CARBON_SETS: { id: string; label: string; colors: string[] }[] = [
+  { id: 'set2', label: 'set 2', colors: ['lime', 'deepteal', 'hotpink', 'yelloworange', 'violetpurple', 'gray70', 'marine', 'olive'] },
+  { id: 'set3', label: 'set 3', colors: ['smudge', 'teal', 'dirtyviolet', 'wheat', 'deepsalmon', 'lightpink', 'aquamarine', 'paleyellow'] },
+  { id: 'set4', label: 'set 4', colors: ['limegreen', 'skyblue', 'warmpink', 'limon', 'violet', 'bluewhite', 'greencyan', 'sand'] },
+  { id: 'set5', label: 'set 5', colors: ['forest', 'lightteal', 'darksalmon', 'splitpea', 'raspberry', 'gray50', 'deepblue', 'brown'] },
 ];
 
+/** `set 1` is inline in PyMOL; sets 2–5 and the hydrogen set are submenus. */
+const CARBON_SET_1 = ['tv_green', 'cyan', 'lightmagenta', 'yellow', 'salmon', 'gray90', 'slate', 'orange'];
+const HYDROGEN_SET = ['tv_red', 'lightmagenta', 'tv_blue', 'orange', 'olive', 'teal', 'chocolate', 'black'];
+
 function byElement(a: ColorMenuActions): ColorMenuNode {
-  const sets: ColorMenuNode[] = CARBON_SETS.slice(1).map((set) => ({
-    type: 'submenu',
-    id: `elem:${set.id}`,
-    label: set.label,
-    title: `Atoms · ${set.label}`,
-    children: set.colors.map(([c, h]) => carbonPreset(a, c, h)),
-  }));
-  const custom: ColorMenuNode = {
-    type: 'submenu',
-    id: 'elem:custom',
-    label: 'custom per element…',
-    title: 'Color each element',
-    children: a.elements.map((elem) => ({
-      type: 'submenu',
-      id: `elem:custom:${elem}`,
-      label: elem,
-      hex: hexOf(elem === 'C' ? 'tv_green' : elem.toLowerCase()),
-      title: `Element ${elem}`,
-      children: PYMOL_COLOR_GROUPS.flatMap((g) => g.colors).map((color) => ({
-        type: 'action' as const,
-        id: `elem:${elem}:${color.name}`,
-        label: color.label,
-        code: COLOR_CODES[color.name],
-        hex: color.hex,
-        run: () => a.pickElementColor(elem, color.name),
-      })),
-    })),
-  };
+  const t = a.target;
   return {
     type: 'submenu',
     id: 'by-element',
     label: 'by element',
     title: 'Atoms',
     children: [
-      { type: 'action', id: 'cpk', label: 'CPK', hint: 'Default element colors', run: () => a.pickTheme('element') },
-      ...CARBON_SETS[0].colors.map(([c]) => carbonPreset(a, c)),
-      ...sets,
-      { type: 'separator' },
-      custom,
+      {
+        type: 'action',
+        id: 'cnc',
+        label: 'H N O S…',
+        swatches: HETERO_SWATCHES,
+        hint: 'Element colors on non-carbon atoms (carbons keep their color)',
+        run: () => a.runScript(`color element, (${t}) and (not elem C)`),
+      },
+      ...CARBON_SET_1.map((carbon) => carbonPreset(a, carbon)),
+      ...CARBON_SETS.map((set) => ({
+        type: 'submenu' as const,
+        id: `elem:${set.id}`,
+        label: set.label,
+        title: `Atoms · ${set.label}`,
+        children: set.colors.map((carbon) => carbonPreset(a, carbon)),
+      })),
+      {
+        type: 'submenu',
+        id: 'elem:set6',
+        label: 'set 6/H',
+        title: 'Atoms · hydrogens',
+        children: HYDROGEN_SET.map((hydrogen) => hydrogenPreset(a, hydrogen)),
+      },
     ],
   };
 }
@@ -160,14 +188,14 @@ function byChain(a: ColorMenuActions): ColorMenuNode {
     label: 'by chain',
     title: 'By Chain:',
     children: [
-      { type: 'action', id: 'chain-c', label: 'chain (elem C)', run: () => a.runScript(`color element, ${t}\ncolor chain, (${t}) and elem C`) },
-      { type: 'action', id: 'chain-ca', label: 'chain (*/CA)', run: () => a.runScript(`color element, ${t}\ncolor chain, (${t}) and name CA`) },
-      { type: 'action', id: 'chain-all', label: 'chain', run: () => a.pickTheme('chain') },
+      { type: 'action', id: 'chain-c', label: 'by chain (elem C)', run: () => a.runScript(`color chain, (${t}) and elem C`) },
+      { type: 'action', id: 'chain-ca', label: 'by chain (*/CA)', run: () => a.runScript(`color chain, (${t}) and name CA`) },
+      { type: 'action', id: 'chain-all', label: 'by chain', run: () => a.runScript(`color chain, ${t}`) },
       { type: 'separator' },
-      { type: 'action', id: 'chainbow', label: 'chainbow', hint: 'Rainbow along each chain', run: () => a.pickTheme('spectrum') },
+      { type: 'action', id: 'chainbow', label: 'chainbows', hint: 'Rainbow along each chain', run: () => a.runScript(`color spectrum, ${t}`) },
       { type: 'separator' },
-      { type: 'action', id: 'segi-c', label: 'by segi (elem C)', run: () => a.runScript(`color chain, (${t}) and elem C`) },
-      { type: 'action', id: 'segi', label: 'by segi', run: () => a.pickTheme('chain') },
+      { type: 'action', id: 'segi-c', label: 'by segi (elem C)', run: () => a.runScript(`color segi, (${t}) and elem C`) },
+      { type: 'action', id: 'segi', label: 'by segi', run: () => a.runScript(`color segi, ${t}`) },
     ],
   };
 }
@@ -177,17 +205,15 @@ function bySS(a: ColorMenuActions): ColorMenuNode {
   const combo = (id: string, helix: string, sheet: string, loop: string): ColorMenuNode => ({
     type: 'action',
     id,
-    label: `${helix} / ${sheet} / ${loop}`,
-    hint: 'Helix / Sheet / Loop',
-    hex: hexOf(helix),
+    label: 'Helix Sheet Loop',
+    swatches: [hexOf(helix), hexOf(sheet), hexOf(loop)],
+    hint: `${helix} helix / ${sheet} sheet / ${loop} loop`,
     run: () =>
       a.runScript(
         [
           `color ${helix}, (${t}) and ss H`,
           `color ${sheet}, (${t}) and ss S`,
-          // PyMOL util.cbss colors loops as `ss L+''` so unassigned coil
-          // residues (the common case for PDB files) are included.
-          `color ${loop}, (${t}) and ss L+''`,
+          `color ${loop}, (${t}) and (not (ss S+H))`,
         ].join('\n'),
       ),
   });
@@ -204,22 +230,45 @@ function bySS(a: ColorMenuActions): ColorMenuNode {
   };
 }
 
+/** PyMOL's by-rep order (menu.py `rep_setting_lists`) for the representations MolStudio draws. */
+const REP_MENU_ORDER: RepKind[] = ['lines', 'sticks', 'ribbon', 'cartoon', 'labels', 'dots', 'spheres', 'mesh', 'surface'];
+/** Rows PyMOL separates from the group above them. */
+const REP_MENU_SEPARATOR_BEFORE: RepKind[] = ['labels', 'dots', 'mesh'];
+
 function byRep(a: ColorMenuActions): ColorMenuNode {
+  const nodes: ColorMenuNode[] = [];
+  for (const kind of REP_MENU_ORDER) {
+    const rep = REP_INFO.find((r) => r.kind === kind);
+    if (!rep) continue;
+    if (REP_MENU_SEPARATOR_BEFORE.includes(kind)) nodes.push({ type: 'separator' });
+    const override = a.repColors?.[kind];
+    nodes.push({
+      type: 'submenu',
+      id: `rep:${kind}`,
+      label: kind,
+      hint: a.activeReps.includes(kind) ? rep.hint : `${rep.hint} — not shown`,
+      // An override silently wins over every `color` command, so the row shows it.
+      swatches: override,
+      title: rep.label,
+      children: [
+        ...paletteNodes((name) => a.pickRepColor(kind, name)),
+        { type: 'separator' },
+        {
+          type: 'action',
+          id: `rep:${kind}:unset`,
+          label: 'unset',
+          hint: `Stop overriding ${rep.label.toLowerCase()} colors`,
+          run: () => a.clearRepColor(kind),
+        },
+      ],
+    });
+  }
   return {
     type: 'submenu',
     id: 'by-rep',
     label: 'by rep',
     title: 'By Representation:',
-    children: REP_INFO.map((rep) => ({
-      type: 'submenu' as const,
-      id: `rep:${rep.kind}`,
-      label: rep.kind,
-      hint: a.activeReps.includes(rep.kind) ? rep.hint : `${rep.hint} — not shown`,
-      title: rep.label,
-      children: paletteNodes((name) => a.pickRepColor(rep.kind, name)).flatMap((n) =>
-        n.type === 'submenu' ? n.children : [n],
-      ),
-    })),
+    children: nodes,
   };
 }
 
@@ -233,10 +282,13 @@ function spectrum(a: ColorMenuActions): ColorMenuNode {
     children: [
       { type: 'action', id: 'sp-c', label: 'rainbow (elem C)', run: () => a.runScript(`color spectrum, (${t}) and elem C`) },
       { type: 'action', id: 'sp-ca', label: 'rainbow (*/CA)', run: () => a.runScript(`color spectrum, (${t}) and name CA`) },
-      { type: 'action', id: 'sp-res', label: 'rainbow', hint: 'Blue → red along the sequence', run: () => a.pickTheme('spectrum') },
+      { type: 'action', id: 'sp-res', label: 'rainbow', hint: 'Blue → red along the sequence', run: () => a.runScript(`color spectrum, ${t}`) },
       { type: 'separator' },
-      { type: 'action', id: 'sp-b', label: 'b-factors', run: () => a.pickTheme('bfactor') },
+      { type: 'action', id: 'sp-b', label: 'b-factors', run: () => a.runScript(`color bfactor, ${t}`) },
       { type: 'action', id: 'sp-bca', label: 'b-factors (*/CA)', run: () => a.runScript(`color bfactor, (${t}) and name CA`) },
+      { type: 'separator' },
+      { type: 'action', id: 'sp-area-mol', label: 'area (molecular)', run: () => a.runScript(`color area_molecular, ${t}`) },
+      { type: 'action', id: 'sp-area-sol', label: 'area (solvent)', run: () => a.runScript(`color area_solvent, ${t}`) },
       { type: 'separator' },
       {
         type: 'action',
@@ -244,7 +296,7 @@ function spectrum(a: ColorMenuActions): ColorMenuNode {
         label: 'pLDDT',
         disabled: !a.plddtAvailable,
         hint: a.plddtAvailable ? 'AlphaFold confidence' : 'No pLDDT data in the loaded structure',
-        run: () => a.pickTheme('plddt'),
+        run: () => a.runScript(`color plddt, ${t}`),
       },
     ],
   };
@@ -260,10 +312,10 @@ function auto(a: ColorMenuActions): ColorMenuNode {
     children: [
       { type: 'action', id: 'auto-c', label: 'elem C', run: () => a.runScript(`color auto, (${t}) and elem C`) },
       { type: 'separator' },
-      { type: 'action', id: 'auto-all', label: 'all', run: () => a.pickTheme('auto') },
+      { type: 'action', id: 'auto-all', label: 'all', run: () => a.runScript(`color auto, ${t}`) },
       { type: 'separator' },
-      { type: 'action', id: 'auto-objs-c', label: 'color objects (elem C)', run: () => a.runScript(`color auto, (${t}) and elem C`) },
-      { type: 'action', id: 'auto-objs', label: 'color objects', run: () => a.pickTheme('auto') },
+      { type: 'action', id: 'auto-objs-c', label: 'by object (elem C)', run: () => a.runScript(`color object, (${t}) and elem C`) },
+      { type: 'action', id: 'auto-objs', label: 'by object', run: () => a.runScript(`color object, ${t}`) },
     ],
   };
 }

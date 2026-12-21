@@ -66,7 +66,7 @@ export function Header() {
 
   return (
     <header className="ms-header" data-testid="header">
-      <div className="ms-header__brand" title={`MolStudio ${APP_VERSION}`}>
+      <div className="ms-header__brand">
         <span className="ms-header__mark">
           <BrandMark size={18} />
         </span>
@@ -76,7 +76,7 @@ export function Header() {
 
       <span className="ms-header__divider" aria-hidden="true" />
 
-      <div className="ms-header__project" title={project.dirty ? 'Unsaved changes' : 'Project'}>
+      <div className="ms-header__project" title={project.dirty ? 'Unsaved changes' : undefined}>
         <span className="ms-header__project-name">{project.name}</span>
         {project.dirty ? <span className="ms-header__dirty" aria-label="Unsaved changes" /> : null}
       </div>
@@ -91,13 +91,13 @@ export function Header() {
           aria-haspopup="dialog"
           aria-expanded={Boolean(openAnchor)}
           onClick={() => setOpenAnchor((current) => (current ? null : openButtonRef.current))}
-          title="Open structure or project"
+          title="Open a structure or a project"
         >
           <FolderOpen size={16} />
           <span className="ms-header__action-label">Open</span>
           <ChevronDown size={16} className="ms-header__chevron" />
         </button>
-        <button type="button" className="ms-header__btn" onClick={handleSave} title="Save project (JSON)">
+        <button type="button" className="ms-header__btn" onClick={handleSave} title="Save project">
           <Save size={16} />
           <span className="ms-header__action-label">Save</span>
         </button>
@@ -106,7 +106,7 @@ export function Header() {
           className="ms-header__btn"
           onClick={handleUndo}
           disabled={!canUndo}
-          title={canUndo ? 'Undo' : 'Nothing to undo'}
+          title="Undo"
           aria-label="Undo"
         >
           <Undo2 size={16} />
@@ -117,7 +117,7 @@ export function Header() {
           className="ms-header__btn"
           onClick={handleRedo}
           disabled={!canRedo}
-          title={canRedo ? 'Redo' : 'Nothing to redo'}
+          title="Redo"
           aria-label="Redo"
         >
           <Redo2 size={16} />
@@ -132,16 +132,16 @@ export function Header() {
         className="ms-header__search"
         onClick={() => setPaletteOpen(true)}
         aria-label="Search structures, tools and commands"
-        title="Search PDB, tools, commands (Ctrl/⌘ K)"
+        title="Search (Ctrl/⌘ K)"
       >
         <Search size={16} />
-        <span className="ms-header__search-label">Search PDB, tools, commands</span>
+        <span className="ms-header__search-label">Search</span>
         <kbd className="ms-kbd">⌘K</kbd>
       </button>
 
       <button
         type="button"
-        className="ms-header__btn ms-header__capture"
+        className="ms-header__btn"
         onClick={() => setCaptureOpen(true)}
         title="Capture PNG"
       >

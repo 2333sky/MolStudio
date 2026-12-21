@@ -452,7 +452,7 @@ test('sequence residue click selects a whole residue; Shift+click selects a PyMO
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(5);
 });
 
-test('C menu mirrors PyMOL: cascading scheme submenus and the nine coded color groups', async ({
+test('C menu mirrors PyMOL: flyout cascade, scheme submenus and the nine coded color groups', async ({
   page,
 }) => {
   await openApp(page);
@@ -460,9 +460,13 @@ test('C menu mirrors PyMOL: cascading scheme submenus and the nine coded color g
   await runCommand(page, 'show cartoon, polymer');
 
   const objectRow = page.locator('[data-testid="outliner-row"][data-row-id="obj:1hsg"]');
-  await objectRow.locator('button[aria-label="Color for 1hsg"]').click();
   const menu = page.getByRole('dialog', { name: 'Color for 1hsg' });
-  await expect(menu).toBeVisible();
+  const flyouts = menu.locator('.ms-cmenu__flyout');
+  const openColorMenu = async () => {
+    await objectRow.locator('button[aria-label="Color for 1hsg"]').click();
+    await expect(menu).toBeVisible();
+  };
+  await openColorMenu();
 
   // PyMOL scheme rows, each a cascading submenu (now including by rep).
   for (const name of ['by element', 'by chain', 'by ss', 'by rep', 'spectrum', 'auto']) {
@@ -472,23 +476,76 @@ test('C menu mirrors PyMOL: cascading scheme submenus and the nine coded color g
   for (const label of ['reds', 'greens', 'blues', 'yellows', 'magentas', 'cyans', 'oranges', 'tints', 'grays']) {
     await expect(menu.getByRole('menuitem', { name: label, exact: true })).toBeVisible();
   }
+  await expect(flyouts).toHaveCount(0);
 
-  // Spectrum drills into its own level with rainbow / b-factors / pLDDT.
+  // A submenu opens beside its parent row: level 2 stays on screen.
   await menu.getByRole('menuitem', { name: 'spectrum', exact: true }).click();
+  await expect(flyouts).toHaveCount(1);
+  await expect(menu.getByRole('menuitem', { name: 'spectrum', exact: true })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'rainbow', exact: true })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'b-factors', exact: true })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'pLDDT', exact: true })).toBeDisabled();
-  await menu.getByRole('button', { name: 'Back to previous menu' }).click();
+  // The popover hugs the right edge of the object panel, so a level that cannot
+  // fit on the right mirrors to the left of its parent instead of leaving the
+  // viewport. Either way it must sit beside the parent panel — never on top of
+  // it — and stay aligned with the row that opened it.
+  const beside = (child: { x: number; width: number }, parent: { x: number; width: number }) =>
+    child.x + child.width <= parent.x || child.x >= parent.x + parent.width;
+  const viewport = page.viewportSize()!;
+  const popoverBox = (await menu.boundingBox())!;
+  const rowBox = (await menu.getByRole('menuitem', { name: 'spectrum', exact: true }).boundingBox())!;
+  const flyoutBox = (await flyouts.first().boundingBox())!;
+  expect(beside(flyoutBox, popoverBox)).toBe(true);
+  expect(flyoutBox.x).toBeGreaterThanOrEqual(0);
+  expect(flyoutBox.x + flyoutBox.width).toBeLessThanOrEqual(viewport.width);
+  expect(flyoutBox.y).toBeLessThanOrEqual(rowBox.y + rowBox.height);
+  expect(flyoutBox.y + flyoutBox.height).toBeGreaterThanOrEqual(rowBox.y);
+
+  // Escape closes only the deepest level; the menu itself stays open.
+  await page.keyboard.press('Escape');
+  await expect(flyouts).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: 'spectrum', exact: true })).toBeVisible();
 
-  // by element opens the Atoms level with CPK, carbon presets and nested sets.
+  // by element: util.cnc first, set 1 inline, and set 2 as a third level.
   await menu.getByRole('menuitem', { name: 'by element', exact: true }).click();
-  await expect(menu.getByRole('menuitem', { name: 'CPK', exact: true })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'set 2', exact: true })).toBeVisible();
+  await expect(menu.locator('[data-node-id="cnc"]')).toBeVisible();
   await menu.getByRole('menuitem', { name: 'set 2', exact: true }).click();
-  await expect(menu.getByRole('menuitem', { name: 'deepteal', exact: true })).toBeVisible();
-  await menu.getByRole('button', { name: 'Back to previous menu' }).click();
-  await menu.getByRole('button', { name: 'Back to previous menu' }).click();
+  await expect(flyouts).toHaveCount(2);
+  await expect(menu.getByRole('menuitem', { name: 'by element', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'set 2', exact: true })).toBeVisible();
+  // The chain mirrors: level 3 opens on the same side as level 2, clear of it.
+  const level2Box = (await flyouts.nth(0).boundingBox())!;
+  const level3Box = (await flyouts.nth(1).boundingBox())!;
+  expect(beside(level3Box, level2Box)).toBe(true);
+  expect(level3Box.x).toBeGreaterThanOrEqual(0);
+  expect(level3Box.x + level3Box.width).toBeLessThanOrEqual(viewport.width);
+  await menu.locator('[data-node-id="cba:deepteal"]').click();
+  await expect
+    .poll(async () => (await getState(page)).scriptLines.some((line) => /color deepteal, .* and elem C/.test(line)))
+    .toBe(true);
+  await expect(menu).toBeHidden();
+
+  // Hover dwell opens a level without a click, and hovering a sibling switches.
+  await openColorMenu();
+  await menu.getByRole('menuitem', { name: 'auto', exact: true }).hover();
+  await expect(flyouts).toHaveCount(1);
+  await expect(menu.getByRole('menuitem', { name: 'by object', exact: true })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'spectrum', exact: true }).hover();
+  await expect(flyouts).toHaveCount(1);
+  await expect(menu.getByRole('menuitem', { name: 'rainbow', exact: true })).toBeVisible();
+
+  // Arrow keys stay inside the level that owns the focus: with a flyout open,
+  // walking past the last root row must wrap inside the root level, never into
+  // the flyout's rows.
+  await page.evaluate(() => {
+    const level = document.querySelector('.ms-cmenu > .ms-cmenu__level');
+    const rows = [...(level?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    rows[rows.length - 1]?.focus();
+  });
+  await page.keyboard.press('ArrowDown');
+  expect(
+    await page.evaluate(() => document.activeElement?.closest('[data-panel]')?.getAttribute('data-panel')),
+  ).toBe('0');
 
   // A named ramp color lives inside its group submenu and applies the exact value.
   await menu.getByRole('menuitem', { name: 'reds', exact: true }).click();
@@ -497,22 +554,27 @@ test('C menu mirrors PyMOL: cascading scheme submenus and the nine coded color g
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.color)
     .toBe('#b22121');
+  // PyMOL's menu colors with color_deep, so no <rep>_color override survives.
+  await expect
+    .poll(async () => (await getState(page)).scriptLines.some((line) => /^color_deep firebrick/.test(line)))
+    .toBe(true);
 
   // by ss applies a helix/sheet/loop combination through the command layer.
-  await objectRow.locator('button[aria-label="Color for 1hsg"]').click();
+  await openColorMenu();
   await menu.getByRole('menuitem', { name: 'by ss', exact: true }).click();
-  await menu.getByRole('menuitem', { name: 'red / yellow / green', exact: true }).click();
+  await menu.locator('[data-node-id="ss-ryg"]').click();
   await expect
     .poll(async () => (await getState(page)).scriptLines.some((line) => /and ss H/.test(line)))
     .toBe(true);
 
-  // by rep colors only the atoms shown in that representation.
-  await objectRow.locator('button[aria-label="Color for 1hsg"]').click();
+  // by rep sets the atom-level <rep>_color override (PyMOL `set cartoon_color`).
+  await openColorMenu();
   await menu.getByRole('menuitem', { name: 'by rep', exact: true }).click();
   await menu.getByRole('menuitem', { name: 'cartoon', exact: true }).click();
-  await menu.getByRole('menuitem', { name: 'Color Cyan', exact: true }).click();
+  await flyouts.nth(1).getByRole('menuitem', { name: 'cyans', exact: true }).click();
+  await flyouts.nth(2).getByRole('menuitem', { name: 'Color Cyan', exact: true }).click();
   await expect
-    .poll(async () => (await getState(page)).scriptLines.some((line) => /cartoon of/.test(line)))
+    .poll(async () => (await getState(page)).scriptLines.some((line) => /^set cartoon_color, cyan/.test(line)))
     .toBe(true);
 });
 

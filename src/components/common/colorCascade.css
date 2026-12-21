@@ -1,75 +1,106 @@
-/* PyMOL-faithful cascading color menu: drill-down levels with breadcrumb. */
+/* PyMOL-faithful cascading color menu: the parent level stays on screen and
+ * every submenu opens beside the row that owns it.
+ *
+ * Rows use the same language as .ms-menu — 28px rows, radius sm, flat hover
+ * tint — so the cascade reads as one menu with the rest of the product.
+ * Swatches are the only place real colours appear: they are data. */
 
+/* ---------- Overlay exit transitions (Popover / Modal) ----------
+ * common.css owns the shared primitives and stays untouched; the closed state
+ * only needs these rules. A dismissal plays 120ms of fade + micro-scale and is
+ * fully interruptible (the component clears the state when re-opened). */
+.ms-popover[data-state='closed'],
+.ms-modal[data-state='closed'] {
+  animation: none;
+  opacity: 0;
+  transform: scale(0.98);
+  transition:
+    opacity var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur-fast) var(--ms-ease);
+  pointer-events: none;
+}
+
+.ms-modal-overlay[data-state='closed'] {
+  animation: none;
+  opacity: 0;
+  transition: opacity var(--ms-dur-fast) var(--ms-ease);
+  pointer-events: none;
+}
+
+/* ---------- Cascade ---------- */
 .ms-cmenu {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
+/* A flyout lives inside the popover DOM (so outside clicks, Escape and the
+ * focus trap keep working) but is positioned outside the root panel's box. */
+.ms-cmenu__flyout {
+  position: absolute;
+  z-index: var(--ms-z-overlay);
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  max-width: 264px;
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-pop);
+}
+
 .ms-cmenu__head {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--ms-z-base);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 10px 8px;
-  background: linear-gradient(180deg, var(--ms-bg-2), color-mix(in srgb, var(--ms-bg-2) 82%, transparent));
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-2);
   border-bottom: 1px solid var(--ms-border-1);
+  background: var(--ms-surface-float);
 }
 
-.ms-cmenu__back {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 8px;
-  color: var(--ms-text-2);
-  background: var(--ms-bg-3);
-  box-shadow: inset 0 0 0 1px var(--ms-border-1);
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur-fast) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-cmenu__back:hover {
-    background: var(--ms-bg-hover);
-    color: var(--ms-text-1);
-    transform: translateX(-1px);
-  }
-}
-.ms-cmenu__back:focus-visible {
-  outline: 2px solid var(--ms-accent);
-  outline-offset: 1px;
+.ms-cmenu__flyout .ms-cmenu__head {
+  border-radius: var(--ms-radius-md) var(--ms-radius-md) 0 0;
 }
 
+/* Level title: sentence case, 12px, meta ink — never a tracked capital. */
 .ms-cmenu__title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ms-text-1);
-  font-size: var(--ms-fs-xs);
-  font-weight: var(--ms-fw-semibold, 600);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .ms-cmenu__mixed {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--ms-space-1);
   flex: none;
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
   font-weight: var(--ms-fw-medium);
 }
+
+/* A conic ramp of the role hues: this previews the real colours in the
+ * selection, which is the one place a gradient is allowed. */
 .ms-cmenu__mixed-ring {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--ms-border-2);
-  background: conic-gradient(var(--ms-selection), var(--ms-ligand), var(--ms-interactions), var(--ms-success), var(--ms-selection));
+  background: conic-gradient(
+    var(--ms-selection),
+    var(--ms-ligand),
+    var(--ms-interactions),
+    var(--ms-success),
+    var(--ms-selection)
+  );
+  box-shadow: 0 0 0 1px var(--ms-border-2);
 }
 
 .ms-cmenu__level {
@@ -79,22 +110,41 @@
   padding: 6px;
   max-height: 340px;
   overflow-y: auto;
-  animation: ms-cmenu-in var(--ms-dur, 160ms) var(--ms-ease, ease);
   scrollbar-width: thin;
   scrollbar-color: var(--ms-border-2) transparent;
 }
+
+.ms-cmenu__flyout .ms-cmenu__level {
+  max-height: min(340px, 56vh);
+  animation: ms-cmenu-in var(--ms-dur) var(--ms-ease);
+}
+
+/* A mirrored level slides in from its own side. */
+.ms-cmenu__flyout[data-side='left'] .ms-cmenu__level {
+  animation-name: ms-cmenu-in-left;
+}
+
+/* A level opened by hover ignores the pointer for one exit beat, so the click
+ * that was already on its way cannot land on the row that replaced the parent. */
+.ms-cmenu__level[data-arming='true'] {
+  pointer-events: none;
+}
+
 .ms-cmenu__level::-webkit-scrollbar {
   width: 8px;
 }
+
 .ms-cmenu__level::-webkit-scrollbar-track {
   background: transparent;
 }
+
 .ms-cmenu__level::-webkit-scrollbar-thumb {
-  background: var(--ms-border-2);
-  border-radius: 8px;
   border: 2px solid transparent;
+  border-radius: var(--ms-radius-pill);
+  background: var(--ms-border-2);
   background-clip: content-box;
 }
+
 .ms-cmenu__level::-webkit-scrollbar-thumb:hover {
   background: var(--ms-text-3);
   background-clip: content-box;
@@ -103,53 +153,75 @@
 @keyframes ms-cmenu-in {
   from {
     opacity: 0;
-    transform: translateX(8px);
+    transform: translateX(4px);
   }
   to {
     opacity: 1;
     transform: translateX(0);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .ms-cmenu__level {
-    animation: none;
+
+@keyframes ms-cmenu-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 
 .ms-cmenu__item {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--ms-space-2);
   width: 100%;
-  min-height: 32px;
-  padding: 5px 8px;
-  border-radius: 8px;
+  min-height: var(--ms-row-h);
+  padding: var(--ms-space-1) var(--ms-space-2);
+  border-radius: var(--ms-radius-sm);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   text-align: left;
-  transition: background var(--ms-dur-fast) var(--ms-ease), box-shadow var(--ms-dur-fast) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
+
 .ms-cmenu__item:focus-visible {
-  outline: none;
   background: var(--ms-bg-hover);
-  box-shadow: inset 0 0 0 1.5px var(--ms-accent);
+  outline: 2px solid var(--ms-accent);
+  outline-offset: -2px;
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-cmenu__item:hover:not(:disabled) {
     background: var(--ms-bg-hover);
   }
+
   .ms-cmenu__item--parent:hover:not(:disabled) .ms-cmenu__chevron {
     color: var(--ms-accent);
     transform: translateX(2px);
   }
 }
+
 .ms-cmenu__item:disabled {
-  color: var(--ms-text-3);
-  opacity: 0.6;
+  color: var(--ms-text-4);
 }
+
 .ms-cmenu__item.is-active {
   background: var(--ms-bg-accent-soft);
-  box-shadow: inset 2px 0 0 var(--ms-accent);
+  color: var(--ms-accent-strong);
+}
+
+.ms-cmenu__item.is-open {
+  background: var(--ms-bg-hover);
+}
+
+.ms-cmenu__swatches {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
 }
 
 .ms-cmenu__swatch {
@@ -158,21 +230,29 @@
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.12);
+  border-radius: var(--ms-radius-xs);
+  box-shadow: 0 0 0 1px var(--ms-border-2);
 }
+
 .ms-cmenu__swatch--empty {
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--ms-border-1);
+  box-shadow: 0 0 0 1px var(--ms-border-1);
+}
+
+/* PyMOL draws element presets as coloured letters (C H N O S…); the chip row
+ * is the same information at menu scale. */
+.ms-cmenu__swatch--mini {
+  width: 8px;
+  height: 16px;
+  border-radius: 2px;
 }
 
 .ms-cmenu__code {
   flex: none;
-  width: 30px;
+  width: var(--ms-space-8);
   color: var(--ms-text-3);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
-  letter-spacing: 0.06em;
 }
 
 .ms-cmenu__label {
@@ -186,16 +266,30 @@
 .ms-cmenu__chevron {
   flex: none;
   color: var(--ms-text-3);
-  transition: color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur-fast) var(--ms-ease);
+  transition:
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur-fast) var(--ms-ease);
 }
 
 .ms-cmenu__divider {
   height: 1px;
-  margin: 5px 8px;
+  margin: var(--ms-space-1) var(--ms-space-2);
   background: var(--ms-border-1);
 }
 
 .ms-cmenu__feedback {
   margin: 0;
-  padding: 4px 10px 8px;
+  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-cmenu__flyout .ms-cmenu__level {
+    animation: none;
+  }
+
+  .ms-popover[data-state='closed'],
+  .ms-modal[data-state='closed'],
+  .ms-modal-overlay[data-state='closed'] {
+    transition: none;
+  }
 }

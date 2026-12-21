@@ -1,38 +1,19 @@
-/* Capture PNG dialog. */
+/* Capture PNG dialog.
+ *
+ * Two labelled fields and a two-column row; nothing else. Inputs and selects
+ * are the shared .ms-input / .ms-select primitives and the footer is a
+ * hairline, nothing more. */
 
 .ms-capture__form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ms-space-3);
 }
 
 .ms-capture__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.ms-capture__note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--ms-border-2);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-2);
-  color: var(--ms-text-2);
-  font-size: var(--ms-fs-xs);
-  line-height: 1.5;
-}
-
-.ms-capture__note > svg {
-  flex: none;
-  margin-top: 1px;
-  color: var(--ms-accent-strong);
-}
-
-.ms-capture__note p {
-  margin: 0;
+  gap: var(--ms-space-3);
 }
 
 .ms-capture__blocker {
@@ -41,7 +22,11 @@
 }
 
 .ms-capture__spinner {
-  animation: ms-spin 0.8s linear infinite;
+  animation: ms-spin 700ms linear infinite;
+}
+
+.ms-capture-modal .ms-modal__footer {
+  background: transparent;
 }
 
 @media (max-width: 480px) {

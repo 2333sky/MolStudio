@@ -40,6 +40,7 @@ import type {
 } from '../domain/types';
 import { countSelectionResidues } from '../selection/evaluate';
 import { residueOneLetter } from '../domain/constants';
+import { clearInteractionTypes, setInteractionTypes } from '../app/interactionTypes';
 import { computeMeasurement } from '../tools/geometry';
 import { listRecipes } from '../tools/recipes';
 import type {
@@ -128,6 +129,29 @@ function dominantColor(colors: ReadonlyMap<string, string> | undefined, keys: It
   return { color: best, mixed: counts.size > 1 };
 }
 
+/** Distinct atom-level `<rep>_color` overrides covering the given atoms. */
+function repOverridesFor(
+  domain: DomainState,
+  members: Iterable<[string, Iterable<string>]>,
+): Partial<Record<RepKind, string[]>> {
+  const out: Partial<Record<RepKind, string[]>> = {};
+  for (const [objId, keys] of members) {
+    const byKind = domain.repColors.get(objId);
+    if (!byKind) continue;
+    for (const kind of REP_KINDS) {
+      const overrides = byKind.get(kind);
+      if (!overrides || overrides.size === 0) continue;
+      const seen = new Set(out[kind] ?? []);
+      for (const key of keys) {
+        const hex = overrides.get(key);
+        if (hex) seen.add(hex);
+      }
+      if (seen.size > 0) out[kind] = [...seen].sort().slice(0, 4);
+    }
+  }
+  return out;
+}
+
 function activeRepsFor(masks: Record<RepKind, Set<string>> | undefined, keys?: ReadonlySet<string>): RepKind[] {
   if (!masks) return [];
   const out: RepKind[] = [];
@@ -167,17 +191,13 @@ function objectKeys(object: DomainObject): Set<string> {
 export function deriveOutliner(domain: DomainState): OutlinerRow[] {
   const rows: OutlinerRow[] = [];
   const anyVisible = domain.objects.some((o) => domain.objectVisible.get(o.id) !== false);
-  const allMasks: Record<RepKind, Set<string>> = {
-    cartoon: new Set(),
-    sticks: new Set(),
-    spheres: new Set(),
-    surface: new Set(),
-    lines: new Set(),
-  };
+  const allMasks = Object.fromEntries(
+    REP_KINDS.map((kind) => [kind, new Set<string>()]),
+  ) as Record<RepKind, Set<string>>;
   for (const obj of domain.objects) {
     const rec = domain.masks.get(obj.id);
     if (!rec) continue;
-    for (const kind of REP_KINDS) for (const key of rec[kind]) allMasks[kind].add(`${obj.id}|${key}`);
+    for (const kind of REP_KINDS) for (const key of rec[kind] ?? []) allMasks[kind].add(`${obj.id}|${key}`);
   }
   const allReps: RepKind[] = [];
   for (const kind of REP_KINDS) if (allMasks[kind].size > 0) allReps.push(kind);
@@ -191,6 +211,10 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
     color: null,
     colorMixed: true,
     activeReps: allReps,
+    repColors: repOverridesFor(
+      domain,
+      domain.objects.map((obj) => [obj.id, objectKeys(obj)] as const),
+    ),
     // The virtual `all` row never shows a selected/partial state.
     selectionActive: false,
   });
@@ -201,6 +225,11 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
     const visible = domain.objectVisible.get(obj.id) !== false;
     const keys = objectKeys(obj);
     const dom = dominantColor(objColors, keys);
+    // PyMOL's object-level color only reaches atoms that carry no atom color,
+    // so an object row with uncolored atoms shows a mixed chip when the two
+    // layers disagree, and the object color itself when nothing is atom-colored.
+    const objectColor = domain.objectColors.get(obj.id) ?? null;
+    const inherits = objectColor !== null && obj.atoms.some((atom) => !objColors?.has(atom.key));
     rows.push({
       id: `obj:${obj.id}`,
       kind: 'object',
@@ -208,9 +237,11 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       depth: 0,
       target: { kind: 'object', objectId: obj.id },
       visible,
-      color: dom.color,
-      colorMixed: dom.mixed,
+      color: dom.color ?? objectColor,
+      colorMixed: dom.mixed || (inherits && dom.color !== null && dom.color !== objectColor),
+      objectColor,
       activeReps: activeRepsFor(objMasks),
+      repColors: repOverridesFor(domain, [[obj.id, keys]]),
       selectionActive: selectionTouches(domain.currentSelection, obj.id),
       atomCount: obj.atoms.length,
       residueCount: obj.residueCount,
@@ -240,6 +271,7 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       // objects' reps here (e.g. "Cartoon" after a residue pick) misreads as
       // the selection's own style, so the row carries counts instead.
       activeReps: [],
+      repColors: repOverridesFor(domain, domain.currentSelection),
       selectionActive: true,
       atomCount: selectedCount,
       residueCount: countSelectionResidues(domain.currentSelection, domain.objects),
@@ -294,6 +326,7 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
       color,
       colorMixed: mixed,
       activeReps: reps,
+      repColors: repOverridesFor(domain, sel.members),
       selectionActive: false,
       atomCount: count,
       residueCount: countSelectionResidues(sel.members, domain.objects),
@@ -573,19 +606,19 @@ function overlayMarkers(domain: DomainState, overlayId: string): ViewerOverlayMa
 export function deriveProjection(domain: DomainState): ViewerProjection {
   const objects: ViewerProjectionObject[] = domain.objects.map((obj) => {
     const rec = domain.masks.get(obj.id);
-    const masks: Record<RepKind, ReadonlySet<string>> = {
-      cartoon: rec ? rec.cartoon : new Set<string>(),
-      sticks: rec ? rec.sticks : new Set<string>(),
-      spheres: rec ? rec.spheres : new Set<string>(),
-      surface: rec ? rec.surface : new Set<string>(),
-      lines: rec ? rec.lines : new Set<string>(),
-    };
+    const masks = {} as Record<RepKind, ReadonlySet<string>>;
+    for (const kind of REP_KINDS) masks[kind] = rec ? (rec[kind] ?? new Set<string>()) : new Set<string>();
     return {
       objectId: obj.id,
       visible: domain.objectVisible.get(obj.id) !== false,
       masks,
       colors: domain.colors.get(obj.id) ?? new Map<string, string>(),
+      repColors: domain.repColors.get(obj.id) ?? new Map<RepKind, ReadonlyMap<string, string>>(),
       labels: domain.labels.get(obj.id) ?? new Map<string, string>(),
+      // PyMOL object-level color: the lowest-priority color layer.
+      ...(domain.objectColors.has(obj.id)
+        ? { objectColor: domain.objectColors.get(obj.id) as string }
+        : {}),
     };
   });
   const overlays: ViewerProjectionOverlay[] = domain.overlays.map((o) => ({
@@ -600,6 +633,21 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     ...(o.cutoff !== undefined ? { cutoff: o.cutoff } : {}),
     ...(o.showLabels !== undefined ? { showLabels: o.showLabels } : {}),
   }));
+
+  // Mol* draws the interaction contacts itself, so the legend cannot read the
+  // drawn types from the domain state: publish what this projection shows.
+  // Segment labels are exactly `interactionTypeLabel()` strings. The store
+  // ignores no-op writes, so re-projecting an unchanged state costs nothing.
+  const drawnTypes = new Set<string>();
+  for (const overlay of overlays) {
+    if (overlay.kind !== 'interactions' || !overlay.visible) continue;
+    for (const segment of overlay.segments) {
+      if (segment.label) drawnTypes.add(segment.label);
+    }
+  }
+  if (drawnTypes.size > 0) setInteractionTypes('overlay', drawnTypes);
+  else clearInteractionTypes('overlay');
+
   const measurements: ViewerMeasurement[] = [];
   for (const m of domain.measurements) {
     const overlay = domain.overlays.find((o) => o.id === m.overlayId);

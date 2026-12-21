@@ -515,7 +515,7 @@ describe('StudioSession core', () => {
     expect(session.getView().selection.atomCount).toBe(0);
   });
 
-  it('computes magnetic CA snap and X-Ray sidechain peek during Measure', async () => {
+  it('computes magnetic CA snap and X-Ray sidechain peek when the opt-in magnet is on', async () => {
     const viewer = new FakeViewer();
     viewer.findResult = {
       hit: hitFor('1hsg', CA_RECORD.key),
@@ -528,6 +528,7 @@ describe('StudioSession core', () => {
     await session.openPdbText(PDB, '1hsg');
     await settle();
 
+    session.setProfile({ enableXRayMeasurePeek: true });
     session.setActiveTool('measure');
     const callbacks = viewer.callbacks!;
     callbacks.onPointerMove(pointerInfo({ cssX: 50, cssY: 60 }));
@@ -562,7 +563,7 @@ describe('StudioSession core', () => {
     expect(viewer.xrayCalls.at(-1)).toBeNull();
   });
 
-  it('widens the CA magnet for backbone hits and leaves sidechain hits direct', async () => {
+  it('widens the CA magnet for backbone hits when the opt-in magnet is on', async () => {
     const viewer = new FakeViewer();
     const calls: ViewerFindAtomRequest[] = [];
     viewer.findAtom = (request) => {
@@ -578,6 +579,7 @@ describe('StudioSession core', () => {
     await session.openPdbText(PDB, '1hsg');
     await settle();
 
+    session.setProfile({ enableXRayMeasurePeek: true });
     session.setActiveTool('measure');
     const callbacks = viewer.callbacks!;
     callbacks.onPointerMove(pointerInfo({ hit: hitFor('1hsg', 'A:1:ALA:C') }));
@@ -599,8 +601,8 @@ describe('StudioSession core', () => {
 
     session.setActiveTool('measure');
     const callbacks = viewer.callbacks!;
-    callbacks.onPointerMove(pointerInfo());
-    callbacks.onClick(pointerInfo()); // snaps to A:1:ALA:CA
+    callbacks.onPointerMove(pointerInfo({ hit: hitFor('1hsg', CA_RECORD.key) }));
+    callbacks.onClick(pointerInfo({ hit: hitFor('1hsg', CA_RECORD.key) })); // the clicked atom
     expect(session.getView().measurePicks).toEqual(['A:ALA1:CA']);
     callbacks.onClick(pointerInfo({ hit: hitFor('1hsg', 'B:1:MK1:C1') }));
     await settle();
@@ -1410,6 +1412,7 @@ describe('StudioSession core', () => {
     await session.executeScript(['hide everything', 'show cartoon, polymer', 'show sticks, resn MK1'].join('\n'));
     await settle();
 
+    session.setProfile({ enableXRayMeasurePeek: true });
     session.setActiveTool('measure');
     viewer.callbacks!.onPointerMove(pointerInfo({ cssX: 50, cssY: 60 }));
     expect(session.getView().xrayPeek).toBe(true);

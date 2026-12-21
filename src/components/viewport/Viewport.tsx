@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Check,
-  ChevronDown,
   Eye,
   LoaderCircle,
   Magnet,
   Maximize2,
-  MousePointer2,
+  Mouse,
   X,
 } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
@@ -20,6 +19,7 @@ import { useEscapeLayer } from '@/app/escapeStack';
 import { Popover } from '@/components/common/Popover';
 import { SceneContextMenu } from './SceneContextMenu';
 import { NoRepsHint } from './NoRepsHint';
+import { InteractionLegend } from './InteractionLegend';
 import './Viewport.css';
 
 const MEASURE_REQUIRED: Record<MeasurementKind, number> = {
@@ -77,13 +77,11 @@ export function Viewport() {
   const lighting = useStudio((state) => state.lighting);
   const contextMenu = useStudio((state) => state.contextMenu);
 
-  const pickGranularity = useStudio((state) => state.pickGranularity);
-  const pickMode = useStudio((state) => state.pickMode);
-
   const [mountError, setMountError] = useState<string | null>(null);
   const [mouseAnchor, setMouseAnchor] = useState<HTMLElement | null>(null);
   const [fetchPending, setFetchPending] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const mouseCloseRef = useRef<(() => void) | null>(null);
 
   // The engine mounts into this stable container exactly once and owns its
   // inner DOM; React never renders children into #molstudio-viewport.
@@ -144,7 +142,6 @@ export function Viewport() {
 
   const requiredPicks = MEASURE_REQUIRED[measureKind] ?? 2;
   const selectedColor = backgroundStyle(lighting.background);
-  const showHint = activeTool !== 'measure' && activeTool !== 'pick';
   const showWaiting = !viewerReady;
   const showEmpty = viewerReady && objects.length === 0;
 
@@ -160,23 +157,10 @@ export function Viewport() {
       <div id="molstudio-viewport" ref={containerRef} className="ms-viewport__canvas" />
 
       <div className="ms-viewport__top">
-        {activeTool === 'pick' ? (
-          <div className="ms-mode-strip" role="status" aria-live="polite">
-            <span className="ms-mode-strip__dot" aria-hidden="true" />
-            <span className="ms-mode-strip__title">Pick mode</span>
-            <span className="ms-mode-strip__detail">
-              {pickGranularity} · {pickMode}
-            </span>
-            <span className="ms-mode-strip__hint">
-              Click in 3D to select, <kbd className="ms-kbd">Esc</kbd> to exit
-            </span>
-          </div>
-        ) : null}
-
         {activeTool === 'measure' ? (
           <div className="ms-measure-strip" role="status" aria-live="polite" data-testid="measure-strip">
             <div className="ms-measure-strip__row">
-              <span className="ms-mode-strip__dot ms-mode-strip__dot--measure" aria-hidden="true" />
+              <span className="ms-mode-strip__dot" aria-hidden="true" />
               <span className="ms-mode-strip__title">Measure</span>
               <div className="ms-measure-kind" role="radiogroup" aria-label="Measurement type">
                 {MEASURE_KINDS.map((kind) => (
@@ -265,7 +249,7 @@ export function Viewport() {
         <div className="ms-viewport__state" role="alert">
           <div className="ms-state">
             <span className="ms-state__icon ms-state__icon--error">
-              <X size={20} />
+              <X size={16} />
             </span>
             <p className="ms-state__title">3D viewer failed to mount</p>
             <p className="ms-state__text">{mountError}</p>
@@ -274,7 +258,7 @@ export function Viewport() {
       ) : showWaiting ? (
         <div className="ms-viewport__state" role="status" aria-live="polite">
           <div className="ms-state">
-            <LoaderCircle size={22} className="ms-spin-icon ms-state__spinner" />
+            <LoaderCircle size={16} className="ms-spin-icon ms-state__spinner" />
             <p className="ms-state__title">Preparing 3D viewer</p>
             <p className="ms-state__text">
               Waiting for the Mol* engine to attach to <code>#molstudio-viewport</code>.
@@ -291,7 +275,7 @@ export function Viewport() {
         <div className="ms-viewport__state">
           <div className="ms-state ms-state--empty">
             <span className="ms-state__icon">
-              <Box size={22} />
+              <Box size={16} />
             </span>
             <p className="ms-state__title">No structure loaded</p>
             <p className="ms-state__text">
@@ -319,11 +303,7 @@ export function Viewport() {
 
       <NoRepsHint />
 
-      {showHint ? (
-        <div className="ms-viewport__hint" aria-hidden="true">
-          Drag to rotate · Shift / middle-drag to pan · Wheel to zoom · Right-click for actions
-        </div>
-      ) : null}
+      <InteractionLegend />
 
       <div className="ms-viewport__controls" role="group" aria-label="View controls">
         <button
@@ -332,16 +312,14 @@ export function Viewport() {
           aria-haspopup="menu"
           aria-expanded={Boolean(mouseAnchor)}
           aria-label={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
-          title="Mouse preset"
+          title={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
           data-testid="mouse-preset"
           onClick={(event) => {
             const button = event.currentTarget;
             setMouseAnchor((anchor) => (anchor ? null : button));
           }}
         >
-          <MousePointer2 size={16} />
-          <span className="ms-vp-btn__label">Mouse: {MOUSE_PRESET_LABEL[profile.mousePreset]}</span>
-          <ChevronDown size={16} className="ms-vp-btn__chevron" />
+          <Mouse size={16} />
         </button>
         <button
           type="button"
@@ -352,7 +330,6 @@ export function Viewport() {
           onClick={handleFit}
         >
           <Maximize2 size={16} />
-          <span className="ms-vp-btn__label">Fit</span>
         </button>
       </div>
 
@@ -360,6 +337,7 @@ export function Viewport() {
         <Popover
           anchor={mouseAnchor}
           onClose={() => setMouseAnchor(null)}
+          closeRef={mouseCloseRef}
           placement="top-end"
           role="menu"
           ariaLabel="Mouse preset"
@@ -379,7 +357,9 @@ export function Viewport() {
                   className={classNames('ms-menu__item', active && 'is-active')}
                   onClick={() => {
                     studioApi.setProfile({ mousePreset: preset });
-                    setMouseAnchor(null);
+                    // Play the popover exit transition before unmounting.
+                    if (mouseCloseRef.current) mouseCloseRef.current();
+                    else setMouseAnchor(null);
                   }}
                 >
                   <span className="ms-menu__text">
@@ -395,9 +375,6 @@ export function Viewport() {
               );
             })}
           </div>
-          <p className="ms-hud__menu-note">
-            Switch applies immediately · PyMOL double-click focus window: 250 ms.
-          </p>
         </Popover>
       ) : null}
 

@@ -27,8 +27,7 @@ import { BoundaryHelper } from 'molstar/lib/mol-math/geometry/boundary-helper.js
 import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
 import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
-import { ComputeContacts, InteractionsShape } from 'molstar/lib/extensions/interactions/transforms.js';
-import { MultiStructureSelectionFromBundle } from 'molstar/lib/mol-plugin-state/transforms/model.js';
+import { InteractionsProvider } from 'molstar/lib/mol-model-props/computed/interactions.js';
 import { Task } from 'molstar/lib/mol-task/index.js';
 import { InteractionFlag, interactionTypeLabel } from 'molstar/lib/mol-model-props/computed/interactions/common.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
@@ -60,23 +59,55 @@ import type {
 } from './types';
 import {
   applyAnnotationShape,
-  buildLinesShape,
   buildMarkersShape,
   buildTextShape,
-  type AnnotationLine,
   type AnnotationMarker,
   type AnnotationText,
 } from './annotations';
 import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
+import { interactionColor } from '../app/interactionColors';
+import { clearInteractionTypes, setInteractionTypes } from '../app/interactionTypes';
 
-const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
-const REP_TRANSFORM: Record<RepKind, string> = {
+/**
+ * Representations projected as Mol* structure representations. `labels` is
+ * deliberately absent: PyMOL labels carry per-atom text, which Mol*'s `label`
+ * representation cannot render, so labels stay on the native annotation layer
+ * (see syncAnnotations) and are gated by the `labels` mask instead.
+ */
+const REP_KINDS: RepKind[] = [
+  'cartoon',
+  'sticks',
+  'spheres',
+  'surface',
+  'lines',
+  'ribbon',
+  'dots',
+  'mesh',
+];
+const REP_TRANSFORM: Record<Exclude<RepKind, 'labels'>, string> = {
   cartoon: 'cartoon',
   sticks: 'ball-and-stick',
   spheres: 'spacefill',
   surface: 'molecular-surface',
   lines: 'line',
+  // PyMOL `ribbon` ≈ Mol* backbone cylinders (no smooth spline ribbon exists).
+  ribbon: 'backbone',
+  // PyMOL `dots` is a dot surface; Mol* draws one point per atom.
+  dots: 'point',
+  // PyMOL `mesh` is a wireframe surface: same provider as `surface`, wireframe visual.
+  mesh: 'molecular-surface',
 };
+
+/** Per-kind representation params layered over the provider defaults. */
+const REP_TYPE_PARAMS: Partial<Record<Exclude<RepKind, 'labels'>, Record<string, unknown>>> = {
+  ribbon: { visuals: ['polymer-backbone-cylinder'] },
+  mesh: { visuals: ['molecular-surface-wireframe'] },
+};
+
+/** Surface-like reps are computed on the full structure and masked afterwards. */
+function isSurfaceLike(kind: RepKind): boolean {
+  return kind === 'surface' || kind === 'mesh';
+}
 
 /**
  * Mol* iterates every known contact provider, so each key must be present with
@@ -100,6 +131,29 @@ function buildInteractionProviders(
     };
   }
   return providers;
+}
+
+/**
+ * Provider params Mol* itself uses when the focus representation computes its
+ * contacts: the `InteractionsProvider` props attached to the structure (our own
+ * interactions overlay may have published a tool cutoff there). Mirroring them
+ * keeps the labels describing exactly the cylinders Mol* draws.
+ */
+function focusInteractionProps(structure: Structure): any {
+  try {
+    return InteractionsProvider.props(structure);
+  } catch {
+    return {};
+  }
+}
+
+/** One contact drawn by Mol*'s native focus representation, with its closest atom pair. */
+interface FocusContact {
+  /** Exactly what `interactionTypeLabel()` returns for the contact. */
+  category: string;
+  aKey: string;
+  bKey: string;
+  distance: number;
 }
 
 interface AdapterRecord {
@@ -208,10 +262,12 @@ export class MolstarAdapter implements ViewerPort {
   private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Mol* native measurement visuals (distance/angle/dihedral) keyed by measurement id. */
   private measurementNodes = new Map<string, { refs: string[]; signature: string }>();
-  /** Mol* native interaction visuals (extensions/interactions) keyed by overlay id. */
+  /** Mol* native interaction visuals (interactions representation + sticks) keyed by overlay id. */
   private interactionNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Per-structure base-key → element positions index (built once at load). */
   private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
+  /** Per-structure set of base keys that are the trace (cartoon) atom of their residue. */
+  private traceAnchorKeys = new WeakMap<Structure, Set<string>>();
   private latestProjection: ViewerProjection | null = null;
   private objectVisible = new Map<string, boolean>();
   private pendingProjection: ViewerProjection | null = null;
@@ -241,6 +297,24 @@ export class MolstarAdapter implements ViewerPort {
    * request carries a generation so superseded builds clean up after themselves.
    */
   private xrayQueue: Promise<void> = Promise.resolve();
+
+  /**
+   * Mol*'s native focus representation draws ball-and-stick surroundings plus
+   * non-covalent interactions, but its contacts carry no distance labels. The
+   * labels below are native annotation text shapes under the focused structure
+   * cell, rebuilt whenever the focus entry changes and dropped when it clears.
+   * State-tree mutations run through a serial queue (as X-ray does) and every
+   * request carries a generation, so a superseded focus never leaves stale text
+   * or a stale legend behind.
+   */
+  private focusLabelRefs: string[] = [];
+  private focusLabelSignature = '';
+  private focusLabelObjectId: string | undefined;
+  private focusLabelGeneration = 0;
+  private focusLabelQueue: Promise<void> = Promise.resolve();
+  private lastFocusEntry: { loci?: unknown } | undefined;
+  private lastFocusObjectId: string | undefined;
+  private focusLabelsSuppressed = false;
 
   private pendingCamera: { snapshot?: unknown } | undefined;
   private cameraCommitSub: { unsubscribe(): void } | undefined;
@@ -386,6 +460,9 @@ export class MolstarAdapter implements ViewerPort {
         plugin.behaviors.interaction.click.subscribe((ev: any) => this.handleMolstarClick(ev)),
         plugin.behaviors.interaction.hover.subscribe((ev: any) => this.handleMolstarHover(ev)),
       );
+      // The native focus representation draws interactions without distance
+      // labels; follow its focus entry to label exactly what it draws.
+      this.subscribeFocusLabels();
     } catch (err) {
       this.cleanupDom();
       this.container = undefined;
@@ -443,6 +520,8 @@ export class MolstarAdapter implements ViewerPort {
       }
     }
     this.interactionSubs = [];
+    // The focus labels die with the plugin, so the legend must follow.
+    this.dropFocusInteractionLabels();
     this.behaviorQueue = Promise.resolve();
     this.pendingCamera = undefined;
     this.sceneFramed = false;
@@ -542,6 +621,14 @@ export class MolstarAdapter implements ViewerPort {
     const rect = container.getBoundingClientRect();
     const cssX = ev.clientX - rect.left;
     const cssY = ev.clientY - rect.top;
+    // Tool modes (pick/measure) must report the atom actually under the
+    // cursor: Mol*'s own GPU pick resolves exactly the rendered atom, while the
+    // screen-space fallback ignores occlusion and can land on a hidden atom
+    // behind the one the user points at.
+    const hit =
+      this.pointerIntent === 'tool'
+        ? this.identifyHit(ev.clientX, ev.clientY, cssX, cssY)
+        : this.pickAtomAt(cssX, cssY);
     return {
       cssX,
       cssY,
@@ -552,7 +639,7 @@ export class MolstarAdapter implements ViewerPort {
       ctrlKey: ev.ctrlKey,
       altKey: ev.altKey,
       metaKey: ev.metaKey,
-      hit: this.pickAtomAt(cssX, cssY),
+      hit,
     };
   }
 
@@ -1190,6 +1277,9 @@ export class MolstarAdapter implements ViewerPort {
     if (!plugin || !record) return;
     this.records.delete(objectId);
     this.objectVisible.delete(objectId);
+    // Focus labels hang under the structure cell that is about to disappear,
+    // so they go with it — never delete them in a second, racing commit.
+    if (this.focusLabelObjectId === objectId) this.dropFocusInteractionLabels();
     if (this.latestProjection) {
       this.latestProjection = {
         ...this.latestProjection,
@@ -1239,6 +1329,7 @@ export class MolstarAdapter implements ViewerPort {
 
   project(projection: ViewerProjection): void {
     this.latestProjection = projection;
+    this.syncFocusLabelSuppression();
     this.background = projection.background || '#ffffff';
     this.lighting = projection.lighting || 'classic';
     this.clipping = normalizeClipping(projection.clipping);
@@ -1280,21 +1371,31 @@ export class MolstarAdapter implements ViewerPort {
     });
   }
 
-  private colorSignature(obj: ViewerProjectionObject): string {
-    const colors = [...obj.colors.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-    return JSON.stringify(colors);
+  private colorSignature(obj: ViewerProjectionObject, kind: RepKind): string {
+    // Insertion order matters: duplicate-suffixed keys collapse to one base key
+    // and the newest assignment wins, so a reorder must invalidate the cell.
+    return JSON.stringify([
+      [...obj.colors.entries()],
+      [...(obj.repColors?.get(kind) ?? [])],
+      obj.objectColor ?? null,
+    ]);
   }
 
   private overpaintRefFor(objectId: string, kind: RepKind): string {
-    return kind === 'surface'
-      ? `ms/proj/${objectId}/surface/overpaint`
-      : `ms/proj/${objectId}/${kind}/overpaint`;
+    return `ms/proj/${objectId}/${kind}/overpaint`;
+  }
+
+  /** PyMOL's object-level color layer for this object, if one is set. */
+  private objectColorLayer(
+    obj: ViewerProjectionObject,
+    record: AdapterRecord,
+  ): { hex: string; keys: Iterable<string> } | null {
+    if (!obj.objectColor) return null;
+    return { hex: obj.objectColor, keys: record.atoms.map((atom) => atom.key) };
   }
 
   private repRefFor(objectId: string, kind: RepKind): string {
-    return kind === 'surface'
-      ? `ms/proj/${objectId}/surface/rep`
-      : `ms/proj/${objectId}/${kind}/rep`;
+    return `ms/proj/${objectId}/${kind}/rep`;
   }
 
   private async syncProjection(projection: ViewerProjection): Promise<void> {
@@ -1337,7 +1438,7 @@ export class MolstarAdapter implements ViewerPort {
       for (const kind of REP_KINDS) {
         const maskKeys = obj.masks[kind];
         const wantedMask = maskKeys && maskKeys.size > 0 ? this.maskSignature(obj, kind) : null;
-        const wantedColor = this.colorSignature(obj);
+        const wantedColor = this.colorSignature(obj, kind);
         const existing = nodes.kinds[kind];
         if (wantedMask === null) {
           if (existing) {
@@ -1389,15 +1490,18 @@ export class MolstarAdapter implements ViewerPort {
     const refs: string[] = [];
     const maskKeys = obj.masks[kind];
     if (!maskKeys || maskKeys.size === 0) return refs;
+    if (kind === 'labels') return refs;
     const repType = REP_TRANSFORM[kind];
+    const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
+    if (kind === 'sticks') typeParams.sizeFactor = this.stickRadius;
     const repParams = createStructureRepresentationParams(plugin, undefined, {
       type: repType as any,
-      ...(kind === 'sticks' ? { typeParams: { sizeFactor: this.stickRadius } } : {}),
+      ...(Object.keys(typeParams).length > 0 ? { typeParams } : {}),
     } as any);
-    if (kind === 'surface') {
+    if (isSurfaceLike(kind)) {
       const bundle = this.bundleForStructure(record.structure, maskKeys);
       if (!bundle) return refs;
-      const repRef = `ms/proj/${record.objectId}/surface/rep`;
+      const repRef = this.repRefFor(record.objectId, kind);
       const b = plugin.state.data.build();
       b.to(record.rootRef).apply(
         StateTransforms.Representation.StructureRepresentation3D as any,
@@ -1413,7 +1517,7 @@ export class MolstarAdapter implements ViewerPort {
       if (complement.size > 0) {
         const compBundle = this.bundleForStructure(record.structure, complement);
         if (compBundle) {
-          const transRef = `ms/proj/${record.objectId}/surface/transparency`;
+          const transRef = `ms/proj/${record.objectId}/${kind}/transparency`;
           b.to(repRef).apply(
             StateTransforms.Representation.TransparencyStructureRepresentation3DFromBundle as any,
             { layers: [{ bundle: compBundle, value: 1 }] } as any,
@@ -1422,9 +1526,16 @@ export class MolstarAdapter implements ViewerPort {
           refs.unshift(transRef);
         }
       }
-      const layers = this.colorLayers(record.structure, obj.colors, null);
+      const layers = this.colorLayers(
+        record.structure,
+        obj.colors,
+        null,
+        kind,
+        obj.repColors?.get(kind),
+        this.objectColorLayer(obj, record),
+      );
       if (layers.length > 0) {
-        const overRef = `ms/proj/${record.objectId}/surface/overpaint`;
+        const overRef = this.overpaintRefFor(record.objectId, kind);
         b.to(repRef).apply(
           StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
           { layers } as any,
@@ -1438,7 +1549,7 @@ export class MolstarAdapter implements ViewerPort {
       const bundle = this.bundleForStructure(record.structure, maskKeys);
       if (!bundle) return refs;
       const compRef = `ms/proj/${record.objectId}/${kind}/comp`;
-      const repRef = `ms/proj/${record.objectId}/${kind}/rep`;
+      const repRef = this.repRefFor(record.objectId, kind);
       const b = plugin.state.data.build();
       b.to(record.rootRef).apply(
         StateTransforms.Model.StructureComponent as any,
@@ -1460,9 +1571,16 @@ export class MolstarAdapter implements ViewerPort {
       // overpaint transform, so build them from the root structure as well
       // (matching the surface branch). Building from the component
       // sub-structure would mix hash/unit ids and only paint some atoms.
-      const layers = this.colorLayers(record.structure, obj.colors, maskKeys);
+      const layers = this.colorLayers(
+        record.structure,
+        obj.colors,
+        maskKeys,
+        kind,
+        obj.repColors?.get(kind),
+        this.objectColorLayer(obj, record),
+      );
       if (layers.length > 0) {
-        const overRef = `ms/proj/${record.objectId}/${kind}/overpaint`;
+        const overRef = this.overpaintRefFor(record.objectId, kind);
         const b2 = plugin.state.data.build();
         b2.to(repRef).apply(
           StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
@@ -1495,7 +1613,10 @@ export class MolstarAdapter implements ViewerPort {
     const layers = this.colorLayers(
       record.structure,
       obj.colors,
-      kind === 'surface' ? null : (maskKeys ?? new Set<string>()),
+      isSurfaceLike(kind) ? null : (maskKeys ?? new Set<string>()),
+      kind,
+      obj.repColors?.get(kind),
+      this.objectColorLayer(obj, record),
     );
     const overRef = this.overpaintRefFor(obj.objectId, kind);
     const repRef = this.repRefFor(obj.objectId, kind);
@@ -1591,19 +1712,93 @@ export class MolstarAdapter implements ViewerPort {
     }
   }
 
+  /**
+   * Mol* paints the cartoon per residue: the overpaint marking of a residue is
+   * resolved through its trace atom (`derived.residue.traceElementIndex`), and
+   * later layers win. Per-atom layers therefore fight each other and the last
+   * layer that touches a residue decides its color. PyMOL instead takes the
+   * cartoon color from the residue's trace atom, so only trace atoms go into
+   * cartoon layers and every residue lands in exactly one layer.
+   */
+  private isTraceAtom(unit: Unit, elementIndex: number): boolean {
+    if (!Unit.isAtomic(unit)) return false;
+    const atomIndex = unit.elements[elementIndex];
+    if (atomIndex === undefined) return false;
+    const hierarchy = unit.model.atomicHierarchy;
+    const residueIndex = hierarchy.residueAtomSegments.index[atomIndex];
+    if (residueIndex === undefined || residueIndex < 0) return false;
+    return hierarchy.derived.residue.traceElementIndex[residueIndex] === atomIndex;
+  }
+
+  private traceAnchorsFor(structure: Structure): Set<string> {
+    const cached = this.traceAnchorKeys.get(structure);
+    if (cached) return cached;
+    const anchors = new Set<string>();
+    const indexed = this.structureKeyIndex.get(structure);
+    if (indexed) {
+      for (const [base, hits] of indexed) {
+        if (hits.some((hit) => this.isTraceAtom(hit.unit, hit.element))) anchors.add(base);
+      }
+    } else {
+      for (const unit of structure.units) {
+        if (!Unit.isAtomic(unit)) continue;
+        for (let i = 0; i < unit.elements.length; i++) {
+          if (!this.isTraceAtom(unit, i)) continue;
+          anchors.add(stripDuplicateSuffix(this.keyAtLocation(structure, unit, unit.elements[i])));
+        }
+      }
+    }
+    this.traceAnchorKeys.set(structure, anchors);
+    return anchors;
+  }
+
   private colorLayers(
     structure: Structure,
     colors: ReadonlyMap<string, string>,
     restrictKeys: ReadonlySet<string> | null,
+    kind: RepKind,
+    repOverrides?: ReadonlyMap<string, string>,
+    objectColor?: { hex: string; keys: Iterable<string> } | null,
   ): { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] {
-    if (colors.size === 0) return [];
+    if (colors.size === 0 && (!repOverrides || repOverrides.size === 0) && !objectColor) return [];
     const restrict = restrictKeys
       ? new Set([...restrictKeys].map(stripDuplicateSuffix))
       : null;
-    const byColor = new Map<string, Set<string>>();
+    const anchors = kind === 'cartoon' ? this.traceAnchorsFor(structure) : null;
+    const layers: { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] = [];
+    // PyMOL's object color is the lowest-priority layer, so it goes first:
+    // atom colors and `<rep>_color` overrides are appended after it and win.
+    if (objectColor) {
+      const keys = new Set<string>();
+      for (const key of objectColor.keys) {
+        const base = stripDuplicateSuffix(key);
+        if (restrict && !restrict.has(base)) continue;
+        if (anchors && !anchors.has(base)) continue;
+        keys.add(base);
+      }
+      const bundle = this.bundleForStructure(structure, keys);
+      if (bundle) layers.push({ bundle, color: parseHexColor(objectColor.hex), clear: false });
+    }
+    // Collapse to one hex per base key, newest assignment last: later overpaint
+    // layers win, so a base key must never appear in two layers.
+    const finalHex = new Map<string, string>();
     for (const [key, hex] of colors) {
       const base = stripDuplicateSuffix(key);
       if (restrict && !restrict.has(base)) continue;
+      finalHex.delete(base);
+      finalHex.set(base, hex);
+    }
+    if (repOverrides) {
+      for (const [key, hex] of repOverrides) {
+        const base = stripDuplicateSuffix(key);
+        if (restrict && !restrict.has(base)) continue;
+        finalHex.delete(base);
+        finalHex.set(base, hex);
+      }
+    }
+    const byColor = new Map<string, Set<string>>();
+    for (const [base, hex] of finalHex) {
+      if (anchors && !anchors.has(base)) continue;
       let set = byColor.get(hex);
       if (!set) {
         set = new Set<string>();
@@ -1611,7 +1806,6 @@ export class MolstarAdapter implements ViewerPort {
       }
       set.add(base);
     }
-    const layers: { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] = [];
     for (const [hex, keys] of byColor) {
       const bundle = this.bundleForStructure(structure, keys);
       if (!bundle) continue;
@@ -2202,6 +2396,44 @@ export class MolstarAdapter implements ViewerPort {
   // ---------------------------------------------------------------------------
   // Native non-covalent interactions (Mol* computed providers)
 
+  /** Domain atom keys behind one interaction feature of `unit`. */
+  private interactionFeatureKeys(
+    record: AdapterRecord,
+    interactions: { unitsFeatures: { get(id: number): any } },
+    unit: Unit,
+    feature: number,
+  ): string[] {
+    const features = interactions.unitsFeatures.get(unit.id);
+    const keys = record.atomsByUnit.get(unit);
+    if (!features || !keys || feature < 0 || feature >= features.count) return [];
+    const result: string[] = [];
+    for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
+      const key = keys[features.members[i]];
+      if (key) result.push(key);
+    }
+    return result;
+  }
+
+  /** Closest heavy-atom pair between two interaction features (the drawn contact). */
+  private closestAtomPair(
+    record: AdapterRecord,
+    aKeys: string[],
+    bKeys: string[],
+  ): { aKey: string; bKey: string; distance: number } | undefined {
+    let best: { aKey: string; bKey: string; distance: number } | undefined;
+    for (const aKey of aKeys) {
+      const a = record.posByKey.get(aKey);
+      if (!a) continue;
+      for (const bKey of bKeys) {
+        const b = record.posByKey.get(bKey);
+        if (!b) continue;
+        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        if (!best || d < best.distance) best = { aKey, bKey, distance: d };
+      }
+    }
+    return best;
+  }
+
   /**
    * Ligand–environment contacts from Mol*'s native NCI stack (hydrogen bonds,
    * ionic, hydrophobic, metal coordination, halogen bonds, cation-pi,
@@ -2230,35 +2462,14 @@ export class MolstarAdapter implements ViewerPort {
       const unitById = new Map<number, Unit>();
       for (const unit of record.structure.units) unitById.set(unit.id, unit);
 
-      const featureKeys = (unit: Unit, feature: number): string[] => {
-        const features = interactions.unitsFeatures.get(unit.id);
-        const keys = record.atomsByUnit.get(unit);
-        if (!features || !keys || feature < 0 || feature >= features.count) return [];
-        const result: string[] = [];
-        for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
-          const key = keys[features.members[i]];
-          if (key) result.push(key);
-        }
-        return result;
-      };
+      const featureKeys = (unit: Unit, feature: number): string[] =>
+        this.interactionFeatureKeys(record, interactions, unit, feature);
       const isLigandSide = (keys: string[]): boolean => keys.some((key) => ligandKeys.has(key));
       const closestPair = (
         aKeys: string[],
         bKeys: string[],
-      ): { aKey: string; bKey: string; distance: number } | undefined => {
-        let best: { aKey: string; bKey: string; distance: number } | undefined;
-        for (const aKey of aKeys) {
-          const a = record.posByKey.get(aKey);
-          if (!a) continue;
-          for (const bKey of bKeys) {
-            const b = record.posByKey.get(bKey);
-            if (!b) continue;
-            const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-            if (!best || d < best.distance) best = { aKey, bKey, distance: d };
-          }
-        }
-        return best;
-      };
+      ): { aKey: string; bKey: string; distance: number } | undefined =>
+        this.closestAtomPair(record, aKeys, bKeys);
       const addContact = (
         type: number,
         flag: number,
@@ -2412,21 +2623,332 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   // ---------------------------------------------------------------------------
+  // Native focus interaction labels
+  //
+  // Mol*'s own `Representation.FocusLoci` behavior draws the focused residue,
+  // its surroundings and the non-covalent interactions between them, but its
+  // dashed cylinders carry no distance labels. These labels mirror exactly the
+  // contacts that representation draws: one text shape per contact, at the
+  // midpoint of its closest atom pair, in that contact's interaction-type color.
+
+  /** Follows Mol*'s focus entry; the labels exist only while a focus does. */
+  private subscribeFocusLabels(): void {
+    const focus: any = (this.plugin as any)?.managers?.structure?.focus;
+    const current = focus?.behaviors?.current;
+    if (!current || typeof current.subscribe !== 'function') return;
+    this.interactionSubs.push(current.subscribe((entry: any) => this.handleFocusEntry(entry)));
+  }
+
+  /** Maps a picked focus entry back to the domain atom keys it covers. */
+  private keysFromLoci(loci: any): { objectId: string; keys: Set<string> } | undefined {
+    if (!loci || loci.kind !== 'element-loci' || !Array.isArray(loci.elements)) return undefined;
+    let objectId: string | undefined;
+    const keys = new Set<string>();
+    for (const element of loci.elements) {
+      const unit = element?.unit as Unit | undefined;
+      const indices = element?.indices;
+      if (!unit || !indices) continue;
+      let record: AdapterRecord | undefined;
+      let unitKeys: string[] | undefined;
+      for (const candidate of this.records.values()) {
+        const candidateKeys = candidate.atomsByUnit.get(unit);
+        if (candidateKeys) {
+          record = candidate;
+          unitKeys = candidateKeys;
+          break;
+        }
+      }
+      // Representations such as partial-unit sticks clone units with new ids;
+      // resolve those via the shared model and the model element index.
+      let byElement = false;
+      if (!record && Unit.isAtomic(unit) && unit.model) {
+        for (const candidate of this.records.values()) {
+          if (candidate.model && candidate.model === unit.model) {
+            record = candidate;
+            byElement = true;
+            break;
+          }
+        }
+      }
+      if (!record || (!unitKeys && !byElement)) continue;
+      if (this.objectVisible.get(record.objectId) === false) continue;
+      // One focus entry labels one object; ignore loci that straddle objects.
+      if (objectId && objectId !== record.objectId) continue;
+      const count = OrderedSet.size(indices as any);
+      for (let i = 0; i < count; i++) {
+        const atomIndex = Number(OrderedSet.getAt(indices as any, i));
+        const key = byElement
+          ? record.keyByElement.get((unit as Unit.Atomic).elements[atomIndex])
+          : unitKeys![atomIndex];
+        if (!key) continue;
+        objectId = record.objectId;
+        keys.add(key);
+      }
+    }
+    if (!objectId || keys.size === 0) return undefined;
+    return { objectId, keys };
+  }
+
+  /**
+   * A new (or cleared) focus entry: drop the previous labels and rebuild them
+   * for the new focus. The NCI computation is slow, so it runs outside the
+   * serial mutation queue while a generation counter drops superseded results.
+   */
+  private handleFocusEntry(entry: { loci?: unknown } | undefined): void {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    this.lastFocusEntry = entry;
+    const target = entry ? this.keysFromLoci(entry.loci) : undefined;
+    this.lastFocusObjectId = target?.objectId;
+    this.focusLabelsSuppressed = this.overlayLabelsObject(target?.objectId);
+    if (this.focusLabelsSuppressed) {
+      // Our own interactions overlay already labels this object: drawing the
+      // focus labels too would stack two numbers on the same contact.
+      this.clearFocusInteractionLabels();
+      return;
+    }
+    const signature = target ? JSON.stringify([target.objectId, [...target.keys].sort()]) : '';
+    if (signature && signature === this.focusLabelSignature) return;
+    const generation = ++this.focusLabelGeneration;
+    const previous = this.focusLabelRefs;
+    this.focusLabelRefs = [];
+    this.focusLabelSignature = signature;
+    this.focusLabelObjectId = target?.objectId;
+    const computed = target
+      ? this.computeFocusContacts(plugin, target).catch((err) => {
+          this.reportError(`Failed to label focus interactions: ${errMessage(err)}`);
+          return [] as FocusContact[];
+        })
+      : Promise.resolve([] as FocusContact[]);
+    const task = async () => {
+      if (previous.length > 0) await this.deleteRefs(previous, plugin);
+      // Nothing is drawn until the new labels commit: never leave a stale legend.
+      clearInteractionTypes('focus');
+      if (!target || this.plugin !== plugin || this.focusLabelGeneration !== generation) return;
+      const contacts = await computed;
+      if (this.plugin !== plugin || this.focusLabelGeneration !== generation) return;
+      const { entries, types } = this.focusLabelEntries(target, contacts);
+      if (entries.length === 0) return;
+      const refs = await this.applyFocusLabels(plugin, target.objectId, entries);
+      if (this.plugin !== plugin || this.focusLabelGeneration !== generation) {
+        // A newer focus superseded this one while the shape was committing.
+        if (refs.length > 0) await this.deleteRefs(refs, plugin);
+        return;
+      }
+      this.focusLabelRefs = refs;
+      if (refs.length > 0) setInteractionTypes('focus', types);
+    };
+    this.focusLabelQueue = this.focusLabelQueue.then(task).catch((err) => {
+      this.reportError(`Failed to render focus interaction labels: ${errMessage(err)}`);
+    });
+  }
+
+  /** Drops every focus label and its published types (focus cleared / object gone). */
+  private clearFocusInteractionLabels(): void {
+    const plugin = this.plugin;
+    const previous = this.focusLabelRefs;
+    this.dropFocusInteractionLabels();
+    if (previous.length === 0) return;
+    const task = async () => {
+      await this.deleteRefs(previous, plugin);
+    };
+    this.focusLabelQueue = this.focusLabelQueue.then(task).catch((err) => {
+      this.reportError(`Failed to clear focus interaction labels: ${errMessage(err)}`);
+    });
+  }
+
+  /**
+   * Forgets the focus labels without touching the state tree: used when their
+   * parent cell is going away anyway (object removed) or the plugin is being
+   * disposed, so a late delete can never race another commit or a dead plugin.
+   */
+  private dropFocusInteractionLabels(): void {
+    this.focusLabelRefs = [];
+    this.focusLabelSignature = '';
+    this.focusLabelObjectId = undefined;
+    this.focusLabelGeneration++;
+    clearInteractionTypes('focus');
+  }
+
+  /**
+   * Contacts the native focus representation draws for `target`: every contact
+   * with at least one atom in the focused selection, in either direction.
+   */
+  private async computeFocusContacts(
+    plugin: PluginUIContext,
+    target: { objectId: string; keys: Set<string> },
+  ): Promise<FocusContact[]> {
+    const record = this.records.get(target.objectId);
+    if (!record || target.keys.size === 0) return [];
+    const interactions = await plugin.runTask(
+      Task.create('molstudio-focus-interactions', (runtime) =>
+        computeInteractions(
+          { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
+          record.structure,
+          focusInteractionProps(record.structure),
+        ),
+      ),
+    );
+    const units: Unit[] = (record.structure as any)?.units ?? [];
+    const unitById = new Map<number, Unit>();
+    for (const unit of units) unitById.set(unit.id, unit);
+
+    const out: FocusContact[] = [];
+    const seen = new Set<string>();
+    const addContact = (
+      type: number,
+      flag: number,
+      unitA: Unit,
+      featureA: number,
+      unitB: Unit,
+      featureB: number,
+    ): void => {
+      if (flag & InteractionFlag.Filtered) return;
+      const aKeys = this.interactionFeatureKeys(record, interactions, unitA, featureA);
+      const bKeys = this.interactionFeatureKeys(record, interactions, unitB, featureB);
+      const focused = target.keys;
+      if (!aKeys.some((key) => focused.has(key)) && !bKeys.some((key) => focused.has(key))) return;
+      const pair = this.closestAtomPair(record, aKeys, bKeys);
+      if (!pair) return;
+      const category = interactionTypeLabel(type as any);
+      // Order-independent so the same contact seen from both ends is drawn once.
+      const [first, second] = pair.aKey < pair.bKey ? [pair.aKey, pair.bKey] : [pair.bKey, pair.aKey];
+      const dedupe = `${category}|${first}|${second}`;
+      if (seen.has(dedupe)) return;
+      seen.add(dedupe);
+      out.push({ category, aKey: pair.aKey, bKey: pair.bKey, distance: pair.distance });
+    };
+
+    // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
+    for (const unit of units) {
+      const graph = interactions.unitsContacts.get(unit.id);
+      if (!graph) continue;
+      for (let e = 0; e < graph.a.length; e++) {
+        addContact(
+          graph.edgeProps.type[e],
+          graph.edgeProps.flag[e],
+          unit,
+          graph.a[e],
+          unit,
+          graph.b[e],
+        );
+      }
+    }
+    // Inter-unit contacts.
+    for (const edge of interactions.contacts.edges) {
+      const unitA = unitById.get(edge.unitA);
+      const unitB = unitById.get(edge.unitB);
+      if (!unitA || !unitB) continue;
+      addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
+    }
+    out.sort((a, b) => a.distance - b.distance);
+    return out;
+  }
+
+  /** True while a visible interactions overlay already labels `objectId`. */
+  private overlayLabelsObject(objectId: string | undefined): boolean {
+    if (!objectId) return false;
+    for (const overlay of this.latestProjection?.overlays ?? []) {
+      if (overlay.kind !== 'interactions' || !overlay.visible || !overlay.showLabels) continue;
+      if (overlay.segments.some((seg) => seg.from.objectId === objectId || seg.to.objectId === objectId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Keeps the focus labels in step with overlays that appear or disappear. */
+  private syncFocusLabelSuppression(): void {
+    const suppressed = this.overlayLabelsObject(this.lastFocusObjectId);
+    if (suppressed === this.focusLabelsSuppressed) return;
+    this.focusLabelsSuppressed = suppressed;
+    if (suppressed) {
+      this.clearFocusInteractionLabels();
+      return;
+    }
+    if (this.lastFocusEntry) {
+      this.focusLabelSignature = '';
+      this.handleFocusEntry(this.lastFocusEntry);
+    }
+  }
+
+  /** Atom pairs our own interactions overlay already labels (never draw twice). */
+  private overlayLabelPairs(objectId: string): Set<string> {
+    const pairs = new Set<string>();
+    for (const overlay of this.latestProjection?.overlays ?? []) {
+      if (overlay.kind !== 'interactions' || !overlay.visible || !overlay.showLabels) continue;
+      for (const seg of overlay.segments) {
+        if (!seg.text || seg.from.objectId !== objectId || seg.to.objectId !== objectId) continue;
+        const [first, second] =
+          seg.from.key < seg.to.key ? [seg.from.key, seg.to.key] : [seg.to.key, seg.from.key];
+        pairs.add(`${first}|${second}`);
+      }
+    }
+    return pairs;
+  }
+
+  /** Label text per drawn contact: Å to two decimals at the contact midpoint. */
+  private focusLabelEntries(
+    target: { objectId: string; keys: Set<string> },
+    contacts: FocusContact[],
+  ): { entries: AnnotationText[]; types: string[] } {
+    const entries: AnnotationText[] = [];
+    const types: string[] = [];
+    const record = this.records.get(target.objectId);
+    if (!record) return { entries, types };
+    const covered = this.overlayLabelPairs(target.objectId);
+    for (const contact of contacts) {
+      const a = record.posByKey.get(contact.aKey);
+      const b = record.posByKey.get(contact.bKey);
+      if (!a || !b) continue;
+      const [first, second] =
+        contact.aKey < contact.bKey ? [contact.aKey, contact.bKey] : [contact.bKey, contact.aKey];
+      if (covered.has(`${first}|${second}`)) continue;
+      entries.push({
+        text: `${contact.distance.toFixed(2)} Å`,
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+        z: (a.z + b.z) / 2,
+        color: interactionColor(contact.category),
+      });
+      if (!types.includes(contact.category)) types.push(contact.category);
+    }
+    return { entries, types };
+  }
+
+  private async applyFocusLabels(
+    plugin: PluginUIContext,
+    objectId: string,
+    entries: AnnotationText[],
+  ): Promise<string[]> {
+    // Strictly the focused object's own cell: the labels belong to its atoms,
+    // so they must never fall back to another structure.
+    const record = this.records.get(objectId);
+    if (!record) return [];
+    const shape = buildTextShape(entries, 0.8);
+    if (!shape) return [];
+    const b = plugin.state.data.build();
+    const refs = applyAnnotationShape(b, record.rootRef, 'ms/anno/focus/text', shape, {
+      sizeFactor: 0.8,
+      borderWidth: 0.3,
+      borderColor: Color(0xffffff),
+      background: false,
+    });
+    try {
+      await b.commit();
+    } catch (err) {
+      await this.deleteRefs(refs, plugin);
+      this.reportError(`Failed to render focus interaction labels: ${errMessage(err)}`);
+      return [];
+    }
+    return refs;
+  }
+
+  // ---------------------------------------------------------------------------
   // Native annotations (labels, measurement/interaction lines, pocket markers)
   //
   // Everything is a real Mol* shape attached under the structure cell, so it
   // is rigidly fixed to the atoms — camera moves never drag or lag it.
-
-  private static readonly INTERACTION_COLORS: Record<string, string> = {
-    'Hydrogen Bond': '#2b83ba',
-    'Hydrophobic Contact': '#808080',
-    'Halogen Bond': '#40ffbf',
-    'Ionic Interaction': '#f0c814',
-    'Metal Coordination': '#8c4099',
-    'Cation-Pi Interaction': '#ff8000',
-    'Pi Stacking': '#8cb366',
-    'Weak Hydrogen Bond': '#c5ddec',
-  };
 
   private annotationParentRef(objectId: string | undefined): string | null {
     if (objectId) {
@@ -2445,7 +2967,7 @@ export class MolstarAdapter implements ViewerPort {
     interface Spec {
       parentRef: string;
       signature: string;
-      shapes: { suffix: string; shape: NonNullable<ReturnType<typeof buildTextShape>> | NonNullable<ReturnType<typeof buildLinesShape>> | NonNullable<ReturnType<typeof buildMarkersShape>>; params: Record<string, unknown> }[];
+      shapes: { suffix: string; shape: NonNullable<ReturnType<typeof buildTextShape>> | NonNullable<ReturnType<typeof buildMarkersShape>>; params: Record<string, unknown> }[];
     }
     const specs = new Map<string, Spec>();
 
@@ -2454,17 +2976,24 @@ export class MolstarAdapter implements ViewerPort {
 
     // Atom labels (residue-level labels land on the CA atom only — the label
     // command enforces that; here every labeled atom gets one fixed text).
+    // The `labels` representation mask gates what is drawn, so `show labels` /
+    // `hide labels` toggle the text without touching the stored label strings,
+    // and `label_color` overrides the default ink per atom.
     for (const obj of projection.objects) {
       if (!obj.visible || obj.labels.size === 0) continue;
       const record = this.records.get(obj.objectId);
       if (!record) continue;
+      const labelMask = obj.masks.labels;
+      const labelColors = obj.repColors?.get('labels');
       const entries: AnnotationText[] = [];
-      const sig: [string, string][] = [];
+      const sig: [string, string, string][] = [];
       for (const [key, text] of [...obj.labels.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+        if (!labelMask || !labelMask.has(key)) continue;
         const pos = record.posByKey.get(key);
         if (!pos) continue;
-        entries.push({ text, x: pos.x, y: pos.y, z: pos.z });
-        sig.push([key, text]);
+        const color = labelColors?.get(key);
+        entries.push({ text, x: pos.x, y: pos.y, z: pos.z, ...(color ? { color } : {}) });
+        sig.push([key, text, color ?? '']);
       }
       if (entries.length === 0) continue;
       const shape = buildTextShape(entries, 0.9);
@@ -2476,72 +3005,46 @@ export class MolstarAdapter implements ViewerPort {
       });
     }
 
-    // Overlay geometry: lines + their value labels, pocket markers + labels.
+    // Overlay geometry: optional distance labels next to the native
+    // interaction visuals, plus pocket markers. Measurements and interaction
+    // dashes/cylinders are drawn by Mol* itself (syncMeasurements /
+    // syncNativeInteractions), so no lines are hand-drawn here.
     for (const overlay of projection.overlays) {
       if (!overlay.visible) continue;
-      const isInteraction = overlay.kind === 'interactions';
-      const lineColor = (label?: string): string =>
-        (isInteraction && label
-          ? MolstarAdapter.INTERACTION_COLORS[label]
-          : undefined) ?? overlay.color;
-
-      const lines: AnnotationLine[] = [];
-      const lineTexts: AnnotationText[] = [];
-      const lineSig: unknown[] = [];
       let parentObjectId: string | undefined;
-      // Ligand-bearing interactions are drawn by Mol*'s native InteractionsShape
-      // (see syncNativeInteractions); here we only add optional distance labels.
-      const nativeInteraction = isInteraction && !!overlay.ligand;
-      for (const seg of overlay.segments) {
-        const from = posOf(seg.from.objectId, seg.from.key);
-        const to = posOf(seg.to.objectId, seg.to.key);
-        if (!from || !to) continue;
-        parentObjectId = parentObjectId ?? seg.from.objectId;
-        const color = lineColor(seg.label);
-        if (!nativeInteraction) {
-          lines.push({ ax: from.x, ay: from.y, az: from.z, bx: to.x, by: to.y, bz: to.z, dashed: seg.dashed, color, label: seg.label });
-          lineSig.push([seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.dashed ?? false, color, seg.label ?? '']);
-        }
-        if (nativeInteraction) {
-          if (overlay.showLabels && seg.text) {
-            lineTexts.push({
-              text: seg.text,
-              x: (from.x + to.x) / 2,
-              y: (from.y + to.y) / 2,
-              z: (from.z + to.z) / 2,
-              color,
-            });
-            lineSig.push([seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.text, color]);
-          }
-        } else if (seg.label && !isInteraction) {
-          // Measurement overlays keep their value labels. Legacy interaction
-          // contacts (no ligand) are encoded by dash color and listed in the
-          // Results table rather than piling dozens of labels on the ligand.
+
+      if (overlay.kind === 'interactions' && overlay.showLabels) {
+        const lineTexts: AnnotationText[] = [];
+        const lineSig: unknown[] = [];
+        for (const seg of overlay.segments) {
+          if (!seg.text) continue;
+          const from = posOf(seg.from.objectId, seg.from.key);
+          const to = posOf(seg.to.objectId, seg.to.key);
+          if (!from || !to) continue;
+          parentObjectId = parentObjectId ?? seg.from.objectId;
+          const color = interactionColor(seg.label, overlay.color);
           lineTexts.push({
-            text: seg.label,
+            text: seg.text,
             x: (from.x + to.x) / 2,
             y: (from.y + to.y) / 2,
             z: (from.z + to.z) / 2,
             color,
           });
+          lineSig.push([seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.text, color]);
         }
-      }
-      const parentRef = this.annotationParentRef(parentObjectId);
-      if (parentRef && (lines.length > 0 || lineTexts.length > 0)) {
-        const shapes: Spec['shapes'] = [];
-        if (lines.length > 0) {
-          const shape = buildLinesShape(lines);
-          if (shape) shapes.push({ suffix: 'lines', shape, params: { sizeFactor: 0.35, lineSizeAttenuation: true } });
-        }
-        const textShape = buildTextShape(lineTexts, 0.8);
-        if (textShape) {
-          shapes.push({ suffix: 'text', shape: textShape, params: { sizeFactor: 0.8, borderWidth: 0.3, borderColor: Color(0xffffff), background: false } });
-        }
-        if (shapes.length > 0) {
+        const parentRef = this.annotationParentRef(parentObjectId);
+        const textShape = parentRef ? buildTextShape(lineTexts, 0.8) : undefined;
+        if (parentRef && textShape) {
           specs.set(`overlay:${overlay.id}`, {
             parentRef,
             signature: JSON.stringify(lineSig),
-            shapes,
+            shapes: [
+              {
+                suffix: 'text',
+                shape: textShape,
+                params: { sizeFactor: 0.8, borderWidth: 0.3, borderColor: Color(0xffffff), background: false },
+              },
+            ],
           });
         }
       }
@@ -2713,13 +3216,55 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
-   * Ligand–environment contacts rendered by Mol*'s native interactions
-   * extension (ComputeContacts → InteractionsShape → ShapeRepresentation3D),
-   * so the visuals match the viewer's own focus-representation interaction
-   * styling. One node per (overlay, object); ligand and environment are placed
-   * in distinct selection groups so only cross-group contacts are computed.
+   * Ligand–environment contacts rendered by Mol*'s own non-covalent
+   * interactions representation (`InteractionsRepresentationProvider`: dashed
+   * cylinders colored by the `interaction-type` theme, with Mol*'s own hover
+   * labels) — the same visuals the viewer uses for its focus representation.
+   *
+   * One component per (overlay, object) holds the ligand plus the contacting
+   * residues, so those atoms are shown as sticks by default and the contact
+   * computation runs on exactly that pocket. The tool's cutoff is published as
+   * the structure's `InteractionsProvider` params, which the representation's
+   * `ensureCustomProperties` hook picks up when it attaches the property.
    */
   private interactionStructureToken = new WeakMap<Structure, number>();
+  /** Per-structure atom key → residue index, built once per loaded structure. */
+  private residueIndexes = new WeakMap<
+    Structure,
+    { residueOf: Map<string, string>; atomsOf: Map<string, string[]> }
+  >();
+
+  /** Expand atom keys to every atom of their residues (whole sidechains). */
+  private expandKeysToResidues(
+    record: AdapterRecord,
+    keys: Iterable<string>,
+  ): { atoms: Set<string>; residues: Set<string> } {
+    let index = this.residueIndexes.get(record.structure);
+    if (!index) {
+      const residueOf = new Map<string, string>();
+      const atomsOf = new Map<string, string[]>();
+      for (const atom of record.atoms) {
+        residueOf.set(atom.key, atom.residueKey);
+        const list = atomsOf.get(atom.residueKey);
+        if (list) list.push(atom.key);
+        else atomsOf.set(atom.residueKey, [atom.key]);
+      }
+      index = { residueOf, atomsOf };
+      this.residueIndexes.set(record.structure, index);
+    }
+    const atoms = new Set<string>();
+    const residues = new Set<string>();
+    for (const key of keys) {
+      const residue = index.residueOf.get(key) ?? index.residueOf.get(stripDuplicateSuffix(key));
+      if (residue === undefined) {
+        atoms.add(key);
+        continue;
+      }
+      residues.add(residue);
+      for (const atomKey of index.atomsOf.get(residue) ?? [key]) atoms.add(atomKey);
+    }
+    return { atoms, residues };
+  }
 
   private async syncNativeInteractions(projection: ViewerProjection): Promise<void> {
     const plugin = this.plugin;
@@ -2727,41 +3272,48 @@ export class MolstarAdapter implements ViewerPort {
 
     interface NativeSpec {
       signature: string;
-      selections: { key: string; ref: string; bundle: StructureElement.Bundle }[];
-      dependsOn: string[];
+      rootRef: string;
+      structure: Structure;
+      bundle: StructureElement.Bundle;
       providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }>;
     }
     const specs = new Map<string, NativeSpec>();
 
     for (const overlay of projection.overlays) {
-      if (!overlay.visible || overlay.kind !== 'interactions' || !overlay.ligand) continue;
+      if (!overlay.visible || overlay.kind !== 'interactions') continue;
       const cutoff = overlay.cutoff ?? 4;
-      for (const [objId, ligandKeys] of overlay.ligand) {
+      // Ligand + both ends of every listed contact; the residues around them
+      // are what the native representation needs to build complete features.
+      const wanted = new Map<string, Set<string>>();
+      const want = (objectId: string, key: string): void => {
+        const set = wanted.get(objectId);
+        if (set) set.add(key);
+        else wanted.set(objectId, new Set([key]));
+      };
+      for (const [objId, ligandKeys] of overlay.ligand ?? []) {
+        for (const key of ligandKeys) want(objId, key);
+      }
+      for (const seg of overlay.segments) {
+        want(seg.from.objectId, seg.from.key);
+        want(seg.to.objectId, seg.to.key);
+      }
+      for (const [objId, keys] of wanted) {
         const record = this.records.get(objId);
-        if (!record || ligandKeys.size === 0) continue;
+        if (!record || keys.size === 0) continue;
         if (this.objectVisible.get(objId) === false) continue;
-        const ligandBundle = this.bundleForStructure(record.structure, ligandKeys);
-        if (!ligandBundle) continue;
-        const ligandBase = new Set([...ligandKeys].map(stripDuplicateSuffix));
-        const complement = new Set<string>();
-        for (const atom of record.atoms) {
-          const base = stripDuplicateSuffix(atom.key);
-          if (!ligandBase.has(base)) complement.add(base);
-        }
-        const compBundle = this.bundleForStructure(record.structure, complement);
-        if (!compBundle) continue;
+        const { atoms, residues } = this.expandKeysToResidues(record, keys);
+        const bundle = this.bundleForStructure(record.structure, atoms);
+        if (!bundle || bundle.elements.length === 0) continue;
         let token = this.interactionStructureToken.get(record.structure);
         if (token === undefined) {
           token = ++this.measurementTokenSeq;
           this.interactionStructureToken.set(record.structure, token);
         }
         specs.set(`${overlay.id}:${objId}`, {
-          signature: JSON.stringify([objId, [...ligandKeys].sort(), cutoff, token]),
-          selections: [
-            { key: 'a', ref: record.rootRef, bundle: ligandBundle },
-            { key: 'b', ref: record.rootRef, bundle: compBundle },
-          ],
-          dependsOn: [record.rootRef],
+          signature: JSON.stringify([objId, [...residues].sort(), cutoff, token]),
+          rootRef: record.rootRef,
+          structure: record.structure,
+          bundle,
           providers: buildInteractionProviders(cutoff),
         });
       }
@@ -2779,32 +3331,45 @@ export class MolstarAdapter implements ViewerPort {
 
     const toBuild = [...specs.entries()].filter(([id]) => !this.interactionNodes.has(id));
     for (const [id, spec] of toBuild) {
-      const selRef = `ms/inter/${id}/sel`;
-      const contactsRef = `ms/inter/${id}/contacts`;
-      const shapeRef = `ms/inter/${id}/shape`;
-      const repRef = `ms/inter/${id}/rep`;
+      const compRef = `ms/inter/${id}/comp`;
+      const sticksRef = `ms/inter/${id}/sticks`;
+      const nciRef = `ms/inter/${id}/nci`;
       try {
+        // The representation attaches Mol*'s `InteractionsProvider` lazily and
+        // reads its params from the parent structure, so the tool's cutoff has
+        // to be published there before the cells are committed.
+        InteractionsProvider.set(spec.structure, { providers: spec.providers } as any);
+        const sticksParams = createStructureRepresentationParams(plugin, undefined, {
+          type: 'ball-and-stick' as any,
+          typeParams: { sizeFactor: this.stickRadius },
+        } as any);
+        const nciParams = createStructureRepresentationParams(plugin, undefined, {
+          type: 'interactions' as any,
+        } as any);
         const b = plugin.state.data.build();
-        b.toRoot().apply(
-          MultiStructureSelectionFromBundle as any,
-          { selections: spec.selections, isTransitive: true, label: 'Interactions' } as any,
-          { ref: selRef, dependsOn: spec.dependsOn },
+        b.to(spec.rootRef).apply(
+          StateTransforms.Model.StructureComponent as any,
+          {
+            type: { name: 'bundle', params: spec.bundle },
+            nullIfEmpty: undefined,
+            label: 'Ligand interactions',
+          } as any,
+          { ref: compRef },
         );
-        b.to(selRef).apply(
-          ComputeContacts as any,
-          { interactions: { providers: spec.providers } } as any,
-          { ref: contactsRef },
+        b.to(compRef).apply(
+          StateTransforms.Representation.StructureRepresentation3D as any,
+          sticksParams as any,
+          { ref: sticksRef },
         );
-        b.to(contactsRef).apply(InteractionsShape as any, {} as any, { ref: shapeRef });
-        b.to(shapeRef).apply(
-          StateTransforms.Representation.ShapeRepresentation3D as any,
-          {} as any,
-          { ref: repRef },
+        b.to(compRef).apply(
+          StateTransforms.Representation.StructureRepresentation3D as any,
+          nciParams as any,
+          { ref: nciRef },
         );
         await b.commit();
         // Children first so deletion never orphans a parent cell.
         this.interactionNodes.set(id, {
-          refs: [repRef, shapeRef, contactsRef, selRef],
+          refs: [nciRef, sticksRef, compRef],
           signature: spec.signature,
         });
       } catch (err) {

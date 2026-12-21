@@ -20,12 +20,13 @@ import {
   type DomainState,
 } from '../../domain/state';
 import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
+import type { RepKind } from '../../domain/types';
 import { hashText } from '../../domain/hash';
 import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint } from '../../domain/rigid';
 import { addHydrogensToSource } from '../../domain/sourceTransform';
 import { computeHydrogens } from '../../tools/hydrogens';
 import { countSelectionResidues } from '../../selection/evaluate';
-import { applyThemeColors, isColorTheme } from '../../tools/colorThemes';
+import { applyThemeColors, isColorTheme, type ColorTheme } from '../../tools/colorThemes';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
 import {
   argText,
@@ -40,6 +41,36 @@ import {
 
 function guardArgs(args: string[], min: number, max: number, usage: string): void {
   if (args.length < min || args.length > max) throw new Error(`Usage: ${usage}`);
+}
+
+/**
+ * PyMOL representation names added after `getRepKind` was written. `getRepKind`
+ * stays the source of truth for the original five; anything it rejects is
+ * resolved here so `show ribbon` / `as dots` / `hide labels` work end to end.
+ */
+const EXTRA_REP_ALIASES: Record<string, RepKind> = {
+  ribbon: 'ribbon',
+  ribbons: 'ribbon',
+  label: 'labels',
+  labels: 'labels',
+  dot: 'dots',
+  dots: 'dots',
+  mesh: 'mesh',
+  meshes: 'mesh',
+};
+
+const SUPPORTED_REPS = 'cartoon, sticks, spheres, surface, lines, ribbon, labels, dots, mesh';
+
+function resolveRepKind(raw: string): RepKind {
+  const extra = EXTRA_REP_ALIASES[argText(raw).toLowerCase()];
+  if (extra) return extra;
+  try {
+    return getRepKind(raw);
+  } catch {
+    throw new Error(
+      `Unsupported representation '${argText(raw)}'. Supported representations: ${SUPPORTED_REPS}.`,
+    );
+  }
 }
 
 export const selectHandler: CommandHandler = (ctx, args) => {
@@ -153,7 +184,7 @@ function showRepresentation(
   usage: string,
 ): CommandRunResult {
   guardArgs(args, 1, 2, usage);
-  const kind = getRepKind(args[0]);
+  const kind = resolveRepKind(args[0]);
   const target = resolveTarget(ctx, args[1]);
   requireNonEmptyTarget(ctx, target, replaceAll ? 'as' : 'show');
   const state = ctx.state;
@@ -232,7 +263,7 @@ export const hideHandler: CommandHandler = (ctx, args) => {
     ctx.markChanged();
     return { status: 'ok', message: `Hid all representations (${removed} representation assignments removed).` };
   }
-  const kind = getRepKind(args[0]);
+  const kind = resolveRepKind(args[0]);
   const target = resolveTarget(ctx, args[1]);
   let removed = 0;
   for (const [objId, keys] of target.selection) {
@@ -245,26 +276,17 @@ export const hideHandler: CommandHandler = (ctx, args) => {
   return { status: 'ok', message: `Hid ${kind} on ${removed} atoms.` };
 };
 
-export const colorHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 1, 2, 'color <color>[, <selection>]');
-  const state = ctx.state;
-  const rawColor = argText(args[0]);
-  if (!rawColor) throw new Error('Usage: color <color>[, <selection>]');
-  if (isColorTheme(rawColor)) {
-    const themeTarget = resolveTarget(ctx, args[1]);
-    requireNonEmptyTarget(ctx, themeTarget, 'color');
-    const result = applyThemeColors(state, themeTarget.selection, rawColor);
-    if (result.changed === 0) {
-      return {
-        status: 'noop',
-        message: `No color changes: atoms already use the ${rawColor} theme colors.`,
-      };
-    }
-    ctx.markChanged();
-    return {
-      status: 'ok',
-      message: `Colored ${result.changed} atoms by ${rawColor} theme.`,
-    };
+/**
+ * Resolves the color argument before any state is touched: a theme name takes
+ * the theme path, anything else must resolve to a hex, and an unknown color
+ * throws while the state is still untouched.
+ */
+function resolveColorArg(
+  state: DomainState,
+  rawColor: string,
+): { theme: true; name: ColorTheme } | { theme: false; hex: string } {
+  if (!state.customColors.has(rawColor.trim().toLowerCase()) && isColorTheme(rawColor)) {
+    return { theme: true, name: rawColor };
   }
   const hex = resolveColorHex(rawColor, state.customColors);
   if (!hex) {
@@ -272,32 +294,236 @@ export const colorHandler: CommandHandler = (ctx, args) => {
       `Unknown color '${rawColor}'. Use a palette name, #rrggbb, or define one with set_color.`,
     );
   }
+  return { theme: false, hex };
+}
+
+function applyColor(ctx: CommandContext, args: string[], deep: boolean): CommandRunResult {
+  const command = deep ? 'color_deep' : 'color';
+  const state = ctx.state;
+  const rawColor = argText(args[0]);
+  if (!rawColor) throw new Error(`Usage: ${command} <color>[, <selection>]`);
   const target = resolveTarget(ctx, args[1]);
-  requireNonEmptyTarget(ctx, target, 'color');
+  requireNonEmptyTarget(ctx, target, command);
+  const flags = deep ? 0 : parseColorTail(args, command);
+  // PyMOL's `flags & 0x1` suppresses the atom-coloring pass; the object-color
+  // switch still runs, so only the object color changes.
+  const objectOnly = (flags & 0x1) !== 0;
+  // Resolved first: `color_deep` clears representation overrides below, and an
+  // unknown color must not leave the state half-cleared.
+  const color = resolveColorArg(state, rawColor);
+  // PyMOL `color_deep` unsets every object/atom-level color setting first, so
+  // representation overrides (`cartoon_color`, `stick_color`, …) stop hiding
+  // the new atom color.
+  let cleared = 0;
+  if (deep) {
+    for (const [objId, keys] of target.selection) {
+      const byKind = state.repColors.get(objId);
+      if (!byKind) continue;
+      for (const map of byKind.values()) {
+        for (const key of keys) if (map.delete(key)) cleared++;
+      }
+      if ([...byKind.values()].every((map) => map.size === 0)) state.repColors.delete(objId);
+    }
+  }
+  if (color.theme) {
+    if (objectOnly) {
+      return {
+        status: 'noop',
+        message: `Nothing to do: flags=1 suppresses atom coloring and the ${rawColor} theme has no object-level color.`,
+      };
+    }
+    const result = applyThemeColors(state, target.selection, color.name);
+    if (result.changed === 0 && cleared === 0) {
+      return {
+        status: 'noop',
+        message: `No color changes: atoms already use the ${rawColor} theme colors.`,
+        warnings: result.warnings,
+      };
+    }
+    ctx.markChanged();
+    return {
+      status: 'ok',
+      message: `Colored ${result.changed} atoms by ${rawColor} theme${cleared ? ` (cleared ${cleared} representation color overrides)` : ''}.`,
+      warnings: result.warnings,
+    };
+  }
+  const { hex } = color;
   let changed = 0;
-  for (const [objId, keys] of target.selection) {
-    const obj = findObject(state, objId);
-    if (!obj) continue;
-    for (const key of keys) {
-      if (!obj.byKey.has(key)) continue;
-      const map = ensureColors(state, objId);
-      if (map.get(key) !== hex) {
-        map.set(key, hex);
-        changed++;
+  if (!objectOnly) {
+    for (const [objId, keys] of target.selection) {
+      const obj = findObject(state, objId);
+      if (!obj) continue;
+      for (const key of keys) {
+        if (!obj.byKey.has(key)) continue;
+        const map = ensureColors(state, objId);
+        if (map.get(key) !== hex) {
+          // Re-insert so the newest assignment is last: overpaint layers are
+          // applied in map order and later layers win.
+          map.delete(key);
+          map.set(key, hex);
+          changed++;
+        }
       }
     }
   }
-  if (changed === 0) {
+  // PyMOL's second switch in ExecutiveColor: a target that survived
+  // SelectorGetTmp2Result as a plain name list also sets `CObject::Color`.
+  const objectIds = objectColorTargetIds(state, args.length > 1 ? argText(args[1]) : deep ? 'all' : undefined);
+  let objectsChanged = 0;
+  if (objectIds) {
+    for (const id of objectIds) {
+      if (state.objectColors.get(id) === hex) continue;
+      state.objectColors.set(id, hex);
+      objectsChanged++;
+    }
+  }
+  if (changed === 0 && cleared === 0 && objectsChanged === 0) {
     return {
       status: 'noop',
-      message: `No color changes: ${selectionSize(target.selection)} atoms are already ${rawColor.toLowerCase()} (${hex}).`,
+      message: objectOnly
+        ? `No color changes: ${objectIds?.length ?? 0} object(s) already use the object-level color ${hex}.`
+        : `No color changes: ${selectionSize(target.selection)} atoms are already ${rawColor.toLowerCase()} (${hex}).`,
     };
   }
   ctx.markChanged();
+  const parts: string[] = [];
+  if (!objectOnly) parts.push(`Colored ${changed} atoms ${rawColor.toLowerCase()} (${hex})`);
+  if (objectsChanged > 0) parts.push(`set the object-level color of ${objectsChanged} object${objectsChanged === 1 ? '' : 's'}`);
+  let message = `${parts.join('; ')}.`;
+  if (cleared) message += ` Cleared ${cleared} representation color overrides.`;
+  return { status: 'ok', message };
+}
+
+/**
+ * PyMOL's tail arguments are positional: `color c [, selection [, quiet [, flags]]]`.
+ * MolStudio has no quiet channel, so `quiet` is accepted and ignored; `flags`
+ * is honoured (0x1 = suppress atom coloring, object color only). The
+ * `flags=<n>` keyword form used by `util.cba`/`util.cbh` is accepted too.
+ */
+function parseColorTail(args: string[], command: string): number {
+  let flags = 0;
+  for (let i = 2; i < args.length; i++) {
+    const text = argText(args[i]).trim();
+    const keyword = /^flags\s*=\s*(.*)$/i.exec(text);
+    const value = keyword ? keyword[1].trim() : i === 3 ? text : null;
+    if (value === null) {
+      if (!/^[+-]?\d+$/.test(text)) {
+        throw new Error(`${command}: expected an integer quiet flag, got '${text}'.`);
+      }
+      continue;
+    }
+    if (!/^[+-]?\d+$/.test(value)) {
+      throw new Error(`${command}: expected an integer flags value, got '${value}'.`);
+    }
+    flags = Number.parseInt(value, 10);
+  }
+  return flags;
+}
+
+/** PyMOL name patterns (`WordMatch`): `*` and `?` wildcards, case-insensitive. */
+function namePatternToRegExp(pattern: string): RegExp {
+  let source = '^';
+  for (const ch of pattern) {
+    if (ch === '*') source += '.*';
+    else if (ch === '?') source += '.';
+    else source += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`${source}$`, 'i');
+}
+
+/**
+ * PyMOL only sets the object-level color (`CObject::Color`) when the color
+ * target survives `SelectorGetTmp2Result` as a plain list of names: `color red,
+ * obj1` and `color red, all` set it, while `color red, polymer`, `color red,
+ * (obj1)` and `color red` (default `(all)`) compile to a temporary selection
+ * and only set atom colors. Returns the object ids that take the object color,
+ * or null when the target is a selection expression.
+ */
+function objectColorTargetIds(state: DomainState, label: string | undefined): string[] | null {
+  const text = (label ?? '').trim();
+  if (!text) return null;
+  if (/[()'"/]/.test(text)) return null;
+  const ids: string[] = [];
+  for (const word of text.split(/\s+/)) {
+    if (!word) continue;
+    if (word.toLowerCase() === 'all') {
+      for (const obj of state.objects) if (!ids.includes(obj.id)) ids.push(obj.id);
+      continue;
+    }
+    if (RESERVED_SELECTION_NAMES.has(word.toLowerCase())) return null;
+    if (word.includes('*') || word.includes('?')) {
+      const pattern = namePatternToRegExp(word);
+      const matched = state.objects.filter((obj) => pattern.test(obj.name) || pattern.test(obj.id));
+      if (matched.length === 0) return null;
+      for (const obj of matched) if (!ids.includes(obj.id)) ids.push(obj.id);
+      continue;
+    }
+    const obj = findObjectByName(state, word);
+    // A named selection or an unknown word compiles to a temp selection.
+    if (!obj) return null;
+    if (!ids.includes(obj.id)) ids.push(obj.id);
+  }
+  return ids.length > 0 ? ids : null;
+}
+
+/**
+ * PyMOL `set_object_color`: set only the object-level color
+ * (`CObject::Color`), leaving every atom color and `<rep>_color` override
+ * untouched. `none`, `default` and `-1` clear it (PyMOL maps `-1` to
+ * `cColorDefault`), so uncolored atoms fall back to the representation default.
+ */
+export const setObjectColorHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 2, 2, 'set_object_color <object>, <color|none|-1>');
+  const state = ctx.state;
+  const name = argText(args[0]);
+  if (!name) throw new Error('Usage: set_object_color <object>, <color|none|-1>');
+  const obj = findObjectByName(state, name);
+  if (!obj) throw new Error(`set_object_color: object '${name}' not found.`);
+  const raw = argText(args[1]).trim();
+  const lower = raw.toLowerCase();
+  if (lower === 'none' || lower === 'default' || lower === '-1') {
+    if (!state.objectColors.has(obj.id)) {
+      return {
+        status: 'noop',
+        message: `Object '${obj.name}' has no object-level color to clear.`,
+      };
+    }
+    state.objectColors.delete(obj.id);
+    ctx.markChanged();
+    return {
+      status: 'ok',
+      message: `Cleared the object-level color of '${obj.name}'; uncolored atoms follow the representation default.`,
+    };
+  }
+  const hex = resolveColorHex(raw, state.customColors);
+  if (!hex) {
+    throw new Error(
+      `Unknown color '${raw}'. Use a palette name, #rrggbb, or define one with set_color.`,
+    );
+  }
+  if (state.objectColors.get(obj.id) === hex) {
+    return {
+      status: 'noop',
+      message: `Object '${obj.name}' already has the object-level color ${hex}.`,
+    };
+  }
+  state.objectColors.set(obj.id, hex);
+  ctx.markChanged();
   return {
     status: 'ok',
-    message: `Colored ${changed} atoms ${rawColor.toLowerCase()} (${hex}).`,
+    message: `Object '${obj.name}' now has the object-level color ${hex} (atoms without an atom color inherit it).`,
   };
+};
+
+export const colorHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 4, 'color <color>[, <selection>[, <quiet>[, <flags>]]]');
+  return applyColor(ctx, args, false);
+};
+
+/** PyMOL `color_deep`: unset atom-level `<rep>_color` overrides, then color. */
+export const colorDeepHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 1, 3, 'color_deep <color>[, <selection>[, <quiet>]]');
+  return applyColor(ctx, args, true);
 };
 
 function parseColorSpec(spec: string, custom: Map<string, string>): string {
@@ -767,6 +993,10 @@ export const labelHandler: CommandHandler = (ctx, args) => {
   requireNonEmptyTarget(ctx, { selection: target, label: targetArg, explicit: true }, 'label');
   const formatter = parseLabelFormat(args[1]);
   let changed = 0;
+  // PyMOL's `label` also shows the label representation on those atoms, and
+  // `label …, ""` hides it again; the text itself lives in state.labels.
+  let shown = 0;
+  let hidden = 0;
   for (const [objId, keys] of target) {
     const obj = findObject(state, objId);
     if (!obj) continue;
@@ -791,22 +1021,37 @@ export const labelHandler: CommandHandler = (ctx, args) => {
       if (!atom) continue;
       if (formatter.clear) {
         if (existing?.delete(key)) changed++;
+        if (state.masks.get(objId)?.labels.delete(key)) hidden++;
       } else {
         const text = formatter.format(atom, obj.name);
         if (text === '') {
           if (existing?.delete(key)) changed++;
-        } else if (existing?.get(key) !== text) {
-          ensureLabels(state, objId).set(key, text);
-          changed++;
+          if (state.masks.get(objId)?.labels.delete(key)) hidden++;
+        } else {
+          if (existing?.get(key) !== text) {
+            ensureLabels(state, objId).set(key, text);
+            changed++;
+          }
+          const rec = state.masks.get(objId) ?? ensureMask(state, objId);
+          if (!rec.labels.has(key)) {
+            rec.labels.add(key);
+            shown++;
+          }
         }
       }
     }
     if (existing && existing.size === 0) state.labels.delete(objId);
   }
-  if (changed === 0) {
+  if (changed === 0 && shown === 0 && hidden === 0) {
     return { status: 'noop', message: formatter.clear ? 'No labels to clear.' : 'No label changes.' };
   }
   ctx.markChanged();
+  if (changed === 0) {
+    return {
+      status: 'ok',
+      message: formatter.clear ? `Hid labels on ${hidden} atoms.` : `Showed labels on ${shown} atoms.`,
+    };
+  }
   return {
     status: 'ok',
     message: formatter.clear ? `Cleared labels from ${changed} atoms.` : `Labeled ${changed} atoms.`,

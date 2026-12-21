@@ -1,4 +1,8 @@
-/* Right panel: Objects & Overlays (ASHLC). Width is user-resizable 320–480px. */
+/* Right panel: Objects & overlays (ASHLC). Width is user-resizable 320–480px.
+ *
+ * Rows are flat 28px bands: state is one background step (hover / selected /
+ * popover open) and never a left bar or a shadow. The five PyMOL letters read
+ * as one compact strip at the row end; rep chips are quiet tags under the row. */
 
 .ms-right {
   position: relative;
@@ -16,9 +20,9 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -4px;
+  left: calc(var(--ms-space-1) * -1);
   z-index: 2;
-  width: 8px;
+  width: var(--ms-space-2);
   cursor: col-resize;
   touch-action: none;
 }
@@ -27,22 +31,24 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
-  width: 2px;
+  left: calc((var(--ms-space-2) - var(--ms-tick)) / 2);
+  width: var(--ms-tick);
   background: transparent;
   content: '';
-  transition: background var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
 .ms-right__resizer:focus-visible::after {
   background: var(--ms-accent);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-right__resizer:hover::after {
-  background: var(--ms-accent);
+    background: var(--ms-accent);
+  }
 }
-}
-
 
 .ms-right__resizer:focus-visible {
   outline: none;
@@ -50,32 +56,34 @@
 
 .ms-right--collapsed {
   align-items: center;
-  gap: 12px;
+  gap: var(--ms-space-3);
   width: var(--ms-right-collapsed-w);
-  padding-top: 8px;
+  padding-top: var(--ms-space-2);
 }
 
 .ms-right__collapsed-label {
   color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   user-select: none;
   writing-mode: vertical-rl;
 }
 
+/* Header: a hairline and nothing else. */
 .ms-right__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--ms-space-2);
   flex: none;
-  padding: 4px 8px 4px 12px;
+  min-height: var(--ms-control-h);
+  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-1) var(--ms-space-3);
   border-bottom: 1px solid var(--ms-border-1);
 }
 
 .ms-right__title {
   margin: 0;
-  color: var(--ms-text-2);
+  color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
 }
@@ -83,7 +91,7 @@
 .ms-right__body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 8px 8px 16px;
+  padding: var(--ms-space-2) var(--ms-space-2) var(--ms-space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -97,45 +105,45 @@
   list-style: none;
 }
 
+/* The rep chips hang under their row, indented to the name column. */
 .ms-outliner__item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--ms-space-1);
+}
+
+/* Row metrics live in :where() so the 40px touch targets in base.css keep
+ * winning on coarse pointers without this file repeating them. */
+:where(.ms-outliner__row) {
+  min-height: var(--ms-row-h);
 }
 
 .ms-outliner__row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
-  min-height: 28px;
-  padding: 2px 4px 2px 8px;
+  gap: var(--ms-space-1);
+  padding: 0 var(--ms-space-1) 0 var(--ms-space-2);
   border-radius: var(--ms-radius-sm);
-  transition: background var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition: background var(--ms-dur-fast) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-outliner__row:hover {
-  background: var(--ms-bg-hover);
-}
-}
-
-
-.ms-outliner__row.is-active {
-  background: var(--ms-bg-3);
+    background: var(--ms-bg-hover);
+  }
 }
 
-.ms-outliner__row.is-selected {
-  background: var(--ms-bg-accent-softer);
-  box-shadow: inset 2px 0 0 var(--ms-selection);
-}
-
-.ms-outliner__row.is-partial {
-  box-shadow: inset 2px 0 0 var(--ms-selection);
-}
-
+/* Selected / partially selected / highlighted rows share one quiet fill. */
+.ms-outliner__row.is-selected,
+.ms-outliner__row.is-partial,
 .ms-outliner__row.is-highlighted {
-  background: var(--ms-bg-accent-softer);
-  box-shadow: inset 2px 0 0 var(--ms-accent);
+  background: var(--ms-bg-selected);
+}
+
+/* A row whose letter popover is open is the active surface. */
+.ms-outliner__row.is-active {
+  background: var(--ms-bg-accent-soft);
 }
 
 .ms-outliner__row--hidden .ms-outliner__label,
@@ -145,27 +153,33 @@
 
 .ms-outliner__spacer {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: var(--ms-control-h-sm);
+  height: var(--ms-control-h-sm);
+}
+
+:where(.ms-outliner__eye) {
+  width: var(--ms-control-h-sm);
+  height: var(--ms-control-h-sm);
 }
 
 .ms-outliner__eye {
   display: grid;
   place-items: center;
   flex: none;
-  width: 24px;
-  height: 24px;
   border-radius: var(--ms-radius-xs);
   color: var(--ms-text-3);
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-outliner__eye:hover:not(:disabled) {
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-1);
-}
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-outliner__eye:hover:not(:disabled) {
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+  }
+}
 
 .ms-outliner__eye.is-on {
   color: var(--ms-accent);
@@ -176,69 +190,103 @@
 }
 
 .ms-outliner__sele-dot {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--ms-selection);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ms-selection) 18%, transparent);
 }
 
 .ms-outliner__label {
   flex: 1;
   min-width: 0;
-  padding: 4px 2px;
+  padding: 0 var(--ms-space-1);
   border-radius: var(--ms-radius-xs);
   overflow: hidden;
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
-  line-height: 1.3;
+  font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-snug);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ms-outliner__row.is-selected .ms-outliner__label,
-.ms-outliner__row.is-highlighted .ms-outliner__label {
-  color: var(--ms-accent-strong);
-  font-weight: var(--ms-fw-medium);
+  transition: transform var(--ms-dur) var(--ms-ease);
 }
 
 .ms-outliner__count {
   flex: none;
-  padding: 0 4px;
+  padding: 0 var(--ms-space-1);
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-xs);
+  white-space: nowrap;
+}
+
+/* ---------- ASHLC letter strip ---------- */
+
+/* Five plain letters at the row end: no container, no fill, no ring. State is
+ * one background step on the letter itself. */
+.ms-outliner__letters {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 0;
+}
+
+.ms-outliner__letter {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--ms-space-5);
+  height: var(--ms-space-5);
+  border-radius: var(--ms-radius-xs);
   color: var(--ms-text-3);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
-  white-space: nowrap;
+  font-weight: var(--ms-fw-medium);
+  line-height: 1;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
-  .ms-outliner__label:hover {
+  .ms-outliner__letter:hover:not(:disabled) {
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+  }
+}
+
+.ms-outliner__letter.is-active {
+  background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
 }
+
+.ms-outliner__letter:disabled {
+  color: var(--ms-text-4);
 }
 
-
-.ms-outliner__letter--color {
-  position: relative;
-  width: 26px;
-}
-
+/* The object colour is real data: the one saturated chip in the strip. */
 .ms-outliner__letter--color .ms-outliner__dot {
   position: absolute;
-  top: 50%;
   right: 2px;
+  bottom: 2px;
   width: 5px;
   height: 5px;
-  margin: 0;
   border: 1px solid var(--ms-border-3);
   border-radius: 50%;
-  transform: translateY(-50%);
   pointer-events: none;
 }
 
 .ms-outliner__letter--color .ms-outliner__dot.is-mixed {
   border-color: transparent;
-  background: conic-gradient(var(--ms-selection), var(--ms-ligand), var(--ms-interactions), var(--ms-success), var(--ms-selection));
+  background: conic-gradient(
+    var(--ms-selection),
+    var(--ms-ligand),
+    var(--ms-interactions),
+    var(--ms-success),
+    var(--ms-selection)
+  );
 }
 
 .ms-outliner__letter--color .ms-outliner__dot.is-none {
@@ -246,83 +294,30 @@
   background: transparent;
 }
 
-.ms-outliner__letters {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 0;
-  opacity: 0.72;
-  pointer-events: auto;
-  transition: opacity var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-
-.ms-outliner__letters.is-disabled {
-  opacity: 0.4;
-}
-
-.ms-outliner__row:focus-within .ms-outliner__letters, .ms-outliner__row.is-active .ms-outliner__letters {
-  opacity: 1;
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-outliner__row:hover .ms-outliner__letters {
-  opacity: 1;
-}
-}
-
-
-.ms-outliner__letter {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 24px;
-  border-radius: var(--ms-radius-xs);
-  color: var(--ms-text-3);
-  font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
-  font-weight: var(--ms-fw-medium);
-  line-height: 1;
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-outliner__letter:hover:not(:disabled) {
-  background: var(--ms-bg-4);
-  color: var(--ms-text-1);
-}
-}
-
-
-.ms-outliner__letter.is-active {
-  background: var(--ms-accent);
-  color: var(--ms-accent-ink);
-}
-
-.ms-outliner__letter:disabled {
-  pointer-events: none;
-}
+/* ---------- Representation chips ---------- */
 
 .ms-outliner__reps {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 4px 4px 24px;
+  gap: var(--ms-space-1);
+  padding: 0 0 0 calc(var(--ms-space-2) + var(--ms-control-h-sm) + var(--ms-space-1));
 }
 
 .ms-rep-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 2px 0 4px;
-  border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-bg-2);
+  gap: var(--ms-space-1);
+  height: var(--ms-space-5);
+  padding: 0 var(--ms-space-1);
+  border-radius: var(--ms-radius-xs);
   color: var(--ms-text-2);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
   line-height: 1;
+  white-space: nowrap;
 }
 
 .ms-rep-chip > svg {
-  color: var(--ms-text-2);
+  color: var(--ms-text-3);
 }
 
 .ms-rep-chip__label {
@@ -332,23 +327,28 @@
 .ms-rep-chip__remove {
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
+  width: var(--ms-icon);
+  height: var(--ms-icon);
+  border-radius: var(--ms-radius-xs);
   color: var(--ms-text-3);
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease), transform var(--ms-dur) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-rep-chip__remove:hover {
-  background: var(--ms-bg-danger-soft);
-  color: var(--ms-danger);
-}
+    background: var(--ms-bg-pressed);
+    color: var(--ms-text-1);
+  }
 }
 
+/* ---------- Sections ---------- */
 
 .ms-right__section {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: var(--ms-space-3);
+  padding-top: var(--ms-space-3);
   border-top: 1px solid var(--ms-border-1);
 }
 
@@ -359,16 +359,20 @@
 .ms-section-toggle {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ms-space-1);
   width: 100%;
-  min-height: 28px;
-  padding: 2px 8px;
+  min-height: var(--ms-row-h);
+  padding: 0 var(--ms-space-2);
   border-radius: var(--ms-radius-sm);
-  color: var(--ms-text-2);
+  color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   text-align: left;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-section-toggle:hover {
     background: var(--ms-bg-hover);
@@ -376,29 +380,24 @@
   }
 }
 
-
 .ms-section-toggle__title {
   flex: 1;
   min-width: 0;
 }
 
+/* A plain count — no pill, no fill. */
 .ms-section-toggle__count {
-  padding: 0 8px;
-  border: 1px solid var(--ms-border-2);
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-bg-3);
-  color: var(--ms-text-2);
-  font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
-  line-height: 15px;
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .ms-outliner__empty {
   margin: 0;
-  padding: 2px 8px 4px;
+  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
-  line-height: 1.45;
+  line-height: var(--ms-lh-snug);
 }
 
 .ms-overlay-list {
@@ -455,49 +454,53 @@
   font-size: var(--ms-fs-2xs);
 }
 
+/* ---------- Properties ---------- */
+
 .ms-properties {
   flex: none;
-  padding: 2px 4px 4px;
-  padding-bottom: calc(4px + env(safe-area-inset-bottom));
+  padding: var(--ms-space-1);
+  padding-bottom: calc(var(--ms-space-1) + env(safe-area-inset-bottom));
   border-top: 1px solid var(--ms-border-1);
-  background: var(--ms-bg-1);
 }
 
 .ms-properties__toggle {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 4px;
+  gap: var(--ms-space-1);
   width: 100%;
-  min-height: 36px;
-  padding: 4px 8px;
+  min-height: var(--ms-row-h);
+  padding: 0 var(--ms-space-2);
   border-radius: var(--ms-radius-sm);
-  color: var(--ms-text-2);
+  color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   text-align: left;
-}
-@media (hover: hover) and (pointer: fine) {
-  .ms-properties__toggle:hover {
-  background: var(--ms-bg-hover);
-  color: var(--ms-text-1);
-}
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-properties__toggle:hover {
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+  }
+}
 
 .ms-properties__list {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 4px 12px;
+  gap: var(--ms-space-1) var(--ms-space-3);
   margin: 0;
-  padding: 2px 8px 8px;
+  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
   max-height: min(40vh, 280px);
   overflow-y: auto;
 }
 
 .ms-properties__list dt {
   color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
 }
 
 .ms-properties__list dd {
@@ -505,16 +508,16 @@
   overflow-wrap: anywhere;
   color: var(--ms-text-1);
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
   text-align: right;
 }
 
 /* Row popover internals */
 .ms-menu__note {
-  margin: 2px 8px 4px;
+  margin: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
-  line-height: 1.4;
+  line-height: var(--ms-lh-snug);
 }
 
 .ms-menu__texticon {
@@ -524,76 +527,38 @@
 }
 
 .ms-object-color {
-  padding: 4px 2px;
+  padding: 0;
 }
 
 .ms-rename-form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 2px;
-  padding: 8px 8px 4px;
-  border-top: 1px solid var(--ms-border-1);
+  gap: var(--ms-space-1);
+  padding: var(--ms-space-1) var(--ms-space-1) var(--ms-space-2);
 }
 
 .ms-rename-form .ms-field__label {
-  padding: 0 2px;
+  padding: 0 var(--ms-space-1);
 }
 
 .ms-rename-form .ms-error-text {
-  padding: 0 2px;
+  padding: 0 var(--ms-space-1);
 }
 
-@media (hover: none) {
-  .ms-outliner__letters {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
+/* Touch layout only: sizes stay with base.css, the letters wrap under the
+ * label so every letter keeps its own 40px target. */
 @media (max-width: 640px), (pointer: coarse) {
   .ms-outliner__row {
     flex-wrap: wrap;
-    min-height: 40px;
-    padding: 4px 4px 4px 8px;
-  }
-
-  .ms-outliner__eye,
-  .ms-outliner__spacer {
-    width: 40px;
-    height: 40px;
-  }
-
-  .ms-outliner__label {
-    display: flex;
-    align-items: center;
-    min-height: 40px;
   }
 
   .ms-outliner__letters {
     order: 3;
     flex: 1 0 100%;
-    padding-left: 0;
-    opacity: 1;
-  }
-
-  .ms-outliner__letter {
-    width: 40px;
-    height: 40px;
-    font-size: var(--ms-fs-xs);
-  }
-
-  .ms-outliner__letter--color {
-    width: 40px;
   }
 
   .ms-outliner__reps {
-    padding-left: 48px;
-  }
-
-  .ms-section-toggle,
-  .ms-properties__toggle {
-    min-height: 40px;
+    padding-left: calc(var(--ms-space-2) + var(--ms-space-5) * 2);
   }
 }
 
@@ -606,6 +571,6 @@
     z-index: var(--ms-z-right);
     width: min(340px, 86vw) !important;
     height: auto;
-    box-shadow: var(--ms-shadow-panel);
+    box-shadow: var(--ms-shadow-float);
   }
 }

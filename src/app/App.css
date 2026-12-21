@@ -40,3 +40,74 @@
   min-height: 0;
   overflow: hidden;
 }
+
+/* ---- Flat rows in the owned tool panels -----------------------------------
+ * Recipes, scenes and the superpose readout drew a bordered card per row
+ * inside the already-framed tool panel. A list needs one hairline between
+ * rows, nothing else. Scoped to .ms-tool-panel so these win over the shared
+ * panel primitives without changing any other surface. */
+
+.ms-tool-panel .ms-recipes,
+.ms-tool-panel .ms-p1-list {
+  gap: 0;
+}
+
+.ms-tool-panel .ms-recipe,
+.ms-tool-panel .ms-p1-list__item {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-2) var(--ms-space-1);
+  border: 0;
+  border-radius: var(--ms-radius-sm);
+  background: transparent;
+}
+
+.ms-tool-panel .ms-recipe + .ms-recipe,
+.ms-tool-panel .ms-p1-list__item + .ms-p1-list__item {
+  border-top: 1px solid var(--ms-border-1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-tool-panel .ms-recipe:hover,
+  .ms-tool-panel .ms-p1-list__item:hover {
+    background: var(--ms-bg-hover);
+  }
+}
+
+.ms-tool-panel .ms-recipe__titles,
+.ms-tool-panel .ms-p1-list__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ms-tool-panel .ms-recipe__run,
+.ms-tool-panel .ms-recipe__reason {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+}
+
+.ms-tool-panel .ms-recipe__reason {
+  max-width: 56%;
+}
+
+/* Readout values are a plain two-column grid, not boxed tiles. */
+.ms-tool-panel .ms-p1-stat {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* Selected rows are marked by the fill and the check, never by a second box. */
+.ms-tool-panel .ms-lighting-option.is-active,
+.ms-tool-panel .ms-bg-btn,
+.ms-tool-panel .ms-bg-btn.is-active {
+  border-color: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-tool-panel .ms-bg-btn:hover {
+    border-color: transparent;
+  }
+}

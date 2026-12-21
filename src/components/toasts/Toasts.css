@@ -1,40 +1,90 @@
-/* Toast stack: engine toast + UI transport notice. Sits above the PyMOL> bar. */
+/* Toast stack: engine toast + UI transport notice. Sits above the PyMOL> bar.
+ *
+ * Sonner stacking constants: at most three cards on screen, a 14px step
+ * between them, and every card behind the front one scales by 1 + n·0.05 and
+ * lifts by one step so it peeks over the card in front. Motion is a transition
+ * (interruptible, retargetable), never a keyframe; a dismissed card fades out
+ * before it unmounts. A card is one hairline on white, with a 2px tone tick. */
 
 .ms-toasts {
   position: fixed;
-  right: 14px;
-  bottom: calc(var(--ms-command-h) + 16px);
+  right: var(--ms-space-4);
+  bottom: calc(var(--ms-command-h) + var(--ms-space-4));
   z-index: var(--ms-z-toast);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  max-width: min(380px, calc(100vw - 28px));
+  display: grid;
+  justify-items: end;
+  align-items: end;
+  max-width: min(380px, calc(100vw - var(--ms-space-8)));
   pointer-events: none;
+  --ms-toast-gap: 14px;
+  --ms-toast-scale: 0.05;
 }
 
 .ms-toast {
+  --ms-toast-index: 0;
+  --ms-toast-rise: 0px;
+  position: relative;
+  grid-area: 1 / 1;
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--ms-space-2);
   max-width: 100%;
-  padding: 8px 8px 8px 12px;
+  padding: var(--ms-space-2) var(--ms-space-2) var(--ms-space-2) var(--ms-space-3);
   border: 1px solid var(--ms-border-2);
-  border-left: 3px solid var(--ms-accent);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-bg-3);
-  box-shadow: var(--ms-shadow-float);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-1);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
-  line-height: 1.45;
+  line-height: var(--ms-lh-snug);
   pointer-events: auto;
-  animation: ms-toast-in var(--ms-dur-toast) var(--ms-ease);
+  transform-origin: bottom right;
+  transform: translateY(
+      calc(var(--ms-toast-index) * var(--ms-toast-gap) * -1 + var(--ms-toast-rise))
+    )
+    scale(calc(1 + var(--ms-toast-index) * var(--ms-toast-scale)));
+  transition:
+    opacity var(--ms-dur-toast) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
+}
+
+.ms-toast[data-state='entering'] {
+  opacity: 0;
+  --ms-toast-rise: var(--ms-space-2);
+}
+
+.ms-toast[data-state='leaving'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Tone lives in the ruler tick only; the card stays neutral. */
+.ms-toast::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: var(--ms-tick);
+  border-radius: var(--ms-radius-pill);
+  background: var(--ms-accent);
+}
+
+.ms-toast--error::before {
+  background: var(--ms-danger);
+}
+
+.ms-toast--success::before {
+  background: var(--ms-success);
+}
+
+.ms-toast--warning::before {
+  background: var(--ms-warning);
 }
 
 .ms-toast__icon {
   flex: none;
   margin-top: 1px;
-  color: var(--ms-accent-strong);
+  color: var(--ms-text-3);
 }
 
 .ms-toast__message {
@@ -48,61 +98,12 @@
   margin-top: -2px;
 }
 
-.ms-toast--error {
-  border-left-color: var(--ms-danger);
-}
-
-.ms-toast--error .ms-toast__icon {
-  color: var(--ms-danger);
-}
-
-.ms-toast--success {
-  border-left-color: var(--ms-success);
-}
-
-.ms-toast--success .ms-toast__icon {
-  color: var(--ms-success);
-}
-
-.ms-toast--warning {
-  border-left-color: var(--ms-warning);
-}
-
-.ms-toast--warning .ms-toast__icon {
-  color: var(--ms-warning);
-}
-
-.ms-toast--info {
-  border-left-color: var(--ms-accent);
-}
-
-@keyframes ms-toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @media (max-width: 640px) {
   .ms-toasts {
-    right: 10px;
-    bottom: calc(var(--ms-command-h) + 12px);
-    left: 10px;
-    align-items: stretch;
+    right: var(--ms-space-3);
+    bottom: calc(var(--ms-command-h) + var(--ms-space-3));
+    left: var(--ms-space-3);
+    justify-items: stretch;
     max-width: none;
-  }
-
-  .ms-toast {
-    max-width: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ms-toast {
-    animation: none;
   }
 }

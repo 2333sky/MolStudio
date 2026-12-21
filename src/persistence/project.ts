@@ -16,6 +16,7 @@ import {
 } from '../domain/atoms';
 import {
   REP_KINDS,
+  ensureRepColors,
   type AnalysisResultInternal,
   type DomainCounters,
   type DomainObject,
@@ -59,6 +60,10 @@ export interface ProjectObjectData {
   masks: Partial<Record<RepKind, string[]>>;
   colors: Record<string, string>;
   labels: Record<string, string>;
+  /** Atom-level `<rep>_color` overrides (PyMOL settings), keyed by atom key. */
+  repColors?: Partial<Record<RepKind, Record<string, string>>>;
+  /** PyMOL's object-level color (`CObject::Color`). */
+  objectColor?: string;
   superpose?: SuperposeMetadata;
 }
 
@@ -172,6 +177,10 @@ export function serializeProject(
     for (const [key, hex] of state.colors.get(obj.id) ?? []) colors[key] = hex;
     const labels: Record<string, string> = {};
     for (const [key, text] of state.labels.get(obj.id) ?? []) labels[key] = text;
+    const repColors: Partial<Record<RepKind, Record<string, string>>> = {};
+    for (const [kind, map] of state.repColors.get(obj.id) ?? []) {
+      if (map.size) repColors[kind] = Object.fromEntries(map);
+    }
     return {
       id: obj.id,
       name: obj.name,
@@ -185,6 +194,8 @@ export function serializeProject(
       masks: masksByObject.get(obj.id) ?? {},
       colors,
       labels,
+      ...(Object.keys(repColors).length ? { repColors } : {}),
+      ...(state.objectColors.has(obj.id) ? { objectColor: state.objectColors.get(obj.id) as string } : {}),
       ...(obj.superpose ? { superpose: obj.superpose } : {}),
     };
   });
@@ -241,6 +252,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function fail(message: string): never {
   throw new Error(`Invalid project file: ${message}`);
+}
+
+/** Parse an optional `<rep>_color` override map (rep kind → atom key → hex). */
+function parseRepColors(
+  raw: unknown,
+  where: string,
+): Partial<Record<RepKind, Record<string, string>>> | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) fail(`${where} must be an object`);
+  const out: Partial<Record<RepKind, Record<string, string>>> = {};
+  for (const kind of REP_KINDS) {
+    const mapRaw = raw[kind];
+    if (mapRaw === undefined) continue;
+    if (!isRecord(mapRaw)) fail(`${where}.${kind} must be an object`);
+    const map: Record<string, string> = {};
+    for (const [key, value] of Object.entries(mapRaw)) {
+      if (typeof value !== 'string') fail(`${where}.${kind}.${key} must be a string`);
+      map[key] = value;
+    }
+    out[kind] = map;
+  }
+  return out;
 }
 
 function requireString(rec: Record<string, unknown>, key: string, where: string): string {
@@ -350,13 +383,9 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
     const objects: Record<string, SceneObjectStyle> = {};
     for (const [objectId, styleRaw] of Object.entries(entry.objects)) {
       if (!isRecord(styleRaw)) fail(`${where}.objects.${objectId} must be an object`);
-      const masks: Record<RepKind, string[]> = {
-        cartoon: [],
-        sticks: [],
-        spheres: [],
-        surface: [],
-        lines: [],
-      };
+      const masks = Object.fromEntries(
+        REP_KINDS.map((kind) => [kind, [] as string[]]),
+      ) as Record<RepKind, string[]>;
       if (styleRaw.masks !== undefined) {
         if (!isRecord(styleRaw.masks)) fail(`${where}.objects.${objectId}.masks must be an object`);
         for (const kind of REP_KINDS) {
@@ -376,7 +405,15 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
       if (isRecord(styleRaw.labels)) {
         for (const [k, v] of Object.entries(styleRaw.labels)) if (typeof v === 'string') labels[k] = v;
       }
-      objects[objectId] = { visible: styleRaw.visible !== false, masks, colors, labels };
+      const repColors = parseRepColors(styleRaw.repColors, `${where}.objects.${objectId}.repColors`);
+      objects[objectId] = {
+        visible: styleRaw.visible !== false,
+        masks,
+        colors,
+        labels,
+        ...(repColors ? { repColors } : {}),
+        ...(typeof styleRaw.objectColor === 'string' ? { objectColor: styleRaw.objectColor } : {}),
+      };
     }
     return { id, name, createdAt, camera, cameraMode, clipping, stickRadius, lighting, objects };
   });
@@ -437,6 +474,7 @@ export function parseProjectJson(text: string): ProjectFile {
         labels[k] = v;
       }
     }
+    const repColors = parseRepColors(entry.repColors, `${where}.repColors`);
     return {
       id: requireString(entry, 'id', where),
       name: requireString(entry, 'name', where),
@@ -450,6 +488,8 @@ export function parseProjectJson(text: string): ProjectFile {
       masks,
       colors,
       labels,
+      ...(repColors ? { repColors } : {}),
+      ...(typeof entry.objectColor === 'string' ? { objectColor: entry.objectColor } : {}),
       ...(entry.superpose !== undefined
         ? (() => {
             const superpose = normalizeStoredSuperpose(entry.superpose);
@@ -679,13 +719,9 @@ function buildMasks(
   objectId: string,
   validKeys: Map<string, Set<string>>,
 ): Record<RepKind, Set<string>> {
-  const rec: Record<RepKind, Set<string>> = {
-    cartoon: new Set(),
-    sticks: new Set(),
-    spheres: new Set(),
-    surface: new Set(),
-    lines: new Set(),
-  };
+  const rec = Object.fromEntries(
+    REP_KINDS.map((kind) => [kind, new Set<string>()]),
+  ) as Record<RepKind, Set<string>>;
   const data = file.objects.find((o) => o.id === objectId);
   if (!data) return rec;
   const live = validKeys.get(objectId) ?? new Set();
@@ -745,6 +781,8 @@ export function buildDomainFromProject(
     currentSelection: pruneSelection(entriesToSelection(file.currentSelection)),
     masks: new Map(),
     colors: new Map(),
+    repColors: new Map(),
+    objectColors: new Map(),
     objectVisible: new Map(),
     labels: new Map(),
     measurements: [],
@@ -777,6 +815,7 @@ export function buildDomainFromProject(
     const rec = buildMasks(file, data.id, liveKeys);
     const hasAny = REP_KINDS.some((k) => rec[k].size > 0);
     if (hasAny || file.objects.length === 0) state.masks.set(data.id, rec);
+    if (data.objectColor) state.objectColors.set(data.id, data.objectColor);
     if (Object.keys(data.colors).length) {
       const colors = new Map<string, string>();
       for (const [key, hex] of Object.entries(data.colors)) if (live.has(key)) colors.set(key, hex);
@@ -786,6 +825,14 @@ export function buildDomainFromProject(
       const labels = new Map<string, string>();
       for (const [key, text] of Object.entries(data.labels)) if (live.has(key)) labels.set(key, text);
       if (labels.size) state.labels.set(data.id, labels);
+    }
+    for (const kind of REP_KINDS) {
+      const overrides = data.repColors?.[kind];
+      if (!overrides) continue;
+      const entries = Object.entries(overrides).filter(([key]) => live.has(key));
+      if (!entries.length) continue;
+      const map = ensureRepColors(state, data.id, kind);
+      for (const [key, hex] of entries) map.set(key, hex);
     }
   }
   for (const scene of file.scenes ?? []) {
@@ -801,7 +848,21 @@ export function buildDomainFromProject(
       for (const [key, value] of Object.entries(style.colors)) if (live.has(key)) colors[key] = value;
       const labels: Record<string, string> = {};
       for (const [key, value] of Object.entries(style.labels)) if (live.has(key)) labels[key] = value;
-      objectsStyle[objectId] = { visible: style.visible, masks, colors, labels };
+      const repColors: Partial<Record<RepKind, Record<string, string>>> = {};
+      for (const kind of REP_KINDS) {
+        const overrides = style.repColors?.[kind];
+        if (!overrides) continue;
+        const entries = Object.entries(overrides).filter(([key]) => live.has(key));
+        if (entries.length) repColors[kind] = Object.fromEntries(entries);
+      }
+      objectsStyle[objectId] = {
+        visible: style.visible,
+        masks,
+        colors,
+        labels,
+        ...(Object.keys(repColors).length ? { repColors } : {}),
+        ...(style.objectColor ? { objectColor: style.objectColor } : {}),
+      };
     }
     state.scenes.push(
       cloneScene({

@@ -23,6 +23,10 @@ export interface SceneObjectStyle {
   masks: Record<RepKind, string[]>;
   colors: Record<string, string>;
   labels: Record<string, string>;
+  /** Atom-level `<rep>_color` overrides (absent means "follow atom colors"). */
+  repColors?: Partial<Record<RepKind, Record<string, string>>>;
+  /** PyMOL's object-level color (absent means "no object color"). */
+  objectColor?: string;
 }
 
 export interface SceneRecord {
@@ -68,6 +72,14 @@ export function cloneScene(scene: SceneRecord): SceneRecord {
           masks: Object.fromEntries(REP_KINDS.map((kind) => [kind, [...(style.masks[kind] ?? [])]])) as Record<RepKind, string[]>,
           colors: { ...style.colors },
           labels: { ...style.labels },
+          ...(style.repColors
+            ? {
+                repColors: Object.fromEntries(
+                  Object.entries(style.repColors).map(([kind, map]) => [kind, { ...(map ?? {}) }]),
+                ) as Partial<Record<RepKind, Record<string, string>>>,
+              }
+            : {}),
+          ...(style.objectColor ? { objectColor: style.objectColor } : {}),
         },
       ]),
     ),
@@ -161,15 +173,16 @@ function normalizeSceneStyle(value: unknown): SceneObjectStyle {
   const raw = value as Partial<SceneObjectStyle>;
   if (typeof raw.visible !== 'boolean') throw new Error('Scene file object visibility is invalid.');
   if (!raw.masks || typeof raw.masks !== 'object') throw new Error('Scene file representation masks are invalid.');
-  const masks = Object.fromEntries(
-    REP_KINDS.map((kind) => {
-      const list = (raw.masks as Record<string, unknown>)[kind];
-      if (!Array.isArray(list) || list.some((k) => typeof k !== 'string')) {
-        throw new Error(`Scene file mask for "${kind}" is invalid.`);
-      }
-      return [kind, [...(list as string[])]];
-    }),
-  ) as Record<RepKind, string[]>;
+  // Keep exactly the mask keys the file carries. The file checksum is computed over
+  // this normalized payload, so injecting a key for a representation added after the
+  // file was written (or dropping an unknown one) would make older files fail to load.
+  const masks = {} as Record<RepKind, string[]>;
+  for (const [kind, list] of Object.entries(raw.masks as Record<string, unknown>)) {
+    if (!Array.isArray(list) || list.some((k) => typeof k !== 'string')) {
+      throw new Error(`Scene file mask for "${kind}" is invalid.`);
+    }
+    masks[kind as RepKind] = [...(list as string[])];
+  }
   const asStringRecord = (input: unknown, label: string): Record<string, string> => {
     if (input === undefined) return {};
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(`Scene file ${label} is invalid.`);
@@ -180,11 +193,24 @@ function normalizeSceneStyle(value: unknown): SceneObjectStyle {
     }
     return out;
   };
+  let repColors: Partial<Record<RepKind, Record<string, string>>> | undefined;
+  if (raw.repColors !== undefined) {
+    if (!raw.repColors || typeof raw.repColors !== 'object' || Array.isArray(raw.repColors)) {
+      throw new Error('Scene file representation colors are invalid.');
+    }
+    repColors = {};
+    for (const [kind, map] of Object.entries(raw.repColors as Record<string, unknown>)) {
+      if (!REP_KINDS.includes(kind as RepKind)) continue;
+      repColors[kind as RepKind] = asStringRecord(map, `repColors.${kind}`);
+    }
+  }
   return {
     visible: raw.visible,
     masks,
     colors: asStringRecord(raw.colors, 'colors'),
     labels: asStringRecord(raw.labels, 'labels'),
+    ...(repColors ? { repColors } : {}),
+    ...(typeof raw.objectColor === 'string' ? { objectColor: raw.objectColor } : {}),
   };
 }
 

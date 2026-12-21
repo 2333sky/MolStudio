@@ -16,8 +16,10 @@ export function NoRepsHint() {
   const hasVisibleRep = outliner.some(
     (row) => row.kind === 'object' && row.visible && row.activeReps.length > 0,
   );
+  // A visible overlay (measurement, interactions, pocket…) already draws in 3D.
+  const hasVisibleOverlay = useStudio((state) => state.overlays.some((overlay) => overlay.visible));
 
-  if (!viewerReady || objectCount === 0 || hasVisibleRep) return null;
+  if (!viewerReady || objectCount === 0 || hasVisibleRep || hasVisibleOverlay) return null;
 
   return (
     <div className="ms-viewport__noreps">
@@ -27,13 +29,10 @@ export function NoRepsHint() {
         </span>
         <div className="ms-noreps__copy" role="status" aria-live="polite">
           <p className="ms-noreps__title">Nothing shown yet</p>
-          <p className="ms-noreps__text">
-            Run <code>show cartoon, polymer</code> or pick a Recipe to display this structure.
-          </p>
         </div>
         <button
           type="button"
-          className="ms-btn ms-btn--primary ms-btn--sm ms-noreps__action"
+          className="ms-btn ms-btn--primary ms-noreps__action"
           data-testid="no-reps-show"
           onClick={() => {
             void reportOutcome(

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Camera, Image as ImageIcon, LoaderCircle } from 'lucide-react';
+import { Camera, LoaderCircle } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { classNames, ensurePngExtension } from '@/app/format';
 import { useUiStore } from '@/app/uiStore';
@@ -23,7 +23,6 @@ function CaptureDialogInner() {
   const objects = useStudio((s) => s.objects);
   const viewerReady = useStudio((s) => s.viewerReady);
   const projectName = useStudio((s) => s.project.name);
-  const lightingPreset = useStudio((s) => s.lighting.preset);
   const [filename, setFilename] = useState(() => defaultCaptureName(projectName));
   const [scale, setScale] = useState<CaptureScale>(1);
   const [background, setBackground] = useState<CaptureBackground>('current');
@@ -42,11 +41,11 @@ function CaptureDialogInner() {
     if (running) return;
     const trimmed = filename.trim();
     if (!trimmed) {
-      setError('Enter a file name for the PNG capture.');
+      setError('Enter a file name.');
       return;
     }
     if (!viewerReady) {
-      setError('The 3D viewer is not ready yet.');
+      setError('The viewer is not ready yet.');
       return;
     }
     setError(null);
@@ -88,13 +87,12 @@ function CaptureDialogInner() {
   );
 
   let blocker: string | null = null;
-  if (objects.length === 0) blocker = 'Load a structure first — capture exports the live 3D viewport.';
-  else if (!viewerReady) blocker = 'The 3D viewer is still starting; capture is enabled once it is ready.';
+  if (objects.length === 0) blocker = 'Load a structure first.';
+  else if (!viewerReady) blocker = 'The viewer is still starting.';
 
   return (
     <Modal
       title="Capture PNG"
-      subtitle="Export the current viewport as an image"
       onClose={close}
       width={460}
       className="ms-capture-modal"
@@ -120,9 +118,6 @@ function CaptureDialogInner() {
               if (error) setError(null);
             }}
           />
-          <span className="ms-hint">
-            Output: <span className="ms-mono">{ensurePngExtension(filename.trim() || 'molstudio-capture')}</span>
-          </span>
         </label>
 
         <div className="ms-capture__grid">
@@ -135,9 +130,9 @@ function CaptureDialogInner() {
               disabled={running}
               onChange={(event) => setScale(Number(event.target.value) as CaptureScale)}
             >
-              <option value={1}>1× · viewport pixels</option>
-              <option value={2}>2× · HiDPI</option>
-              <option value={4}>4× · print</option>
+              <option value={1}>1×</option>
+              <option value={2}>2×</option>
+              <option value={4}>4×</option>
             </select>
           </label>
           <label className="ms-field" htmlFor="ms-capture-background">
@@ -153,14 +148,6 @@ function CaptureDialogInner() {
               <option value="white">White</option>
             </select>
           </label>
-        </div>
-
-        <div className="ms-capture__note">
-          <ImageIcon size={16} aria-hidden="true" />
-          <p>
-            Exports the live Mol* viewport as PNG. The current selection, overlays, camera and
-            lighting preset (<span className="ms-mono">{lightingPreset}</span>) stay unchanged.
-          </p>
         </div>
 
         {blocker ? <p className="ms-hint ms-capture__blocker">{blocker}</p> : null}

@@ -4,15 +4,11 @@ import {
   getState,
   loadStructure,
   openApp,
-  openPanel,
   runCommand,
   runScript,
 } from './helpers';
 
-const builder = (page: import('@playwright/test').Page) =>
-  page.getByTestId('selection-builder');
-
-test.describe('stage 3 right panel and selection builder', () => {
+test.describe('stage 3 right panel outliner', () => {
   test('outliner lists only all, object rows, (sele) and named selections', async ({ page }) => {
     await openApp(page);
 
@@ -90,177 +86,12 @@ test.describe('stage 3 right panel and selection builder', () => {
     await page.keyboard.press('Escape');
     await expect(actions).toBeHidden();
   });
-
-  test('selection builder preview matches HUD, outliner, sequence and chain chips', async ({ page }) => {
-    await openApp(page);
-    await loadStructure(page);
-    await openPanel(page, 'pick');
-
-    const builderRoot = builder(page);
-    await expect(builderRoot).toBeVisible();
-
-    // Empty state.
-    const preview = page.getByTestId('builder-preview');
-    const apply = page.getByTestId('builder-apply');
-    const save = page.getByTestId('builder-save');
-    await expect(preview).toContainText('Preview');
-    await expect(builderRoot).toContainText('Add at least one condition to preview.');
-    await expect(page.getByTestId('builder-expression')).toHaveText('—');
-    await expect(apply).toBeDisabled();
-    await expect(save).toBeDisabled();
-
-    // Fill a clause and wait for the debounced preview.
-    const clause0 = page.getByTestId('builder-clause-0');
-    await clause0.locator('[data-builder-field="resn"]').fill('MK1');
-    await expect(preview).toContainText('1 res · 45 atoms');
-    await expect(page.getByTestId('builder-expression')).toContainText('resn "MK1"');
-    await expect(apply).toBeEnabled();
-    await expect(save).toBeEnabled();
-
-    // Apply produces one undoable change and syncs outliner, sequence and chain chips.
-    await apply.click();
-    await expect.poll(async () => (await getState(page)).selection).toEqual({
-      atomCount: 45,
-      residueCount: 1,
-    });
-    const outlinerSelection = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
-    await expect(outlinerSelection).toBeVisible();
-    await expect(outlinerSelection.getByTestId('sele-count')).toHaveText('1 res · 45 atoms');
-    await expect(outlinerSelection).toHaveClass(/is-selected/);
-    await expect(outlinerSelection).toContainText('(sele)');
-
-    const seqBar = page.getByTestId('sequence-bar');
-    await expect(seqBar.locator('.ms-seq__selection')).toContainText('(sele) 1 res · 45 atoms');
-    const chainB = seqBar.locator('.ms-seq__chain').filter({ hasText: /^B$/ });
-    const chainA = seqBar.locator('.ms-seq__chain').filter({ hasText: /^A$/ });
-    await expect(chainB).toHaveAttribute('aria-pressed', 'true');
-    await expect(chainB).toHaveAttribute(
-      'title',
-      /^Chain B · \d+\/\d+ atoms selected — click to replace, Ctrl\/Cmd\+click to add$/,
-    );
-    await expect(chainA).toHaveAttribute('aria-pressed', 'false');
-    await expect(chainA).toHaveAttribute('title', /^Chain A · \d+ atoms — click to select, Ctrl\/Cmd\+click to add$/);
-
-    // One undo reverts the whole apply.
-    await page.getByRole('button', { name: 'Undo' }).click();
-    await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-    await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
-    await expect(chainB).toHaveAttribute('aria-pressed', 'false');
-    await expect(seqBar.locator('.ms-seq__selection')).toHaveCount(0);
-
-    // Undo is an outside click, so the pinned builder panel closes (§4.2) and
-    // reopens with a fresh draft. Clearing from the pick panel's own button
-    // keeps it open so the filled clauses and preview survive the change.
-    await expect(page.getByTestId('tool-panel-host')).toBeHidden();
-    await openPanel(page, 'pick');
-    await expect(builder(page)).toBeVisible();
-    await page.getByTestId('builder-clause-0').locator('[data-builder-field="resn"]').fill('MK1');
-    await expect(preview).toContainText('1 res · 45 atoms');
-    await apply.click();
-    await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(45);
-    await page.getByTestId('tool-panel-host').getByRole('button', { name: 'Clear selection' }).click();
-    await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(0);
-    await expect(page.locator('[data-testid="outliner-row"][data-row-id="sele"]')).toHaveCount(0);
-    await expect(chainB).toHaveAttribute('aria-pressed', 'false');
-    await expect(seqBar.locator('.ms-seq__selection')).toHaveCount(0);
-    await expect(preview).toContainText('1 res · 45 atoms');
-
-    // Save as named selection keeps the current selection untouched.
-    await apply.click();
-    await expect.poll(async () => (await getState(page)).selection).toEqual({
-      atomCount: 45,
-      residueCount: 1,
-    });
-    const beforeSave = (await getState(page)).selection;
-
-    await save.click();
-    const saveForm = page.getByTestId('builder-save-form');
-    await expect(saveForm).toBeVisible();
-    await expect(page.getByTestId('builder-name')).toBeFocused();
-    await page.getByTestId('builder-save-submit').click();
-    await expect(saveForm).toContainText('Enter a name for the selection.');
-    await expect(page.getByTestId('builder-name')).toHaveAttribute('aria-invalid', 'true');
-
-    await page.getByTestId('builder-name').fill('builder_lig');
-    await page.getByTestId('builder-save-submit').click();
-    await expect(saveForm).toBeHidden();
-    await expect
-      .poll(async () => {
-        const named = (await getState(page)).namedSelections.find((n) => n.name === 'builder_lig');
-        return named ? { atomCount: named.atomCount, residueCount: named.residueCount } : null;
-      })
-      .toEqual({ atomCount: 45, residueCount: 1 });
-    expect((await getState(page)).selection).toEqual(beforeSave);
-    await expect(
-      page.locator('[data-testid="outliner-row"][data-row-kind="named-selection"]').filter({
-        hasText: 'builder_lig',
-      }),
-    ).toHaveCount(1);
-  });
-
-  test('selection builder empty, zero-match and syntax-error states', async ({ page }) => {
-    await openApp(page);
-    await loadStructure(page);
-    await openPanel(page, 'pick');
-    const builderRoot = builder(page);
-    const preview = page.getByTestId('builder-preview');
-    const apply = page.getByTestId('builder-apply');
-    const save = page.getByTestId('builder-save');
-
-    // Zero matches shows a warning count and disables Apply/Save.
-    const clause0 = page.getByTestId('builder-clause-0');
-    await clause0.locator('[data-builder-field="resn"]').fill('NOPE');
-    await expect(preview).toContainText('0 res · 0 atoms');
-    await expect(builderRoot).toContainText('No atoms match these conditions.');
-    await expect(apply).toBeDisabled();
-    await expect(save).toBeDisabled();
-
-    // Invalid residue input surfaces the domain error message and marks the field.
-    const resiInput = clause0.locator('[data-builder-field="resi"]');
-    await clause0.locator('[data-builder-field="resn"]').fill('');
-    await resiInput.fill('abc');
-    await expect(page.getByTestId('builder-error')).toContainText("Invalid residue input 'abc'.");
-    await expect(resiInput).toHaveAttribute('aria-invalid', 'true');
-    await expect(apply).toBeDisabled();
-    await expect(save).toBeDisabled();
-    await expect(preview).not.toContainText('res ·');
-
-    // Fixing the input clears the error and re-enables Apply.
-    await resiInput.fill('25');
-    await expect(page.getByTestId('builder-error')).toHaveCount(0);
-    await expect(apply).toBeEnabled();
-    await expect(page.getByTestId('builder-expression')).toContainText('resi 25');
-
-    // Connector / NOT / remove and focus routing between clauses.
-    await page.getByTestId('builder-add-clause').click();
-    await expect(page.getByTestId('builder-clause-1')).toBeVisible();
-    await expect(page.getByTestId('builder-connector-1')).toBeVisible();
-    await page.getByTestId('builder-clause-1').locator('[data-builder-field="resn"]').fill('ASP');
-    await expect(page.getByTestId('builder-expression')).toContainText(' and ');
-    await page.getByTestId('builder-negate-1').click();
-    await expect(page.getByTestId('builder-negate-1')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('builder-expression')).toContainText('not (');
-    await page.getByTestId('builder-connector-1').selectOption('or');
-    await expect(page.getByTestId('builder-expression')).toContainText(' or ');
-
-    await page.getByTestId('builder-remove-1').click();
-    await expect(page.getByTestId('builder-clause-1')).toHaveCount(0);
-    await expect(page.getByTestId('builder-add-clause')).toBeFocused();
-
-    // Soft cap: 8 clauses.
-    for (let i = 1; i < 8; i += 1) {
-      await page.getByTestId('builder-add-clause').click();
-    }
-    await expect(page.getByTestId('builder-clause-7')).toBeVisible();
-    await expect(page.getByTestId('builder-add-clause')).toBeDisabled();
-    await expect(builderRoot).toContainText('Up to 8 conditions.');
-  });
 });
 
 test.describe('stage 3 responsive touch layout', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('390px: touch targets, builder fields and chain chips fit without overflow', async ({ page }) => {
+  test('390px: touch targets, outliner rows and chain chips fit without overflow', async ({ page }) => {
     await openApp(page);
     await loadStructure(page);
 
@@ -287,18 +118,25 @@ test.describe('stage 3 responsive touch layout', () => {
     expect(letterBox.y).toBeGreaterThanOrEqual(labelBox.y + labelBox.height - 1);
     await page.getByRole('button', { name: 'Collapse Objects & overlays panel' }).click();
 
-    // The pick panel and its builder stay inside the 390px viewport.
-    await openPanel(page, 'pick');
-    const builderRoot = page.getByTestId('selection-builder');
-    await expect(builderRoot).toBeVisible();
-    const panelBox = (await page.getByTestId('tool-panel-host').boundingBox())!;
+    // The expanded panel and its remaining controls stay inside the 390px viewport.
+    await page.getByRole('button', { name: 'Expand Objects & overlays panel' }).click();
+    await expect(page.getByTestId('right-panel')).toBeVisible();
+    const panelBox = (await page.getByTestId('right-panel').boundingBox())!;
     expect(panelBox.x).toBeGreaterThanOrEqual(0);
     expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(391);
-    const builderBox = (await builderRoot.boundingBox())!;
-    expect(builderBox.x).toBeGreaterThanOrEqual(0);
-    expect(builderBox.x + builderBox.width).toBeLessThanOrEqual(391);
-    const resiBox = (await page.locator('[data-builder-field="resi"]').first().boundingBox())!;
-    expect(resiBox.width).toBeGreaterThanOrEqual(100);
-    expect(resiBox.x + resiBox.width).toBeLessThanOrEqual(391);
+
+    const eyeBox = (await objectRow.locator('.ms-outliner__eye').boundingBox())!;
+    expect(eyeBox.width).toBeGreaterThanOrEqual(40);
+    expect(eyeBox.height).toBeGreaterThanOrEqual(40);
+
+    const resultsBox = (await page.getByTestId('results-toggle').boundingBox())!;
+    expect(resultsBox.height).toBeGreaterThanOrEqual(40);
+    expect(resultsBox.x).toBeGreaterThanOrEqual(0);
+    expect(resultsBox.x + resultsBox.width).toBeLessThanOrEqual(391);
+
+    const propertiesBox = (await page.getByTestId('properties-toggle').boundingBox())!;
+    expect(propertiesBox.height).toBeGreaterThanOrEqual(40);
+    expect(propertiesBox.x).toBeGreaterThanOrEqual(0);
+    expect(propertiesBox.x + propertiesBox.width).toBeLessThanOrEqual(391);
   });
 });

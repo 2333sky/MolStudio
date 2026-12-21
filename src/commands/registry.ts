@@ -9,6 +9,7 @@ import {
 import {
   bgColorHandler,
   centerHandler,
+  colorDeepHandler,
   colorHandler,
   countAtomsHandler,
   deleteHandler,
@@ -22,6 +23,7 @@ import {
   selectHandler,
   setColorHandler,
   setNameHandler,
+  setObjectColorHandler,
   showAsHandler,
   showHandler,
   styleHandler,
@@ -103,7 +105,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'show',
-    usage: 'show <cartoon|sticks|spheres|surface|lines>[, <selection>]',
+    usage: 'show <cartoon|sticks|spheres|surface|lines|ribbon|labels|dots|mesh>[, <selection>]',
     summary: 'Add a representation to the mask for the selected atoms (union; idempotent).',
     compatibility: 'approximate',
     phase: 'p0',
@@ -135,11 +137,21 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'color',
-    usage: 'color <color>[, <selection>]',
-    summary: 'Color atoms (palette name, custom set_color name, or #rrggbb; latest assignment wins).',
+    usage: 'color <color|theme>[, <selection>]',
+    summary:
+      'Color atoms (palette name, custom set_color name, #rrggbb, or a theme: chain, element, ss, bfactor, plddt, spectrum, segi, auto, area_molecular, area_solvent; latest assignment wins). A plain object-name or `all` target also sets the object-level color; a trailing flags argument (0x1) sets only the object color.',
     compatibility: 'exact',
     phase: 'p0',
     handler: colorHandler,
+  },
+  {
+    name: 'color_deep',
+    usage: 'color_deep <color|theme>[, <selection>]',
+    summary:
+      'Like color, but first clears the atom-level <rep>_color overrides on the selection so every representation shows the new atom color. A plain object-name or `all` target (the default) also sets the object-level color.',
+    compatibility: 'exact',
+    phase: 'p0',
+    handler: colorDeepHandler,
   },
   {
     name: 'set_color',
@@ -148,6 +160,15 @@ export const COMMAND_SPECS: CommandSpec[] = [
     compatibility: 'approximate',
     phase: 'p0',
     handler: setColorHandler,
+  },
+  {
+    name: 'set_object_color',
+    usage: 'set_object_color <object>, <color|none|-1>',
+    summary:
+      "Set only the object's PyMOL object-level color (CObject::Color): atoms without an atom color inherit it, atom colors and <rep>_color overrides still win. `none`/`-1`/`default` clears it.",
+    compatibility: 'approximate',
+    phase: 'p0',
+    handler: setObjectColorHandler,
   },
   {
     name: 'zoom',
@@ -316,16 +337,18 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'set',
-    usage: 'set <stick_radius|orthoscopic|bg_rgb>, <value>',
-    summary: 'Set a whitelisted global PyMOL setting: stick_radius (0.02–3 Å), orthoscopic (on/off) or bg_rgb ([r, g, b] in 0..1). Other settings and per-selection scope are rejected.',
+    usage: 'set <stick_radius|orthoscopic|bg_rgb>, <value> | set <cartoon_color|stick_color|sphere_color|surface_color|line_color|ribbon_color|label_color|dot_color|mesh_color>, <color|-1>[, <selection>]',
+    summary:
+      'Set a whitelisted global PyMOL setting (stick_radius 0.02–3 Å, orthoscopic on/off, bg_rgb [r, g, b] in 0..1) or an atom-level <rep>_color override, which makes that representation ignore the atom color on the selected atoms (-1 follows atom colors).',
     compatibility: 'approximate',
     phase: 'p1',
     handler: setHandler,
   },
   {
     name: 'unset',
-    usage: 'unset <stick_radius|orthoscopic|bg_rgb>',
-    summary: 'Reset one whitelisted setting to its default (stick_radius 0.2, orthoscopic off, bg_rgb [1, 1, 1]).',
+    usage: 'unset <stick_radius|orthoscopic|bg_rgb> | unset <cartoon_color|stick_color|sphere_color|surface_color|line_color|ribbon_color|label_color|dot_color|mesh_color>[, <selection>]',
+    summary:
+      'Reset one whitelisted setting to its default (stick_radius 0.2, orthoscopic off, bg_rgb [1, 1, 1]) or drop a <rep>_color override so the representation follows atom colors again.',
     compatibility: 'approximate',
     phase: 'p1',
     handler: unsetHandler,

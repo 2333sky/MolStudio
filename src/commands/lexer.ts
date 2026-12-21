@@ -1,5 +1,14 @@
 /** Command lexing helpers: comments, statements and top-level comma splitting. */
 
+/**
+ * `#` starts a comment unless it opens a `#rgb` / `#rrggbb` color literal in
+ * argument position — the color syntax the command handlers accept.
+ */
+function isHexColorAt(line: string, index: number): boolean {
+  if (index > 0 && !/[\s,([{]/.test(line[index - 1])) return false;
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})(?![0-9a-zA-Z_])/.test(line.slice(index));
+}
+
 export function stripComment(line: string): string {
   let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
@@ -16,7 +25,7 @@ export function stripComment(line: string): string {
       quote = ch;
       continue;
     }
-    if (ch === '#') return line.slice(0, i);
+    if (ch === '#' && !isHexColorAt(line, i)) return line.slice(0, i);
   }
   return line;
 }
@@ -57,7 +66,7 @@ function splitLineStatements(raw: string): { text: string; offset: number }[] {
       quote = ch;
       continue;
     }
-    if (ch === '#') {
+    if (ch === '#' && !isHexColorAt(raw, i)) {
       // Rest of the line is a comment; terminate the current statement.
       push(start, i);
       return out;

@@ -640,7 +640,9 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     color: '#be185d',
     ligand: cloneSelection(ligand),
     cutoff: effectiveCutoff,
-    showLabels: false,
+    // Distances are the point of the overlay, so they are drawn as soon as the
+    // interactions appear; the results card toggle still hides them on demand.
+    showLabels: true,
   });
   const countsText = Object.entries(counts)
     .map(([k, v]) => `${k}: ${v}`)

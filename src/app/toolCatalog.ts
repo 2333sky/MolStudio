@@ -1,15 +1,19 @@
 import {
+  Box,
+  Camera,
   CheckCircle2,
+  Circle,
   Dna,
   Droplets,
   Ellipsis,
   Grid3x3,
+  Hexagon,
   Layers2,
   LineChart,
+  Link2,
   List,
   MousePointer2,
   Network,
-  PanelsTopLeft,
   Ruler,
   Scissors,
   Search,
@@ -20,7 +24,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import type { OverlayInfo, ToolId } from '@/domain/types';
+import type { OverlayInfo, PickGranularity, ToolId } from '@/domain/types';
 
 export type ToolPhase = 'P0' | 'P1' | 'P2' | 'P3';
 export type ToolAvailability = 'available' | 'unimplemented';
@@ -43,13 +47,34 @@ export interface ToolMeta {
   keywords?: string[];
 }
 
+/** Pick granularity, shared by the Pick panel and the rail's Pick glyph. */
+export const PICK_GRANULARITIES: PickGranularity[] = ['atom', 'residue', 'chain', 'object'];
+
+export const PICK_GRANULARITY_LABEL: Record<PickGranularity, string> = {
+  atom: 'Atom',
+  residue: 'Residue',
+  chain: 'Chain',
+  object: 'Object',
+};
+
+/**
+ * One small glyph per granularity. The rail draws it as a badge on the pointer
+ * so the current mode reads without a single word of text.
+ */
+export const PICK_GRANULARITY_ICON: Record<PickGranularity, LucideIcon> = {
+  atom: Circle,
+  residue: Hexagon,
+  chain: Link2,
+  object: Box,
+};
+
 export const RAIL_TOOLS: ToolMeta[] = [
   {
     id: 'pick',
     toolId: 'pick',
     label: 'Pick',
     hint: 'Select atoms, residues, chains or objects',
-    description: 'Granularity, set operation, clear selection and save as named selection.',
+    description: 'Atom, residue, chain or object picking.',
     icon: MousePointer2,
     phase: 'P0',
     availability: 'available',
@@ -63,7 +88,7 @@ export const RAIL_TOOLS: ToolMeta[] = [
     toolId: 'measure',
     label: 'Measure',
     hint: 'Distance, angle and dihedral',
-    description: 'Magnetic picks with CA snap and local X-ray sidechain preview.',
+    description: 'Distance, angle and dihedral between the atoms you click.',
     icon: Ruler,
     phase: 'P0',
     availability: 'available',
@@ -134,7 +159,7 @@ export const RAIL_TOOLS: ToolMeta[] = [
     label: 'Scenes',
     hint: 'Capture and recall named views',
     description: 'Store camera, clipping, visibility and styles as named scenes; import/export scene files.',
-    icon: PanelsTopLeft,
+    icon: Camera,
     phase: 'P1',
     availability: 'available',
     action: 'panel',
@@ -292,11 +317,11 @@ export const MORE_CATALOG: ToolMeta[] = [...RAIL_TOOLS, ...PLANNED_TOOLS];
  */
 export const MORE_GROUPS: Array<{ title: string; items: ToolMeta[] }> = [
   {
-    title: 'P2 · Planned analysis',
+    title: 'Planned',
     items: MORE_CATALOG.filter((tool) => tool.phase === 'P2'),
   },
   {
-    title: 'P3 · Planned',
+    title: 'Backlog',
     items: MORE_CATALOG.filter((tool) => tool.phase === 'P3'),
   },
 ].filter((group) => group.items.length > 0);
@@ -310,7 +335,7 @@ export const TOOL_OVERLAY_KIND: Partial<Record<ToolId, OverlayInfo['kind']>> = {
 
 export function availabilityLabel(meta: ToolMeta): string {
   if (meta.availability === 'available') return 'Available';
-  return meta.phase === 'P3' ? 'P3 · planned' : 'P2 · not implemented';
+  return meta.phase === 'P3' ? 'planned' : 'not available';
 }
 
 export function paletteTools(): ToolMeta[] {

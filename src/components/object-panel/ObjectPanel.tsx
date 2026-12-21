@@ -425,7 +425,7 @@ export function ObjectPanel() {
                   <div className='ms-outliner__reps'>
                     {row.activeReps.map((kind) => (
                       <span key={kind} className='ms-rep-chip'>
-                        <RepGlyph kind={kind} size={16} />
+                        <RepGlyph kind={kind} size={14} />
                         <span className='ms-rep-chip__label'>{REP_LABEL[kind]}</span>
                         <button
                           type='button'
@@ -436,7 +436,7 @@ export function ObjectPanel() {
                             void safeCall(() => studioApi.removeRepChip(row.id, kind as RepKind))
                           }
                         >
-                          <X size={16} />
+                          <X size={14} />
                         </button>
                       </span>
                     ))}
@@ -533,7 +533,7 @@ interface RowPopoverContentProps {
   row: OutlinerRow;
   kind: LetterKind;
   namedSelectionId: string | null;
-  objects: Array<{ id: string; hasPlddt: boolean; hasLigand: boolean; elements: string[] }>;
+  objects: Array<{ id: string; hasPlddt: boolean; hasLigand: boolean }>;
   outliner: OutlinerRow[];
   results: Parameters<typeof targetToExpression>[1]['results'];
   onClose: () => void;
@@ -553,32 +553,31 @@ function RowPopoverContent({
   const display = displayLabel(row);
 
   if (kind === 'C') {
-    const rowObjectId = row.target.kind === 'object' ? row.target.objectId : null;
-    const elementSource = rowObjectId
-      ? objects.filter((o) => o.id === rowObjectId)
-      : objects;
-    const elements = [...new Set(elementSource.flatMap((o) => o.elements))];
     const colorTarget = expression ?? 'sele';
+    // pLDDT is per structure: an object row only offers it when that object
+    // carries the data; every other row spans the whole session.
+    const rowObjectId = row.target.kind === 'object' ? row.target.objectId : null;
+    const plddtAvailable = rowObjectId
+      ? Boolean(objects.find((o) => o.id === rowObjectId)?.hasPlddt)
+      : objects.some((o) => o.hasPlddt);
     const nodes = buildColorMenu({
       target: colorTarget,
-      elements,
       activeReps: row.activeReps as RepKind[],
-      plddtAvailable: objects.some((o) => o.hasPlddt),
+      repColors: row.repColors,
+      plddtAvailable,
       pickColor: (name) => {
         onClose();
-        void safeCall(() => studioApi.setColor(row.target, name));
-      },
-      pickTheme: (themeId) => {
-        onClose();
-        void safeCall(() => studioApi.setColor(row.target, themeId));
-      },
-      pickElementColor: (elem, colorName) => {
-        onClose();
-        void runCommandFromUi(`color ${colorName}, (${colorTarget}) and elem ${elem}`, 'gui');
+        // PyMOL's menu colors with color_deep so stale <rep>_color overrides
+        // cannot survive a named color choice.
+        void runCommandFromUi(`color_deep ${name}, ${colorTarget}`, 'gui');
       },
       pickRepColor: (repKind, colorName) => {
         onClose();
         void safeCall(() => studioApi.colorRep(row.target, repKind, colorName));
+      },
+      clearRepColor: (repKind) => {
+        onClose();
+        void safeCall(() => studioApi.clearRepColor(row.target, repKind));
       },
       runScript: (script) => {
         onClose();
@@ -771,7 +770,6 @@ function RowPopoverContent({
           }}
         />
       )}
-      <div className='ms-menu__divider' role='separator' />
       <div className='ms-menu__heading'>Find</div>
       <MenuButton
         icon={<Search size={16} />}
@@ -790,7 +788,6 @@ function RowPopoverContent({
           if (polarExpr) void runCommandFromUi(`interactions ${polarExpr}, 3.5`, 'gui');
         }}
       />
-      <div className='ms-menu__divider' role='separator' />
       <div className='ms-menu__heading'>Modify</div>
       {canRename && <RenameForm row={row} onDone={onClose} />}
       {objectTarget && (

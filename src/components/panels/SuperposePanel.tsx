@@ -14,12 +14,12 @@ export function parseExplicitPairs(text: string): { mobile: string; reference: s
     if (!line || line.startsWith('#')) continue;
     const parts = line.split(/=>|->/);
     if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
-      throw new Error(`Pair line ${i + 1} must have the form "<mobile selection> => <reference selection>".`);
+      throw new Error(`Line ${i + 1}: write "mobile => reference".`);
     }
     pairs.push({ mobile: parts[0].trim(), reference: parts[1].trim() });
   }
   if (pairs.length === 0) {
-    throw new Error('Enter at least 3 atom-pair lines for explicit superpose.');
+    throw new Error('Enter at least 3 atom pairs.');
   }
   return pairs;
 }
@@ -114,20 +114,7 @@ export function SuperposePanel() {
   };
 
   return (
-    <ToolPanel
-      toolId="superpose"
-      title="Superpose"
-      icon={Layers2}
-      note={
-        insufficient ? undefined : (
-          <>
-            Superpose is a MolStudio extension, not a PyMOL <span className="ms-mono">super</span> /{' '}
-            <span className="ms-mono">align</span> equivalent. Fits compose if applied twice;
-            Result rows go stale when either structure changes.
-          </>
-        )
-      }
-    >
+    <ToolPanel toolId="superpose" title="Superpose" icon={Layers2}>
       {insufficient ? (
         <div className="ms-empty" data-testid="superpose-empty">
           <span className="ms-empty__icon" aria-hidden="true">
@@ -136,25 +123,15 @@ export function SuperposePanel() {
           <div className="ms-empty__title">
             {objects.length === 0 ? 'No structures yet' : 'One more structure needed'}
           </div>
-          <p>
-            {objects.length === 0
-              ? 'Superpose rigid-fits one structure onto a reference. Open two structures to begin.'
-              : 'Superpose needs a mobile and a reference. Open a second structure to fit onto the one already loaded.'}
-          </p>
           <div className="ms-empty__actions">
             <OpenStructureButton />
           </div>
         </div>
       ) : (
         <>
-      <p className="ms-tool-panel__desc">
-        Rigid-fit the mobile object onto a reference by matching polymer chains and residues
-        (Horn quaternion fit, MolStudio extension).
-      </p>
-
       <form className="ms-panel-form" onSubmit={onSubmit}>
         <label className="ms-field" htmlFor="superpose-mobile">
-          <span className="ms-field__label">Mobile (object to move)</span>
+          <span className="ms-field__label">Move</span>
           <select
             id="superpose-mobile"
             className="ms-select"
@@ -174,7 +151,7 @@ export function SuperposePanel() {
         </label>
 
         <label className="ms-field" htmlFor="superpose-reference">
-          <span className="ms-field__label">Reference (fixed target)</span>
+          <span className="ms-field__label">Onto</span>
           <select
             id="superpose-reference"
             className="ms-select"
@@ -194,7 +171,7 @@ export function SuperposePanel() {
         </label>
 
         <label className="ms-field" htmlFor="superpose-method">
-          <span className="ms-field__label">Pairing method</span>
+          <span className="ms-field__label">Match by</span>
           <select
             id="superpose-method"
             className="ms-select"
@@ -205,13 +182,13 @@ export function SuperposePanel() {
               resetMessages();
             }}
           >
-            <option value="sequence">Sequence alignment (automatic)</option>
-            <option value="explicit">Explicit atom pairs</option>
+            <option value="sequence">Sequence</option>
+            <option value="explicit">Atom pairs</option>
           </select>
         </label>
 
         <label className="ms-field" htmlFor="superpose-fit-atoms">
-          <span className="ms-field__label">Atoms used for the fit</span>
+          <span className="ms-field__label">Atoms</span>
           <select
             id="superpose-fit-atoms"
             className="ms-select"
@@ -222,35 +199,30 @@ export function SuperposePanel() {
               resetMessages();
             }}
           >
-            <option value="backbone">Backbone (N, CA, C, O)</option>
+            <option value="backbone">Backbone</option>
             <option value="ca">CA only</option>
           </select>
         </label>
 
         {method === 'explicit' ? (
           <label className="ms-field" htmlFor="superpose-pairs">
-            <span className="ms-field__label">Atom pairs — one per line</span>
+            <span className="ms-field__label">Atom pairs</span>
             <textarea
               id="superpose-pairs"
               className="ms-input ms-input--mono ms-textarea"
               rows={4}
               value={pairsText}
+              title="One pair per line: mobile => reference. At least 3 pairs, one atom per side."
               onChange={(event) => {
                 setPairsText(event.target.value);
                 setPreview(null);
                 resetMessages();
               }}
-              placeholder="chain A and name CA => chain A and name CA"
+              placeholder="chain A and name CA => chain B and name CA"
               spellCheck={false}
             />
-            <span className="ms-hint">Each side must resolve to exactly one atom; at least 3 pairs.</span>
           </label>
-        ) : (
-          <p className="ms-hint">
-            Chains are paired by residue-name alignment; unmatched residues (rejected{' '}
-            <span className="ms-mono">rejected</span> count) are excluded from the fit.
-          </p>
-        )}
+        ) : null}
 
         {error ? (
           <p className="ms-error-text" role="alert">
@@ -328,16 +300,11 @@ export function SuperposePanel() {
 
         {outcome ? (
           <p className="ms-hint" role="status">
-            Applied. The fit is recorded in Results with its provenance and matrix; Restore
-            coordinates returns the mobile object to its input geometry.
+            Applied.
           </p>
         ) : null}
 
-        {!canRun ? (
-          <p className="ms-hint">
-            Choose two different objects — the mobile and the reference cannot be the same.
-          </p>
-        ) : null}
+        {!canRun ? <p className="ms-hint">Pick two different objects.</p> : null}
 
         <div className="ms-panel-form__actions ms-panel-form__actions--split">
           <button
@@ -367,11 +334,7 @@ export function SuperposePanel() {
           type="button"
           className="ms-btn ms-btn--ghost ms-btn--sm ms-tool-panel__reset"
           disabled={!mobile?.superposed || running}
-          title={
-            mobile?.superposed
-              ? 'Return the mobile object to its input coordinates'
-              : 'Apply a superpose first to enable Restore'
-          }
+          title={mobile?.superposed ? 'Undo the fit' : 'Apply a superpose first'}
           onClick={() => void onRestore()}
         >
           <RotateCcw size={14} /> Restore original coordinates

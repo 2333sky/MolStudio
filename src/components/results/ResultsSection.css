@@ -1,4 +1,8 @@
-/* Analysis results inside the right panel — compact, scrollable table. */
+/* Analysis results inside the right panel — compact, scrollable table.
+ *
+ * Flat throughout: the sticky header is separated by a hairline, not a grey
+ * fill, and rows carry state with one background step. Numeric columns are
+ * right-aligned with tabular figures. */
 
 .ms-results-section__heading {
   margin: 0;
@@ -7,18 +11,19 @@
 .ms-results {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--ms-space-2);
   min-width: 0;
-  padding: 6px 4px 4px;
+  padding: var(--ms-space-2) var(--ms-space-1) var(--ms-space-1);
 }
 
+/* Result switcher: same geometry as the shared segmented control. */
 .ms-results__tabs {
   display: flex;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-bg-2);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-bg-3);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -30,16 +35,19 @@
 .ms-results__tab {
   flex: none;
   max-width: 150px;
-  height: 24px;
-  padding: 0 10px;
+  height: var(--ms-control-h-sm);
+  padding: 0 var(--ms-space-2);
   overflow: hidden;
-  border-radius: var(--ms-radius-pill);
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
+  border-radius: var(--ms-radius-sm);
+  color: var(--ms-text-2);
+  font-size: var(--ms-fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: background var(--ms-dur-fast) var(--ms-ease), color var(--ms-dur-fast) var(--ms-ease);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-results__tab:hover {
     color: var(--ms-text-1);
@@ -47,25 +55,23 @@
 }
 
 .ms-results__tab.is-active {
-  background: var(--ms-bg-4);
-  box-shadow: var(--ms-shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.08));
+  background: var(--ms-bg-1);
   color: var(--ms-text-1);
   font-weight: var(--ms-fw-medium);
 }
 
 .ms-results__header {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: var(--ms-space-2);
   min-width: 0;
-  padding: 0 4px;
+  padding: 0 var(--ms-space-1);
 }
 
 .ms-results__titles {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
   min-width: 0;
 }
 
@@ -74,7 +80,7 @@
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   font-weight: var(--ms-fw-medium);
-  line-height: 1.3;
+  line-height: var(--ms-lh-snug);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -82,8 +88,8 @@
 .ms-results__subtitle {
   overflow: hidden;
   color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
-  line-height: 1.35;
+  font-size: var(--ms-fs-xs);
+  line-height: var(--ms-lh-snug);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -92,26 +98,21 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 0 4px;
-}
-
-.ms-results__actions .ms-btn {
-  height: 24px;
-  padding: 0 8px;
-  font-size: var(--ms-fs-2xs);
+  gap: var(--ms-space-1);
+  padding: 0 var(--ms-space-1);
 }
 
 .ms-results__actions-divider {
   width: 1px;
-  height: 16px;
-  margin: 0 2px;
+  height: var(--ms-icon);
+  margin: 0 var(--ms-space-1);
   background: var(--ms-border-2);
 }
 
 .ms-results__delete {
   margin-left: auto;
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-results__delete:hover {
     background: var(--ms-bg-danger-soft);
@@ -119,17 +120,19 @@
   }
 }
 
+/* Stale notice: warning tint plus the 2px ruler tick on the leading edge. */
 .ms-results__banner {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--ms-space-2);
   margin: 0;
-  padding: 5px 8px;
+  padding: var(--ms-space-1) var(--ms-space-2);
+  border-left: var(--ms-tick) solid var(--ms-warning);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-warning-soft);
   color: var(--ms-warning-strong);
-  font-size: var(--ms-fs-2xs);
-  line-height: 1.4;
+  font-size: var(--ms-fs-xs);
+  line-height: var(--ms-lh-snug);
 }
 
 .ms-results__banner svg {
@@ -139,21 +142,22 @@
 .ms-results__warnings {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--ms-space-1);
   margin: 0;
-  padding: 5px 8px;
+  padding: var(--ms-space-1) var(--ms-space-2);
+  border-left: var(--ms-tick) solid var(--ms-warning);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-warning-soft);
   color: var(--ms-warning-strong);
-  font-size: var(--ms-fs-2xs);
-  line-height: 1.4;
+  font-size: var(--ms-fs-xs);
+  line-height: var(--ms-lh-snug);
   list-style: none;
 }
 
 .ms-results__warnings li {
   display: flex;
-  gap: 4px;
   align-items: flex-start;
+  gap: var(--ms-space-1);
 }
 
 .ms-results__warnings svg {
@@ -161,13 +165,13 @@
   margin-top: 2px;
 }
 
+/* Empty state: plain copy, no icon card. */
 .ms-results__empty {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px;
+  margin: 0;
+  padding: var(--ms-space-1) var(--ms-space-2);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
+  line-height: var(--ms-lh-snug);
 }
 
 .ms-results__table-wrap {
@@ -175,14 +179,14 @@
   overflow: auto;
   border: 1px solid var(--ms-border-1);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-input);
+  background: var(--ms-bg-1);
   scrollbar-width: thin;
   scrollbar-color: var(--ms-border-3) transparent;
 }
 
 .ms-results__table-wrap::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--ms-space-2);
+  height: var(--ms-space-2);
 }
 
 .ms-results__table-wrap::-webkit-scrollbar-track {
@@ -191,10 +195,11 @@
 
 .ms-results__table-wrap::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--ms-radius-pill);
   background: var(--ms-border-3);
   background-clip: content-box;
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-results__table-wrap::-webkit-scrollbar-thumb:hover {
     background: var(--ms-text-4);
@@ -208,28 +213,34 @@
   font-size: var(--ms-fs-2xs);
 }
 
+/* Sticky header: paper white plus a hairline, never a grey fill. */
 .ms-results__table th {
   position: sticky;
   top: 0;
-  z-index: 1;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--ms-border-2);
-  background: var(--ms-bg-2);
+  z-index: var(--ms-z-base);
+  padding: var(--ms-space-1) var(--ms-space-2);
+  border-bottom: 1px solid var(--ms-border-1);
+  background: var(--ms-bg-1);
   color: var(--ms-text-3);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   text-align: left;
   white-space: nowrap;
 }
 
 .ms-results__table td {
-  padding: 4px 8px;
+  padding: var(--ms-space-1) var(--ms-space-2);
   border-bottom: 1px solid var(--ms-border-1);
   color: var(--ms-text-1);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
+  font-variant-numeric: tabular-nums;
   vertical-align: middle;
   white-space: nowrap;
+}
+
+.ms-results__table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .ms-results__table th.is-right,
@@ -244,15 +255,32 @@
   text-align: right;
 }
 
+/* Interaction type cell: Mol*'s own type color as a chip in front of the
+ * label, so the table and the 3D overlay read the same way. */
+.ms-results__type {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-1);
+}
+
+.ms-results__type-chip {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-pill);
+}
+
 .ms-results__row {
   cursor: pointer;
   outline: none;
+  transition: background var(--ms-dur-fast) var(--ms-ease);
 }
 
-.ms-results__row:focus-visible,
 .ms-results__row:focus {
   background: var(--ms-bg-hover);
 }
+
 @media (hover: hover) and (pointer: fine) {
   .ms-results__row:hover {
     background: var(--ms-bg-hover);
@@ -260,7 +288,8 @@
 }
 
 .ms-results__row:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--ms-accent);
+  outline: 1px solid var(--ms-accent);
+  outline-offset: -1px;
 }
 
 .ms-results__row-actions {

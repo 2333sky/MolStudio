@@ -138,18 +138,21 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   await expect(resultsPanel.locator('thead')).toContainText('Distance');
   await expect(resultsPanel.locator('thead')).toContainText('Angle');
 
-  // The label toggle draws per-contact bond-length labels in the 3D scene.
+  // Per-contact distance labels are drawn by default; the toggle hides them.
   const labelToggle = page.getByTestId('result-overlay-labels');
+  await expect(labelToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(true);
+  await labelToggle.click();
+  await expect
+    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
+    .toBe(false);
   await expect(labelToggle).toHaveAttribute('aria-pressed', 'false');
   await labelToggle.click();
   await expect
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
     .toBe(true);
-  await expect(labelToggle).toHaveAttribute('aria-pressed', 'true');
-  await labelToggle.click();
-  await expect
-    .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.showLabels)
-    .toBe(false);
 
   // T26: while Results is open, right-panel ASHLC object toggle and Rep Chip removal work.
   const objectItem = page.locator(
@@ -196,7 +199,7 @@ test('T27 recipe, ghost echo and single-step undo/redo', async ({ page }) => {
   const scriptBeforeRecipe = (await getState(page)).scriptLines;
   const recipeCard = page.locator('[data-recipe-id="ligand-pocket-view"]');
   await expect(recipeCard).toBeVisible();
-  await recipeCard.getByRole('button', { name: 'Run recipe' }).click();
+  await recipeCard.getByRole('button', { name: /^Run / }).click();
   await expect
     .poll(async () => (await getState(page)).scriptLines.length, { timeout: 60_000 })
     .toBeGreaterThan(scriptBeforeRecipe.length + 5);
@@ -326,7 +329,7 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   // Reopen the saved project through the Open menu and file chooser.
   await page.getByRole('button', { name: /^Open/ }).click();
   const chooserPromise = page.waitForEvent('filechooser');
-  await page.getByRole('menuitem', { name: 'Open project (.json)…' }).click();
+  await page.getByRole('menuitem', { name: 'Open project…' }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles(savedPath!);
   await expect
@@ -357,13 +360,24 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   // (software WebGL is slow, so allow a large timeout).
   await runCommand(page, 'bg_color "#e2e8f0"');
   await expect.poll(async () => (await getState(page)).lighting.background).toBe('#e2e8f0');
-  const canvasSize = await page
-    .locator('#molstudio-viewport canvas')
-    .first()
-    .evaluate((element) => {
-      const canvas = element as HTMLCanvasElement;
-      return { width: canvas.width, height: canvas.height };
-    });
+  // The sequence bar grows asynchronously after a project reopen and that
+  // resizes the viewport canvas, so measure only once the size has settled.
+  const readCanvasSize = () =>
+    page
+      .locator('#molstudio-viewport canvas')
+      .first()
+      .evaluate((element) => {
+        const canvas = element as HTMLCanvasElement;
+        return { width: canvas.width, height: canvas.height };
+      });
+  let canvasSize = await readCanvasSize();
+  let stableReads = 0;
+  for (let attempt = 0; attempt < 40 && stableReads < 3; attempt += 1) {
+    await page.waitForTimeout(250);
+    const next = await readCanvasSize();
+    stableReads = next.width === canvasSize.width && next.height === canvasSize.height ? stableReads + 1 : 0;
+    canvasSize = next;
+  }
   await page.getByRole('button', { name: /^Capture$/ }).click();
   const captureModal = page.getByRole('dialog', { name: 'Capture PNG' });
   await expect(captureModal).toBeVisible();

@@ -160,7 +160,7 @@ test('legacy project with dark background opens as white and saves as white', as
   try {
     await page.getByRole('button', { name: /^Open/ }).click();
     const chooserPromise = page.waitForEvent('filechooser');
-    await page.getByRole('menuitem', { name: 'Open project (.json)…' }).click();
+    await page.getByRole('menuitem', { name: 'Open project…' }).click();
     const chooser = await chooserPromise;
     await chooser.setFiles(legacyPath);
 

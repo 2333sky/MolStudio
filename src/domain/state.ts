@@ -19,7 +19,17 @@ import { cloneScene } from './scenes';
 import { DEFAULT_CLIPPING } from './clipping';
 import { normalizeStoredSuperpose, type SuperposeMetadata } from './superpose';
 
-export const REP_KINDS: RepKind[] = ['cartoon', 'sticks', 'spheres', 'surface', 'lines'];
+export const REP_KINDS: RepKind[] = [
+  'cartoon',
+  'sticks',
+  'spheres',
+  'surface',
+  'lines',
+  'ribbon',
+  'labels',
+  'dots',
+  'mesh',
+];
 
 export interface LigandInstance {
   id: string;
@@ -198,6 +208,18 @@ export interface DomainState {
   currentSelection: AtomSelection;
   masks: Map<string, Record<RepKind, Set<string>>>;
   colors: Map<string, Map<string, string>>;
+  /**
+   * PyMOL's atom-level `<rep>_color` settings: object id → rep → atom key → hex.
+   * A representation override wins over the atom color for that rep only, and
+   * an absent key means "follow the atom color" (`cartoon_color = -1`).
+   */
+  repColors: Map<string, Map<RepKind, Map<string, string>>>;
+  /**
+   * PyMOL's object-level color (`CObject::Color`, the `cColorObject` layer):
+   * object id → hex. It is the lowest-priority layer — an atom only inherits it
+   * when it has no atom color and no `<rep>_color` override for the rep.
+   */
+  objectColors: Map<string, string>;
   objectVisible: Map<string, boolean>;
   labels: Map<string, Map<string, string>>;
   measurements: MeasurementInternal[];
@@ -215,13 +237,12 @@ export interface DomainState {
 }
 
 export function emptyMaskRecord(): Record<RepKind, Set<string>> {
-  return {
-    cartoon: new Set(),
-    sticks: new Set(),
-    spheres: new Set(),
-    surface: new Set(),
-    lines: new Set(),
-  };
+  // Built from REP_KINDS so every representation (including ones added later)
+  // always has a set, and no caller can forget a key.
+  return Object.fromEntries(REP_KINDS.map((kind) => [kind, new Set<string>()])) as Record<
+    RepKind,
+    Set<string>
+  >;
 }
 
 export function emptyDomain(projectName = 'Untitled'): DomainState {
@@ -231,6 +252,8 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     currentSelection: emptySelection(),
     masks: new Map(),
     colors: new Map(),
+    repColors: new Map(),
+    objectColors: new Map(),
     objectVisible: new Map(),
     labels: new Map(),
     measurements: [],
@@ -274,16 +297,19 @@ export function cloneDomain(s: DomainState): DomainState {
     masks: new Map(
       [...s.masks].map(([id, rec]) => [
         id,
-        {
-          cartoon: new Set(rec.cartoon),
-          sticks: new Set(rec.sticks),
-          spheres: new Set(rec.spheres),
-          surface: new Set(rec.surface),
-          lines: new Set(rec.lines),
-        },
+        Object.fromEntries(
+          REP_KINDS.map((kind) => [kind, new Set(rec[kind] ?? [])]),
+        ) as Record<RepKind, Set<string>>,
       ]),
     ),
     colors: new Map([...s.colors].map(([id, map]) => [id, new Map(map)])),
+    repColors: new Map(
+      [...s.repColors].map(([id, byKind]) => [
+        id,
+        new Map([...byKind].map(([kind, map]) => [kind, new Map(map)])),
+      ]),
+    ),
+    objectColors: new Map(s.objectColors),
     objectVisible: new Map(s.objectVisible),
     labels: new Map([...s.labels].map(([id, map]) => [id, new Map(map)])),
     measurements: s.measurements.map((m) => ({ ...m, atoms: m.atoms.map((a) => ({ ...a })) })),
@@ -351,6 +377,21 @@ export function ensureColors(state: DomainState, objectId: string): Map<string, 
   return map;
 }
 
+/** Per-representation color overrides (PyMOL `<rep>_color`) for one object. */
+export function ensureRepColors(state: DomainState, objectId: string, kind: RepKind): Map<string, string> {
+  let byKind = state.repColors.get(objectId);
+  if (!byKind) {
+    byKind = new Map();
+    state.repColors.set(objectId, byKind);
+  }
+  let map = byKind.get(kind);
+  if (!map) {
+    map = new Map();
+    byKind.set(kind, map);
+  }
+  return map;
+}
+
 export function ensureLabels(state: DomainState, objectId: string): Map<string, string> {
   let map = state.labels.get(objectId);
   if (!map) {
@@ -392,6 +433,8 @@ export function removeObject(state: DomainState, objectId: string): void {
   state.objects = state.objects.filter((o) => o.id !== objectId);
   state.masks.delete(objectId);
   state.colors.delete(objectId);
+  state.repColors.delete(objectId);
+  state.objectColors.delete(objectId);
   state.labels.delete(objectId);
   state.objectVisible.delete(objectId);
   state.currentSelection.delete(objectId);

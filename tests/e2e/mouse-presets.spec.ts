@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
+  findSnap,
   getState,
   loadStructure,
   openApp,
@@ -121,43 +122,6 @@ async function xrayCount(page: Page): Promise<number> {
     if (refs && typeof refs.size === 'number') return refs.size;
     return 0;
   });
-}
-
-/**
- * Project the ligand carbon farthest from any CA so Measure's CA magnet does not
- * steal the hover and the X-Ray preview is exercised for a non-backbone atom.
- */
-async function projectedLigandPoint(page: Page): Promise<{ x: number; y: number }> {
-  const box = await viewportBox(page);
-  const projected = await page.evaluate(async () => {
-    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
-    const session = (mod as any).session;
-    const viewer = session.viewer;
-    const obj = session.domain.objects[0];
-    if (!obj) return null;
-    const cas = obj.atoms
-      .filter((a: any) => a.isPolymer && a.name === 'CA')
-      .map((a: any) => viewer.projectAtom(obj.id, a.key))
-      .filter(Boolean);
-    const ligand = obj.atoms
-      .filter((a: any) => a.resn === 'MK1' && !a.isHydrogen && a.elem === 'C')
-      .map((a: any) => viewer.projectAtom(obj.id, a.key))
-      .filter(Boolean);
-    let best: { x: number; y: number } | null = null;
-    let bestClearance = -1;
-    for (const point of ligand) {
-      const clearance = Math.min(
-        ...cas.map((ca: any) => Math.hypot(ca.x - point.x, ca.y - point.y)),
-      );
-      if (clearance > bestClearance) {
-        bestClearance = clearance;
-        best = { x: point.x as number, y: point.y as number };
-      }
-    }
-    return best;
-  });
-  if (!projected) throw new Error('Could not project ligand atom MK1 C1');
-  return { x: box.x + projected.x, y: box.y + projected.y };
 }
 
 /** Read Measure hover/X-Ray state straight from the session/adapter. */
@@ -590,14 +554,24 @@ test('Measure hover X-Ray clears when hide runs from keyboard Enter without movi
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   await prepareStructure(page);
+  // The CA magnet and its X-Ray peek are opt-in; this test exercises their cleanup.
+  await page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    (mod as any).session.setProfile({ enableXRayMeasurePeek: true });
+  });
   await page.locator('[data-rail-tool="measure"]').click();
   await expect.poll(async () => (await getState(page)).activeTool).toBe('measure');
   await page.waitForTimeout(250);
 
   // Hover a ligand atom (non-backbone, so X-Ray sidechain sticks materialise).
-  const hoverPoint = await projectedLigandPoint(page);
-  await page.mouse.move(hoverPoint.x, hoverPoint.y);
-  await expect(page.getByTestId('snap-label')).toContainText('MK1');
+  const hover = await findSnap(
+    page,
+    (label) => label.includes('MK1'),
+    scanPoints(await viewportBox(page), 16),
+  );
+  expect(hover, 'a ligand hover point should exist').not.toBeNull();
+  // The pointer stays parked on that point: re-moving it would restart the hover.
+  expect(hover!.label).toContain('MK1');
   await expect.poll(async () => xrayCount(page), { timeout: 15_000 }).toBeGreaterThan(0);
   const before = await measureTransients(page);
   expect(before.snap).not.toBeNull();

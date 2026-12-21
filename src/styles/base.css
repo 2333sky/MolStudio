@@ -191,6 +191,9 @@ button:not(:disabled):active,
 @media (max-width: 640px), (pointer: coarse) {
   :root {
     --ms-drawer-collapsed-h: 40px;
+    /* 40px button + 4px group padding each side + the 1px card ring. */
+    --ms-rail-btn: 40px;
+    --ms-rail-w: 50px;
   }
 
   .ms-btn {
@@ -258,11 +261,6 @@ button:not(:disabled):active,
     width: 40px;
   }
 
-  .ms-rail__btn {
-    width: 40px;
-    height: 40px;
-  }
-
   .ms-outliner__eye {
     width: 40px;
     height: 40px;
@@ -308,26 +306,6 @@ button:not(:disabled):active,
     min-height: 40px;
   }
 
-  .ms-app .ms-builder__connector,
-  .ms-app .ms-builder__not {
-    height: 40px;
-    min-height: 40px;
-  }
-
-  .ms-app .ms-builder__clause-head {
-    padding-right: 44px;
-  }
-
-  .ms-app .ms-builder__remove {
-    top: 0;
-    right: 0;
-    width: 40px;
-    height: 40px;
-  }
-
-  .ms-app .ms-builder__apply {
-    min-height: 40px;
-  }
 }
 
 /* Visually hidden live region for the selection HUD announcements. */

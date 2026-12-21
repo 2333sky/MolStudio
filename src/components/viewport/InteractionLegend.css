@@ -1,0 +1,38 @@
+/* What the interaction line colors in the 3D scene mean.
+ *
+ * A legend, not a panel: chip + short label pairs on one wrapped row, pinned to
+ * the bottom-left of the viewport. No card, no shadow, no heading, and the
+ * pointer passes straight through so it can never block picking. */
+
+.ms-legend {
+  position: absolute;
+  left: calc(var(--ms-rail-w) + var(--ms-space-5));
+  bottom: var(--ms-space-3);
+  z-index: var(--ms-z-hud);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ms-space-1) var(--ms-space-3);
+  /* Stay left of the viewport centre: bottom centre belongs to the selection
+   * HUD, bottom right to the view controls, top centre to the measure strip. */
+  max-width: min(264px, calc(50% - var(--ms-rail-w) - var(--ms-space-5)));
+  color: var(--ms-text-2);
+  font-size: var(--ms-fs-2xs);
+  line-height: var(--ms-lh-snug);
+  pointer-events: none;
+}
+
+.ms-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-1);
+  white-space: nowrap;
+}
+
+/* A short bar, because the scene draws these types as colored lines. */
+.ms-legend__chip {
+  flex: none;
+  width: 10px;
+  height: var(--ms-tick);
+  background: var(--ms-text-3);
+}

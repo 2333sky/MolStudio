@@ -20,6 +20,10 @@ interface PaletteItem {
   title: string;
   detail: string;
   hint?: string;
+  /** Native tooltip (the full description when `detail` carries the format). */
+  summary?: string;
+  /** Render `detail` as code (command input formats). */
+  monoDetail?: boolean;
   icon: ReactNode;
   disabled?: boolean;
   run: () => void;
@@ -146,14 +150,17 @@ function PaletteDialog() {
         if (!haystack.includes(q)) continue;
       }
       const Icon = meta.icon;
+      const unavailable = meta.availability === 'unimplemented';
       result.push({
         key: `tool-${meta.id}`,
         group: 'Tools',
         title: meta.label,
         detail: meta.description || meta.hint,
-        hint: `${meta.phase} · ${availabilityLabel(meta)}`,
+        // availabilityLabel already carries the phase for unavailable tools
+        // ("P2 · not implemented"); available rows need no badge at all.
+        hint: unavailable ? availabilityLabel(meta) : undefined,
         icon: <Icon size={16} />,
-        disabled: meta.availability === 'unimplemented',
+        disabled: unavailable,
         run: () => openToolFromPalette(meta),
       });
     }
@@ -178,7 +185,10 @@ function PaletteDialog() {
     // Commands (fill the PyMOL> bar; never auto-execute) -------------------
     if (q) {
       const matching = COMMAND_SPECS.filter(
-        (spec) => spec.name.includes(q) || spec.summary.toLowerCase().includes(q),
+        (spec) =>
+          spec.name.includes(q) ||
+          spec.summary.toLowerCase().includes(q) ||
+          spec.syntax.toLowerCase().includes(q),
       )
         .sort((a, b) => Number(a.stage !== 'P0') - Number(b.stage !== 'P0'))
         .slice(0, 8);
@@ -187,8 +197,11 @@ function PaletteDialog() {
           key: `cmd-${spec.name}`,
           group: 'Commands',
           title: spec.name,
-          detail: spec.summary,
-          hint: `${spec.stage} · fills PyMOL>`,
+          // The row carries the exact input format; the summary stays in the tooltip.
+          detail: spec.syntax,
+          summary: `${spec.summary} · e.g. ${spec.example}`,
+          monoDetail: true,
+          hint: spec.unsupported ? 'not available' : 'fills PyMOL>',
           icon: <Terminal size={16} />,
           run: () => {
             useUiStore.getState().loadCommand(`${spec.name}${spec.args.length > 0 ? ' ' : ''}`);
@@ -259,6 +272,7 @@ function PaletteDialog() {
         aria-selected={isActive}
         aria-disabled={item.disabled || undefined}
         disabled={item.disabled}
+        title={item.summary}
         className={classNames('ms-palette__opt', isActive && 'is-active')}
         onMouseEnter={() => {
           if (!item.disabled && enabledIndex >= 0) setActiveIndex(enabledIndex);
@@ -270,7 +284,14 @@ function PaletteDialog() {
         </span>
         <span className="ms-palette__opt-text">
           <span className="ms-palette__opt-title">{item.title}</span>
-          <span className="ms-palette__opt-detail">{item.detail}</span>
+          <span
+            className={classNames(
+              'ms-palette__opt-detail',
+              item.monoDetail && 'ms-palette__opt-detail--mono',
+            )}
+          >
+            {item.detail}
+          </span>
         </span>
         {item.hint ? <span className="ms-palette__opt-hint">{item.hint}</span> : null}
         {isActive ? (
@@ -283,7 +304,6 @@ function PaletteDialog() {
   return (
     <Modal
       title="Search MolStudio"
-      subtitle="Fetch a PDB entry, jump to a tool, select a saved selection or fill a command"
       onClose={close}
       width={620}
       className="ms-palette-modal"
@@ -335,9 +355,6 @@ function PaletteDialog() {
           </span>
           <span>
             <kbd className="ms-kbd">Esc</kbd> close
-          </span>
-          <span className="ms-palette__footer-note">
-            Unavailable tools are listed with their phase and reason.
           </span>
         </div>
       </div>
