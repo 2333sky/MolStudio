@@ -33,6 +33,12 @@ export function ToolPanelHost() {
       if (target.closest('[data-tool-panel]')) return;
       if (target.closest('[data-testid="left-rail"]')) return;
       if (target.closest('.ms-context-menu')) return;
+      // The TMol wheel replaces the context menu while its panel is pinned;
+      // picking a wedge must not unpin the panel that shows the job.
+      if (target.closest('.ms-tmol-wheel')) return;
+      // A right click in the 3D view opens a menu (or the TMol wheel), which
+      // needs the pinned panel; it is not a dismissal.
+      if (event.button === 2 && target.closest('#molstudio-viewport')) return;
       studioApi.openToolPanel(null);
     };
     document.addEventListener('pointerdown', onPointerDown, true);

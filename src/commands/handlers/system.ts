@@ -1,4 +1,4 @@
-import { makeObjectId } from '../../domain/state';
+import { ensureMask, makeObjectId, type DomainObject, type DomainState } from '../../domain/state';
 import { hashText } from '../../domain/hash';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
 import { argText } from '../helpers';
@@ -47,6 +47,40 @@ function sourceNameFromUrl(url: string): string {
   return base.replace(/\.(pdb|ent|cif|mmcif)$/i, '') || 'structure';
 }
 
+/**
+ * Default representation for a structure that was just ingested: the equivalent
+ * of PyMOL's `show cartoon, polymer` — cartoon on the polymer atoms and nothing
+ * else (no sticks, spheres or surfaces).
+ *
+ * Every ingest path that adds a *new* object calls this while the object is
+ * still inside the transaction that adds it, so:
+ * - the cartoon belongs to the load's own undo step (one undo removes both the
+ *   object and its cartoon);
+ * - nothing re-applies it later, so `hide everything` and any explicit
+ *   `show`/`hide` keep behaving exactly as before;
+ * - only the new object's mask record is touched, so other objects are never
+ *   modified.
+ *
+ * It never throws: an object without polymer atoms gets no mask record at all
+ * (a true no-op), and keys that already carry a cartoon are left alone.
+ * Returns the number of atoms that gained the cartoon representation.
+ */
+export function applyDefaultCartoon(state: DomainState, object: DomainObject): number {
+  const keys: string[] = [];
+  for (const atom of object.atoms) {
+    if (atom.isPolymer && object.byKey.has(atom.key)) keys.push(atom.key);
+  }
+  if (keys.length === 0) return 0;
+  const record = ensureMask(state, object.id);
+  let added = 0;
+  for (const key of keys) {
+    if (record.cartoon.has(key)) continue;
+    record.cartoon.add(key);
+    added += 1;
+  }
+  return added;
+}
+
 export const fetchHandler: CommandHandler = async (ctx, args) => {
   if (args.length !== 1) throw new Error('Usage: fetch <pdbId|url>');
   const raw = argText(args[0]);
@@ -83,6 +117,8 @@ export const fetchHandler: CommandHandler = async (ctx, args) => {
   });
   state.objects.push(parsed.object);
   state.objectVisible.set(parsed.object.id, true);
+  // Part of the same transaction as the fetch: one undo step covers both.
+  applyDefaultCartoon(state, parsed.object);
   ctx.markChanged();
   return {
     status: 'ok',
@@ -123,6 +159,8 @@ export const loadHandler: CommandHandler = async (ctx, args) => {
   });
   state.objects.push(parsed.object);
   state.objectVisible.set(parsed.object.id, true);
+  // Part of the same transaction as the load: one undo step covers both.
+  applyDefaultCartoon(state, parsed.object);
   ctx.markChanged();
   return {
     status: 'ok',

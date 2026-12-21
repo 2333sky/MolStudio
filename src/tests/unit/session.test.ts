@@ -255,7 +255,7 @@ describe('StudioSession core', () => {
 
     const outcomes = await session.executeScript(SCRIPT_LINES.join('\n'));
     // The final `bg_color white` is a no-op because the default background is now white.
-    expect(outcomes.map((item) => item.status)).toEqual(['noop', ...Array(10).fill('ok'), 'noop']);
+    expect(outcomes.map((item) => item.status)).toEqual(['ok', ...Array(10).fill('ok'), 'noop']);
     expect(outcomes[9]?.message).toMatch(/5 atoms in 1 residues/);
 
     const view = session.getView();

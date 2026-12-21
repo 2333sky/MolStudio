@@ -1,0 +1,194 @@
+/* Radial residue wheel: four wedge buttons around a caption that closes it.
+ *
+ * Geometry is CSS-only. Every wedge is a full-size button rounded into a disc
+ * and cut into a 90° slice with clip-path, then rotated by its index; the
+ * label inside counter-rotates about its own centre so the text stays upright.
+ * The disc itself never takes the pointer — only the wedges and the centre
+ * button do — so the corners of the bounding box still reach the 3D view.
+ *
+ * Flat throughout: one white surface, hairline dividers, one hairline ring. */
+
+.ms-tmol-wheel {
+  --ms-tmol-wheel-size: 240px;
+  position: fixed;
+  z-index: var(--ms-z-popover);
+  width: var(--ms-tmol-wheel-size);
+  height: var(--ms-tmol-wheel-size);
+  border-radius: 50%;
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-float);
+  overflow: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--ms-dur) var(--ms-ease),
+    transform var(--ms-dur) var(--ms-ease);
+}
+
+/* A transition, not a keyframe: reopening mid-exit retargets instead of jumping. */
+.ms-tmol-wheel[data-state='entering'],
+.ms-tmol-wheel[data-state='closing'] {
+  opacity: 0;
+  transform: scale(0.94);
+}
+
+/* ---------- Wedges ---------- */
+.ms-tmol-wheel__wedge {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  clip-path: polygon(1% 0, 99% 0, 50% 49%);
+  transform: rotate(calc(var(--ms-tmol-wheel-index, 0) * 90deg));
+  color: var(--ms-text-1);
+  pointer-events: auto;
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-tmol-wheel__wedge:hover:not(:disabled) {
+    background: var(--ms-bg-hover);
+  }
+}
+
+/* base.css presses every button with scale(0.97); a wedge must keep its
+ * rotation, so the press is carried by the surface alone. */
+.ms-tmol-wheel__wedge:active:not(:disabled) {
+  background: var(--ms-bg-pressed);
+  transform: rotate(calc(var(--ms-tmol-wheel-index, 0) * 90deg));
+}
+
+/* The outline would be clipped away with the wedge: tint the slice instead. */
+.ms-tmol-wheel__wedge:focus-visible:not(:disabled) {
+  background: var(--ms-bg-accent-soft);
+  color: var(--ms-accent-strong);
+  outline: none;
+}
+
+.ms-tmol-wheel__wedge:disabled {
+  color: var(--ms-text-4);
+}
+
+/* The label sits in the top of the un-rotated wedge and counter-rotates about
+ * its own centre, which keeps it centred in the slice at every index. */
+.ms-tmol-wheel__body {
+  position: absolute;
+  top: calc(var(--ms-tmol-wheel-size) * 0.1);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ms-space-1);
+  width: 100%;
+  transform: rotate(calc(var(--ms-tmol-wheel-index, 0) * -90deg));
+}
+
+.ms-tmol-wheel__icon {
+  color: var(--ms-text-3);
+}
+
+.ms-tmol-wheel__wedge:disabled .ms-tmol-wheel__icon {
+  color: var(--ms-text-4);
+}
+
+.ms-tmol-wheel__wedge:focus-visible:not(:disabled) .ms-tmol-wheel__icon {
+  color: var(--ms-accent);
+}
+
+.ms-tmol-wheel__label {
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-tight);
+  white-space: nowrap;
+}
+
+/* ---------- Dividers ---------- */
+/* Painted above the wedges, transparent to the pointer. */
+.ms-tmol-wheel__spokes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ms-tmol-wheel__spokes::before,
+.ms-tmol-wheel__spokes::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1px;
+  height: 100%;
+  margin-left: -0.5px;
+  background: var(--ms-border-1);
+}
+
+.ms-tmol-wheel__spokes::before {
+  transform: rotate(45deg);
+}
+
+.ms-tmol-wheel__spokes::after {
+  transform: rotate(-45deg);
+}
+
+/* ---------- Centre button ---------- */
+.ms-tmol-wheel__core {
+  position: absolute;
+  inset: 31%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 calc(var(--ms-tmol-wheel-size) * 0.05);
+  border-radius: 50%;
+  background: var(--ms-bg-1);
+  box-shadow: 0 0 0 1px var(--ms-border-2);
+  color: var(--ms-text-1);
+  text-align: center;
+  overflow: hidden;
+  pointer-events: auto;
+  transition: background var(--ms-dur-fast) var(--ms-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-tmol-wheel__core:hover {
+    background: var(--ms-bg-hover);
+  }
+}
+
+.ms-tmol-wheel__core:active {
+  background: var(--ms-bg-pressed);
+}
+
+.ms-tmol-wheel__caption {
+  max-width: 100%;
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-tight);
+}
+
+.ms-tmol-wheel__subcaption {
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  line-height: var(--ms-lh-tight);
+}
+
+/* ---------- Exiting ---------- */
+/* While fading out the layer steps aside: nothing in it is clickable. */
+.ms-tmol-wheel[data-state='closing'] .ms-tmol-wheel__wedge,
+.ms-tmol-wheel[data-state='closing'] .ms-tmol-wheel__core {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-tmol-wheel,
+  .ms-tmol-wheel__wedge,
+  .ms-tmol-wheel__core {
+    transition: none;
+  }
+
+  .ms-tmol-wheel[data-state='entering'],
+  .ms-tmol-wheel[data-state='closing'] {
+    transform: none;
+  }
+}

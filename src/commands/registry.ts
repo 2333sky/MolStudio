@@ -11,6 +11,7 @@ import {
   centerHandler,
   colorDeepHandler,
   colorHandler,
+  copyHandler,
   countAtomsHandler,
   deleteHandler,
   deselectHandler,
@@ -44,6 +45,8 @@ import {
   superposeHandler,
   unsetHandler,
 } from './handlers/p1';
+import { moveHandler, orientHandler, turnHandler } from './handlers/camera';
+import { tmolCommandSpec } from './handlers/tmol';
 
 function unsupportedHandler(name: string): CommandHandler {
   return () => {
@@ -203,6 +206,15 @@ export const COMMAND_SPECS: CommandSpec[] = [
     handler: bgColorHandler,
   },
   {
+    name: 'bg',
+    usage: 'bg <white|color>',
+    summary:
+      "PyMOL alias of bg_color: set the viewport background to white or a palette/hex color. Same handler, argument forms and errors as bg_color.",
+    compatibility: 'approximate',
+    phase: 'p0',
+    handler: bgColorHandler,
+  },
+  {
     name: 'enable',
     usage: 'enable <object|selection>',
     summary: 'Make matching objects visible without touching their representation masks.',
@@ -220,11 +232,20 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'delete',
-    usage: 'delete <object|named selection|measurement>',
-    summary: 'Delete an object (with its masks, colors, labels and dependent results), a named selection definition, or a measurement by name (removes its 3D annotation and result).',
+    usage: 'delete <object|named selection|measurement|all>',
+    summary: 'Delete an object (with its masks, colors, labels and dependent results), a named selection definition, a measurement by name (removes its 3D annotation and result), or everything with `all`.',
     compatibility: 'approximate',
     phase: 'p0',
     handler: deleteHandler,
+  },
+  {
+    name: 'copy',
+    usage: 'copy <target>, <source>[, zoom]',
+    summary:
+      'Create a new object that is an identical copy of an existing object (atoms, representations, colors, labels); the optional zoom flag (0/1) frames the copy.',
+    compatibility: 'approximate',
+    phase: 'p0',
+    handler: copyHandler,
   },
   {
     name: 'set_name',
@@ -362,6 +383,36 @@ export const COMMAND_SPECS: CommandSpec[] = [
     handler: clipHandler,
   },
   {
+    name: 'orient',
+    usage: 'orient [selection]',
+    summary: 'Orient the camera on a selection: its principal axes line up with the screen axes and it is framed (default all).',
+    compatibility: 'approximate',
+    phase: 'p1',
+    details:
+      'PyMOL `orient [selection [, state [, animate]]]`: only the selection argument is accepted, state/animate are rejected. The rotation comes from Mol* principal-axis math and the framing from the Mol* camera, so the resulting camera matrix is not compared against PyMOL.',
+    handler: orientHandler,
+  },
+  {
+    name: 'turn',
+    usage: 'turn <x|y|z>, <degrees>',
+    summary: 'Rotate the camera around a screen axis (x = right, y = up, z = out of the screen), keeping the target and the camera distance.',
+    compatibility: 'approximate',
+    phase: 'p1',
+    details:
+      'Right-handed about the axis as it points at the viewer, so `turn z, 90` rolls the view a quarter turn counter-clockwise. A 0° turn is a no-op. Mol* camera implementation, not compared against PyMOL camera matrices.',
+    handler: turnHandler,
+  },
+  {
+    name: 'move',
+    usage: 'move <x>, <y>, <z>',
+    summary: 'Translate the camera in its own frame in Å (+x right, +y up, +z along the view direction); PyMOL’s `move <x|y|z>, <distance>` shorthand is accepted too.',
+    compatibility: 'approximate',
+    phase: 'p1',
+    details:
+      'The target moves with the eye, so the view pans without changing the camera distance. A zero offset is a no-op. Mol* camera implementation, not compared against PyMOL camera matrices.',
+    handler: moveHandler,
+  },
+  {
     name: 'scene',
     usage: 'scene store|recall|rename|delete|list[, names]',
     summary: 'Store, recall, rename, delete or list named scenes (camera, clipping, lighting, stick radius, object visibility/representations/colors/labels).',
@@ -377,10 +428,10 @@ export const COMMAND_SPECS: CommandSpec[] = [
     phase: 'extension',
     handler: superposeHandler,
   },
+  tmolCommandSpec,
   // P1 commands that stay explicitly unsupported in this build.
   ...(
     [
-      ['orient', 'orient [selection]'],
       ['view', 'view <alignment|store|recall|reset>[, args]'],
       ['save', 'save <path>'],
       ['align', 'align <mobile>, <target>'],

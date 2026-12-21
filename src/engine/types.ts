@@ -195,6 +195,26 @@ export interface ViewerPort {
   project(projection: ViewerProjection): void;
   focusSelection(selection: Map<string, Set<string>>, options?: ViewerFocusOptions): void;
   resetCamera(): void;
+  /**
+   * Rotate the camera around a screen axis (PyMOL `turn`): 'x' = screen right,
+   * 'y' = screen up, 'z' = out of the screen towards the viewer. The target
+   * and the camera distance are preserved.
+   * Optional: headless fakes may omit it.
+   */
+  turnCamera?(axis: 'x' | 'y' | 'z', degrees: number): void;
+  /**
+   * Translate the camera in its own frame, in angstrom (PyMOL `move`): +dx along
+   * screen right, +dy along screen up, +dz along the view direction (into the
+   * screen). Both the eye and the target move, so the view pans.
+   * Optional: headless fakes may omit it.
+   */
+  moveCamera?(dx: number, dy: number, dz: number): void;
+  /**
+   * Orient the camera so the selection's principal axes line up with the screen
+   * axes and frame it (PyMOL `orient`). Unknown objects/keys are ignored.
+   * Optional: headless fakes may omit it.
+   */
+  orientSelection?(selection: Map<string, Set<string>>): void;
   /** Select the active mouse preset ('modern' | 'pymol'). */
   setMousePreset(preset: MousePreset): void;
   /** 'tool' temporarily disables native click-to-focus while Pick/Measure is active. */

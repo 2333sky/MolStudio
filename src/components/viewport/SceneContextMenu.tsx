@@ -5,6 +5,7 @@ import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
 import { useEscapeLayer } from '@/app/escapeStack';
 import { trapTabKey } from '@/components/common/focus';
+import { TmolWheel, useTmolWheel } from '@/components/tmol/useTmolWheel';
 import type { ContextMenuState } from '@/domain/types';
 
 interface SceneContextMenuProps {
@@ -14,8 +15,18 @@ interface SceneContextMenuProps {
 /**
  * 3D right-click menu. ContextMenuState.x / y are CSS pixels relative to the
  * #molstudio-viewport container (same convention as SnapInfo).
+ *
+ * While the TMol panel is the pinned tool, a right-click on a residue opens the
+ * TMol radial wheel instead; the wheel owns its own dismissal and reports a
+ * pick, so the standard menu body is not mounted at all in that case.
  */
 export function SceneContextMenu({ menu }: SceneContextMenuProps) {
+  const wheel = useTmolWheel(menu);
+  if (wheel) return <TmolWheel {...wheel} />;
+  return <ContextMenuBody menu={menu} />;
+}
+
+function ContextMenuBody({ menu }: SceneContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{
     left: number;

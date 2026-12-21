@@ -49,6 +49,9 @@ describe('display command mask and color semantics (T07/T08/T09)', () => {
   it('T07: show on the same target twice is idempotent with no duplicate undo entry', async () => {
     const session = new StudioSession();
     await session.openPdbText(PDB, '1hsg');
+    // Opening a structure shows the cartoon by default; hide it so the first
+    // `show` below is a real change.
+    await session.executeCommand('hide everything');
     const first = await session.executeCommand('show cartoon, polymer');
     expect(first.status).toBe('ok');
     expect(first.message).toContain('Showed cartoon on 5 atoms');

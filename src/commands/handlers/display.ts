@@ -13,16 +13,18 @@ import {
   ensureMask,
   findObject,
   findObjectByName,
+  makeObjectId,
   nextId,
   removeObject,
   REP_KINDS,
   resolveColorHex,
+  type DomainObject,
   type DomainState,
 } from '../../domain/state';
 import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
 import type { RepKind } from '../../domain/types';
 import { hashText } from '../../domain/hash';
-import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint } from '../../domain/rigid';
+import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint, type Mat3, type Vec3 } from '../../domain/rigid';
 import { addHydrogensToSource } from '../../domain/sourceTransform';
 import { computeHydrogens } from '../../tools/hydrogens';
 import { countSelectionResidues } from '../../selection/evaluate';
@@ -717,11 +719,57 @@ function setObjectEnabled(ctx: CommandContext, args: string[], enabled: boolean)
 export const enableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx, args, true);
 export const disableHandler: CommandHandler = (ctx, args) => setObjectEnabled(ctx, args, false);
 
+/**
+ * PyMOL `delete all` ("delete all objects and selections"): every object and
+ * named selection goes away. Measurements, overlays and analysis results are
+ * annotations of object atoms, so they leave with the objects. Settings
+ * (lighting, clipping, camera mode, stick radius), custom colors and stored
+ * scenes are kept, and one undo step restores the whole session.
+ */
+function deleteEverything(ctx: CommandContext): CommandRunResult {
+  const state = ctx.state;
+  const objects = state.objects.length;
+  const selections = state.selections.length;
+  const measurements = state.measurements.length;
+  const results = state.results.length;
+  if (
+    objects === 0 &&
+    selections === 0 &&
+    measurements === 0 &&
+    results === 0 &&
+    state.overlays.length === 0 &&
+    selectionSize(state.currentSelection) === 0
+  ) {
+    return { status: 'noop', message: 'Nothing to delete: the session is already empty.' };
+  }
+  state.objects = [];
+  state.selections = [];
+  state.currentSelection = emptySelection();
+  state.masks.clear();
+  state.colors.clear();
+  state.repColors.clear();
+  state.objectColors.clear();
+  state.objectVisible.clear();
+  state.labels.clear();
+  state.measurements = [];
+  state.overlays = [];
+  state.results = [];
+  ctx.markChanged();
+  return {
+    status: 'ok',
+    message:
+      `Deleted ${objects} object${objects === 1 ? '' : 's'}, ` +
+      `${selections} named selection${selections === 1 ? '' : 's'}, ` +
+      `${measurements} measurement${measurements === 1 ? '' : 's'} and ` +
+      `${results} result${results === 1 ? '' : 's'}.`,
+  };
+}
+
 export const deleteHandler: CommandHandler = (ctx, args) => {
-  guardArgs(args, 1, 1, 'delete <object|named selection|measurement>');
+  guardArgs(args, 1, 1, 'delete <object|named selection|measurement|all>');
   const state = ctx.state;
   const cleaned = argText(args[0]);
-  if (!cleaned) throw new Error('Usage: delete <object|named selection>');
+  if (!cleaned) throw new Error('Usage: delete <object|named selection|measurement|all>');
   const obj = findObjectByName(state, cleaned);
   if (obj) {
     const atomCount = obj.atoms.length;
@@ -744,6 +792,9 @@ export const deleteHandler: CommandHandler = (ctx, args) => {
     ctx.markChanged();
     return { status: 'ok', message: `Deleted object '${name}' (${atomCount} atoms).` };
   }
+  // An object literally named "all" wins over the PyMOL keyword.
+  if (cleaned.toLowerCase() === 'all') return deleteEverything(ctx);
+
   // Named selections resolve case-insensitively (same as `select`); prefer an
   // exact-case match when both exist.
   let selIndex = state.selections.findIndex((s) => s.name === cleaned);
@@ -806,6 +857,94 @@ export const setNameHandler: CommandHandler = (ctx, args) => {
     return { status: 'ok', message: `Renamed selection '${before}' to '${newName}'.` };
   }
   throw new Error(`Nothing named '${oldName}' found to rename.`);
+};
+
+/** PyMOL's trailing `zoom` flag on `copy target, source [, zoom]`. */
+function parseCopyZoom(raw: string): boolean {
+  const value = argText(raw).toLowerCase();
+  if (['1', 'on', 'true', 'yes'].includes(value)) return true;
+  if (['0', 'off', 'false', 'no'].includes(value)) return false;
+  throw new Error(`copy: the zoom flag must be 0 or 1 (got '${argText(raw)}').`);
+}
+
+/**
+ * PyMOL `copy target, source [, zoom]`: a new object that is an identical copy
+ * of an existing one. The copy owns its own id and name and its own masks,
+ * colors, `<rep>_color` overrides, object color and labels, so later commands
+ * on either object never touch the other. Measurements, analysis results and
+ * named selections belong to the source object's atoms and are not copied.
+ * The new object is visible, like every other freshly created object.
+ */
+export const copyHandler: CommandHandler = async (ctx, args) => {
+  guardArgs(args, 2, 3, 'copy <target>, <source>[, zoom]');
+  const state = ctx.state;
+  const target = argText(args[0]);
+  const sourceName = argText(args[1]);
+  if (!target || !sourceName) throw new Error('Usage: copy <target>, <source>[, zoom]');
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.\-]*$/.test(target)) {
+    throw new Error(
+      `copy: invalid name '${target}'. Use letters, digits, '_', '-' and '.' (no spaces).`,
+    );
+  }
+  const source = findObjectByName(state, sourceName);
+  if (!source) throw new Error(`copy: object '${sourceName}' not found.`);
+  const clash = state.objects.find(
+    (o) => o.name.toLowerCase() === target.toLowerCase() || o.id.toLowerCase() === target.toLowerCase(),
+  );
+  if (clash) throw new Error(`copy: an object named '${clash.name}' already exists.`);
+  const zoom = args.length === 3 ? parseCopyZoom(args[2]) : false;
+  const id = makeObjectId(target, new Set(state.objects.map((o) => o.id)));
+  // Atom arrays are immutable (copy-on-write), so the copy can share them; the
+  // per-object display state below is duplicated so the two stay independent.
+  const copy: DomainObject = {
+    ...source,
+    id,
+    name: target,
+    revision: 1,
+    byKey: new Map(source.byKey),
+    superpose: source.superpose
+      ? {
+          ...source.superpose,
+          transform: {
+            rotation: [...source.superpose.transform.rotation] as Mat3,
+            translation: [...source.superpose.transform.translation] as Vec3,
+          },
+        }
+      : undefined,
+  };
+  state.objects.push(copy);
+  state.objectVisible.set(id, true);
+  const masks = state.masks.get(source.id);
+  if (masks) {
+    state.masks.set(
+      id,
+      Object.fromEntries(
+        REP_KINDS.map((kind) => [kind, new Set(masks[kind] ?? [])]),
+      ) as Record<RepKind, Set<string>>,
+    );
+  }
+  const colors = state.colors.get(source.id);
+  if (colors) state.colors.set(id, new Map(colors));
+  const repColors = state.repColors.get(source.id);
+  if (repColors) {
+    state.repColors.set(
+      id,
+      new Map([...repColors].map(([kind, map]) => [kind, new Map(map)])),
+    );
+  }
+  const objectColor = state.objectColors.get(source.id);
+  if (objectColor) state.objectColors.set(id, objectColor);
+  const labels = state.labels.get(source.id);
+  if (labels) state.labels.set(id, new Map(labels));
+  ctx.markChanged();
+  if (zoom) {
+    const members: AtomSelection = new Map([[id, new Set(copy.atoms.map((atom) => atom.key))]]);
+    await ctx.focusAtoms(members, { buffer: 0, centerOnly: false });
+  }
+  return {
+    status: 'ok',
+    message: `Copied object '${source.name}' to '${target}' (${copy.atoms.length} atoms).`,
+  };
 };
 
 const LABEL_FIELDS = new Set(['resn', 'resi', 'chain', 'name', 'elem', 'object', 'b', 'q', 'oneletter']);

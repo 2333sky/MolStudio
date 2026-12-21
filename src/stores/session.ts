@@ -90,7 +90,7 @@ import {
   formatAtomRef,
   validateSelectionName,
 } from '../commands/helpers';
-import { detectFormat } from '../commands/handlers/system';
+import { applyDefaultCartoon, detectFormat } from '../commands/handlers/system';
 import type {
   CommandContext,
   CommandRunResult,
@@ -1013,6 +1013,49 @@ export class StudioSession implements StudioApi {
         if (!this.viewerReady) return;
         await this.requestViewerSync(state);
         if (this.viewer && this.viewerReady) this.viewer.resetCamera();
+      },
+      turnCamera: async (axis, degrees) => {
+        if (
+          tx.deferEffect(async () => {
+            if (!this.viewerReady) return;
+            await this.requestViewerSync(this.domain);
+            this.viewer?.turnCamera?.(axis, degrees);
+          })
+        ) {
+          return;
+        }
+        if (!this.viewerReady) return;
+        await this.requestViewerSync(state);
+        this.viewer?.turnCamera?.(axis, degrees);
+      },
+      moveCamera: async (dx, dy, dz) => {
+        if (
+          tx.deferEffect(async () => {
+            if (!this.viewerReady) return;
+            await this.requestViewerSync(this.domain);
+            this.viewer?.moveCamera?.(dx, dy, dz);
+          })
+        ) {
+          return;
+        }
+        if (!this.viewerReady) return;
+        await this.requestViewerSync(state);
+        this.viewer?.moveCamera?.(dx, dy, dz);
+      },
+      orientSelection: async (sel) => {
+        const selection = cloneSelection(sel);
+        if (
+          tx.deferEffect(async () => {
+            if (!this.viewerReady) return;
+            await this.requestViewerSync(this.domain);
+            this.viewer?.orientSelection?.(selection);
+          })
+        ) {
+          return;
+        }
+        if (!this.viewerReady) return;
+        await this.requestViewerSync(state);
+        this.viewer?.orientSelection?.(selection);
       },
       capturePng: async (options) => {
         if (!this.viewer || !this.viewerReady) {
@@ -2200,6 +2243,10 @@ export class StudioSession implements StudioApi {
       });
       work.objects.push(parsed.object);
       work.objectVisible.set(parsed.object.id, true);
+      // Default representation (`show cartoon, polymer`) is committed inside the
+      // load's own transaction, so a single undo removes the object and its
+      // cartoon together. Only this new object is touched.
+      applyDefaultCartoon(work, parsed.object);
       this.undoStack.push({ domain: before, activeResultId: this.activeResultId });
       if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
       this.redoStack = [];

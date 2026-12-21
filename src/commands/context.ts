@@ -32,6 +32,26 @@ export interface CommandContext {
   parseStructure(params: ParsedStructureParams): Promise<{ object: DomainObject; warnings: string[] }>;
   focusAtoms(sel: AtomSelection, options?: { buffer?: number; centerOnly?: boolean }): Promise<void>;
   resetCamera(): Promise<void>;
+  /**
+   * Rotate the camera around a screen axis (PyMOL `turn`): 'x' = screen right,
+   * 'y' = screen up, 'z' = out of the screen towards the viewer. The target and
+   * the camera distance are preserved. Wired by the session to
+   * `ViewerPort.turnCamera`; optional so headless fakes can omit it.
+   */
+  turnCamera?(axis: 'x' | 'y' | 'z', degrees: number): Promise<void> | void;
+  /**
+   * Translate the camera in its own frame, in angstrom (PyMOL `move`): +dx along
+   * screen right, +dy along screen up, +dz along the view direction. The target
+   * moves with the eye, so the view pans without changing the distance. Wired
+   * by the session to `ViewerPort.moveCamera`; optional for headless fakes.
+   */
+  moveCamera?(dx: number, dy: number, dz: number): Promise<void> | void;
+  /**
+   * Orient the camera so the selection's principal axes line up with the screen
+   * axes and frame it (PyMOL `orient`). Unknown objects/keys are ignored. Wired
+   * by the session to `ViewerPort.orientSelection`; optional for headless fakes.
+   */
+  orientSelection?(selection: AtomSelection): Promise<void> | void;
   capturePng(options?: { filename?: string; scale?: number; background?: string }): Promise<void>;
   openFilePicker(): void;
   setActiveResult(resultId: string | null): void;
