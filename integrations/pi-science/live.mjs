@@ -81,7 +81,10 @@ try {
   console.log('Viewer → MCP', selected.selection);
   await call('workspace_select', {...ref, revision: selected.revision, keys:['A:1:GLY:CA']});
   await until(() => view(first, () => window.molstudioBridge.view().selection.atomCount === 1), 'agent selection');
-  const job = await call('workspace_score', {...ref, request_id:randomUUID()});
+  // The Score records the selection at the revision the caller names, so the
+  // revision is read first and sent with the request.
+  const current = await call('workspace_read', ref);
+  const job = await call('workspace_score', {...ref, request_id:randomUUID(), revision: current.revision});
   await first.locator('[data-ms-job="' + job.job_id + '"]').waitFor();
   await first.close();
   const result = await until(async () => {

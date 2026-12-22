@@ -62,10 +62,13 @@ export class TmolError extends Error {}
 
 export class TmolHttpError extends TmolError {
   readonly status: number;
-  constructor(message: string, status: number) {
+  /** Decoded error body, when the backend sent one. */
+  readonly body: unknown;
+  constructor(message: string, status: number, body?: unknown) {
     super(message);
     this.name = 'TmolHttpError';
     this.status = status;
+    this.body = body ?? null;
   }
 }
 
@@ -98,6 +101,70 @@ export class TmolCancelledError extends TmolError {
   constructor(message = 'The TMol job was cancelled.') {
     super(message);
     this.name = 'TmolCancelledError';
+  }
+}
+
+/**
+ * The backend refused a NEW workspace Score because the shared selection moved
+ * past the revision the view confirmed. Nothing was submitted, and nothing is
+ * retried here: the caller decides whether to share the newer selection and
+ * score again.
+ */
+export class TmolStaleRevisionError extends TmolError {
+  readonly requestId: string;
+  readonly submittedRevision: number;
+  readonly currentRevision: number | null;
+  constructor(requestId: string, submittedRevision: number, currentRevision: number | null) {
+    super(
+      `The shared selection changed before this Score was submitted (the view shared revision ` +
+        `${submittedRevision}, the workspace is at ${currentRevision ?? 'a newer revision'}). ` +
+        `Nothing was submitted; re-run the Score to record the selection you mean.`,
+    );
+    this.name = 'TmolStaleRevisionError';
+    this.requestId = requestId;
+    this.submittedRevision = submittedRevision;
+    this.currentRevision = currentRevision;
+  }
+}
+
+/**
+ * A cancelled submit could not be proven to have left the backend idle: the
+ * retry that would reveal (or create) the job failed, or the job was found and
+ * could not be cancelled. This is deliberately not a `TmolCancelledError`,
+ * because the job may still be running and the caller has to be able to see
+ * which request it belongs to.
+ */
+export class TmolUncertainSubmitError extends TmolError {
+  readonly requestId: string;
+  readonly jobId: string | null;
+  constructor(requestId: string, jobId: string | null, cause?: unknown) {
+    super(
+      `The Score request ${requestId} was interrupted and could not be confirmed cancelled` +
+        `${jobId ? ` (job ${jobId})` : ''}; a job for it may still be running on the backend. ` +
+        `Check the backend and cancel it before running another Score.`,
+      { cause },
+    );
+    this.name = 'TmolUncertainSubmitError';
+    this.requestId = requestId;
+    this.jobId = jobId;
+  }
+}
+
+/**
+ * The caller stopped waiting for a job, but the backend did not confirm the
+ * cancellation. The job may still be running, so callers must never report it
+ * as stopped on the strength of a failed `/cancel` request.
+ */
+export class TmolCancelUnconfirmedError extends TmolError {
+  readonly jobId: string;
+  readonly reason: string;
+  constructor(jobId: string, reason: string) {
+    super(
+      `The TMol job was abandoned here, but the backend did not confirm the cancellation (${reason}); it may still be running.`,
+    );
+    this.name = 'TmolCancelUnconfirmedError';
+    this.jobId = jobId;
+    this.reason = reason;
   }
 }
 
@@ -171,6 +238,20 @@ function pickString(source: Record<string, unknown>, keys: string[]): string | n
   return null;
 }
 
+/**
+ * Identifier fields (residue numbers, chain ids) arrive as JSON numbers from
+ * backends that model them as integers, so a number is read as its decimal
+ * text instead of being dropped.
+ */
+function pickIdentifier(source: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
 function pickNumber(source: Record<string, unknown>, keys: string[]): number | null {
   for (const key of keys) {
     const value = source[key];
@@ -204,10 +285,31 @@ function errorMessageFrom(body: unknown, fallback: string): string {
   return message ?? fallback;
 }
 
+/**
+ * Reads the current revision out of a `409 {"detail": "stale_revision"}`
+ * reply. Any other 409 is a different conflict and stays an HTTP error.
+ */
+function staleRevisionFrom(error: unknown): { current: number | null } | null {
+  if (!(error instanceof TmolHttpError) || error.status !== 409) return null;
+  const record = asRecord(error.body);
+  const detail = pickString(record, ['detail']);
+  if (!detail || detail.toLowerCase() !== 'stale_revision') return null;
+  return { current: pickNumber(record, ['revision']) };
+}
+
+function jobIdFrom(body: unknown): string {
+  if (typeof body === 'string' && body.trim()) return body.trim();
+  const record = asRecord(body);
+  const inner = isRecord(record.job) ? record.job : record;
+  const jobId = pickString(inner, ['job_id', 'id', 'jobId']);
+  if (!jobId) throw new TmolError('The TMol backend accepted the task but returned no job id.');
+  return jobId;
+}
+
 function parseResidueRef(value: unknown): TmolResidueRef | null {
   const record = asRecord(value);
-  const resi = pickString(record, ['resi', 'res_seq', 'resSeq', 'resid', 'residue_number', 'seq']);
-  const chain = pickString(record, ['chain', 'chain_id', 'chainId', 'asym', 'auth_asym_id']) ?? '';
+  const resi = pickIdentifier(record, ['resi', 'res_seq', 'resSeq', 'resid', 'residue_number', 'seq']);
+  const chain = pickIdentifier(record, ['chain', 'chain_id', 'chainId', 'asym', 'auth_asym_id']) ?? '';
   const resn = pickString(record, ['resn', 'resname', 'res_name', 'residue_name']) ?? '';
   if (resi === null) return null;
   // The full identifier travels with the residue: a comparison matches two
@@ -635,7 +737,7 @@ export class TmolClient {
     if (!response.ok) {
       const status = response.status;
       const fallback = `TMol backend returned HTTP ${status}${response.statusText ? ` ${response.statusText}` : ''}.`;
-      throw new TmolHttpError(errorMessageFrom(decoded, fallback), status);
+      throw new TmolHttpError(errorMessageFrom(decoded, fallback), status, decoded);
     }
     return decoded;
   }
@@ -661,26 +763,46 @@ export class TmolClient {
   }
 
   async submit(task: TmolTask, idempotencyKey?: string, signal?: AbortSignal): Promise<string> {
-    const key = idempotencyKey ?? newIdempotencyKey();
-    let body: unknown;
-    if (binding && task.operation === 'tmol.score') {
-      if (binding.provider !== this.baseUrl || await sha256Hex(task.structure) !== binding.sha) {
-        throw new Error('Workspace input or provider changed');
-      }
-      // The job records the shared selection and its revision, so a selection
-      // the view has not written yet has to reach the provider first.
-      await binding.flush?.();
-      body = await this.request(`/v1/projects/${binding.project}/structures/${binding.sha}/score`,
-        'POST', { seed: task.seed, origin: binding.origin, request_id: key }, undefined, signal);
-    } else {
-      body = await this.request('/v1/jobs', 'POST', task, key, signal);
+    const post = await this.prepare(task, idempotencyKey ?? newIdempotencyKey());
+    return post(signal);
+  }
+
+  /**
+   * Captures everything one submission needs before the first POST and returns
+   * the sender for it. The sender repeats exactly that request, so a retry
+   * after an ambiguous submit can neither flush the selection a second time
+   * nor follow a binding that changed in the meantime.
+   */
+  private async prepare(
+    task: TmolTask,
+    key: string,
+  ): Promise<(signal?: AbortSignal) => Promise<string>> {
+    const bound = binding;
+    if (!bound || task.operation !== 'tmol.score') {
+      return async (signal) => jobIdFrom(await this.request('/v1/jobs', 'POST', task, key, signal));
     }
-    if (typeof body === 'string' && body.trim()) return body.trim();
-    const record = asRecord(body);
-    const inner = isRecord(record.job) ? record.job : record;
-    const jobId = pickString(inner, ['job_id', 'id', 'jobId']);
-    if (!jobId) throw new TmolError('The TMol backend accepted the task but returned no job id.');
-    return jobId;
+    if (bound.provider !== this.baseUrl || typeof task.structure !== 'string' ||
+        await sha256Hex(task.structure) !== bound.sha) throw new Error('Workspace input or provider changed');
+    // The revision the provider acknowledged for the selection this view holds.
+    // It travels with the request so the backend can refuse a job that would
+    // record a selection the viewer never shared.
+    const revision = await bound.flush();
+    if (typeof revision !== 'number' || !Number.isFinite(revision) || revision < 0) {
+      throw new Error('The workspace did not confirm a selection revision for this Score.');
+    }
+    const url = `/v1/projects/${bound.project}/structures/${bound.sha}/score`;
+    const body = { seed: task.seed, origin: bound.origin, request_id: key, revision };
+    return async (signal) => {
+      let payload: unknown;
+      try {
+        payload = await this.request(url, 'POST', body, undefined, signal);
+      } catch (error) {
+        const stale = staleRevisionFrom(error);
+        if (stale) throw new TmolStaleRevisionError(key, revision, stale.current);
+        throw error;
+      }
+      return jobIdFrom(payload);
+    };
   }
 
   async status(jobId: string, waitSeconds = 2, signal?: AbortSignal): Promise<TmolJobStatus> {
@@ -729,6 +851,23 @@ export class TmolClient {
       // A job that already finished cannot be cancelled; that is not a failure.
       if (error instanceof TmolHttpError && (error.status === 404 || error.status === 409)) return;
       throw error;
+    }
+  }
+
+  /**
+   * Cancels a job this client stopped waiting for. Resolves only when the
+   * backend confirmed (or reports the job already gone); otherwise throws
+   * `TmolCancelUnconfirmedError`, because the job may still be running and
+   * saying otherwise would be a guess.
+   */
+  private async cancelOrReport(jobId: string): Promise<void> {
+    try {
+      await this.cancel(jobId);
+    } catch (error) {
+      throw new TmolCancelUnconfirmedError(
+        jobId,
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 
@@ -817,12 +956,13 @@ export class TmolClient {
    * Submits a task and guarantees that a cancelled call leaves no job running.
    *
    * A submit that is aborted may or may not have reached the backend. Posting
-   * the same idempotency key again returns the job the backend already has —
-   * or creates the one the first attempt never delivered — so the job can be
-   * cancelled before the call reports the cancellation.
+   * the same request again returns the job the backend already has — or creates
+   * the one the first attempt never delivered — so the job can be cancelled
+   * before the call reports the cancellation.
    */
   private async submitOrCancel(
     post: (signal?: AbortSignal) => Promise<string>,
+    requestId: string,
     signal: AbortSignal | undefined,
     onJobId?: (jobId: string) => void,
   ): Promise<string> {
@@ -832,16 +972,46 @@ export class TmolClient {
       jobId = await post(signal);
     } catch (error) {
       if (!signal?.aborted) throw error;
-      const recovered = await post().catch(() => null);
-      if (recovered) await this.cancel(recovered).catch(() => undefined);
+      await this.stopAmbiguousSubmit(post, requestId);
       throw new TmolCancelledError();
     }
     onJobId?.(jobId);
     if (signal?.aborted) {
-      await this.cancel(jobId).catch(() => undefined);
+      await this.cancelOrReport(jobId);
       throw new TmolCancelledError();
     }
     return jobId;
+  }
+
+  /**
+   * Stops the job behind a submit that was interrupted before it answered.
+   *
+   * The sender repeats the original request: the backend answers with the job
+   * it already captured for that request id, or creates the one the first
+   * attempt never delivered. Nothing here re-reads the binding or flushes
+   * again, so a workspace that changed in the meantime cannot hide a job that
+   * is already running — and a recovery that fails is reported as uncertain
+   * rather than as a cancellation.
+   */
+  private async stopAmbiguousSubmit(
+    post: (signal?: AbortSignal) => Promise<string>,
+    requestId: string,
+  ): Promise<void> {
+    let jobId: string;
+    try {
+      jobId = await post();
+    } catch (error) {
+      // A stale revision means the backend refused this submission outright: a
+      // retry that reused the request id would have returned the captured job
+      // instead, so nothing was created and there is nothing to cancel.
+      if (error instanceof TmolStaleRevisionError) return;
+      throw new TmolUncertainSubmitError(requestId, null, error);
+    }
+    try {
+      await this.cancel(jobId);
+    } catch (error) {
+      throw new TmolUncertainSubmitError(requestId, jobId, error);
+    }
   }
 
   /**
@@ -876,7 +1046,7 @@ export class TmolClient {
         }
         if (signal?.aborted) throw new TmolCancelledError();
         if (Date.now() - startedAt > maxPollMs) {
-          await this.cancel(jobId).catch(() => undefined);
+          await this.cancelOrReport(jobId);
           throw new TmolJobError(
             `The TMol job did not finish within ${Math.round(maxPollMs / 1000)} s and was cancelled.`,
             'failed',
@@ -886,7 +1056,7 @@ export class TmolClient {
     } catch (error) {
       // A poll that was aborted throws before the caller can cancel anything,
       // so every way out of a cancelled call stops the remote job here.
-      if (signal?.aborted) await this.cancel(jobId).catch(() => undefined);
+      if (signal?.aborted) await this.cancelOrReport(jobId);
       throw error;
     }
   }
@@ -904,11 +1074,8 @@ export class TmolClient {
     if (signal?.aborted) throw new TmolCancelledError();
 
     const key = options.idempotencyKey ?? newIdempotencyKey();
-    const jobId = await this.submitOrCancel(
-      (submitSignal) => this.submit(task, key, submitSignal),
-      signal,
-      options.onJobId,
-    );
+    const post = await this.prepare(task, key);
+    const jobId = await this.submitOrCancel(post, key, signal, options.onJobId);
     return this.awaitTerminal(jobId, options, (status) => Boolean(status.result));
   }
 
@@ -940,6 +1107,7 @@ export class TmolClient {
     const key = options.idempotencyKey ?? newIdempotencyKey();
     const jobId = await this.submitOrCancel(
       (submitSignal) => this.submitBatch(task, key, submitSignal),
+      key,
       signal,
       options.onJobId,
     );

@@ -72,6 +72,8 @@ class Worker:
         self.proc = self.active = self.info = self.current = None
         self.wake = asyncio.Event()
         self.count = 0
+        self.fault = None
+        self.backoff = 0.5
 
     async def start(self):
         env = dict(os.environ, TMOL_DEVICE=self.device)
@@ -158,34 +160,52 @@ class Worker:
             await self.stop()
 
     async def serve(self):
+        """Claim and run jobs until cancelled.
+
+        The queue is on disk and can fail transiently (full disk, a locked or
+        damaged SQLite file). Such an error must not end this task: the worker
+        would never claim another job again and capabilities would report a
+        dead loop until the process restarts. Every queue error is therefore
+        logged, exposed as ``fault`` and retried with a capped backoff, while
+        cancellation still stops the loop cleanly.
+        """
+        delay = self.backoff
         try:
             while True:
-                if not self.proc or self.proc.returncode is not None:
-                    try:
-                        await self.start()
-                    except Exception:
-                        LOG.exception("Restart failed on %s", self.device)
-                        await self.stop()
-                        await asyncio.sleep(5)
-                        continue
-                self.wake.clear()
-                row = self.queue.claim(self.device)
-                if not row:
-                    try:
-                        await asyncio.wait_for(self.wake.wait(), 10)
-                    except TimeoutError:
-                        with self.queue.db:
-                            self.queue.trim()
-                    continue
-                self.current = row["id"]
-                self.active = asyncio.create_task(self.execute(row))
                 try:
-                    await self.active
-                except asyncio.CancelledError:
-                    if asyncio.current_task().cancelling():
-                        raise
-                    await self.stop()
-                finally:
-                    self.current = self.active = None
+                    if not self.proc or self.proc.returncode is not None:
+                        try:
+                            await self.start()
+                        except Exception:
+                            LOG.exception("Restart failed on %s", self.device)
+                            await self.stop()
+                            await asyncio.sleep(5)
+                            continue
+                    self.wake.clear()
+                    row = self.queue.claim(self.device)
+                    self.fault, delay = None, self.backoff
+                    if not row:
+                        try:
+                            await asyncio.wait_for(self.wake.wait(), 10)
+                        except TimeoutError:
+                            with self.queue.db:
+                                self.queue.trim()
+                        continue
+                    self.current = row["id"]
+                    self.active = asyncio.create_task(self.execute(row))
+                    try:
+                        await self.active
+                    except asyncio.CancelledError:
+                        if asyncio.current_task().cancelling():
+                            raise
+                        await self.stop()
+                    finally:
+                        self.current = self.active = None
+                except Exception as exc:
+                    self.fault = f"{type(exc).__name__}: {exc}"
+                    LOG.warning("Queue unavailable on %s (%s); retrying in %.2fs",
+                                self.device, self.fault, delay)
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 30)
         finally:
             await self.stop()

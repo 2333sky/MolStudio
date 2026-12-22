@@ -118,7 +118,8 @@ client.executeBatch(task, { … })                                     // submit
 
 - `fetch` 可注入（构造函数或 `setTmolFetch()`），测试完全不联网。
 - `execute()` = inspect → submit → 长轮询；只有 `succeeded` 才 resolve，其余抛错。
-- 错误类型：`TmolHttpError`（含状态码）、`TmolBlockedError`（预检拒绝，带 blockers）、`TmolJobError`、`TmolCancelledError`、`TmolIntegrityError`（构件摘要不符）。
+- 错误类型：`TmolHttpError`（含状态码）、`TmolBlockedError`（预检拒绝，带 blockers）、`TmolJobError`、`TmolCancelledError`（后端已确认取消）、`TmolCancelUnconfirmedError`（**后端没有确认取消**，任务可能仍在运行）、`TmolIntegrityError`（构件摘要不符）。
+- 取消不是尽力而为：`/cancel` 返回非 2xx（且不是 404/409「任务已结束」）时抛 `TmolCancelUnconfirmedError`，调用方因此**不会**把任务说成已停止。
 - 摘要用 WebCrypto：`sha256Hex()`（`src/tmol/sha256.ts`）。上下文缺少 `crypto.subtle` 时直接报错，绝不回退到弱哈希。
 - 绑定 Workspace（`src/tmol/workspace.ts` 的 `binding`）时，`tmol.score` 改走项目端点，并要求输入文本摘要与共享结构一致，否则报 `Workspace input or provider changed`。
 
@@ -162,12 +163,16 @@ client.executeBatch(task, { … })                                     // submit
 
 `result` 的解析是宽松的，但信任规则不是：`writeback` 缺失或 `safe !== true` 时命令层拒绝写入场景并报错（`the provider refused to write the result back (…)`）。
 
+`resi` / `chain` 接受字符串或数字（数字按十进制文本读取），缺失时才丢弃该残基。
+
 ## 5. 修订历史与校验
 
 - 每个对象第一次参与任务时，把输入结构记为 `v1 Input`。
 - 每次**编辑**任务（repack / minimize / relax / mutate）在构件校验通过后追加一条修订，并替换场景中的对象（保留对象 id、表示、颜色、标签）。
 - **只读**任务（score / gradients）不追加修订，也不改动坐标。
 - `undo` / `redo` / `show` 切换前会重新计算所存文本的 SHA-256 并与记录的摘要比对；不一致则报错且**不改动场景**。
+- `undo` / `redo` / `show` 还要求**当前显示的对象仍等于历史当前修订的文本**。对象在工具之外被改动过（重新载入、`h_add`、其他命令改写 `sourceText`）时拒绝切换，因为切换会静默丢掉那次改动；重跑任务即可开始新的历史。
+- 替换对象源时，按 `chain:resi:name` 重映射该对象的表示掩码、原子颜色、`rep_color` 与标签（原子键含残基名，突变后残基名变化会让这些状态全部失效），无法映射到新结构的键被丢弃。
 - 每个对象最多保留 12 条修订（`TMOL_HISTORY_LIMIT`），旧的从头部丢弃，修订号保持稳定。
 - 面板的 Revisions 区块按**版本树**渲染（`revisionTree()`）：分支缩进、父修订写在 title 里、已通过 SHA-256 校验的修订带标记；点击任一节点走 `tmol show, <object>, revision=<n>`。
 - 修订文本按**内容**去重（`src/tmol/textPool.ts`，`internStructureText()`）：字节相同才共享同一实例，池上限 32 条、最久未用先淘汰（`TMOL_TEXT_POOL_LIMIT`）；淘汰后各修订仍持有自己的引用，只是失去共享。
@@ -236,6 +241,7 @@ TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单�
 - 工具历史是工具自己的（面板里的 undo/redo），与全局 `undo`/`redo` 相互独立。
 - 内存边界：修订 12 条 / 对象、结构文本池 32 条、每对象最近 8 个修订的结果；被淘汰的内容只是不再显示或不再可比，不会算错。
 - 第二视口只显示被固定的修订，不参与选择、命令与 Undo/Redo；方法不同的比较在表与视口里都被拒绝，`mode=controlled` 拒绝得更多（见 §8）。
+- **任务运行期间场景被改动**：命令事务的 `ctx.state` 是提交前克隆的私有工作副本，看不到并发提交（另一个命令、PyMOL 点击、载入）。会话因此维护提交纪元（commit epoch，每次写入 `domain` 都自增）：任务结束后命令层先用 `ctx.isStale()` 快速失败（“the scene changed while the job ran; nothing was changed”，不下载构件、不写回），会话层的 `flush()` 也会拒绝写入被超越的工作副本——宁可丢掉该批次的部分改动，也不覆盖已提交的状态。
 
 ## 12. 测试
 

@@ -8,7 +8,7 @@ import { ACTION_OPERATION } from '@/tmol/params';
  * everything about *what* a pick does lives here.
  */
 
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Activity, Minimize2, RefreshCw, Replace } from 'lucide-react';
 import type { ContextMenuState, ToolId } from '@/domain/types';
 import { runCommandFromUi } from '@/app/commands';
@@ -38,15 +38,13 @@ export function useTmolWheel(menu: ContextMenuState): TmolWheelProps | null {
   const outputFormat = useTmolStore((state) => state.outputFormat);
 
   const enabled = toolPanel === (TMOL_EXTENSION_ID as ToolId) && menu.hitKind !== 'blank';
-  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
-
-  useLayoutEffect(() => {
-    if (!enabled) {
-      setAnchor(null);
-      return;
-    }
+  // The anchor is measured while rendering, not in an effect: a null first
+  // render would make the caller mount the standard context menu for one frame
+  // before the wheel replaces it.
+  const anchor = useMemo(() => {
+    if (!enabled) return null;
     const rect = document.getElementById('molstudio-viewport')?.getBoundingClientRect();
-    setAnchor({ x: (rect?.left ?? 0) + menu.x, y: (rect?.top ?? 0) + menu.y });
+    return { x: (rect?.left ?? 0) + menu.x, y: (rect?.top ?? 0) + menu.y };
   }, [enabled, menu.x, menu.y]);
 
   const target = useMemo(

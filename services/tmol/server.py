@@ -65,12 +65,12 @@ async def authenticate(request, call_next):
 @app.get("/v1/capabilities")
 async def capabilities():
     workers = app.state.workers
-    ready = all(w.info and w.proc.returncode is None and not task.done()
+    ready = all(w.info and w.proc.returncode is None and not task.done() and not w.fault
                 for w, task in zip(workers, app.state.loops))
     return dict(version=version("tmol"), operations=list(OPERATIONS),
                 tmol_device=",".join(w.device for w in workers), ready=ready,
                 workers=[dict(**(w.info or {"device": w.device}), processed=w.count,
-                              busy=w.current is not None) for w in workers],
+                              busy=w.current is not None, fault=w.fault) for w in workers],
                 formats=["pdb", "cif"], protocol=PROTOCOL,
                 max_residues=MAX_RESIDUES, max_atoms=MAX_ATOMS, max_batch=MAX_BATCH)
 
@@ -125,7 +125,7 @@ async def preflight(data: Structure):
     try:
         if data.input_format == "pdb" and not data.structure.isascii():
             raise ValueError("Expected ASCII PDB")
-        atoms, refs = inspect(data.structure, data.input_format)
+        atoms, refs = await asyncio.to_thread(inspect, data.structure, data.input_format)
         return dict(ok=True, atom_count=atoms, residue_count=len(refs),
                     chains=sorted({ref["chain"] for ref in refs}),
                     identity=refs[0]["authority"])

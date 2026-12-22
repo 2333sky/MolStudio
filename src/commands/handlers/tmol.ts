@@ -14,19 +14,26 @@
 import { tmolEnabled } from '../../app/extensionHost';
 import { ACTION_OPERATION } from '../../tmol/params';
 import { compareResults, formatBytes, planBatches, type TmolComparisonRow } from '../../tmol/analysis';
-import { addKeys, type AtomSelection } from '../../domain/atoms';
+import { addKeys, type AtomSelection, type AtomRecord } from '../../domain/atoms';
 import {
   addResult,
   ensureColors,
   findObjectByName,
   makeResult,
+  REP_KINDS,
   type DomainObject,
+  type DomainState,
 } from '../../domain/state';
 import { hashText } from '../../domain/hash';
 import type { ResultColumn } from '../../domain/types';
 import type { CommandContext, CommandHandler, CommandRunResult, CommandSpec } from '../context';
 import { argText } from '../helpers';
-import { TmolClient, TmolCancelledError, TmolIntegrityError } from '../../tmol/client';
+import {
+  TmolClient,
+  TmolCancelUnconfirmedError,
+  TmolCancelledError,
+  TmolIntegrityError,
+} from '../../tmol/client';
 import { buildResidueColorMap, residueColorKey } from '../../tmol/colors';
 import { cancelActiveTmolJob, registerTmolJobCancel } from '../../tmol/jobs';
 import { normalizeBackendUrl } from '../../tmol/backend';
@@ -104,6 +111,10 @@ async function requireCapabilities(): Promise<TmolCapabilities> {
 function errorText(error: unknown): string {
   if (error instanceof TmolCancelledError) {
     return 'The TMol job was cancelled; nothing was changed.';
+  }
+  if (error instanceof TmolCancelUnconfirmedError) {
+    // The backend never confirmed the stop, so do not claim the job is gone.
+    return `${error.message} Nothing was changed.`;
   }
   if (error instanceof Error) return error.message;
   return String(error);
@@ -185,10 +196,78 @@ async function parseReplacement(
   });
 }
 
+/** What makes an atom the same atom across a replacement: residue + name. */
+function atomIdentity(atom: AtomRecord): string {
+  return `${atom.chain}\u0000${atom.resi}\u0000${atom.name}\u0000${atom.altloc}`;
+}
+
+/**
+ * Per-atom state (representation masks, colours, rep colours, labels) is keyed
+ * by `chain:resi:resn:name`, so a residue whose name changed — a mutation, or
+ * a revision switch — would silently lose every mask, colour and label that
+ * pointed at it. Rebuild those maps by residue + atom name so they follow the
+ * residue; keys with no counterpart in the new structure are dropped.
+ */
+function remapPerAtomKeys(state: DomainState, before: DomainObject, after: DomainObject): void {
+  const byIdentity = new Map<string, string[]>();
+  for (const atom of after.atoms) {
+    const identity = atomIdentity(atom);
+    const bucket = byIdentity.get(identity);
+    if (bucket) bucket.push(atom.key);
+    else byIdentity.set(identity, [atom.key]);
+  }
+  const used = new Map<string, number>();
+  const remap = new Map<string, string>();
+  for (const atom of before.atoms) {
+    const identity = atomIdentity(atom);
+    const index = used.get(identity) ?? 0;
+    const next = byIdentity.get(identity)?.[index];
+    if (next === undefined) continue;
+    used.set(identity, index + 1);
+    remap.set(atom.key, next);
+  }
+  if (remap.size === 0) return;
+
+  const masks = state.masks.get(after.id);
+  if (masks) {
+    for (const kind of REP_KINDS) {
+      const keys = masks[kind];
+      if (!keys || keys.size === 0) continue;
+      const next = new Set<string>();
+      for (const key of keys) {
+        const mapped = remap.get(key);
+        if (mapped !== undefined) next.add(mapped);
+      }
+      masks[kind] = next;
+    }
+  }
+
+  const remapRecord = (record: Map<string, string>): Map<string, string> => {
+    const next = new Map<string, string>();
+    for (const [key, value] of record) {
+      const mapped = remap.get(key);
+      if (mapped !== undefined) next.set(mapped, value);
+    }
+    return next;
+  };
+
+  const colors = state.colors.get(after.id);
+  if (colors) state.colors.set(after.id, remapRecord(colors));
+
+  const repColors = state.repColors.get(after.id);
+  if (repColors) {
+    for (const [kind, record] of repColors) repColors.set(kind, remapRecord(record));
+  }
+
+  const labels = state.labels.get(after.id);
+  if (labels) state.labels.set(after.id, remapRecord(labels));
+}
+
 function commitReplacement(ctx: CommandContext, obj: DomainObject, parsed: { object: DomainObject }) {
   const index = ctx.state.objects.findIndex((candidate) => candidate.id === obj.id);
   if (index < 0) throw new Error(`Object '${obj.name}' disappeared while applying a TMol structure.`);
   ctx.state.objects[index] = parsed.object;
+  remapPerAtomKeys(ctx.state, obj, parsed.object);
   return parsed.object;
 }
 
@@ -233,6 +312,12 @@ async function assertInputStillOnDisplay(
   obj: DomainObject,
   digest: string,
 ): Promise<void> {
+  // The transaction's working copy is a private clone: another commit that
+  // landed while the job ran (a `delete`, a click, a load) is invisible in
+  // `ctx.state`, so the session's commit epoch is the only way to see it.
+  if (ctx.isStale()) {
+    throw new Error(`${command}: the scene changed while the job ran; nothing was changed. Run the job again.`);
+  }
   const live = ctx.state.objects.find((candidate) => candidate.id === obj.id);
   if (!live) {
     throw new Error(`${command}: '${obj.name}' was deleted while the job ran; nothing was changed.`);
@@ -642,8 +727,11 @@ async function runAction(
       warnings: warnings.length > 0 ? warnings : undefined,
     };
   } finally {
+    // Whatever happens to the job or to the writeback, the tool has to be
+    // usable again: the panel gates every action on `job === null` and the
+    // cancel hook must not outlive the job it aborts.
     registerTmolJobCancel(null);
-    store.setJob(null);
+    useTmolStore.getState().setJob(null);
   }
 }
 
@@ -1125,6 +1213,17 @@ async function runStep(
   const history = useTmolStore.getState().revisions[obj.id];
   if (!history) {
     return { status: 'noop', message: `No TMol revisions for '${obj.name}'.` };
+  }
+
+  // A history entry only describes the structure it was recorded for. When the
+  // object was changed outside the tool (a reload, `h_add`, another command),
+  // what is on display is no longer the revision the history points at, and
+  // switching would silently discard that change.
+  const shown = currentRevision(history);
+  if (!shown || shown.text !== obj.sourceText) {
+    throw new Error(
+      `${command}: '${obj.name}' no longer shows a TMol revision (it was changed outside the tool), so switching revisions would discard that change. Run the job again to start a new history.`,
+    );
   }
 
   let next: TmolRevisionHistory | null = null;

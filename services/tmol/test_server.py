@@ -1,15 +1,19 @@
 """Isolated tests. Never open the operator's queue or read their token."""
+import asyncio
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from time import sleep
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from credentials import endpoint, token
-from pool import devices
+from pool import Worker, devices
 from server import app
 from storage import Queue
 
@@ -159,6 +163,101 @@ class ProviderTest(unittest.TestCase):
                 q.get(jid)
         finally:
             q.close()
+
+    def test_retry_is_answered_before_trimming(self):
+        q = Queue(self.root, 60, 2)
+        try:
+            jid = q.submit("input", "key")
+            q.finish(jid, "succeeded", {"test": 1})
+            with patch("storage.time", return_value=10**10):
+                # The job has aged past the retention window. Trimming before the
+                # key lookup would delete it and resubmit the same work as a new job.
+                self.assertEqual(q.submit("input", "key"), jid)
+                self.assertEqual(q.get(jid)["state"], "succeeded")
+                # A new submission still trims, and the aged job is gone afterwards.
+                self.assertNotEqual(q.submit("other", None), jid)
+                with self.assertRaises(HTTPException):
+                    q.get(jid)
+        finally:
+            q.close()
+
+    def test_queue_errors_do_not_end_the_serve_loop(self):
+        class Broken:
+            def __init__(self):
+                self.broken = True
+                self.claims = 0
+                self.db = None
+
+            def claim(self, device):
+                self.claims += 1
+                if self.broken:
+                    raise sqlite3.DatabaseError("database disk image is malformed")
+                return None
+
+        class Probe(Worker):
+            """A worker whose subprocess is never spawned."""
+
+            async def start(self):
+                self.proc = SimpleNamespace(returncode=None)
+                self.info = {"device": self.device}
+
+            async def stop(self):
+                self.proc = SimpleNamespace(returncode=None)
+
+        async def scenario():
+            queue = Broken()
+            worker = Probe("cpu", queue)
+            worker.backoff = 0.01
+            task = asyncio.create_task(worker.serve())
+            await asyncio.sleep(0.2)
+            self.assertFalse(task.done(), "a queue error must not end the serve task")
+            self.assertGreaterEqual(queue.claims, 2)
+            self.assertEqual(worker.fault, "DatabaseError: database disk image is malformed")
+            queue.broken = False
+            before = queue.claims
+            await asyncio.sleep(0.5)
+            self.assertFalse(task.done())
+            self.assertGreater(queue.claims, before, "the loop must claim again once the queue recovers")
+            self.assertIsNone(worker.fault)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(scenario())
+
+    def test_capabilities_expose_a_queue_fault(self):
+        with TestClient(app) as client:
+            client.headers["Authorization"] = "Bearer " + token()
+            queue, worker = app.state.queue, app.state.workers[0]
+            self.assertTrue(client.get("/v1/capabilities").json()["ready"])
+            claim = queue.claim
+
+            def broken(device):
+                raise sqlite3.DatabaseError("database disk image is malformed")
+
+            queue.claim = broken
+            worker.wake.set()
+            try:
+                for _ in range(100):
+                    caps = client.get("/v1/capabilities").json()
+                    if not caps["ready"]:
+                        break
+                    sleep(.05)
+                self.assertFalse(caps["ready"])
+                self.assertEqual(caps["workers"][0]["fault"],
+                                 "DatabaseError: database disk image is malformed")
+                self.assertFalse(app.state.loops[0].done())
+            finally:
+                queue.claim = claim
+                worker.wake.set()
+            # The loop backs off before it retries, so allow the pending delay.
+            for _ in range(600):
+                caps = client.get("/v1/capabilities").json()
+                if caps["ready"]:
+                    break
+                sleep(.05)
+            self.assertTrue(caps["ready"])
+            self.assertIsNone(caps["workers"][0]["fault"])
 
     @unittest.skipUnless(os.getenv("TMOL_LIVE") == "1", "set TMOL_LIVE=1 for real scoring")
     def test_native_reuse_and_restart(self):

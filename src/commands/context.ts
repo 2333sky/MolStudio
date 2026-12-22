@@ -25,6 +25,13 @@ export interface CommandContext {
   /** Flag that the command mutated domain state (so undo snapshot is kept). */
   markChanged(): void;
   isChanged(): boolean;
+  /**
+   * True once another commit landed while this command was awaiting (a
+   * concurrent command batch, a viewer click, a load). The working copy in
+   * `state` is then stale: writing it back would clobber the newer commit, so
+   * a long-running command must fail instead of committing its result.
+   */
+  isStale(): boolean;
   /** Parse + evaluate a selection expression against the current state; keys are pruned to live atoms. */
   resolveSelection(expr: string): AtomSelection;
   /** Build a reproducible PyMOL-like selection expression for an atom selection. */

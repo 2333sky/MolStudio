@@ -78,6 +78,7 @@ function makeCtx(objects: DomainObject[]) {
     source: 'cli',
     markChanged: () => {},
     isChanged: () => false,
+    isStale: () => false,
     resolveSelection: () => new Map(),
     selectionText: () => '',
     parseStructure: async (params) => {

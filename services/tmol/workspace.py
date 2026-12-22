@@ -1,16 +1,24 @@
 """Persistent project records. One provider credential is one trust domain."""
+import asyncio
 import json
 from time import time
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from engine import digest, inspect
+from pool import number
 
 router = APIRouter(prefix="/v1/projects")
 Project = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,96}$")]
 StructureId = Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")]
+
+# Atom keys per (project, sha), oldest evicted first. A structure is immutable,
+# so its key set only has to be parsed once; an upload drops the entry again.
+_ATOMS = {}
+_ATOMS_LIMIT = 64
 
 
 def initialize(db):
@@ -45,6 +53,15 @@ class Selection(Input):
 class Run(Input):
     seed: int = Field(default=1, ge=0, le=2147483647)
     request_id: str = Field(min_length=1, max_length=128)
+    revision: int
+
+
+class StaleRevision(Exception):
+    """The revision the client flushed is no longer the structure's revision."""
+
+    def __init__(self, revision):
+        super().__init__(revision)
+        self.revision = revision
 
 
 def structure(db, project, sha):
@@ -59,6 +76,20 @@ def atom_keys(pdb):
         if line[:6].strip() == "ATOM":
             yield ":".join((line[21].strip(), str(int(line[22:26])) + line[26].strip(),
                             line[17:20].strip(), line[12:16].strip()))
+
+
+async def atom_key_set(db, project, sha):
+    """Atom keys of a structure, parsed once per (project, sha) and off the loop."""
+    cached = _ATOMS.get((project, sha))
+    if cached is None:
+        row = db.execute("SELECT pdb FROM structures WHERE project=? AND sha=?", (project, sha)).fetchone()
+        if not row:
+            raise HTTPException(404, "Unknown project structure")
+        cached = await asyncio.to_thread(frozenset, atom_keys(row["pdb"]))
+        if len(_ATOMS) >= _ATOMS_LIMIT:
+            del _ATOMS[next(iter(_ATOMS))]
+        _ATOMS[(project, sha)] = cached
+    return cached
 
 
 @router.get("")
@@ -81,12 +112,19 @@ async def upload(request: Request, project: Project, data: Upload):
     if not data.pdb.isascii():
         raise HTTPException(422, "Expected ASCII PDB")
     try:
-        inspect(data.pdb, "pdb")
+        await asyncio.to_thread(inspect, data.pdb, "pdb")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     sha = digest(data.pdb)
     db = request.app.state.queue.db
+    limit = number("TMOL_PROJECT_STRUCTURES", 64)
+    _ATOMS.pop((project, sha), None)
     with db:
+        known = db.execute("SELECT 1 FROM structures WHERE project=? AND sha=?", (project, sha)).fetchone()
+        if not known:
+            stored = db.execute("SELECT count(*) FROM structures WHERE project=?", (project,)).fetchone()[0]
+            if stored >= limit:
+                raise HTTPException(429, f"Project structure limit reached ({limit})")
         db.execute("INSERT OR IGNORE INTO structures(project,sha,name,pdb,origin,updated) VALUES(?,?,?,?,?,?)",
                    (project, sha, data.name, data.pdb, data.origin, time()))
     return {"project": project, "sha": sha}
@@ -110,9 +148,8 @@ async def snapshot(request: Request, project: Project, sha: StructureId, include
 @router.put("/{project}/structures/{sha}/selection")
 async def select(request: Request, project: Project, sha: StructureId, data: Selection):
     db = request.app.state.queue.db
-    row = structure(db, project, sha)
     keys = sorted(set(data.keys))
-    if not set(keys).issubset(atom_keys(row["pdb"])):
+    if not set(keys).issubset(await atom_key_set(db, project, sha)):
         raise HTTPException(422, "Atom key does not exist in this structure")
     with db:
         changed = db.execute("""UPDATE structures SET selection=?,revision=revision+1,origin=?,updated=?
@@ -144,12 +181,20 @@ async def submit(request: Request, project: Project, sha: StructureId, data: Run
     key = "\0project:" + digest(json.dumps([project, sha, data.request_id]))
 
     def capture(db):
-        # Read inside the queue's transaction, so the recorded revision is the
-        # one this job is created against, never one that landed around it.
+        # Read inside the queue's transaction, after the idempotency lookup: a
+        # retry answers with the original job, a revision the client did not
+        # flush is refused, and only a matching revision is captured — so the
+        # recorded revision is the one this job is created against, never one
+        # that landed around it.
         current = structure(db, project, sha)
+        if data.revision != current["revision"]:
+            raise StaleRevision(current["revision"])
         return (project, sha, data.origin, current["selection"], current["revision"])
 
-    jid = q.submit(payload, key, capture, operation="tmol.score")
+    try:
+        jid = q.submit(payload, key, capture, operation="tmol.score")
+    except StaleRevision as stale:
+        return JSONResponse({"detail": "stale_revision", "revision": stale.revision}, status_code=409)
     for worker in request.app.state.workers:
         worker.wake.set()
     return {"job_id": jid}

@@ -15,7 +15,9 @@ base = endpoint()
 def request(method, path, **kwargs):
     kwargs.setdefault("headers", {})["Authorization"] = "Bearer " + token()
     response = httpx.request(method, base + "/v1/" + path, timeout=20, **kwargs)
-    response.raise_for_status()
+    if response.is_error:
+        # Keep the provider's body: it carries the reason an agent has to act on.
+        raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
     return response.json()
 
 
@@ -115,10 +117,15 @@ def workspace_select(project: str, sha: str, revision: int, keys: list[str]) -> 
 
 
 @mcp.tool()
-def workspace_score(project: str, sha: str, request_id: str, seed: int = 1) -> dict:
-    """Score the whole structure and record the selection at submission. Reuse request_id only for retries."""
+def workspace_score(project: str, sha: str, request_id: str, revision: int, seed: int = 1) -> dict:
+    """Score the whole structure against the selection revision you last read with workspace_read.
+
+    Pass the revision you read, not a guess: a revision another origin has since
+    replaced is refused with 409 stale_revision, so re-read and retry. Reuse
+    request_id only for retries of the same submission.
+    """
     return request("POST", project_path(project, sha) + "/score",
-                   json=dict(request_id=request_id, seed=seed, origin="agent"))
+                   json=dict(request_id=request_id, seed=seed, origin="agent", revision=revision))
 
 
 @mcp.tool()

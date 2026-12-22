@@ -1,5 +1,6 @@
 import { createMolStudio, type StudioBridge } from './sdk';
 import { sha256Hex } from './tmol/sha256';
+import type { Binding } from './tmol/workspace';
 
 export interface Job {
   job_id: string;
@@ -23,14 +24,30 @@ class ResponseError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/**
+ * A route that is not served answers with an empty body (404) or with the dev
+ * server's own HTML page, never with a provider reply. The JSON parse error
+ * that used to surface from here said nothing about the cause, so the request
+ * is decoded defensively and the missing route is named.
+ */
+const NO_PROVIDER_ROUTE = (url: string, status: number) =>
+  `The MolStudio provider route is not configured: ${url} answered HTTP ${status} without a provider ` +
+  'response. Start the dev server with TMOL_DEV_PROXY=1 (integrations/pi-science/molstudio-proxy.ts) ' +
+  'or pass a provider URL that serves /v1/projects.';
+
 async function api<T>(url: string, method = 'GET', data?: unknown): Promise<T> {
   const response = await fetch(url, {
     method, headers: data ? { 'Content-Type': 'application/json' } : {},
     body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(15000),
   });
-  const body = await response.json();
-  if (!response.ok) throw new ResponseError(response.status, String(body.detail ?? response.status));
-  return body;
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new ResponseError(response.status, NO_PROVIDER_ROUTE(url, response.status));
+  }
+  if (!response.ok) throw new ResponseError(response.status, String((body as { detail?: unknown })?.detail ?? response.status));
+  return body as T;
 }
 
 const signature = (keys: string[]) => JSON.stringify([...keys].sort());
@@ -72,8 +89,9 @@ export async function openWorkspace(options: {
   const studio = await createMolStudio({ container: options.container, url: options.url, tmol: { provider } });
   try {
     // The studio keeps this object, so the loop below can hand it the flush it
-    // has to run before a workspace score is submitted.
-    const binding = { project, sha, origin, provider, flush: async () => {} };
+    // has to run before a workspace score is submitted. Until then the flush
+    // reports the revision the snapshot above was read at.
+    const binding: Binding = { project, sha, origin, provider, flush: async () => initial.revision };
     studio.bindWorkspace(binding);
     const loaded = await studio.loadPdb(initial.pdb, initial.name);
     if (loaded.status !== 'ok') throw new Error(loaded.message);
@@ -86,7 +104,7 @@ export async function openWorkspace(options: {
 }
 
 function synchronize(studio: StudioBridge, path: string, initial: Snapshot, origin: string,
-                     binding: import('./tmol/workspace').Binding,
+                     binding: Binding,
                      onState?: (s: Snapshot) => void, onError?: (e: string) => void,
                      onConflict?: (conflict: boolean) => void) {
   const id = studio.view().objects[0].id;
@@ -177,11 +195,18 @@ function synchronize(studio: StudioBridge, path: string, initial: Snapshot, orig
     const latestJob = state.jobs.find(job => job.state === 'succeeded');
     const score = studio.scoreState(id);
     if (latestJob && latestJob.job_id !== applied && !score.busy) {
-      if (score.attached !== latestJob.job_id) {
-        const result = await studio.attachScore(latestJob.job_id);
-        if (result.status !== 'ok') throw new Error(result.message);
-      }
+      // Applied either way: a result this view cannot attach (a transformed
+      // object, a digest mismatch) is reported once instead of failing every
+      // tick, and it must not keep a later Score from being submitted.
       applied = latestJob.job_id;
+      if (score.attached !== latestJob.job_id) {
+        try {
+          const result = await studio.attachScore(latestJob.job_id);
+          if (result.status !== 'ok') throw new Error(result.message);
+        } catch (error) {
+          if (!disposed) onError?.(String(error));
+        }
+      }
     }
   }
   const flush = () => {
@@ -210,10 +235,12 @@ function synchronize(studio: StudioBridge, path: string, initial: Snapshot, orig
   // A workspace score records the shared selection and revision, so the view's
   // own selection has to be shared first. A draft that lost a write race stays
   // local, and scoring it would attribute the job to a selection the viewer
-  // does not hold.
+  // does not hold. The revision the provider acknowledged for what this view
+  // holds goes back to the client, which sends it with the Score.
   binding.flush = async () => {
     await flush();
     if (conflict) throw new Error(CONFLICT_SCORE);
+    return revision;
   };
   tick();
   return {

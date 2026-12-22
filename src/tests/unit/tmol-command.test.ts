@@ -2,9 +2,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tmolCommandSpec, tmolHandler } from '@/commands/handlers/tmol';
 import type { CommandContext } from '@/commands/context';
 import { parsePdbStructureFallback } from '@/domain/pdb';
-import { createDomainObject, emptyDomain, type DomainObject, type DomainState } from '@/domain/state';
+import {
+  createDomainObject,
+  emptyDomain,
+  emptyMaskRecord,
+  type DomainObject,
+  type DomainState,
+} from '@/domain/state';
 import { setTmolFetch, type TmolFetch, type TmolResponseLike } from '@/tmol/client';
 import { scoreColor, TMOL_COLOR_NEUTRAL } from '@/tmol/colors';
+import { cancelActiveTmolJob } from '@/tmol/jobs';
 import { sha256Hex } from '@/tmol/sha256';
 import { resetTmolStore, useTmolStore } from '@/tmol/store';
 
@@ -28,6 +35,16 @@ const SOURCE = [
 const EDITED = [
   'ATOM      1  N   ALA A   1      12.104   7.134  -5.504  1.00  0.00           N',
   'ATOM      2  CA  ALA A   1      12.639   7.071  -4.147  1.00  0.00           C',
+  'ATOM      3  N   ASP A   2      12.352   5.040  -2.839  1.00  0.00           N',
+  'ATOM      4  CA  ASP A   2      12.606   3.655  -2.459  1.00  0.00           C',
+  'END',
+  '',
+].join('\n');
+
+/** Same residues as EDITED, with A:1 rebuilt as VAL (a point mutation). */
+const MUTATED = [
+  'ATOM      1  N   VAL A   1      12.104   7.134  -5.504  1.00  0.00           N',
+  'ATOM      2  CA  VAL A   1      12.639   7.071  -4.147  1.00  0.00           C',
   'ATOM      3  N   ASP A   2      12.352   5.040  -2.839  1.00  0.00           N',
   'ATOM      4  CA  ASP A   2      12.606   3.655  -2.459  1.00  0.00           C',
   'END',
@@ -73,6 +90,7 @@ function makeState(): DomainState {
 
 function makeCtx(state: DomainState) {
   let changed = false;
+  let stale = false;
   const activeResults: (string | null)[] = [];
   const ctx: CommandContext = {
     state,
@@ -81,6 +99,7 @@ function makeCtx(state: DomainState) {
       changed = true;
     },
     isChanged: () => changed,
+    isStale: () => stale,
     resolveSelection: () => new Map(),
     selectionText: () => '',
     parseStructure: async (params) => {
@@ -123,6 +142,10 @@ function makeCtx(state: DomainState) {
     get changed() {
       return changed;
     },
+    /** Simulates another commit landing while the command was awaiting. */
+    setStale(value: boolean) {
+      stale = value;
+    },
   };
 }
 
@@ -148,6 +171,8 @@ interface BackendOptions {
   protocol?: string;
   /** Runs while the job is being polled, i.e. while the command is awaiting. */
   onPoll?: () => void;
+  /** HTTP status the cancel endpoint answers with (defaults to 200). */
+  cancelStatus?: number;
 }
 
 function makeBackend(options: BackendOptions = {}) {
@@ -168,6 +193,7 @@ function makeBackend(options: BackendOptions = {}) {
       submissions += 1;
       return json({ job_id: 'job-1' });
     }
+    if (url.endsWith('/cancel')) return json({ ok: true }, options.cancelStatus ?? 200);
     if (url.includes('/artifacts/')) {
       return {
         ok: true,
@@ -435,6 +461,121 @@ describe('tmol edits', () => {
 
     await expect(run(ctx, ['undo', '1ubq'])).rejects.toThrow(/no longer matches its SHA-256/);
     expect(state.objects[0].sourceText).toBe(EDITED);
+  });
+
+  it('refuses to switch revisions when the object no longer shows one', async () => {
+    const { state, ctx } = await repack();
+    await run(ctx, ['repack', '1ubq']);
+    // `h_add` (or any other command) rewrites the source text outside the tool.
+    state.objects[0] = makeObject(`${EDITED}REMARK hydrogens added\n`);
+
+    await expect(run(ctx, ['undo', '1ubq'])).rejects.toThrow(/no longer shows a TMol revision/);
+    await expect(run(ctx, ['show', '1ubq', 'revision=1'])).rejects.toThrow(
+      /no longer shows a TMol revision/,
+    );
+    expect(state.objects[0].sourceText).toContain('REMARK hydrogens added');
+    expect(useTmolStore.getState().revisions.obj.index).toBe(1);
+  });
+
+  it('refuses to write back when another commit landed while the job ran', async () => {
+    const state = makeState();
+    const { ctx, setStale } = makeCtx(state);
+    const digest = await sha256Hex(EDITED);
+    const backend = await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.repack',
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: EDITED,
+    });
+    // A concurrent batch commits while the job polls; the transaction's private
+    // working copy cannot see it, so only the commit epoch can.
+    setTmolFetch(async (url, init) => {
+      if (url.includes('/v1/jobs/job-1')) setStale(true);
+      return backend.fetchImpl(url, init);
+    });
+
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(
+      /the scene changed while the job ran; nothing was changed/,
+    );
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(state.objects[0].revision).toBe(1);
+    // Fail fast: the artifact was never downloaded and no revision was filed.
+    expect(backend.calls.some((call) => call.url.includes('/artifacts/'))).toBe(false);
+    expect(useTmolStore.getState().revisions.obj.entries).toHaveLength(1);
+    expect(useTmolStore.getState().job).toBeNull();
+  });
+
+  it('leaves no job state behind when the writeback fails, so the next action runs', async () => {
+    const { ctx } = await repack({ artifactDigest: 'a'.repeat(64) });
+
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/SHA-256/);
+
+    expect(useTmolStore.getState().job).toBeNull();
+    expect(cancelActiveTmolJob()).toBe(false);
+
+    // The next action answers with its own result, not the failed edit's.
+    await useBackend({ result: SCORE_RESULT });
+    const next = await run(ctx, ['score', '1ubq']);
+    expect(next?.status).toBe('ok');
+    expect(useTmolStore.getState().job).toBeNull();
+  });
+
+  it('carries masks, colours, rep colours and labels onto a mutated residue', async () => {
+    const digest = await sha256Hex(MUTATED);
+    await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.edit',
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: MUTATED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    const masks = emptyMaskRecord();
+    masks.cartoon = new Set(['A:1:ALA:N', 'A:1:ALA:CA']);
+    state.masks.set('obj', masks);
+    state.colors.set('obj', new Map([['A:1:ALA:CA', '#ff0000']]));
+    state.repColors.set('obj', new Map([['cartoon', new Map([['A:1:ALA:N', '#00ff00']])]]));
+    state.labels.set('obj', new Map([['A:1:ALA:CA', 'A1']]));
+
+    const outcome = await run(ctx, ['mutate', '1ubq', 'mutations=A:1:VAL']);
+
+    expect(outcome?.status).toBe('ok');
+    expect(state.objects[0].sourceText).toBe(MUTATED);
+    expect([...state.masks.get('obj')!.cartoon].sort()).toEqual(['A:1:VAL:CA', 'A:1:VAL:N']);
+    expect(state.colors.get('obj')!.get('A:1:VAL:CA')).toBe('#ff0000');
+    expect(state.repColors.get('obj')!.get('cartoon')!.get('A:1:VAL:N')).toBe('#00ff00');
+    expect(state.labels.get('obj')!.get('A:1:VAL:CA')).toBe('A1');
+    // Nothing keeps pointing at the residue name that no longer exists.
+    expect(state.masks.get('obj')!.cartoon.has('A:1:ALA:N')).toBe(false);
+    expect(state.colors.get('obj')!.has('A:1:ALA:CA')).toBe(false);
+  });
+
+  it('says the job may still be running when the backend does not confirm the cancel', async () => {
+    const backend = await useBackend({
+      result: SCORE_RESULT,
+      state: 'running',
+      cancelStatus: 500,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    let cancelled = false;
+    setTmolFetch(async (url, init) => {
+      if (!cancelled && url.includes('?wait_s=')) {
+        cancelled = true;
+        cancelActiveTmolJob();
+      }
+      return backend.fetchImpl(url, init);
+    });
+
+    await expect(run(ctx, ['score', '1ubq'])).rejects.toThrow(/may still be running/);
+    expect(backend.calls.some((call) => call.url.endsWith('/cancel'))).toBe(true);
+    expect(useTmolStore.getState().job).toBeNull();
   });
 
   it('requires a substitution for mutate and reports nothing to undo on a fresh object', async () => {
