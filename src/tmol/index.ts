@@ -15,6 +15,8 @@ export {
   TmolHttpError,
   TmolIntegrityError,
   TmolJobError,
+  TmolStaleRevisionError,
+  TmolUncertainSubmitError,
   getTmolFetch,
   parseCapabilities,
   parseInspect,

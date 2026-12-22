@@ -45,6 +45,8 @@ const bridge = vi.hoisted(() => {
 vi.mock('../../sdk', () => ({ createMolStudio: vi.fn(async () => bridge) }));
 
 import { CONFLICT, CONFLICT_SCORE, openWorkspace } from '../../workspace';
+import { TmolClient } from '../../tmol/client';
+import { bindWorkspace, type Binding } from '../../tmol/workspace';
 
 interface Reply { status?: number; body: unknown }
 type Script = (url: string, method: string, body: unknown) => Reply | Promise<Reply>;
@@ -57,7 +59,11 @@ function provider(script: Script) {
     calls.push({ url: String(url), method, body });
     const reply = await script(String(url), method, body);
     const status = reply.status ?? 200;
-    return { ok: status < 400, status, json: async () => reply.body };
+    return {
+      ok: status < 400, status,
+      json: async () => reply.body,
+      text: async () => JSON.stringify(reply.body),
+    };
   });
   vi.stubGlobal('fetch', fetchImpl);
   vi.stubGlobal('location', { href: 'http://127.0.0.1:5173/inspector' });
@@ -98,6 +104,7 @@ describe('shared workspace synchronisation', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    bindWorkspace(undefined);
   });
 
   it('writes a local selection with the revision it was read at', async () => {
@@ -290,10 +297,10 @@ describe('shared workspace synchronisation', () => {
       return { body: url.includes('include_pdb=true') ? { ...state, pdb } : state };
     });
     const shared = await open({});
-    const bound = bridge.bindWorkspace.mock.calls[0][0] as { flush: () => Promise<void> };
+    const bound = bridge.bindWorkspace.mock.calls[0][0] as Binding;
     // The studio asks for the pending selection before it submits a score.
     bridge.edit(['A:2:GLY:CA']);
-    await bound.flush();
+    await expect(bound.flush()).resolves.toBe(1);
     expect(puts(calls)[0].body).toMatchObject({ revision: 0, keys: ['A:2:GLY:CA'] });
     // A draft that lost the race is not shared, so a score must not record the
     // shared selection the viewer no longer holds.
@@ -318,5 +325,86 @@ describe('shared workspace synchronisation', () => {
     expect(bridge.attachScore).toHaveBeenCalledTimes(1);
     expect(bridge.attachScore).toHaveBeenCalledWith(job.job_id);
     await shared.dispose();
+  });
+
+  it('reports a refused attach once instead of retrying it every tick', async () => {
+    const sha = await sha256Hex(pdb);
+    const job = { job_id: 'a'.repeat(32), state: 'succeeded', total: 7.46, origin: 'agent' };
+    const snapshot = { project: 'lab', sha, name: 'gly.pdb', revision: 0, selection: [], jobs: [job], origin: 'agent' };
+    provider((url, method) => {
+      if (method === 'POST') return { body: { sha } };
+      return { body: url.includes('include_pdb=true') ? { ...snapshot, pdb } : snapshot };
+    });
+    const onError = vi.fn();
+    bridge.attachScore.mockResolvedValueOnce({ status: 'error', message: 'Score input mismatch' });
+    const shared = await open({ onError });
+    await shared.flush();
+    await shared.flush();
+    expect(bridge.attachScore).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(String(onError.mock.calls[0][0])).toMatch(/Score input mismatch/);
+    await shared.dispose();
+  });
+
+  it('reports a throwing attach once and still submits a later score', async () => {
+    const sha = await sha256Hex(pdb);
+    const job = { job_id: 'a'.repeat(32), state: 'succeeded', total: 7.46, origin: 'agent' };
+    const snapshot = { project: 'lab', sha, name: 'gly.pdb', revision: 0, selection: [], jobs: [job], origin: 'agent' };
+    const calls = provider((url, method) => {
+      if (url.endsWith('/score')) return { body: { job_id: 'b'.repeat(32) } };
+      if (method === 'POST') return { body: { sha } };
+      return { body: url.includes('include_pdb=true') ? { ...snapshot, pdb } : snapshot };
+    });
+    const onError = vi.fn();
+    // A superposed or transformed object makes the attach throw outright.
+    bridge.attachScore.mockRejectedValueOnce(
+      new Error('Score requires an untransformed PDB input for exact identity mapping.'),
+    );
+    const shared = await open({ onError });
+    await shared.flush();
+    await shared.flush();
+    expect(bridge.attachScore).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(String(onError.mock.calls[0][0])).toMatch(/untransformed/);
+
+    // The failed attach must not keep the view from scoring: the flush the
+    // client awaits before a Score resolves with the confirmed revision.
+    bindWorkspace(bridge.bindWorkspace.mock.calls[0][0] as Binding);
+    const client = new TmolClient({ baseUrl: 'http://127.0.0.1:5173/compute' });
+    const jobId = await client.submit(
+      { operation: 'tmol.score', pdb, seed: 3, output_format: 'pdb' },
+      'request-1',
+    );
+    expect(jobId).toBe('b'.repeat(32));
+    const score = calls.find((call) => call.url.endsWith('/score'));
+    expect(score?.url).toBe(`http://127.0.0.1:5173/compute/v1/projects/lab/structures/${sha}/score`);
+    expect(score?.body).toEqual({
+      seed: 3, origin: expect.stringMatching(/^view-/), request_id: 'request-1', revision: 0,
+    });
+    await shared.dispose();
+  });
+
+  it('names the missing provider route instead of failing on an unreadable body', async () => {
+    // An unconfigured dev route answers a POST with an empty 404 and a GET
+    // with the dev server's own HTML page; neither is a provider response.
+    for (const status of [404, 200]) {
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: status < 400,
+        status,
+        json: async () => { throw new SyntaxError('Unexpected end of JSON input'); },
+      })));
+      vi.stubGlobal('location', { href: 'http://127.0.0.1:5173/inspector' });
+      vi.stubGlobal('window', globalThis);
+      await expect(open({})).rejects.toThrow(/provider route is not configured/i);
+      await expect(open({})).rejects.toThrow(/TMOL_DEV_PROXY=1/);
+    }
+  });
+
+  it('still reports the provider message when the route is configured', async () => {
+    provider((url, method) => {
+      if (method === 'POST') return { status: 422, body: { detail: 'Expected ASCII PDB' } };
+      return { body: { sha: 'a'.repeat(64) } };
+    });
+    await expect(open({})).rejects.toThrow('Expected ASCII PDB');
   });
 });
