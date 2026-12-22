@@ -35,6 +35,7 @@ const EDITED = [
 ].join('\n');
 
 const SCORE_RESULT = {
+  operation: 'tmol.score',
   total_score: -12.5,
   score_function: 'beta2016',
   terms: [{ name: 'fa_atr', value: -30.2, weight: 1 }],
@@ -145,6 +146,8 @@ interface BackendOptions {
   artifactDigest?: string;
   /** Protocol the provider claims; the default is the one MolStudio speaks. */
   protocol?: string;
+  /** Runs while the job is being polled, i.e. while the command is awaiting. */
+  onPoll?: () => void;
 }
 
 function makeBackend(options: BackendOptions = {}) {
@@ -173,6 +176,7 @@ function makeBackend(options: BackendOptions = {}) {
       };
     }
     if (url.includes('/v1/jobs/job-1')) {
+      options.onPoll?.();
       // The provider digests what it received; a test may override it.
       const reported = options.results ? options.results[submissions - 1] : options.result;
       const result = reported
@@ -293,7 +297,7 @@ describe('tmol score', () => {
   });
 
   it('runs gradients with its own operation', async () => {
-    const backend = await useBackend({ result: SCORE_RESULT });
+    const backend = await useBackend({ result: { ...SCORE_RESULT, operation: 'tmol.gradients' } });
     const state = makeState();
     const { ctx } = makeCtx(state);
     await run(ctx, ['gradients', '1ubq']);
@@ -327,11 +331,12 @@ describe('tmol score', () => {
 });
 
 describe('tmol edits', () => {
-  async function repack(overrides: BackendOptions = {}) {
-    const digest = overrides.artifactDigest ?? (await sha256Hex(EDITED));
+  async function repack(overrides: BackendOptions = {}, operation = 'tmol.repack') {
+    const digest = overrides.artifactDigest ?? (await sha256Hex(overrides.artifactText ?? EDITED));
     const backend = await useBackend({
       result: {
         ...SCORE_RESULT,
+        operation,
         artifacts: [{ name: overrides.artifactName ?? 'final.pdb', sha256: digest }],
         writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
       },
@@ -362,7 +367,7 @@ describe('tmol edits', () => {
   });
 
   it('runs relax with its own operation and repeats', async () => {
-    const { backend, state, ctx } = await repack();
+    const { backend, state, ctx } = await repack({}, 'tmol.relax');
     const outcome = await run(ctx, ['relax', '1ubq', 'repeats=3']);
     expect(outcome?.status).toBe('ok');
     expect(state.objects[0].sourceText).toBe(EDITED);
@@ -375,6 +380,7 @@ describe('tmol edits', () => {
     const backend = await useBackend({
       result: {
         ...SCORE_RESULT,
+        operation: 'tmol.repack',
         artifacts: [{ name: 'final.pdb', sha256: digest }],
         writeback: {
           safe: false,
@@ -438,6 +444,140 @@ describe('tmol edits', () => {
     await expect(run(ctx, ['mutate', '1ubq'])).rejects.toThrow(/at least one substitution/);
     const outcome = await run(ctx, ['undo', '1ubq']);
     expect(outcome?.status).toBe('noop');
+  });
+});
+
+describe('a result is bound to the structure it was computed from', () => {
+  const OTHER = EDITED.replace('12.104', '14.104');
+
+  async function editJob(onPoll: () => void, overrides: BackendOptions = {}) {
+    const text = overrides.artifactText ?? EDITED;
+    return useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.repack',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(text) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: EDITED,
+      onPoll,
+      ...overrides,
+    });
+  }
+
+  it('refuses to apply an edit onto an object that was deleted meanwhile', async () => {
+    const state = makeState();
+    await editJob(() => {
+      state.objects.length = 0;
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/was deleted while the job ran/);
+    expect(state.objects).toHaveLength(0);
+    expect(state.results).toHaveLength(0);
+    expect(useTmolStore.getState().revisions.obj.entries).toHaveLength(1);
+  });
+
+  it('refuses to apply an edit onto an object that was reloaded meanwhile', async () => {
+    const state = makeState();
+    const reloaded = makeObject(OTHER, 'obj', '1ubq');
+    reloaded.revision = 2;
+    await editJob(() => {
+      state.objects[0] = reloaded;
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/changed while the job ran/);
+    expect(state.objects[0].sourceText).toBe(OTHER);
+    expect(state.objects[0].revision).toBe(2);
+    expect(state.results).toHaveLength(0);
+  });
+
+  it('refuses to apply an edit onto an object that was edited meanwhile', async () => {
+    const state = makeState();
+    await editJob(() => {
+      state.objects[0].sourceText = OTHER;
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/was edited while the job ran/);
+    expect(state.objects[0].sourceText).toBe(OTHER);
+    expect(state.objects[0].revision).toBe(1);
+    expect(state.results).toHaveLength(0);
+  });
+
+  it('refuses to file a score against an object that changed meanwhile', async () => {
+    const state = makeState();
+    await useBackend({
+      result: SCORE_RESULT,
+      onPoll: () => {
+        state.objects[0].sourceText = OTHER;
+      },
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['score', '1ubq'])).rejects.toThrow(/was edited while the job ran/);
+    expect(state.results).toHaveLength(0);
+    expect(useTmolStore.getState().scores.obj).toBeUndefined();
+  });
+
+  it('refuses a result that reports another operation', async () => {
+    const state = makeState();
+    const backend = await editJob(() => {}, {
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.score',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(EDITED) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/reported operation 'tmol.score'/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(backend.calls.some((call) => call.url.includes('/artifacts/'))).toBe(false);
+  });
+
+  it('refuses an artifact whose residues are not the caller’s residues', async () => {
+    const state = makeState();
+    const text = EDITED.replace(/ASP A   2/g, 'ASP B   2');
+    await editJob(() => {}, { artifactText: text });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/does not map onto/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(state.objects[0].revision).toBe(1);
+    expect(useTmolStore.getState().revisions.obj.entries).toHaveLength(1);
+  });
+
+  it('refuses a mutation that did not build the requested residue', async () => {
+    const state = makeState();
+    await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.edit',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(EDITED) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: EDITED,
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['mutate', '1ubq', 'mutations=[A:1:VAL]'])).rejects.toThrow(/expected VAL/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(state.objects[0].revision).toBe(1);
+  });
+
+  it('applies a mutation that built the requested residue', async () => {
+    const state = makeState();
+    const text = EDITED.replace(/ALA A   1/g, 'VAL A   1');
+    await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.edit',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(text) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: text,
+    });
+    const { ctx } = makeCtx(state);
+    const outcome = await run(ctx, ['mutate', '1ubq', 'mutations=[A:1:VAL]']);
+    expect(outcome?.status).toBe('ok');
+    expect(state.objects[0].sourceText).toBe(text);
+    expect(state.objects[0].revision).toBe(2);
   });
 });
 
