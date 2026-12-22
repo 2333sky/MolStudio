@@ -2,7 +2,7 @@
 
 [架构与开发计划](../../docs/architecture-tmol.md) · [部署手册](../../docs/tmol-deploy.md) · [测试、验收与故障演练](../../docs/tmol-testing.md)
 
-独立的 TMol beta2016 服务（协议 `molstudio.compute/1`），同时提供 REST、stdio MCP 和浏览器接入。每个设备一个常驻子进程，单个 ASGI 进程持有 SQLite 队列。支持本地 CPU 或远程 Linux CUDA。无需安装 MolBridge 或 OpenMM。残基对计分和 gly.pdb 源自 [MolBridge](https://github.com/2333sky/MolBridge)，见 [MIT 声明](LICENSE.MolBridge)。
+独立的 TMol beta2016 服务（协议 `molstudio.compute/1`），同时提供 REST、stdio MCP 和浏览器接入。每个设备一个常驻子进程，单个 ASGI 进程持有 SQLite 队列。支持本地 CPU 或远程 Linux CUDA。无需安装 MolBridge 或 OpenMM。残基对计分和 gly.pdb 源自 [MolBridge](https://github.com/2333sky/MolBridge)，见 [MIT 声明](LICENSE.MolBridge)；文件级 copy / adapt / exclude 计划见[迁移计划](../../docs/molbridge-migration.md)。
 
 **升级注意**：所有 HTTP 接口现在都要求 Bearer 认证。旧版内存任务无法迁移。一个服务使用一个共享身份，持有凭据的人可以访问该实例的全部任务。各团队请使用独立数据目录、端口和凭据。
 

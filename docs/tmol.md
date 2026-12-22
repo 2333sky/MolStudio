@@ -5,7 +5,7 @@
 > 代码：`src/tmol/**`、`src/components/tmol/**`、`src/commands/handlers/tmol.ts`
 > 测试：`src/tests/unit/tmol-*.test.ts(x)`
 
-TMol（[RosettaCommons/tmol](https://github.com/RosettaCommons/tmol)）是基于 PyTorch 的 Rosetta 能量/堆积引擎（Python + C++），**无法在浏览器内运行**。MolStudio 自带原生 Python 服务 `services/tmol`（REST、stdio MCP 与回环 HTTP MCP），计算、任务生命周期、依赖与部署都由本仓库负责，**不依赖 MolBridge 运行时**；MolBridge 只作为残基对计分与 `gly.pdb` 样例的来源保留（见 `services/tmol/LICENSE.MolBridge`）。浏览器端通过 REST 与该服务通信，协议标识为 `molstudio.compute/1`；命令层在提交前校验后端声明的协议，不符即拒绝（`Unsupported provider protocol '…' ; MolStudio speaks molstudio.compute/1.`）。
+TMol（[RosettaCommons/tmol](https://github.com/RosettaCommons/tmol)）是基于 PyTorch 的 Rosetta 能量/堆积引擎（Python + C++），**无法在浏览器内运行**。MolStudio 自带原生 Python 服务 `services/tmol`（REST、stdio MCP 与回环 HTTP MCP），计算、任务生命周期、依赖与部署都由本仓库负责，**不依赖 MolBridge 运行时**；MolBridge 只作为残基对计分与 `gly.pdb` 样例的来源保留（见 `services/tmol/LICENSE.MolBridge` 与[迁移计划](molbridge-migration.md)）。浏览器端通过 REST 与该服务通信，协议标识为 `molstudio.compute/1`；命令层在提交前校验后端声明的协议，不符即拒绝（`Unsupported provider protocol '…' ; MolStudio speaks molstudio.compute/1.`）。
 
 未配置后端时，工具明确显示「No backend configured」并且完全惰性：不发任何请求，不产生任何演示数据。
 
