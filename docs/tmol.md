@@ -5,7 +5,7 @@
 > 代码：`src/tmol/**`、`src/components/tmol/**`、`src/commands/handlers/tmol.ts`
 > 测试：`src/tests/unit/tmol-*.test.ts(x)`
 
-TMol（[RosettaCommons/tmol](https://github.com/RosettaCommons/tmol)）是基于 PyTorch 的 Rosetta 能量/堆积引擎（Python + C++），**无法在浏览器内运行**。MolStudio 自带原生 Python 服务 `services/tmol`（REST、stdio MCP 与回环 HTTP MCP），计算、任务生命周期、依赖与部署都由本仓库负责，**不依赖 MolBridge 运行时**；MolBridge 只作为残基对计分与 `gly.pdb` 样例的来源保留（见 `services/tmol/LICENSE.MolBridge`）。浏览器端通过 REST 与该服务通信，协议标识为 `molstudio.compute/1`；命令层在提交前校验后端声明的协议，不符即拒绝（`Unsupported provider protocol '…' ; MolStudio speaks molstudio.compute/1.`）。
+TMol（[RosettaCommons/tmol](https://github.com/RosettaCommons/tmol)）是基于 PyTorch 的 Rosetta 能量/堆积引擎（Python + C++），**无法在浏览器内运行**。MolStudio 自带原生 Python 服务 `services/tmol`（REST、stdio MCP 与回环 HTTP MCP），计算、任务生命周期、依赖与部署都由本仓库负责，**不依赖 MolBridge 运行时**；MolBridge 只作为残基对计分与 `gly.pdb` 样例的来源保留（见 `services/tmol/LICENSE.MolBridge` 与[迁移计划](molbridge-migration.md)）。浏览器端通过 REST 与该服务通信，协议标识为 `molstudio.compute/1`；命令层在提交前校验后端声明的协议，不符即拒绝（`Unsupported provider protocol '…' ; MolStudio speaks molstudio.compute/1.`）。
 
 未配置后端时，工具明确显示「No backend configured」并且完全惰性：不发任何请求，不产生任何演示数据。
 
@@ -57,7 +57,7 @@ tmol <score|gradients|repack|minimize|relax|mutate|batch|attach|inspect|capabili
 | `revisions [object]` | 列出修订。 |
 | `color [object[, range=<v>]]` / `color off[, object]` | 按逐残基分数着色 / 还原。 |
 | `jobs [limit=, offset=, state=]` | 读取后端自己的任务历史（`GET /v1/jobs`），分页、可按状态过滤。 |
-| `compare <object>, revision=<n>[, range=<v>]` | 把**当前显示的修订**与另一个修订逐残基比较并推出一张结果表；两侧方法不同即拒绝。纯本地读取，不需要后端。 |
+| `compare <object>, revision=<n>[, range=<v>][, mode=<exploratory\|controlled>]` | 把**当前显示的修订**与另一个修订逐残基比较并推出一张结果表；两侧方法不同即拒绝。纯本地读取，不需要后端。 |
 
 对象参数省略时：只有一个对象就用它；否则用 `(sele)` 唯一命中的对象；否则报错并列出对象名。
 
@@ -75,6 +75,7 @@ tmol <score|gradients|repack|minimize|relax|mutate|batch|attach|inspect|capabili
 | `idempotency=<key>` | 全部任务 | 显式 Idempotency-Key。 |
 | `range=<v>` | color / compare | 固定对称色标；缺省取数据最大绝对值（compare 缺省取 Δ 的最大绝对值）。 |
 | `revision=<n>` | show / compare | 要显示或比较的修订号。 |
+| `mode=exploratory\|controlled` | compare | 缺省 `exploratory`：device、seed、tmol / torch 版本与编号权威不同的配对照常比较，差异写成 notes；`controlled` 要求这些也一致，且两侧残基身份都由 provider 验证过，否则整张表被拒绝（`not a like-for-like comparison`）。 |
 | `action=score\|gradients`（别名 `operation=`） | batch | 批内操作；只读，编辑类操作被拒绝。 |
 | `atoms=<n>`（别名 `budget=`、`max_atoms=`） | batch | 单个任务携带的原子预算（客户端策略，语义为「累加不超过」）；缺省不设预算，只受后端 `max_batch`/`max_atoms` 约束。 |
 | `limit=<1..100>` / `offset=<n>` / `state=<queued\|running\|succeeded\|failed\|cancelled>` | jobs | 分页与状态过滤（缺省 20 / 0 / 不过滤）。 |
@@ -198,11 +199,13 @@ client.executeBatch(task, { … })                                     // submit
 
 ## 8. 修订比较与第二视口
 
-- 面板比较控件（`tmol-compare-revision` + `tmol-compare-range`）：选另一个修订，并可固定 Δ 色标（缺省取 Δ 的最大绝对值）。控件在分析重建期间保持渲染，不会从指针下消失。
-- `compareResults()`（`src/tmol/analysis.ts`）：两侧必须是同一 `score_function` 与同一 `operation`，否则 `comparable=false` 并给出原因，比较表与第二视口都拒绝；device、seed、tmol 版本差异只作为 notes 提示，不影响可比性。
-- 比较表（`tmol-comparison-table`）：Residue / v{base} / v{other} / Δ，每页 25，Δ 带固定色标的色块。
+- 面板比较控件（`tmol-compare-revision` + `tmol-compare-mode` + `tmol-compare-range`）：选另一个修订、选比较模式，并可固定 Δ 色标（缺省取 Δ 的最大绝对值）。控件在分析重建期间保持渲染，不会从指针下消失。
+- `compareResults()`（`src/tmol/analysis.ts`）：两侧必须是同一 `score_function` 与同一 `operation`，否则 `comparable=false` 并给出原因，比较表与第二视口都拒绝。
+- **探索性与受控**（`mode=`）：缺省 `exploratory` 保留 device、seed、tmol / torch 版本与编号权威不同的配对，把每一项差异写成 notes 显示在方法行下面；`controlled` 把这些差异升级为拒绝理由，并且要求两侧 `identity.verified` 都为真、编号权威相同。
+- 比较表（`tmol-comparison-table`）：Residue / v{base} / v{other} / Δ，每页 25，Δ 带固定色标的色块；序列变化（`A → B`）、新增与缺失的残基在行内标出，构象变化不标。
+- 方法行（`tmol-comparison-method`）写明两侧修订、score function、operation、模式、Δ 色标与总分变化；不可比时给出 `role="alert"` 的原因。单位说明（`tmol-comparison-caveat`，`REU_CAVEAT`）**始终**显示：REU 是 provider 报告的能量函数的计分单位，不是实验 ΔG，也不是结合亲和力。
 - **第二视口**（`src/components/tmol/CompareViewport.tsx` + `src/tmol/compareViewport.ts`）：主视口继续显示当前修订，第二视口（第二个 `ViewerPort` 实例，`COMPARE_OBJECT_ID = 'tmol-compare'`）显示被固定的那个修订，着色用同一套 Δ 色标，所以同一个颜色在表与两个结构里含义一致；`Match camera` 用主视口相机快照对齐。主场景不被写入。
-- 命令 `tmol compare <object>, revision=<n>[, range=<v>]`：与面板同一套判定，往 Results 面板推一张 `TMol compare v{a} vs v{b}` 结果表（provenance 记录 `action=compare` 与两侧修订号）。纯本地读取，不需要后端。
+- 命令 `tmol compare <object>, revision=<n>[, range=<v>][, mode=<exploratory\|controlled>]`：与面板同一套判定，往 Results 面板推一张 `TMol compare v{a} vs v{b}` 结果表（provenance 记录 `action=compare`、`mode` 与两侧修订号）。纯本地读取，不需要后端。
 
 ## 9. 任务历史与性能
 
@@ -232,7 +235,7 @@ TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单�
 - 回写被拒绝的典型原因：`PDB cannot carry label numbering`（label 权威 + PDB 输出）、构件残基数或编号与输入不一致、引擎内残基身份未通过校验。
 - 工具历史是工具自己的（面板里的 undo/redo），与全局 `undo`/`redo` 相互独立。
 - 内存边界：修订 12 条 / 对象、结构文本池 32 条、每对象最近 8 个修订的结果；被淘汰的内容只是不再显示或不再可比，不会算错。
-- 第二视口只显示被固定的修订，不参与选择、命令与 Undo/Redo；方法不同的比较在表与视口里都被拒绝。
+- 第二视口只显示被固定的修订，不参与选择、命令与 Undo/Redo；方法不同的比较在表与视口里都被拒绝，`mode=controlled` 拒绝得更多（见 §8）。
 
 ## 12. 测试
 
@@ -241,3 +244,5 @@ npx vitest run src/tests/unit/tmol-*.test.ts src/tests/unit/tmol-*.test.tsx
 ```
 
 全部使用假 `fetch`，无网络访问：客户端生命周期与协议校验、参数语法、PDB 序列化往返、修订历史、命令处理器（无后端 inert、只读保坐标、构件校验通过/失败、writeback 拒绝、undo/redo、颜色、batch 分批与逐修订结果、compare 判定）、分析视图与比较（`tmol-analysis*`）、worker 与回退路径（`tmol-analysis-worker`）、文本池（`tmol-text-pool`）、第二视口（`tmol-compare-viewport*`）、面板与径向菜单目标解析（`tmol-panel.dom`、`tmol-wheel.dom`）。真实计算与固定参考结果见 [服务说明](../services/tmol/README.md) 与 `services/tmol/test_compute.py`；规模、排队、内存与数值偏差报告见 [测试、验收与排障](tmol-testing.md) 的压力测试一节。
+
+真实浏览器 + 真实 provider 的端到端套件是 `tests/e2e/tmol-provider.spec.ts`（默认跳过，`E2E_TMOL=1` 开启；`E2E_TMOL_PYTHON` 指定带 tmol / torch / uvicorn / httpx 的 Python）。它自己拉起 provider（独立数据目录、令牌、8788 端口）与 Vite 开发服务器（`/compute` 代理注入令牌），通过面板与命令栏驱动，核对 provider 任务历史、analysis worker 构建的视图、修订比较与第二视口、回写后的 undo/redo，以及回写被拒时场景不变；数字对照 `services/tmol/fixtures/upstream_reference.json`（上游 TMol 独立生成）与 `fixtures/reference.json`。命令与验收标准见 [测试、验收与排障](tmol-testing.md) 第二节。

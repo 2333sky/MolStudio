@@ -12,6 +12,7 @@ import {
   type TmolResponseLike,
 } from '@/tmol/client';
 import { sha256Hex } from '@/tmol/sha256';
+import { bindWorkspace } from '@/tmol/workspace';
 import type { TmolTask } from '@/tmol/types';
 
 /**
@@ -273,6 +274,131 @@ describe('TmolClient', () => {
     expect(calls.some((call) => call.url.endsWith('/v1/jobs/job-1/cancel'))).toBe(true);
   });
 
+  it('stops before submitting when the caller aborts during the pre-flight', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) {
+        controller.abort();
+        throw new Error('The operation was aborted.');
+      }
+      throw new Error(`unexpected ${call.url}`);
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(client.execute(TASK, { signal: controller.signal })).rejects.toBeInstanceOf(
+      TmolCancelledError,
+    );
+    expect(calls.map((call) => call.url)).toEqual(['http://tmol.test/v1/inspect']);
+  });
+
+  it('never submits when the abort lands between the pre-flight and the submit', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) {
+        controller.abort();
+        return jsonResponse({ ok: true });
+      }
+      throw new Error(`unexpected ${call.url}`);
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(client.execute(TASK, { signal: controller.signal })).rejects.toBeInstanceOf(
+      TmolCancelledError,
+    );
+    expect(calls.map((call) => call.url)).toEqual(['http://tmol.test/v1/inspect']);
+  });
+
+  it('recovers a submit whose answer it lost and cancels the job it created', async () => {
+    const controller = new AbortController();
+    const byKey = new Map<string, string>();
+    const jobs = new Map<string, string>();
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) {
+        const key = call.headers['idempotency-key'];
+        if (!byKey.has(key)) {
+          byKey.set(key, 'job-1');
+          jobs.set('job-1', 'queued');
+        }
+        // The backend created the job, but the caller's abort lands before the
+        // client can read the answer: whether it was submitted is unknown.
+        if (calls.filter((entry) => entry.url.endsWith('/v1/jobs')).length === 1) {
+          controller.abort();
+          throw new Error('The operation was aborted.');
+        }
+        return jsonResponse({ job_id: byKey.get(key) });
+      }
+      if (call.url.endsWith('/cancel')) {
+        jobs.set('job-1', 'cancelled');
+        return jsonResponse({ ok: true });
+      }
+      throw new Error(`unexpected ${call.url}`);
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(client.execute(TASK, { signal: controller.signal })).rejects.toBeInstanceOf(
+      TmolCancelledError,
+    );
+
+    const submits = calls.filter((call) => call.url.endsWith('/v1/jobs'));
+    expect(submits).toHaveLength(2);
+    expect(submits[0].headers['idempotency-key']).toBe(submits[1].headers['idempotency-key']);
+    expect(jobs.get('job-1')).toBe('cancelled');
+  });
+
+  it('cancels the remote job when the long poll is aborted', async () => {
+    const controller = new AbortController();
+    const jobs = new Map<string, string>([['job-1', 'running']]);
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-1' });
+      if (call.url.endsWith('/cancel')) {
+        jobs.set('job-1', 'cancelled');
+        return jsonResponse({ ok: true });
+      }
+      if (call.url.includes('/v1/jobs/job-1')) {
+        controller.abort();
+        throw new Error('The operation was aborted.');
+      }
+      throw new Error(`unexpected ${call.url}`);
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(client.execute(TASK, { signal: controller.signal })).rejects.toBeInstanceOf(
+      TmolCancelledError,
+    );
+    expect(calls.filter((call) => call.url.endsWith('/cancel'))).toHaveLength(1);
+    expect(jobs.get('job-1')).toBe('cancelled');
+  });
+
+  it('cancels a batch job when its long poll is aborted', async () => {
+    const controller = new AbortController();
+    const jobs = new Map<string, string>([['job-2', 'running']]);
+    const { fetchImpl } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-2' });
+      if (call.url.endsWith('/cancel')) {
+        jobs.set('job-2', 'cancelled');
+        return jsonResponse({ ok: true });
+      }
+      if (call.url.includes('/v1/jobs/job-2')) {
+        controller.abort();
+        throw new Error('The operation was aborted.');
+      }
+      throw new Error(`unexpected ${call.url}`);
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(
+      client.executeBatch(
+        {
+          operation: 'tmol.batch',
+          batch_operation: 'tmol.score',
+          seed: 1,
+          output_format: 'pdb',
+          inputs: [{ structure: STRUCTURE, input_format: 'pdb' }],
+        },
+        { signal: controller.signal },
+      ),
+    ).rejects.toBeInstanceOf(TmolCancelledError);
+    expect(jobs.get('job-2')).toBe('cancelled');
+  });
+
   it('keeps polling a running job and reports progress', async () => {
     let polls = 0;
     const { fetchImpl } = fakeFetch((call) => {
@@ -497,5 +623,44 @@ describe('TmolClient', () => {
         },
       ],
     });
+  });
+});
+
+describe('a workspace score records the selection it was asked for', () => {
+  afterEach(() => {
+    bindWorkspace(undefined);
+  });
+
+  it('shares a selection the view has not written yet before it submits', async () => {
+    const sha = await sha256Hex(STRUCTURE);
+    const order: string[] = [];
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (!call.url.endsWith('/score')) throw new Error(`unexpected ${call.url}`);
+      order.push('submit');
+      return jsonResponse({ job_id: 'job-1' });
+    });
+    bindWorkspace({
+      project: 'lab', sha, origin: 'view-1', provider: 'http://tmol.test',
+      flush: async () => { order.push('flush'); },
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await client.submit(TASK, 'request-1');
+    expect(order).toEqual(['flush', 'submit']);
+    expect(calls[0].url).toBe(`http://tmol.test/v1/projects/lab/structures/${sha}/score`);
+    expect(calls[0].body).toEqual({ seed: 7, origin: 'view-1', request_id: 'request-1' });
+  });
+
+  it('does not submit when the selection cannot be shared', async () => {
+    const sha = await sha256Hex(STRUCTURE);
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      throw new Error(`unexpected ${call.url}`);
+    });
+    bindWorkspace({
+      project: 'lab', sha, origin: 'view-1', provider: 'http://tmol.test',
+      flush: async () => { throw new Error('resolve the conflict before scoring'); },
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(client.submit(TASK, 'request-1')).rejects.toThrow('resolve the conflict before scoring');
+    expect(calls).toEqual([]);
   });
 });

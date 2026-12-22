@@ -13,7 +13,7 @@
 
 import { tmolEnabled } from '../../app/extensionHost';
 import { ACTION_OPERATION } from '../../tmol/params';
-import { compareResults, formatBytes, planBatches } from '../../tmol/analysis';
+import { compareResults, formatBytes, planBatches, type TmolComparisonRow } from '../../tmol/analysis';
 import { addKeys, type AtomSelection } from '../../domain/atoms';
 import {
   addResult,
@@ -168,13 +168,13 @@ function selectionFor(obj: DomainObject, keys: readonly string[]): AtomSelection
   return members;
 }
 
-async function replaceObjectSource(
+async function parseReplacement(
   ctx: CommandContext,
   obj: DomainObject,
   text: string,
   format: 'pdb' | 'mmcif',
-): Promise<DomainObject> {
-  const parsed = await ctx.parseStructure({
+) {
+  return ctx.parseStructure({
     objectId: obj.id,
     name: obj.name,
     format,
@@ -183,16 +183,80 @@ async function replaceObjectSource(
     sourceHash: hashText(text),
     revision: obj.revision + 1,
   });
+}
+
+function commitReplacement(ctx: CommandContext, obj: DomainObject, parsed: { object: DomainObject }) {
   const index = ctx.state.objects.findIndex((candidate) => candidate.id === obj.id);
   if (index < 0) throw new Error(`Object '${obj.name}' disappeared while applying a TMol structure.`);
   ctx.state.objects[index] = parsed.object;
   return parsed.object;
 }
 
+async function replaceObjectSource(
+  ctx: CommandContext,
+  obj: DomainObject,
+  text: string,
+  format: 'pdb' | 'mmcif',
+): Promise<DomainObject> {
+  return commitReplacement(ctx, obj, await parseReplacement(ctx, obj, text, format));
+}
+
+/** Residue identities of an object, in the order the file declares them. */
+function residueIdentities(obj: DomainObject): string[] {
+  const seen: string[] = [];
+  const known = new Set<string>();
+  for (const atom of obj.atoms) {
+    if (known.has(atom.residueKey)) continue;
+    known.add(atom.residueKey);
+    seen.push(atom.residueKey);
+  }
+  return seen;
+}
+
+function residueNames(obj: DomainObject): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const atom of obj.atoms) {
+    if (!names.has(atom.residueKey)) names.set(atom.residueKey, atom.resn);
+  }
+  return names;
+}
+
+/**
+ * The job ran on the structure that was on display when it started. A delete,
+ * a reload or an edit that landed while it ran makes the result belong to a
+ * structure the user is no longer looking at, so it is refused instead of
+ * replacing newer work or filing numbers against the wrong revision.
+ */
+async function assertInputStillOnDisplay(
+  ctx: CommandContext,
+  command: string,
+  obj: DomainObject,
+  digest: string,
+): Promise<void> {
+  const live = ctx.state.objects.find((candidate) => candidate.id === obj.id);
+  if (!live) {
+    throw new Error(`${command}: '${obj.name}' was deleted while the job ran; nothing was changed.`);
+  }
+  if (live.revision !== obj.revision) {
+    throw new Error(
+      `${command}: '${obj.name}' changed while the job ran (revision ${obj.revision} is now ${live.revision}); nothing was changed. Run the job again.`,
+    );
+  }
+  if ((await sha256Hex(structureForJob(live).text)) !== digest) {
+    throw new Error(
+      `${command}: '${obj.name}' was edited while the job ran; nothing was changed. Run the job again.`,
+    );
+  }
+}
+
 /** Captures the input as v1 the first time an object takes part in a job. */
 async function ensureHistory(obj: DomainObject): Promise<TmolRevisionHistory> {
   const existing = useTmolStore.getState().revisions[obj.id];
-  if (existing) return existing;
+  // A history describes the structure it was started from. When the object was
+  // changed outside the tool — reloaded, edited by another command — its
+  // current revision is no longer the text on display, and filing a new result
+  // under it would bind that result to a structure nobody is looking at.
+  if (existing && currentRevision(existing)?.text === obj.sourceText) return existing;
   const format = obj.format === 'mmcif' ? 'mmcif' : 'pdb';
   const text = obj.sourceText;
   const base: NewRevisionInput = {
@@ -378,6 +442,7 @@ async function runAction(
     );
   }
   const input = structureForJob(obj);
+  const inputDigest = await sha256Hex(input.text);
 
   const caps = await requireCapabilities();
   if (caps.operations.length && !caps.operations.includes(ACTION_OPERATION[action])) {
@@ -444,7 +509,7 @@ async function runAction(
     });
     const hash = outcome.status.result?.inputSha256;
     if (!hash) throw new Error('The provider reported no input digest');
-    if (hash !== await sha256Hex(input.text)) throw new Error('Score input mismatch: the job ran on a different structure');
+    if (hash !== inputDigest) throw new Error('Score input mismatch: the job ran on a different structure');
   } catch (error) {
     useTmolStore.getState().setJob(null);
     if (error instanceof TmolIntegrityError) throw error;
@@ -456,6 +521,24 @@ async function runAction(
 
   const result = outcome.status.result;
   if (!result) throw new Error(`${command}: the job finished without a result payload.`);
+  // The result is only read as the answer to the job that was asked for: the
+  // operation the provider reports must be the one that was submitted, and the
+  // format it read must be the one the structure left the app in.
+  if (result.operation !== task.operation) {
+    throw new Error(
+      `${command}: the provider reported operation '${result.operation ?? 'none'}' for a '${task.operation}' job; nothing was changed.`,
+    );
+  }
+  if (result.inputFormat && result.inputFormat !== input.format) {
+    throw new Error(
+      `${command}: the provider read the structure as '${result.inputFormat}' instead of '${input.format}'; nothing was changed.`,
+    );
+  }
+  // Everything above ran on the structure captured before the job. A delete, a
+  // reload or an edit that landed while it ran makes the answer belong to a
+  // structure the user is no longer looking at.
+  await assertInputStillOnDisplay(ctx, command, obj, inputDigest);
+
   const warnings: string[] = [];
   let shownObject = obj;
   let nextHistory: TmolRevisionHistory | null = null;
@@ -481,7 +564,30 @@ async function runAction(
     }
     const { text, sha256 } = await makeClient().artifact(outcome.jobId, artifact.name, artifact.sha256);
     const format = /\.cif$/i.test(artifact.name) ? 'mmcif' : 'pdb';
-    shownObject = await replaceObjectSource(ctx, obj, text, format);
+    const parsed = await parseReplacement(ctx, obj, text, format);
+    // The bytes are the right bytes; they still have to be the right structure.
+    // The artifact may only replace the object it was computed from, so the
+    // residues must be the caller's residues in the caller's order, and every
+    // requested substitution must be the residue that was built.
+    const before = residueIdentities(obj);
+    const after = residueIdentities(parsed.object);
+    if (before.length !== after.length || before.some((identity, index) => identity !== after[index])) {
+      throw new Error(
+        `${command}: the returned structure does not map onto '${obj.name}' (${before.length} residue${before.length === 1 ? '' : 's'} in, ${after.length} out); nothing was changed.`,
+      );
+    }
+    const built = residueNames(parsed.object);
+    for (const substitution of params.substitutions) {
+      const identity = residueColorKey(substitution.chain, substitution.resi);
+      const name = built.get(identity);
+      if (!name || name.toUpperCase() !== substitution.to.toUpperCase()) {
+        throw new Error(
+          `${command}: the returned structure has ${name ?? 'no residue'} at ${substitution.chain}:${substitution.resi}, expected ${substitution.to}; nothing was changed.`,
+        );
+      }
+    }
+    await assertInputStillOnDisplay(ctx, command, obj, inputDigest);
+    shownObject = commitReplacement(ctx, obj, parsed);
     // Committed to the tool history only once the whole command succeeds, so a
     // later failure rolls the domain back without leaving a phantom revision.
     nextHistory = appendRevision(history, {
@@ -739,6 +845,9 @@ async function runBatch(ctx: CommandContext, rest: string[]): Promise<CommandRun
       jobs += 1;
       const reported = outcome.status.batch;
       if (!reported) throw new Error('the job finished without a batch payload');
+      if (reported.batchOperation !== operation) {
+        throw new Error(`the provider ran '${reported.batchOperation}' instead of '${operation}'`);
+      }
       batch.forEach((entry, index) => {
         if (reported.inputsSha256[index] !== entry.item.key) {
           throw new Error(
@@ -873,8 +982,13 @@ async function runJobs(rest: string[]): Promise<CommandRunResult> {
  *
  * Both sides must carry a result for the same score function and the same
  * operation; a comparison that would mix methods is refused instead of being
- * shown on a scale that means nothing. The Δ scale is fixed for the table, the
- * panel and the second viewport, so one colour means one magnitude everywhere.
+ * shown on a scale that means nothing. `mode=controlled` refuses more: the
+ * devices, seeds, versions, verified residue correspondence and numbering
+ * authority must match too, while the default exploratory mode keeps the pair
+ * and reports those differences. Rows tell a sequence change apart from a
+ * conformational one, and the result always states that REU is not a free
+ * energy. The Δ scale is fixed for the table, the panel and the second
+ * viewport, so one colour means one magnitude everywhere.
  */
 async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandRunResult> {
   const command = 'tmol compare';
@@ -903,7 +1017,7 @@ async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandR
   if (!right) {
     throw new Error(`${command}: no result for v${params.revision}; run a job on that revision first.`);
   }
-  const comparison = compareResults(left, right, { range: params.range });
+  const comparison = compareResults(left, right, { range: params.range, mode: params.mode });
   if (!comparison.comparable) {
     throw new Error(`${command}: not a like-for-like comparison. ${comparison.reasons.join(' ')}`);
   }
@@ -911,31 +1025,41 @@ async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandR
   const byResidue = residueMembers(obj);
   const columns: ResultColumn[] = [
     { key: 'residue', label: 'Residue' },
+    { key: 'change', label: 'Change' },
     { key: 'base', label: `v${base.index}`, align: 'right' },
     { key: 'other', label: `v${params.revision}`, align: 'right' },
     { key: 'delta', label: 'Δ', align: 'right' },
   ];
+  // A Δ over a renamed residue mixes a sequence change with a conformational
+  // one, so every row says which it is.
+  const changeOf = (row: TmolComparisonRow) =>
+    row.kind === 'conformation' ? 'conformation'
+      : row.kind === 'sequence' ? `sequence ${row.resnA} → ${row.resnB}`
+        : row.kind;
+  const warnings = [...comparison.notes, comparison.caveat];
   const table = makeResult(ctx.state, {
     tool: 'tmol',
     title: `TMol compare v${base.index} vs v${params.revision}`,
-    subtitle: `${comparison.method.scoreFunction} · ${comparison.method.operation ?? 'operation unknown'} · Δ scale ±${comparison.range.toFixed(2)} · ${obj.name}`,
+    subtitle: `${comparison.method.scoreFunction} · ${comparison.method.operation ?? 'operation unknown'} · ${comparison.mode} · Δ scale ±${comparison.range.toFixed(2)} · ${obj.name}`,
     columns,
     rows: comparison.rows.map((row) => ({
       values: {
         residue: row.label,
+        change: changeOf(row),
         base: row.a === null ? '—' : round(row.a, 3),
         other: row.b === null ? '—' : round(row.b, 3),
         delta: row.delta === null ? '—' : round(row.delta, 3),
       },
       members: selectionFor(obj, byResidue.get(residueColorKey(row.chain, row.resi)) ?? []),
     })),
-    warnings: comparison.notes,
+    warnings,
     canExportCsv: true,
     canSaveSelection: true,
     canShowSticks: true,
     parameters: {
       action: 'compare',
       operation: comparison.method.operation,
+      mode: comparison.mode,
       base_revision: base.index,
       revision: params.revision,
       range: comparison.range,
@@ -953,12 +1077,13 @@ async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandR
     objectId: obj.id,
     revision: params.revision,
     range: params.range,
+    mode: params.mode,
   });
 
   return {
     status: 'ok',
-    message: `Comparing v${base.index} with v${params.revision} of '${obj.name}': ${comparison.method.scoreFunction} total ${formatScore(comparison.totalA)} → ${formatScore(comparison.totalB)} (Δ ${formatScore(comparison.totalDelta)}), ${comparison.rows.length} residue${comparison.rows.length === 1 ? '' : 's'}, Δ scale ±${comparison.range.toFixed(2)}.`,
-    warnings: comparison.notes.length > 0 ? comparison.notes : undefined,
+    message: `Comparing v${base.index} with v${params.revision} of '${obj.name}' (${comparison.mode}): ${comparison.method.scoreFunction} total ${formatScore(comparison.totalA)} → ${formatScore(comparison.totalB)} (Δ ${formatScore(comparison.totalDelta)}), ${comparison.rows.length} residue${comparison.rows.length === 1 ? '' : 's'}, Δ scale ±${comparison.range.toFixed(2)}.`,
+    warnings,
   };
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  REU_CAVEAT,
   batchSummary,
   compareResults,
   convergenceView,
@@ -111,15 +112,66 @@ describe('analysis views', () => {
     expect(convergenceView(result())).toBeNull();
   });
 
+  const UNVERIFIED =
+    'The provider did not verify which residues it computed on both sides, so a residue cannot be matched with certainty.';
+
   it('refuses to compare two results that used different methods', () => {
     const a = result();
     const b = result({ operation: 'tmol.minimize', seed: 2, device: 'cuda:0' });
     const comparison = compareResults(a, b);
     expect(comparison.comparable).toBe(false);
     expect(comparison.reasons).toEqual(['Different operations: tmol.score and tmol.minimize.']);
+    // Exploratory keeps the pair and shows every difference, including the one
+    // that would block a controlled comparison.
     expect(comparison.notes).toEqual([
       'Different devices: cpu and cuda:0.',
       'Different seeds: 1 and 2.',
+      UNVERIFIED,
+    ]);
+    expect(comparison.mode).toBe('exploratory');
+  });
+
+  it('refuses a controlled comparison until the correspondence is verified', () => {
+    const a = result();
+    const b = result({ seed: 2, device: 'cuda:0', tmolVersion: '1.2.0', torchVersion: '2.16.0+cpu' });
+    const controlled = compareResults(a, b, { mode: 'controlled' });
+    expect(controlled.comparable).toBe(false);
+    expect(controlled.reasons).toEqual([
+      'Different devices: cpu and cuda:0.',
+      'Different seeds: 1 and 2.',
+      'Different TMol versions: 1.1.0 and 1.2.0.',
+      'Different PyTorch versions: 2.15.0+cpu and 2.16.0+cpu.',
+      UNVERIFIED,
+    ]);
+    expect(controlled.notes).toEqual([]);
+
+    const verified = { authority: 'auth', verified: true, reason: null };
+    const same = compareResults(
+      result({ identity: verified }),
+      result({ identity: verified }),
+      { mode: 'controlled' },
+    );
+    expect(same.comparable).toBe(true);
+    expect(same.reasons).toEqual([]);
+
+    // Same parameters, but the two sides were numbered by different authorities.
+    const mixed = compareResults(
+      result({ identity: verified }),
+      result({ identity: { authority: 'label', verified: true, reason: null } }),
+      { mode: 'controlled' },
+    );
+    expect(mixed.comparable).toBe(false);
+    expect(mixed.reasons).toEqual(['Different numbering authorities: auth and label.']);
+
+    // A controlled comparison with no authority reported cannot match residues.
+    const unknown = compareResults(
+      result({ identity: { authority: null, verified: true, reason: null } }),
+      result({ identity: verified }),
+      { mode: 'controlled' },
+    );
+    expect(unknown.comparable).toBe(false);
+    expect(unknown.reasons).toEqual([
+      'The provider did not report which numbering authority it used, so chain and residue numbers cannot be compared.',
     ]);
   });
 
@@ -132,8 +184,29 @@ describe('analysis views', () => {
     expect(comparison.totalDelta).toBe(0);
     expect(comparison.rows.map((row) => row.delta)).toEqual([1, null]);
     // One residue is missing on the right; it is reported, never invented.
-    expect(comparison.rows[1]).toMatchObject({ a: 5, b: null, delta: null });
+    expect(comparison.rows[1]).toMatchObject({ a: 5, b: null, delta: null, kind: 'removed' });
+    expect(comparison.change).toEqual({ conformation: 1, sequence: 0, added: 0, removed: 1 });
+    expect(comparison.caveat).toBe(REU_CAVEAT);
     expect(compareResults(a, null).reasons).toEqual(['Two results are needed to compare.']);
+  });
+
+  it('tells a sequence change apart from a conformational one', () => {
+    const a = result();
+    const b = result({
+      residues: [
+        { chain: 'A', resi: '1', resn: 'VAL', score: -1 },
+        { chain: 'A', resi: '2', resn: 'GLY', score: 5 },
+        { chain: 'A', resi: '3', resn: 'SER', score: 2 },
+      ],
+    });
+    const comparison = compareResults(a, b);
+    expect(comparison.rows.map((row) => row.kind)).toEqual(['sequence', 'conformation', 'added']);
+    expect(comparison.rows[0]).toMatchObject({ resnA: 'ALA', resnB: 'VAL' });
+    expect(comparison.change).toEqual({ conformation: 1, sequence: 1, added: 1, removed: 0 });
+    expect(comparison.notes).toContain(
+      'The two results are not the same sequence: 1 residue changed name, 1 only in the second, 0 only in the first. ' +
+        'A Δ across those rows mixes a sequence change with a conformational one.',
+    );
   });
 
   it('clamps a page instead of rejecting it', () => {

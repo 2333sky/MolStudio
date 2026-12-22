@@ -26,6 +26,7 @@ import {
 import { requestAnalysis } from '@/tmol/analysisClient';
 import { buildResidueCsv, buildResultJson } from '@/tmol/export';
 import { resultKey, useTmolStore } from '@/tmol/store';
+import type { TmolComparisonMode } from '@/tmol/types';
 import './TmolAnalysis.css';
 
 /** Residues per table page; the whole list stays reachable by paging. */
@@ -78,6 +79,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
   const comparing = compare !== null && compare.objectId === objectId;
   const selected = comparing ? compare.revision : null;
   const range = comparing ? compare.range : null;
+  const mode = comparing ? (compare.mode ?? 'exploratory') : 'exploratory';
   const other = selected === null ? null : (results[resultKey(objectId, selected)]?.result ?? null);
   const otherRevisions = useMemo(
     () => resultRevisions(results, objectId).filter((revision) => revision !== baseRevision),
@@ -108,6 +110,23 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
               </option>
             ))}
           </select>
+          <label className="ms-field" htmlFor="tmol-compare-mode">
+            <span className="ms-field__label">Comparison</span>
+            <select
+              id="tmol-compare-mode"
+              className="ms-select"
+              data-testid="tmol-compare-mode"
+              disabled={selected === null}
+              value={mode}
+              onChange={(event) => {
+                if (!comparing || compare === null) return;
+                setCompare({ ...compare, mode: event.target.value as TmolComparisonMode });
+              }}
+            >
+              <option value="exploratory">Exploratory</option>
+              <option value="controlled">Controlled</option>
+            </select>
+          </label>
           <label className="ms-field" htmlFor="tmol-compare-range">
             <span className="ms-field__label">Δ scale</span>
             <input
@@ -137,13 +156,13 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
   useEffect(() => {
     let cancelled = false;
     setAnalysis(null);
-    void requestAnalysis({ result, other, range }).then((response) => {
+    void requestAnalysis({ result, other, range, mode }).then((response) => {
       if (!cancelled) setAnalysis(response);
     });
     return () => {
       cancelled = true;
     };
-  }, [result, other, range]);
+  }, [result, other, range, mode]);
 
   useEffect(() => {
     setRangeDraft(range === null ? '' : String(range));
@@ -266,8 +285,8 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
             data-testid="tmol-comparison-method"
           >
             v{baseRevision ?? '?'} vs v{selected} · {comparison.method.scoreFunction} ·{' '}
-            {comparison.method.operation ?? 'operation unknown'} · Δ scale ±{fixed(comparison.range)} ·
-            total {fixed(comparison.totalA)} → {fixed(comparison.totalB)} (Δ{' '}
+            {comparison.method.operation ?? 'operation unknown'} · {comparison.mode} · Δ scale ±
+            {fixed(comparison.range)} · total {fixed(comparison.totalA)} → {fixed(comparison.totalB)} (Δ{' '}
             {fixed(comparison.totalDelta)})
           </p>
           {comparison.comparable ? null : (
@@ -280,6 +299,9 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
               {note}
             </p>
           ))}
+          <p className="ms-hint" data-testid="tmol-comparison-caveat">
+            {comparison.caveat}
+          </p>
           {comparison.comparable && compareTable ? (
             <>
               <table className="ms-tmol__table" data-testid="tmol-comparison-table">
@@ -299,7 +321,15 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
                       onPointerEnter={() => hoverRow(row)}
                       onPointerLeave={() => hoverRow(null)}
                     >
-                      <td>{row.label}</td>
+                      <td>
+                        {row.label}
+                        {row.kind === 'conformation' ? null : (
+                          <span className="ms-hint" data-change={row.kind}>
+                            {' '}
+                            ({row.kind === 'sequence' ? `${row.resnA} → ${row.resnB}` : row.kind})
+                          </span>
+                        )}
+                      </td>
                       <td className="ms-tmol__num">{fixed(row.a, 3)}</td>
                       <td className="ms-tmol__num">{fixed(row.b, 3)}</td>
                       <td className="ms-tmol__num">

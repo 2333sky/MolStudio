@@ -10,6 +10,7 @@
 import { scoreColor, symmetricRange } from './colors';
 import type {
   TmolBatchEntry,
+  TmolComparisonMode,
   TmolConvergence,
   TmolConvergenceRun,
   TmolJobResult,
@@ -17,6 +18,8 @@ import type {
   TmolPairMatrixEntry,
   TmolResidueScore,
 } from './types';
+
+export type { TmolComparisonMode };
 
 export interface TmolSeriesPoint {
   /** Position in the result's residue list, which is the engine's block order. */
@@ -174,10 +177,25 @@ export function convergenceView(result: TmolJobResult | null | undefined): TmolC
   };
 }
 
+export type TmolComparisonRowKind =
+  /** Same residue on both sides, so the Δ is a conformational difference. */
+  | 'conformation'
+  /** Same chain and number but another residue name: the sequence changed. */
+  | 'sequence'
+  /** Only the second result has this residue. */
+  | 'added'
+  /** Only the first result has this residue. */
+  | 'removed';
+
 export interface TmolComparisonRow {
   chain: string;
   resi: string;
   resn: string;
+  /** Residue name on each side; they differ exactly when `kind` is `sequence`. */
+  resnA: string | null;
+  resnB: string | null;
+  /** What the Δ of this row measures; a sequence change is never a conformation. */
+  kind: TmolComparisonRowKind;
   label: string;
   a: number | null;
   b: number | null;
@@ -186,6 +204,15 @@ export interface TmolComparisonRow {
   color: string;
 }
 
+/**
+ * The unit of every number here. It is the score unit of the energy function
+ * the provider reports, so it is comparable between two runs of that function
+ * and nothing more: it is not an experimental ΔG and not a binding affinity.
+ */
+export const REU_CAVEAT =
+  'REU is the score unit of the energy function the provider reports; it is not an experimental ΔG and not a binding affinity.';
+
+/** One comparison of two results; see `compareResults` for what it refuses. */
 export interface TmolComparison {
   /** False when the two results are not a like-for-like comparison. */
   comparable: boolean;
@@ -193,7 +220,12 @@ export interface TmolComparison {
   reasons: string[];
   /** Differences that do not block a comparison but must be visible. */
   notes: string[];
+  mode: TmolComparisonMode;
   method: { scoreFunction: string; operation: string | null; device: string | null };
+  /** Rows by what their Δ measures. */
+  change: { conformation: number; sequence: number; added: number; removed: number };
+  /** Units caveat; always present, because a Δ in REU is not a free energy. */
+  caveat: string;
   /** Fixed symmetric colour scale shared by every row and by both structures. */
   range: number;
   totalA: number | null;
@@ -205,6 +237,8 @@ export interface TmolComparison {
 export interface TmolComparisonOptions {
   /** Fix the colour scale; omit it to derive one scale from the deltas. */
   range?: number | null;
+  /** `exploratory` (the default) or `controlled`; see `TmolComparisonMode`. */
+  mode?: TmolComparisonMode;
 }
 
 function residueKey(residue: { chain: string; resi: string }): string {
@@ -212,16 +246,58 @@ function residueKey(residue: { chain: string; resi: string }): string {
 }
 
 /**
+ * Everything that stops two results from being a controlled comparison: the
+ * operation parameters and versions must match, and the provider must have
+ * verified which residues it computed under the same numbering authority.
+ */
+function controlledDifferences(a: TmolJobResult, b: TmolJobResult): string[] {
+  const reasons: string[] = [];
+  const deviceA = a.device ?? null;
+  const deviceB = b.device ?? null;
+  if (deviceA !== deviceB) {
+    reasons.push(`Different devices: ${deviceA ?? 'unknown'} and ${deviceB ?? 'unknown'}.`);
+  }
+  if ((a.seed ?? null) !== (b.seed ?? null)) {
+    reasons.push(`Different seeds: ${a.seed ?? 'unknown'} and ${b.seed ?? 'unknown'}.`);
+  }
+  if ((a.tmolVersion ?? null) !== (b.tmolVersion ?? null)) {
+    reasons.push(`Different TMol versions: ${a.tmolVersion ?? 'unknown'} and ${b.tmolVersion ?? 'unknown'}.`);
+  }
+  if ((a.torchVersion ?? null) !== (b.torchVersion ?? null)) {
+    reasons.push(`Different PyTorch versions: ${a.torchVersion ?? 'unknown'} and ${b.torchVersion ?? 'unknown'}.`);
+  }
+  if (!a.identity?.verified || !b.identity?.verified) {
+    reasons.push(
+      'The provider did not verify which residues it computed on both sides, so a residue cannot be matched with certainty.',
+    );
+    return reasons;
+  }
+  const authorityA = a.identity.authority ?? null;
+  const authorityB = b.identity.authority ?? null;
+  if (!authorityA || !authorityB) {
+    reasons.push('The provider did not report which numbering authority it used, so chain and residue numbers cannot be compared.');
+  } else if (authorityA !== authorityB) {
+    reasons.push(`Different numbering authorities: ${authorityA} and ${authorityB}.`);
+  }
+  return reasons;
+}
+
+/**
  * Compares two results residue by residue. A comparison is refused unless both
  * sides used the same method — the same score function and the same operation —
  * and every row is coloured on one fixed scale so a colour means the same
- * magnitude on both sides.
+ * magnitude on both sides. An exploratory comparison keeps a pair that differs
+ * in device, seed, version, correspondence or numbering authority and reports
+ * those differences as notes; a controlled one refuses such a pair (see
+ * `controlledDifferences`). Rows tell a sequence change apart from a
+ * conformational one, and `caveat` always states what the unit is not.
  */
 export function compareResults(
   a: TmolJobResult | null | undefined,
   b: TmolJobResult | null | undefined,
   options: TmolComparisonOptions = {},
 ): TmolComparison {
+  const mode: TmolComparisonMode = options.mode ?? 'exploratory';
   const reasons: string[] = [];
   const notes: string[] = [];
   const method = {
@@ -240,11 +316,11 @@ export function compareResults(
     if (operationA !== operationB) {
       reasons.push(`Different operations: ${operationA ?? 'unknown'} and ${operationB ?? 'unknown'}.`);
     }
-    if (a.device !== b.device) notes.push(`Different devices: ${a.device ?? 'unknown'} and ${b.device ?? 'unknown'}.`);
-    if (a.seed !== b.seed) notes.push(`Different seeds: ${a.seed ?? 'unknown'} and ${b.seed ?? 'unknown'}.`);
-    if (a.tmolVersion !== b.tmolVersion) {
-      notes.push(`Different TMol versions: ${a.tmolVersion ?? 'unknown'} and ${b.tmolVersion ?? 'unknown'}.`);
-    }
+    const strict = controlledDifferences(a, b);
+    // Exploratory keeps the pair and shows every difference; controlled
+    // refuses it.
+    if (mode === 'controlled') reasons.push(...strict);
+    else notes.push(...strict);
   }
 
   const rows: TmolComparisonRow[] = [];
@@ -260,16 +336,28 @@ export function compareResults(
     const key = residueKey(residue);
     if (!indexB.has(key)) indexB.set(key, residue);
   }
+  const change = { conformation: 0, sequence: 0, added: 0, removed: 0 };
   const push = (residue: TmolResidueScore) => {
     const key = residueKey(residue);
     if (seen.has(key)) return;
     seen.add(key);
     const left = indexA.get(key) ?? null;
     const right = indexB.get(key) ?? null;
+    const kind: TmolComparisonRowKind = !left
+      ? 'added'
+      : !right
+        ? 'removed'
+        : left.resn === right.resn
+          ? 'conformation'
+          : 'sequence';
+    change[kind] += 1;
     rows.push({
       chain: residue.chain,
       resi: residue.resi,
       resn: residue.resn,
+      resnA: left ? left.resn : null,
+      resnB: right ? right.resn : null,
+      kind,
       label: residueLabel(residue),
       a: left ? left.score : null,
       b: right ? right.score : null,
@@ -279,6 +367,13 @@ export function compareResults(
   };
   for (const residue of a?.residues ?? []) push(residue);
   for (const residue of b?.residues ?? []) push(residue);
+  if (change.sequence + change.added + change.removed > 0) {
+    notes.push(
+      `The two results are not the same sequence: ${change.sequence} residue${change.sequence === 1 ? '' : 's'} changed name, ` +
+        `${change.added} only in the second, ${change.removed} only in the first. ` +
+        'A Δ across those rows mixes a sequence change with a conformational one.',
+    );
+  }
 
   const deltas = rows.map((row) => row.delta).filter((value): value is number => value !== null);
   const range = options.range && options.range > 0 ? options.range : symmetricRange(deltas);
@@ -292,7 +387,10 @@ export function compareResults(
     comparable: reasons.length === 0,
     reasons,
     notes,
+    mode,
     method,
+    change,
+    caveat: REU_CAVEAT,
     range,
     totalA,
     totalB,
@@ -504,6 +602,8 @@ export interface TmolAnalysisRequest {
   other: TmolJobResult | null;
   /** Fixed colour scale of the comparison; null derives one from the deltas. */
   range: number | null;
+  /** Exploratory (the default) or controlled comparison. */
+  mode?: TmolComparisonMode;
 }
 
 export interface TmolAnalysisResponse {
@@ -520,7 +620,7 @@ export function runAnalysisRequest(request: TmolAnalysisRequest): TmolAnalysisRe
     view: buildAnalysisView(request.result),
     comparison:
       request.result && request.other
-        ? compareResults(request.result, request.other, { range: request.range })
+        ? compareResults(request.result, request.other, { range: request.range, mode: request.mode })
         : null,
   };
 }

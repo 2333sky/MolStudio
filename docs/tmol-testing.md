@@ -15,6 +15,12 @@ npm run build
 
 第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过需要真实原生计算的用例（解析、身份、契约与回写判定不需要原生运行时）。第二条在 `TMOL_LIVE=1` 下跑全套，包括与 `services/tmol/fixtures/reference.json` 的逐项比对（`test_compute.py`，19 个 case，seed 1）、子集最小化冻结其余残基、batch 逐输入报告与全部被拒时整单失败，以及 `test_mcp_http.py`：以两个独立子进程启动 API 与 MCP Streamable HTTP 网关，用 MCP SDK 的 Streamable HTTP 传输核对 12 个工具（6 个 `tmol_*` + 6 个 `workspace_*`）、协议标识 `molstudio.compute/1`、用户选区可读、旧 revision 409 不合并、Agent 任务可见、跨项目隔离、batch 逐输入报告与任务历史分页。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
 
+两个验收模块只在 `TMOL_LIVE=1` 下做真实计算，跳过时不会伪装成通过：
+
+- `test_upstream_reference.py` 对照 `fixtures/upstream_reference.json`。该文件由 `upstream_reference.py` 生成，而该脚本**不 import `engine`**：只用上游 `tmol` / `torch` API 重建 pose、自行聚合残基对矩阵，残基身份取自 `pose.pdb_info`，覆盖范围是计分分解（总分、加权分项、逐残基能量）。live 用例核对引擎上报的数值，并用上游 TMol 重新给引擎写出的构件计分（PDB 构件只保留三位小数坐标，容差 0.05 REU；mmCIF 构件 0.005 REU）；记录的 TMol / PyTorch 版本与本机不一致时跳过，因为另一个构建的数字什么也证明不了。重新生成参考：`OMP_NUM_THREADS=2 python upstream_reference.py --write`。packer / minimizer 轨迹不在独立参考范围内，编辑类结果靠「构件复算」覆盖。
+- `test_acceptance.py` 按**设备档位**验收一个真实 provider 进程（uvicorn、独立数据目录、令牌与端口，只走 HTTP，不代替它作答）。CPU 档在任何装有 CPU 构建的机器上跑；CUDA 档需要 CUDA 构建与可见设备，否则跳过——**CPU 结果不能充当 CUDA 证据**，CUDA 用例还会断言 worker 上报的是 cuda 设备、`peak_allocated_bytes` 为正、且能量落在文档记录的跨设备漂移内。多 worker 用例需要两张可见 CUDA 卡（配置拒绝重复或混合设备）。超时与取消用例需要一个跑超过 1 秒的探针任务，探针更快时连同实测耗时一起跳过。另有一条独立用例：无 CUDA 时配置 `cuda:0` 必须启动失败，不得静默降级。
+
+
 |检查|通过标准|
 |---|---|
 |配置|禁止弱或缺失凭据、非回环明文远端、重复或混合设备|
@@ -59,6 +65,25 @@ with httpx.Client(headers={"Authorization": "Bearer " + token()}) as c:
 PY
 ```
 
+### 浏览器端到端（自动化，`tests/e2e/tmol-provider.spec.ts`）
+
+套件自己拉起 provider（临时数据目录、令牌、**固定 8788 端口**——开发代理的目标端口是写死的，端口被占用时直接报错并说明原因）与 Vite 开发服务器（`TMOL_DEV_PROXY=1` 由代理注入令牌，浏览器看不到令牌），再通过面板与命令栏驱动真实 Chromium，全程不打桩。默认跳过，未设 `E2E_TMOL=1` 时不启动任何进程。
+
+```sh
+E2E_TMOL=1 E2E_TMOL_PYTHON=/path/to/venv/bin/python E2E_CHROMIUM_PATH=/usr/bin/chromium \
+  npx playwright test tests/e2e/tmol-provider.spec.ts
+```
+
+五个用例：
+
+1. 面板经开发代理连到真实 provider：状态行显示 operations 与 `cpu`，`tmol inspect` 报 12 个残基。
+2. 一次 score 任务填满 analysis 视图（摘要、逐残基能量图、对矩阵、分项表、逐残基表），总分对上 `fixtures/upstream_reference.json` 里上游 TMol 独立算出的值；视图由 analysis worker 构建（页面 `worker` 事件里出现 `analysis.worker`）；再跑一次 gradients 后在 provider 任务历史里看到 `tmol.score` 与 `tmol.gradients` 两行。
+3. 编辑回写成已验证修订（v2 带 SHA-256 校验标记、成为活动修订），undo 回到 v1、redo 回到 v2，每次都用场景结构文本的 SHA-256 与显示的总分核对。
+4. 两个已计分修订的比较打开第二视口（`v1 vs v2`、canvas、比较表、单位说明），默认探索性模式，再切到 `mode=controlled`（同 device / seed / tmol / torch / 编号权威且两侧身份已验证）。
+5. provider 无法证明的回写（label 编号权威 + PDB 构件，`PDB cannot carry label numbering`）被拒后报错、场景原子/残基数与结构摘要都不变，修订列表不新增。
+
+注意：命令栏助手用 Escape 收起补全弹窗，而 Escape 同时会关闭工具面板，因此套件在每条命令后重新打开面板再读面板断言。
+
 ## 三、GPU 验收
 
 在目标 Linux 机器完成部署检查。先只暴露一张 GPU，禁用缓存，设置 TMOL_DEVICES=cuda:0，重启服务。工作站通过 SSH 转发执行以下命令。
@@ -72,6 +97,8 @@ node tests/live-score.mjs score-job.json
 必须看到真实 cuda:N、cache_hit=false、正数 peak_allocated_bytes、有限总分和通过分解检查。禁用缓存是为了排除读取旧结果。compute_ms 为 Worker 内计算耗时，包含第一次原生初始化，不含服务端排队与 HTTP 传输。缓存命中时返回原始值，不能拿它衡量缓存耗时。
 
 多卡时逐张设置 CUDA_VISIBLE_DEVICES 为对应物理编号，再按上述步骤测试可见 cuda:0。最后启用全部目标卡并设 TMOL_DEVICES=cuda:0,cuda:1，重启后同时发起两份 smoke.py --require-gpu，检查每个 Worker 的 busy、processed 和设备。单次成功不代表所有 GPU 都已验证。通过后恢复 TMOL_CACHE_S，提交同设备同输入两次，核查第二次缓存命中。跨设备会分别建立缓存。
+
+自动化对应物是 `test_acceptance.py` 的 `CudaAcceptance` 与 `MultiWorkerAcceptance`（`TMOL_LIVE=1 python -m unittest test_acceptance -v`）：它按运维方式拉起真实 provider 进程并走 HTTP，CUDA 档在没有 CUDA 构建或没有可见设备时**跳过**，多 worker 档需要两张可见卡。在 CPU 机器上跑出的绿灯只是 CPU 档的证据，不能写成 CUDA 已验证。
 
 ## 四、运维演练
 
