@@ -12,6 +12,7 @@ import {
   type TmolResponseLike,
 } from '@/tmol/client';
 import { sha256Hex } from '@/tmol/sha256';
+import { bindWorkspace } from '@/tmol/workspace';
 import type { TmolTask } from '@/tmol/types';
 
 /**
@@ -622,5 +623,44 @@ describe('TmolClient', () => {
         },
       ],
     });
+  });
+});
+
+describe('a workspace score records the selection it was asked for', () => {
+  afterEach(() => {
+    bindWorkspace(undefined);
+  });
+
+  it('shares a selection the view has not written yet before it submits', async () => {
+    const sha = await sha256Hex(STRUCTURE);
+    const order: string[] = [];
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (!call.url.endsWith('/score')) throw new Error(`unexpected ${call.url}`);
+      order.push('submit');
+      return jsonResponse({ job_id: 'job-1' });
+    });
+    bindWorkspace({
+      project: 'lab', sha, origin: 'view-1', provider: 'http://tmol.test',
+      flush: async () => { order.push('flush'); },
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await client.submit(TASK, 'request-1');
+    expect(order).toEqual(['flush', 'submit']);
+    expect(calls[0].url).toBe(`http://tmol.test/v1/projects/lab/structures/${sha}/score`);
+    expect(calls[0].body).toEqual({ seed: 7, origin: 'view-1', request_id: 'request-1' });
+  });
+
+  it('does not submit when the selection cannot be shared', async () => {
+    const sha = await sha256Hex(STRUCTURE);
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      throw new Error(`unexpected ${call.url}`);
+    });
+    bindWorkspace({
+      project: 'lab', sha, origin: 'view-1', provider: 'http://tmol.test',
+      flush: async () => { throw new Error('resolve the conflict before scoring'); },
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(client.submit(TASK, 'request-1')).rejects.toThrow('resolve the conflict before scoring');
+    expect(calls).toEqual([]);
   });
 });

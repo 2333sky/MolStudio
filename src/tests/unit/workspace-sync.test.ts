@@ -44,7 +44,7 @@ const bridge = vi.hoisted(() => {
 
 vi.mock('../../sdk', () => ({ createMolStudio: vi.fn(async () => bridge) }));
 
-import { CONFLICT, openWorkspace } from '../../workspace';
+import { CONFLICT, CONFLICT_SCORE, openWorkspace } from '../../workspace';
 
 interface Reply { status?: number; body: unknown }
 type Script = (url: string, method: string, body: unknown) => Reply | Promise<Reply>;
@@ -270,6 +270,37 @@ describe('shared workspace synchronisation', () => {
     // The adopted selection is not rewritten back to the provider.
     await shared.flush();
     expect(puts(calls)).toHaveLength(1);
+    await shared.dispose();
+  });
+
+  it('shares the view selection before a score, and refuses while a conflict is open', async () => {
+    const sha = await sha256Hex(pdb);
+    const agent = { project: 'lab', sha, name: 'gly.pdb', revision: 3, selection: ['A:1:GLY:CA'], jobs: [], origin: 'agent' };
+    let refused = false;
+    let writes = 0;
+    const calls = provider((url, method) => {
+      if (method === 'POST') return { body: { sha } };
+      if (method === 'PUT') {
+        writes += 1;
+        if (writes === 1) return { body: { revision: 1, selection: ['A:2:GLY:CA'] } };
+        refused = true;
+        return { status: 409, body: { detail: 'Selection changed. Read the current revision before retrying.' } };
+      }
+      const state = refused ? agent : { ...agent, revision: 0, selection: [] };
+      return { body: url.includes('include_pdb=true') ? { ...state, pdb } : state };
+    });
+    const shared = await open({});
+    const bound = bridge.bindWorkspace.mock.calls[0][0] as { flush: () => Promise<void> };
+    // The studio asks for the pending selection before it submits a score.
+    bridge.edit(['A:2:GLY:CA']);
+    await bound.flush();
+    expect(puts(calls)[0].body).toMatchObject({ revision: 0, keys: ['A:2:GLY:CA'] });
+    // A draft that lost the race is not shared, so a score must not record the
+    // shared selection the viewer no longer holds.
+    bridge.edit(['A:3:GLY:CA']);
+    await shared.flush();
+    expect(shared.conflict).toBe(true);
+    await expect(bound.flush()).rejects.toThrow(CONFLICT_SCORE);
     await shared.dispose();
   });
 

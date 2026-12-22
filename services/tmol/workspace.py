@@ -125,14 +125,31 @@ async def select(request: Request, project: Project, sha: StructureId, data: Sel
 
 @router.post("/{project}/structures/{sha}/score", status_code=202)
 async def submit(request: Request, project: Project, sha: StructureId, data: Run):
+    """Score the whole shared structure and record the selection it was asked for.
+
+    The idempotency key is (project, structure, request_id), so a retry of a
+    submission whose answer was lost returns the original job. That job's
+    provenance — origin, selection and revision — is the snapshot captured when
+    it was first submitted, and a retry never re-attributes it: reusing the
+    request id after the shared selection or the origin changed is a retry of
+    the original captured snapshot, not a new score of the current one. Only the
+    payload is fingerprinted, so a changed seed under a reused key is refused
+    with 409 instead of silently returning the earlier job.
+    """
     q = request.app.state.queue
     row = structure(q.db, project, sha)
     payload = json.dumps({"operation": "tmol.score", "structure": row["pdb"], "input_format": "pdb",
                           "seed": data.seed, "output_format": "pdb"},
                          sort_keys=True, separators=(",", ":"))
     key = "\0project:" + digest(json.dumps([project, sha, data.request_id]))
-    jid = q.submit(payload, key, (project, sha, data.origin, row["selection"], row["revision"]),
-                   operation="tmol.score")
+
+    def capture(db):
+        # Read inside the queue's transaction, so the recorded revision is the
+        # one this job is created against, never one that landed around it.
+        current = structure(db, project, sha)
+        return (project, sha, data.origin, current["selection"], current["revision"])
+
+    jid = q.submit(payload, key, capture, operation="tmol.score")
     for worker in request.app.state.workers:
         worker.wake.set()
     return {"job_id": jid}

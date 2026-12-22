@@ -637,6 +637,9 @@ export class TmolClient {
       if (binding.provider !== this.baseUrl || await sha256Hex(task.structure) !== binding.sha) {
         throw new Error('Workspace input or provider changed');
       }
+      // The job records the shared selection and its revision, so a selection
+      // the view has not written yet has to reach the provider first.
+      await binding.flush?.();
       body = await this.request(`/v1/projects/${binding.project}/structures/${binding.sha}/score`,
         'POST', { seed: task.seed, origin: binding.origin, request_id: key }, undefined, signal);
     } else {

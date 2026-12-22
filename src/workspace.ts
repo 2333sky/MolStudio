@@ -39,6 +39,10 @@ export const CONFLICT =
   'The shared selection changed while you were editing; your selection was kept. ' +
   'Choose "keep mine" to share it, or "take shared" to adopt the shared selection.';
 
+export const CONFLICT_SCORE =
+  'The shared selection changed while you were editing; resolve the conflict before scoring, ' +
+  'so the job records the selection you mean.';
+
 export async function projectId(cwd: string) {
   if (!cwd.trim()) throw new Error('Missing pi-science workspace');
   return 'pi-' + await sha256Hex(cwd);
@@ -67,11 +71,14 @@ export async function openWorkspace(options: {
   if (!initial.pdb || await sha256Hex(initial.pdb) !== sha) throw new Error('Structure digest mismatch');
   const studio = await createMolStudio({ container: options.container, url: options.url, tmol: { provider } });
   try {
-    studio.bindWorkspace({ project, sha, origin, provider });
+    // The studio keeps this object, so the loop below can hand it the flush it
+    // has to run before a workspace score is submitted.
+    const binding = { project, sha, origin, provider, flush: async () => {} };
+    studio.bindWorkspace(binding);
     const loaded = await studio.loadPdb(initial.pdb, initial.name);
     if (loaded.status !== 'ok') throw new Error(loaded.message);
     delete initial.pdb;
-    return synchronize(studio, path, initial, origin, options.onState, options.onError, options.onConflict);
+    return synchronize(studio, path, initial, origin, binding, options.onState, options.onError, options.onConflict);
   } catch (err) {
     studio.dispose();
     throw err;
@@ -79,6 +86,7 @@ export async function openWorkspace(options: {
 }
 
 function synchronize(studio: StudioBridge, path: string, initial: Snapshot, origin: string,
+                     binding: import('./tmol/workspace').Binding,
                      onState?: (s: Snapshot) => void, onError?: (e: string) => void,
                      onConflict?: (conflict: boolean) => void) {
   const id = studio.view().objects[0].id;
@@ -199,6 +207,14 @@ function synchronize(studio: StudioBridge, path: string, initial: Snapshot, orig
   });
   // Do not starve a waiting flush/dispose on a slow provider.
   const timer = window.setInterval(() => { if (!pending) tick(); }, 1000);
+  // A workspace score records the shared selection and revision, so the view's
+  // own selection has to be shared first. A draft that lost a write race stays
+  // local, and scoring it would attribute the job to a selection the viewer
+  // does not hold.
+  binding.flush = async () => {
+    await flush();
+    if (conflict) throw new Error(CONFLICT_SCORE);
+  };
   tick();
   return {
     studio, flush,
