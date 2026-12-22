@@ -204,7 +204,7 @@ exit=0 elapsed=489s end_utc=2026-12-16T13:18:04Z
 | 编号 | 状态 | 证据与说明 |
 | --- | --- | --- |
 | T01 Header 不含传统菜单 | ✅ | E2E `palette, lighting...` 验证 Header 按钮与 Ctrl+K 命令面板；实拍 `integrated-13-1.webp` 显示 Header 仅 MolStudio/Open/Save/Undo/Redo/⌘K/Capture |
-| T02 加载 PDB/mmCIF、多对象 | ✅ | E2E `loads local PDB/mmCIF...`：`1hsg.pdb` 为 1686/326，再载入 `1hsg.cif` 得 `1hsg` + `1hsg2`，`delete 1hsg2` 只删除第二对象；载入后无可见表示时显示 `Nothing shown yet` 提示与 `Show cartoon` 按钮（真实浏览器探针，E2E 未断言） |
+| T02 加载 PDB/mmCIF、多对象 | ✅ | E2E `loads local PDB/mmCIF...`：`1hsg.pdb` 为 1686/326，再载入 `1hsg.cif` 得 `1hsg` + `1hsg2`，`delete 1hsg2` 只删除第二对象；载入后默认直接显示 cartoon，只有在无可见表示时才显示 `Nothing shown yet` 提示与 `Show cartoon` 按钮（真实浏览器探针，E2E 未断言） |
 | T03 3D / sequence / CLI 选择同一 AtomSet | ✅ | E2E `sequence/3D selection...`：Sequence 链 B 选中 885 atoms/183 res，与 CLI `select testB, chain B` 一致；单元测试覆盖 pick 粒度/模式 |
 | T04 named selection 嵌套、重命名、删除 | ✅ | 同上 E2E：`foo` 16/2、嵌套 `bar` 16/2；右栏重命名 foo→foo2、删除 foo2，bar 仍可解析且当前选区不被清空 |
 | T05 chain/resi/name/boolean/byres/within 与 PyMOL 原子集合一致 | ◐ | 已覆盖 chain/resi/resn/byres/within/嵌套命名选择与 1HSG 计数；**未执行固定 PyMOL oracle 原子级对照**，不能声明与 PyMOL 完全一致 |
@@ -568,7 +568,7 @@ BUILD_EXIT:0
 
 - 工作树 `/home/agentuser/.dsh/bot/workspace/MolStudio-align-p1`，分支 `feat/align-p1`，基线 `c02a49e93ba8a3f94c573374ef576ea8eb6d366a`（阶段 5 PASS 提交），代码候选 `6c4a3be3adb0db7e43b02827abcfe320c5f5251c`。
 - 实现 P1 四块：Superpose（mobile/reference、序列或显式原子对、Horn 四元数刚体拟合、预览/应用、匹配对表、变换前后 RMSD、过少/共线/重合对拒绝、恢复/撤销、Results `superpose` 结果与 provenance）、Clipping（near/far/slab/off、Fit all、Reset，映射 Mol* 相机裁剪，不改 AtomSet/Domain）、Scenes（capture/recall/rename/delete、场景文件导入导出与校验、相机/裁剪/光照/可见性/表示/背景快照，项目持久化）、PML 白名单子集（多行脚本编辑器、逐行结果、默认遇错停止并提交前缀、Atomic 整体回滚且一次 Undo、导出 `.pml`、省略/近似事件以注释记录、JSON 事件日志、禁止任意 Python）。左栏 Superpose/Clipping/Scenes 的 ComingSoon 占位替换为真实面板；窄屏 640px 以下不再隐藏这三项入口。
-- 命令/兼容矩阵：`superpose`（extension）、`set`/`unset`（approximate，白名单 `stick_radius`/`orthoscopic`/`bg_rgb`）、`clip`（approximate，映射 Mol* near/far/slab）、`scene`（approximate，store/recall/rename/delete/list）、`script` 相关行为；`orient`/`view`/`save`/`align` 为 P1 unsupported（显式报错、不提交）；`super`/`cealign` 仍 P2 未注册（Unknown command）。`src/app/commandCatalog.ts`、`docs/support-matrix.md` 与 registry/handlers 同步，`support-matrix.test.ts` 校验参数级兼容等级。
+- 命令/兼容矩阵：`superpose`（extension）、`set`/`unset`（approximate，白名单 `stick_radius`/`orthoscopic`/`bg_rgb`）、`clip`（approximate，映射 Mol* near/far/slab）、`scene`（approximate，store/recall/rename/delete/list）、`script` 相关行为；`orient`/`turn`/`move`/`bg`/`copy` 已实现（approximate），`view`/`save`/`align` 仍 unsupported（显式报错、不提交）；`super`/`cealign` 仍 P2 未注册（Unknown command）。`src/app/commandCatalog.ts`、`docs/support-matrix.md` 与 registry/handlers 同步，`support-matrix.test.ts` 校验参数级兼容等级。
 
 ### 实际执行的命令与结果
 
@@ -612,7 +612,7 @@ BUILD_EXIT:0
 
 ### 已知限制与未验证项（阶段 6）
 
-1. **Superpose 非 PyMOL 等价**：采用序列对齐或显式原子对 + Horn 四元数刚体拟合（不反射），是 MolStudio extension；未与 PyMOL `super`/`cealign`/`align` 做数值对照，`super`/`cealign` 为 P2 未实现，`align`/`orient`/`view`/`save` 显式 unsupported。
+1. **Superpose 非 PyMOL 等价**：采用序列对齐或显式原子对 + Horn 四元数刚体拟合（不反射），是 MolStudio extension；未与 PyMOL `super`/`cealign`/`align` 做数值对照，`super`/`cealign` 为 P2 未实现，`align`/`view`/`save` 显式 unsupported；`orient` 已实现（按选择主轴对齐相机，approximate）。
 2. **Clipping 映射边界**：near/far/slab 映射到 Mol* 相机裁剪，不改变 AtomSet/Domain 数据；未做与 PyMOL `clip` 数值/画面逐项对照，标 approximate。
 3. **Scenes 范围**：快照相机、裁剪、光照、stick 半径、背景、对象可见性/表示/颜色/标签；不等价于 PyMOL `.pse` 全量场景；场景文件带 checksum 与对象指纹校验，缺对象拒绝导入；不含轨迹/动画/多状态。
 4. **PML 子集**：仅白名单命令；禁止任意 Python；I/O 类命令不承诺可回滚（JSON 事件日志记录）；无法等价表达的扩展/近似操作在导出中以注释标注；不宣称覆盖完整 PyMOL PML 语法。
@@ -737,7 +737,7 @@ BUILD_EXIT:0
 - **发布**：仓库 `2333sky/MolStudio`；修复/文档在 `feat/align-final` 本地提交，由 Chief 经 GitHub API 推送、更新 PR/合并与发布；演示站 `https://2333sky.github.io/MolStudio/`（`gh-pages` 分支），最终版本需由 Chief 在合并后更新；本工作树不 push、不合并。无 CI 配置，验收依赖本地命令 + Reviewer/Tester 独立复核。
 - **已知限制**：
   1. **环境**：无 GPU 硬件与 ray 质量对照；E2E 仅 Chromium（1440×900 DPR 1；390×844 为 headless 视口模拟与实拍，无真实触屏/软键盘/跨浏览器/屏幕阅读器）。无 CI 门禁。
-  2. **P1 边界**：Superpose 为 extension（非 PyMOL `super`/`cealign`/`align` 等价），仅支持可改写 PDB/mmCIF 源，多模型/坐标行不匹配源被显式拒绝；Clipping 映射 Mol* 相机近似（非 PyMOL `clip` 数值/像素对照）；Scenes 快照范围有限（不含 `.pse` 全量/轨迹/动画）；PML 仅白名单子集、禁止任意 Python、I/O 不承诺回滚；`orient`/`view`/`save`/`align` unsupported，`super`/`cealign` 为 P2 未注册。
+  2. **P1 边界**：Superpose 为 extension（非 PyMOL `super`/`cealign`/`align` 等价），仅支持可改写 PDB/mmCIF 源，多模型/坐标行不匹配源被显式拒绝；Clipping 映射 Mol* 相机近似（非 PyMOL `clip` 数值/像素对照）；Scenes 快照范围有限（不含 `.pse` 全量/轨迹/动画）；PML 仅白名单子集、禁止任意 Python、I/O 不承诺回滚；`orient`/`turn`/`move`/`bg`/`copy` 已实现，`view`/`save`/`align` unsupported，`super`/`cealign` 为 P2 未注册。
   3. **P2/P3**：SASA、密度、轨迹、校验、突变、`send to` 等不做；主 UI 不提供可点占位（阶段 6 已移除 P1 ComingSoon 占位，阶段 8 清理最后死占位文案）。
   4. **视觉证据**：阶段 7 仓库只收录 10/31 组代表性实拍，其余在仓库外；人工逐项量测 + 改前/改后实拍，不是逐像素自动回归；画面一致性以状态断言与实拍核对（§19.2-5 边界）。
   5. **性能数字**：仅本机 2 核 SwiftShader 墙钟与 JS heap，不代表桌面 GPU 或通用性能；无 GPU 内存指标。

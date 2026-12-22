@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { App } from '@/app/App';
 import { installEscapeStack } from '@/app/escapeStack';
+import { registerBuiltinRailExtensions } from '@/app/builtinRailExtensions';
 import './styles/index.css';
 
 /**
@@ -18,6 +19,9 @@ function bootstrap() {
   // Global layered Escape handling (plan §16.6) must be installed before
   // any popover, menu, drawer or modal registers a handler.
   installEscapeStack();
+  // Rail tools that ship with the app (TMol) register explicitly; the registry
+  // itself has no import-time side effects.
+  registerBuiltinRailExtensions();
   createRoot(container).render(<App />);
 }
 

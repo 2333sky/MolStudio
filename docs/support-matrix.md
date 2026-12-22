@@ -32,9 +32,11 @@
 | `center` | p0 | approximate | `center [selection]` | 相机中心由 Mol* 实现，未做相机数值 oracle |
 | `reset` | p0 | approximate | `reset` | 恢复会话初始相机快照；不是 PyMOL 的 `reset` 全状态语义 |
 | `bg_color` | p0 | exact | `bg_color <color>` | 单一浅色主题；PyMOL 调色板/hex 取色与 oracle `background` 字段一致，legacy `dark` 映射为 `white` |
+| `bg` | p0 | approximate | `bg <color>` | PyMOL `bg` 别名：与 `bg_color` 注册同一个 handler，参数形式与报错完全一致；未单独做 PyMOL oracle 对照 |
 | `enable` | p0 | exact | `enable <object\|selection>` | `enable <object>` 对象级对照通过；`enable <selection>` 为扩展参数形式 |
 | `disable` | p0 | exact | `disable <object\|selection>` | `disable <object>` 对象级对照通过；`disable <selection>` 为扩展参数形式 |
-| `delete` | p0 | approximate | `delete <object\|named selection>` | 对象删除经 oracle 对照；删除命名选择只删定义而非像 PyMOL 那样删除选中原子 |
+| `delete` | p0 | approximate | `delete <object\|named selection>` | 对象删除经 oracle 对照；删除命名选择只删定义而非像 PyMOL 那样删除选中原子；`delete all` 删除全部对象与命名选择（连同测量/overlay/结果） |
+| `copy` | p0 | approximate | `copy <target>, <source>[, zoom]` | 复制对象（含表示/颜色/`<rep>_color`/对象级颜色/标签），新对象独立且默认可见；测量、结果与命名选择不复制；未做 oracle 对照 |
 | `set_name` | p0 | approximate | `set_name <old>, <new>` | 对象重命名对照通过；内部稳定对象 ID 不随 `set_name` 变化（PyMOL 选择路径会变） |
 | `label` | p0 | approximate | `label <selection>, <format>` | 白名单格式字段（`resn`/`resi`/`chain`/`name`/`elem`/`object`），禁用任意 Python；未做全格式 oracle |
 | `distance` | p0 | exact | `distance [name,] <selection1>, <selection2>` | 独立坐标公式对照 + PyMOL oracle 数值（2 位小数）；无名字时自动命名格式为差异 |
@@ -49,10 +51,13 @@
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
 | `h_add` | extension | extension | `h_add [selection]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 价键规则）；PyMOL `h_add` 的近似实现，非同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
+| `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / repack / minimize / mutate，走 MolBridge 兼容后端）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
 | `set` | p1 | approximate | `set <setting>, <value>[, <selection>]` | 全局白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；原子级 `<rep>_color`（`cartoon_color` / `stick_color` / `sphere_color` / `surface_color` / `line_color` / `ribbon_color` / `label_color` / `dot_color` / `mesh_color`）可带选区，`-1` 表示跟随原子颜色 |
 | `unset` | p1 | approximate | `unset <setting>[, <selection>]` | 全局白名单恢复默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]）；`unset <rep>_color[, <selection>]` 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | p1 | approximate | `clip off` / `clip near, d` / `clip far, d` / `clip slab, n, f` | 映射到 Mol* 相机裁剪范围；状态级单元/E2E 验证，未做 PyMOL 相机数值 oracle |
-| `orient` | p1 | unsupported | — | 未实现，显式报错（不静默成功） |
+| `orient` | p1 | approximate | `orient [selection]` | Mol* 主轴定向 + 取景（默认 all）；仅支持 selection 参数，PyMOL 的 state/animate 显式报错；未做 PyMOL 相机矩阵 oracle |
+| `turn` | p1 | approximate | `turn <axis>, <degrees>` | 绕屏幕轴旋转相机（x 右 / y 上 / z 朝向观察者），保持 target 与相机距离；0° 为 no-op；Mol* 相机实现，未做 oracle |
+| `move` | p1 | approximate | `move <dx>, <dy>, <dz>` | 相机自身坐标系平移（Å）：+x 右、+y 上、+z 视线方向，target 随 eye 平移；另接受 PyMOL 的 `move <axis>, <distance>` 简写；零偏移为 no-op；未做 oracle |
 | `scene` | p1 | approximate | `scene store/recall/rename/delete/list[, names]` | 场景快照含相机/裁剪/光照/样式；与 PyMOL scene 数据模型不同，未做 oracle |
 | `view` | p1 | unsupported | — | 未实现，显式报错 |
 | `save` | p1 | unsupported | — | 未实现，显式报错（浏览器不写本地路径） |
@@ -130,12 +135,16 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `bg_color` | `bg_color <color>` | exact | command-oracle `bg-color-teal`、`bg-color-red` | 调色板/hex 取色一致 |
 | `bg_color` | `bg_color dark`（legacy） | extension | 单元测试 | 映射为 `white`（单一浅色主题兼容旧项目/脚本） |
 | `bg_color` | `bg_color white`（已是白色） | exact/no-op | 单元测试 | 对齐 PyMOL no-op 结果 |
+| `bg` | `bg <color>` | approximate | 单元测试（与 `bg_color` 逐条对照） | PyMOL `bg` 别名：同一个 handler，white / legacy `dark` / 调色板 / `#rrggbb` 与 no-op 行为一致；参数个数与未知颜色的报错文本沿用 `bg_color`；未单独做 oracle 对照 |
 | `enable` | `enable <object>` | exact | command-oracle `enable-object` | 对象级可见性 |
 | `enable` | `enable <selection>` | extension | 单元测试 | 按选区启用对应对象 |
 | `disable` | `disable <object>` | exact | command-oracle `disable-object` | 对象级 |
 | `disable` | `disable <selection>` | extension | 单元测试 | 按选区禁用对应对象 |
 | `delete` | `delete <object>` | approximate | command-oracle `delete-object` | 对象删除状态对照通过；同时清理掩码、颜色、标签、测量与依赖结果（PyMOL 部分对象自动清理但表达不同） |
 | `delete` | `delete <named selection>` | approximate | 单元测试 | 只删除命名选择定义，不删除其原子；PyMOL `delete <selection>` 会删除选中原子 |
+| `delete` | `delete all` | approximate | 单元测试 | 删除全部对象、命名选择、测量、overlay 与结果并清空 `(sele)`；设置（光照/裁剪/相机模式/stick 半径）、自定义颜色与已存场景保留；空会话为 no-op；一次 undo 恢复整份状态 |
+| `copy` | `copy <target>, <source>` | approximate | 单元测试 | 新对象拥有独立 id/名称与独立的表示/颜色/`<rep>_color`/对象级颜色/标签副本，后续命令互不影响；新对象默认可见；测量、结果与命名选择不复制；同名对象与未知源对象显式报错 |
+| `copy` | `copy <target>, <source>, <zoom>` | approximate | 单元测试 | 尾随 zoom 标志（0/1，另接受 on/off/true/false/yes/no）为 1 时对新对象执行 zoom（无 viewer 时为空操作）；其他取值显式报错 |
 | `set_name` | `set_name <object>, <new>` | approximate | command-oracle `set-name-object` | 显示名改变，稳定 object ID 不变；PyMOL 选择路径按新名 |
 | `set_name` | `set_name <selection>, <new>` | extension | 单元测试 | 命名选择重命名扩展 |
 | `label` | `label <selection>, <format>` | approximate | 单元测试（含清空） | 白名单字段 `resn`/`resi`/`chain`/`name`/`elem`/`object`、模板 `%field` 与字面量；不使用 Python eval；PyMOL 完整格式语法不支持；写入标签同时把原子加入 `labels` 表示 mask（等价 PyMOL `show labels`），`hide labels` 隐藏文本但保留标签内容 |
@@ -167,7 +176,12 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `scene` | `scene rename, old, new` / `scene delete, name` / `scene list` | approximate | 单元测试 | 重命名保持稳定 scene id；删除与列出为 MolStudio 扩展行为 |
 | `scene` | `scene` 其他动作/参数 | unsupported | 单元测试 | 显式报错 `Usage:` |
 | `superpose` | `superpose mobile, reference[, fit=backbone 或 ca]` | extension | 单元测试（已知刚体变换恢复、undo/redo、restore、provenance）+ 真实浏览器 E2E | 序列配对自动选择链对，并列同分歧义以 warning 提示改用显式原子对（仍确定性取首个）；不足 3 对报错；显式原子对仅面板/API；源必须为 PDB/mmCIF 且坐标行与已加载原子逐行身份对账（chain/resi/resn/name/altloc 多集合），多模型/不可改写源及携带此类元数据的旧项目在提交前显式拒绝（旧项目通过 `Open project` 提示错误，原项目不变） |
-| `orient` / `view` / `save` / `align` | 任意参数 | unsupported | 单元测试 | 显式报错「not available in this build」；不写入 Script |
+| `orient` | `orient [selection]` | approximate | 单元测试 | 选区主轴对齐屏幕轴并取景；空选区显式报错；无 viewer 时为空操作（与 `zoom`/`center` 一致）；state/animate 参数显式报 `Usage: orient [selection]` |
+| `turn` | `turn <axis>, <degrees>` | approximate | 单元测试 | 轴仅接受 x/y/z，角度必须是有限数；0° 为 no-op；非 x/y/z 轴与非数字角度显式报错 |
+| `move` | `move <dx>, <dy>, <dz>` | approximate | 单元测试 | 三个分量均为有限数；全零为 no-op；非数字分量显式报错 |
+| `move` | `move <axis>, <distance>` | approximate | 单元测试 | PyMOL 原生简写：轴 x/y/z 加距离映射为对应分量；第一个参数不是轴时显式报错 |
+| `view` / `save` / `align` | 任意参数 | unsupported | 单元测试 | 显式报错「not available in this build」；不写入 Script |
+| `tmol` | `tmol <verb> [object, key=value ...]`（verb：score / repack / minimize / mutate / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color） | extension | 单元测试（注入 fake fetch，无网络） | 需要 MolBridge 兼容后端；未配置后端时每个动词显式报「no backend configured」且不改动场景；编辑类结果仅在产物 SHA-256 校验通过后才替换显示结构；上限 10,000 原子、单模型 ASU；携带 Superpose 拟合的对象拒绝编辑 |
 | 未知命令 | 任意 | unsupported | parser/命令测试 | 报 `Unknown command`，不提交状态、不写 Script |
 | 参数数量/类型错误 | 任意命令的非法参数 | unsupported（错误路径） | 单元测试 | 显式 `Usage:` / 类型错误信息，不静默修正 |
 

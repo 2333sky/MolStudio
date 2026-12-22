@@ -546,7 +546,7 @@ function overlaySegments(domain: DomainState, overlayId: string): ViewerOverlayS
           from: ligand,
           to: protein,
           label: String(row.values.interaction ?? ''),
-          text: typeof distance === 'number' ? `${distance.toFixed(2)} Å` : undefined,
+          text: typeof distance === 'number' ? distance.toFixed(2) : undefined,
           dashed: true,
         });
       }

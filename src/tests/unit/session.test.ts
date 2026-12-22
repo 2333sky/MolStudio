@@ -255,7 +255,7 @@ describe('StudioSession core', () => {
 
     const outcomes = await session.executeScript(SCRIPT_LINES.join('\n'));
     // The final `bg_color white` is a no-op because the default background is now white.
-    expect(outcomes.map((item) => item.status)).toEqual(['noop', ...Array(10).fill('ok'), 'noop']);
+    expect(outcomes.map((item) => item.status)).toEqual(['ok', ...Array(10).fill('ok'), 'noop']);
     expect(outcomes[9]?.message).toMatch(/5 atoms in 1 residues/);
 
     const view = session.getView();
@@ -1430,3 +1430,22 @@ describe('StudioSession core', () => {
 
 });
 
+
+describe('concurrent command batches', () => {
+  it('never flushes a working copy that another commit overtook', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB, '1hsg');
+
+    // The script is still running when `delete` commits: its working copy was
+    // cloned before the delete, so flushing it would resurrect the deleted
+    // object and file a second undo entry on the same pre-state.
+    const slow = session.executeScript(['color red, resi 1', 'color red, resi 1'].join('\n'));
+    const fast = session.executeCommand('delete 1hsg');
+    const [slowOutcomes, fastOutcome] = await Promise.all([slow, fast]);
+
+    expect(fastOutcome.status).toBe('ok');
+    expect(slowOutcomes.at(-1)?.status).toBe('error');
+    expect(slowOutcomes.at(-1)?.message).toMatch(/Another change landed while this command was running/);
+    expect(session.getView().objects).toHaveLength(0);
+  });
+});

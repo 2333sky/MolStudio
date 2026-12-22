@@ -25,7 +25,12 @@ import { ButtonsType, ModifiersKeys } from 'molstar/lib/mol-util/input/input-obs
 import { Vec2 } from 'molstar/lib/mol-math/linear-algebra.js';
 import { BoundaryHelper } from 'molstar/lib/mol-math/geometry/boundary-helper.js';
 import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js';
+import { StateSelection } from 'molstar/lib/mol-state/index.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
+import {
+  changeCameraRotation,
+  layingTransform,
+} from 'molstar/lib/mol-plugin-state/manager/focus-camera/orient-axes.js';
 import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
 import { InteractionsProvider } from 'molstar/lib/mol-model-props/computed/interactions.js';
 import { Task } from 'molstar/lib/mol-task/index.js';
@@ -108,6 +113,22 @@ const REP_TYPE_PARAMS: Partial<Record<Exclude<RepKind, 'labels'>, Record<string,
 function isSurfaceLike(kind: RepKind): boolean {
   return kind === 'surface' || kind === 'mesh';
 }
+
+/**
+ * Atom-drawing cells of Mol*'s native focus representation (the
+ * `StructureFocusRepresentation` behavior). The interaction cell
+ * (`structure-focus-surr-nci-repr`) is deliberately absent: it draws contact
+ * cylinders colored by interaction type, which the domain colours must not
+ * override.
+ */
+const FOCUS_REPR_TAGS = ['structure-focus-target-repr', 'structure-focus-surr-repr'] as const;
+const FOCUS_REPR_TAG_SET: Set<string> = new Set(FOCUS_REPR_TAGS);
+
+/** Tag of the overpaint layer MolStudio keeps under each native focus cell. */
+const FOCUS_OVERPAINT_TAG = 'ms-focus-overpaint';
+
+/** A middle press that travels further than this is a pan, not a click. */
+const MIDDLE_CLICK_MAX_MOVE_PX = 4;
 
 /**
  * Mol* iterates every known contact provider, so each key must be present with
@@ -247,6 +268,58 @@ function fmt(n: number): string {
   return (Math.round(n * 10) / 10).toString();
 }
 
+// ---------------------------------------------------------------------------
+// Camera frame math (shared by turn / move / orient)
+
+type Vec3Like = [number, number, number];
+
+/** Screen frame of a camera: right (screen x), up (screen y), eye (out of the screen). */
+interface CameraFrame {
+  right: Vec3Like;
+  up: Vec3Like;
+  eye: Vec3Like;
+}
+
+function cross3(a: Vec3Like, b: Vec3Like): Vec3Like {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+function dot3(a: Vec3Like, b: Vec3Like): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function normalize3(v: Vec3Like): Vec3Like | undefined {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  if (!(len > 0) || !Number.isFinite(len)) return undefined;
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+/**
+ * Screen frame of the camera whose eye offset from the target is `offset` and
+ * whose up vector is `up`. Matches Mol*'s own view matrix (`Mat4.lookAt`):
+ * right = normalize(up × eye), up = eye × right.
+ */
+function cameraFrame(offset: Vec3Like, up: Vec3Like): CameraFrame | undefined {
+  const eye = normalize3(offset);
+  if (!eye) return undefined;
+  const right = normalize3(cross3(up, eye));
+  if (!right) return undefined;
+  return { right, up: cross3(eye, right), eye };
+}
+
+/** Rotate `v` around the unit axis `k` by `angle` radians (right-hand rule). */
+function rotateAround(v: Vec3Like, k: Vec3Like, angle: number): Vec3Like {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const kDotV = dot3(k, v);
+  const kCrossV = cross3(k, v);
+  return [
+    v[0] * c + kCrossV[0] * s + k[0] * kDotV * (1 - c),
+    v[1] * c + kCrossV[1] * s + k[1] * kDotV * (1 - c),
+    v[2] * c + kCrossV[2] * s + k[2] * kDotV * (1 - c),
+  ];
+}
+
 export class MolstarAdapter implements ViewerPort {
   private plugin: PluginUIContext | undefined;
   private reactRoot: Root | undefined;
@@ -316,6 +389,21 @@ export class MolstarAdapter implements ViewerPort {
   private lastFocusObjectId: string | undefined;
   private focusLabelsSuppressed = false;
 
+  /**
+   * Domain colours for Mol*'s native focus representation: one overpaint layer
+   * under each of its atom-drawing cells, kept in step with the projection.
+   * Mol* creates those cells itself (and recreates their sub-structure on every
+   * focus change), so the layers are re-synced after each state update through
+   * a serial queue; the per-cell signature keeps an unchanged sync commit-free.
+   */
+  private focusColorApplied = new Map<string, string>();
+  private focusColorQueue: Promise<void> = Promise.resolve();
+  private focusColorScheduled = false;
+  private focusColorDirty = false;
+  private focusColorStateSub: { unsubscribe(): void } | undefined;
+  private focusColorStructureToken = new WeakMap<Structure, number>();
+  private focusColorTokenSeq = 0;
+
   private pendingCamera: { snapshot?: unknown } | undefined;
   private cameraCommitSub: { unsubscribe(): void } | undefined;
   private sceneFramed = false;
@@ -327,7 +415,14 @@ export class MolstarAdapter implements ViewerPort {
    */
   private autoFramePending = false;
 
-  private pointerDown: { x: number; y: number; moved: number; button: number } | null = null;
+  private pointerDown: {
+    x: number;
+    y: number;
+    clientX: number;
+    clientY: number;
+    moved: number;
+    button: number;
+  } | null = null;
   private rightMenuRequest: {
     clientX: number;
     clientY: number;
@@ -463,6 +558,9 @@ export class MolstarAdapter implements ViewerPort {
       // The native focus representation draws interactions without distance
       // labels; follow its focus entry to label exactly what it draws.
       this.subscribeFocusLabels();
+      // The focus representation is Mol*'s own cells: re-apply the domain
+      // colours whenever Mol* rebuilds or updates them.
+      this.subscribeFocusColors();
     } catch (err) {
       this.cleanupDom();
       this.container = undefined;
@@ -522,6 +620,17 @@ export class MolstarAdapter implements ViewerPort {
     this.interactionSubs = [];
     // The focus labels die with the plugin, so the legend must follow.
     this.dropFocusInteractionLabels();
+    // The focus overpaint cells die with the plugin too.
+    try {
+      this.focusColorStateSub?.unsubscribe();
+    } catch {
+      // ignore subscription teardown failures
+    }
+    this.focusColorStateSub = undefined;
+    this.focusColorApplied.clear();
+    this.focusColorScheduled = false;
+    this.focusColorDirty = false;
+    this.focusColorQueue = Promise.resolve();
     this.behaviorQueue = Promise.resolve();
     this.pendingCamera = undefined;
     this.sceneFramed = false;
@@ -694,6 +803,8 @@ export class MolstarAdapter implements ViewerPort {
       this.pointerDown = {
         x: ev.clientX - rect.left,
         y: ev.clientY - rect.top,
+        clientX: ev.clientX,
+        clientY: ev.clientY,
         moved: 0,
         button: ev.button,
       };
@@ -708,6 +819,26 @@ export class MolstarAdapter implements ViewerPort {
       }
       const info = this.pointerInfo(ev);
       if (info) this.callbacks?.onPointerMove(info);
+    };
+    // Middle gestures never reach the container listeners: navigation.ts owns
+    // the middle button and swallows its pointermove/pointerup at the window
+    // (capture) to keep Mol* from starting its own focus zoom. These two window
+    // listeners are registered first, so they still see every middle move and
+    // release and can tell a PyMOL middle click from a middle-drag pan.
+    const onWindowPointerMove: EventListener = (raw) => {
+      const ev = raw as PointerEvent;
+      const gesture = this.pointerDown;
+      if (!gesture || gesture.button !== 1) return;
+      gesture.moved = Math.max(gesture.moved, Math.hypot(ev.clientX - gesture.clientX, ev.clientY - gesture.clientY));
+    };
+    const onWindowPointerUp: EventListener = (raw) => {
+      const ev = raw as PointerEvent;
+      const gesture = this.pointerDown;
+      if (!gesture || gesture.button !== 1) return;
+      this.pointerDown = null;
+      // A middle drag is a pan; only a stationary release centres the view.
+      if (gesture.moved >= MIDDLE_CLICK_MAX_MOVE_PX) return;
+      this.handleMiddleClick(ev);
     };
     const onPointerUp: EventListener = (raw) => {
       const ev = raw as PointerEvent;
@@ -767,6 +898,48 @@ export class MolstarAdapter implements ViewerPort {
     this.addListener(container, 'pointerup', onPointerUp, true);
     this.addListener(container, 'pointerleave', onPointerLeave);
     this.addListener(container, 'contextmenu', onContextMenu);
+    // Must be registered before attachNavigation() (see onWindowPointerUp).
+    this.addListener(window, 'pointermove', onWindowPointerMove, true);
+    this.addListener(window, 'pointerup', onWindowPointerUp, true);
+  }
+
+  /**
+   * PyMOL middle click: centre the view on the residue (or atom) under the
+   * cursor. The Modern preset keeps Mol*'s own behaviour, so this is a no-op
+   * there; a middle drag never gets here (navigation owns the pan).
+   */
+  private handleMiddleClick(ev: PointerEvent): void {
+    if (this.mousePreset !== 'pymol') return;
+    const info = this.pointerInfo(ev);
+    if (!info) return;
+    // Mol*'s GPU pick resolves exactly the rendered atom under the cursor; the
+    // screen-space pick in `pointerInfo` ignores occlusion and is the fallback.
+    const hit = this.identifyHit(ev.clientX, ev.clientY, info.cssX, info.cssY) ?? info.hit;
+    if (!hit) return;
+    // Keep the session the owner of click semantics (it ignores button 1).
+    this.callbacks?.onClick({ ...info, button: 1, hit });
+    this.centerCameraOnAtom(hit.objectId, hit.key);
+  }
+
+  /** Centroid of the picked atom's residue, or the atom itself when it has none. */
+  private centerCameraOnAtom(objectId: string, key: string): void {
+    const record = this.records.get(objectId);
+    if (!record) return;
+    const { atoms } = this.expandKeysToResidues(record, [key]);
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    let count = 0;
+    for (const atomKey of atoms) {
+      const pos = record.posByKey.get(atomKey);
+      if (!pos) continue;
+      x += pos.x;
+      y += pos.y;
+      z += pos.z;
+      count += 1;
+    }
+    if (count === 0) return;
+    this.centerCameraOn([x / count, y / count, z / count]);
   }
 
   private attachNavigation(): void {
@@ -1280,6 +1453,8 @@ export class MolstarAdapter implements ViewerPort {
     // Focus labels hang under the structure cell that is about to disappear,
     // so they go with it — never delete them in a second, racing commit.
     if (this.focusLabelObjectId === objectId) this.dropFocusInteractionLabels();
+    // Same for the overpaint layers under its native focus cells.
+    this.forgetFocusColors(record.rootRef);
     if (this.latestProjection) {
       this.latestProjection = {
         ...this.latestProjection,
@@ -1479,6 +1654,8 @@ export class MolstarAdapter implements ViewerPort {
     await this.syncAnnotations(projection);
     await this.syncMeasurements(projection);
     await this.syncNativeInteractions(projection);
+    // A colour change must reach a live focus representation too.
+    await this.scheduleFocusOverpaint();
   }
 
   private async rebuildKind(
@@ -2262,6 +2439,30 @@ export class MolstarAdapter implements ViewerPort {
     return { center: [merged.center[0], merged.center[1], merged.center[2]], radius: merged.radius };
   }
 
+  /**
+   * Shifts the camera target to `center` through Mol*'s camera manager, keeping
+   * the current distance, radius and clipping planes (the `center` command and
+   * the PyMOL middle click both centre without zooming).
+   */
+  private centerCameraOn(center: [number, number, number]): boolean {
+    const plugin = this.plugin;
+    const snap = plugin?.canvas3d?.camera.getSnapshot() as any;
+    if (!plugin || !snap) return false;
+    const [tx, ty, tz] = center;
+    const target = snap.target as number[];
+    const position = snap.position as number[];
+    const manager: any = plugin.managers.camera;
+    manager.setSnapshot(
+      {
+        ...snap,
+        target: [tx, ty, tz],
+        position: [position[0] + (tx - target[0]), position[1] + (ty - target[1]), position[2] + (tz - target[2])],
+      },
+      0,
+    );
+    return true;
+  }
+
   focusSelection(selection: Map<string, Set<string>>, options?: ViewerFocusOptions): void {
     const plugin = this.plugin;
     if (!plugin) return;
@@ -2278,19 +2479,7 @@ export class MolstarAdapter implements ViewerPort {
     try {
       if (options?.centerOnly) {
         const sphere = this.lociBoundingSphere(loci);
-        const snap = plugin.canvas3d?.camera.getSnapshot() as any;
-        if (!sphere || !snap) return;
-        const [tx, ty, tz] = sphere.center;
-        const target = snap.target as number[];
-        const position = snap.position as number[];
-        manager.setSnapshot(
-          {
-            ...snap,
-            target: [tx, ty, tz],
-            position: [position[0] + (tx - target[0]), position[1] + (ty - target[1]), position[2] + (tz - target[2])],
-          },
-          0,
-        );
+        if (sphere) this.centerCameraOn(sphere.center);
         return;
       }
       manager.focusLoci(loci.length === 1 ? loci[0] : loci, {
@@ -2300,6 +2489,175 @@ export class MolstarAdapter implements ViewerPort {
       });
     } catch (err) {
       this.reportError(`Failed to focus selection: ${errMessage(err)}`);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Camera primitives for the PyMOL view commands (turn / move / orient)
+
+  /** Screen frame of the live camera, or undefined when it is degenerate. */
+  private currentCameraFrame(): { snap: any; frame: CameraFrame } | undefined {
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!camera) return undefined;
+    let snap: any;
+    try {
+      snap = camera.getSnapshot();
+    } catch {
+      return undefined;
+    }
+    if (!snap) return undefined;
+    const target = snap.target as Vec3Like;
+    const position = snap.position as Vec3Like;
+    const up = (Array.isArray(snap.up) ? snap.up : [0, 1, 0]) as Vec3Like;
+    const frame = cameraFrame(
+      [position[0] - target[0], position[1] - target[1], position[2] - target[2]],
+      [up[0], up[1], up[2]],
+    );
+    return frame ? { snap, frame } : undefined;
+  }
+
+  /**
+   * PyMOL `turn`: rotates the camera around a screen axis, keeping the target
+   * and the camera distance. Right-handed about the axis as it points to the
+   * viewer (x = screen right, y = screen up, z = out of the screen), so
+   * `turn z, 90` rolls the view a quarter turn counter-clockwise.
+   */
+  turnCamera(axis: 'x' | 'y' | 'z', degrees: number): void {
+    if (!Number.isFinite(degrees) || degrees === 0) return;
+    const current = this.currentCameraFrame();
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!current || !camera) return;
+    const { snap, frame } = current;
+    const angle = (degrees * Math.PI) / 180;
+    const k = axis === 'x' ? frame.right : axis === 'y' ? frame.up : frame.eye;
+    const target = snap.target as Vec3Like;
+    const position = snap.position as Vec3Like;
+    const up = (Array.isArray(snap.up) ? snap.up : [0, 1, 0]) as Vec3Like;
+    const offset = rotateAround(
+      [position[0] - target[0], position[1] - target[1], position[2] - target[2]],
+      k,
+      angle,
+    );
+    const newUp = rotateAround([up[0], up[1], up[2]], k, angle);
+    try {
+      camera.setState(
+        {
+          position: [target[0] + offset[0], target[1] + offset[1], target[2] + offset[2]],
+          target: [target[0], target[1], target[2]],
+          up: newUp,
+        },
+        0,
+      );
+    } catch (err) {
+      this.reportError(`Failed to turn camera: ${errMessage(err)}`);
+    }
+  }
+
+  /**
+   * PyMOL `move`: translates the camera in its own frame (Å). +dx along screen
+   * right, +dy along screen up, +dz along the view direction; the target moves
+   * with the eye, so the view pans without changing the camera distance.
+   */
+  moveCamera(dx: number, dy: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) return;
+    if (dx === 0 && dy === 0 && dz === 0) return;
+    const current = this.currentCameraFrame();
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!current || !camera) return;
+    const { snap, frame } = current;
+    const target = snap.target as Vec3Like;
+    const position = snap.position as Vec3Like;
+    // The view direction points from the eye to the target: -eye.
+    const shift: Vec3Like = [
+      frame.right[0] * dx + frame.up[0] * dy - frame.eye[0] * dz,
+      frame.right[1] * dx + frame.up[1] * dy - frame.eye[1] * dz,
+      frame.right[2] * dx + frame.up[2] * dy - frame.eye[2] * dz,
+    ];
+    try {
+      camera.setState(
+        {
+          position: [position[0] + shift[0], position[1] + shift[1], position[2] + shift[2]],
+          target: [target[0] + shift[0], target[1] + shift[1], target[2] + shift[2]],
+        },
+        0,
+      );
+    } catch (err) {
+      this.reportError(`Failed to move camera: ${errMessage(err)}`);
+    }
+  }
+
+  /**
+   * PyMOL `orient`: aligns the selection's principal axes with the screen axes
+   * and frames it. The rotation comes from Mol*'s own PCA helper (largest
+   * spread on screen x, smallest along the view), so the result is a canonical,
+   * deterministic orientation; only the camera changes.
+   */
+  orientSelection(selection: Map<string, Set<string>>): void {
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!camera) return;
+    const coords: number[] = [];
+    for (const [objId, keys] of selection) {
+      const record = this.records.get(objId);
+      if (!record) continue;
+      for (const key of keys) {
+        const pos = record.posByKey.get(key);
+        if (pos) coords.push(pos.x, pos.y, pos.z);
+      }
+    }
+    if (coords.length === 0) return;
+    try {
+      const { rotation, origin } = layingTransform(coords);
+      const snap = camera.getSnapshot() as any;
+      if (!snap) return;
+      const rotated = changeCameraRotation(snap, rotation) as any;
+      const origin3: Vec3Like = [origin[0], origin[1], origin[2]];
+      const rotatedTarget = rotated.target as Vec3Like;
+      const rotatedPosition = rotated.position as Vec3Like;
+      const up = rotated.up as Vec3Like;
+      const dir = normalize3([
+        rotatedTarget[0] - rotatedPosition[0],
+        rotatedTarget[1] - rotatedPosition[1],
+        rotatedTarget[2] - rotatedPosition[2],
+      ]);
+      if (!dir) return;
+      let radius = 0;
+      for (let i = 0; i < coords.length; i += 3) {
+        const d = Math.hypot(
+          coords[i]! - origin3[0],
+          coords[i + 1]! - origin3[1],
+          coords[i + 2]! - origin3[2],
+        );
+        if (d > radius) radius = d;
+      }
+      const r = Math.max(radius, 0.01);
+      const distance =
+        typeof camera.getTargetDistance === 'function'
+          ? Number(camera.getTargetDistance(r))
+          : Math.hypot(
+              rotatedPosition[0] - rotatedTarget[0],
+              rotatedPosition[1] - rotatedTarget[1],
+              rotatedPosition[2] - rotatedTarget[2],
+            );
+      if (!Number.isFinite(distance) || !(distance > 0)) return;
+      // The transition clamps `radius` to `radiusMax`, so it has to grow too.
+      const radiusMax = Math.max(Number(snap.radiusMax) || 0, r);
+      camera.setState(
+        {
+          position: [origin3[0] - dir[0] * distance, origin3[1] - dir[1] * distance, origin3[2] - dir[2] * distance],
+          target: origin3,
+          up: [up[0], up[1], up[2]],
+          radius: r,
+          radiusMax,
+        },
+        0,
+      );
+      // A new radius moves the clip planes; re-assert the configured view.
+      if (this.clipping.enabled || this.cameraMode === 'orthographic') {
+        this.appliedCameraKey = null;
+        this.applyCameraProjection();
+      }
+    } catch (err) {
+      this.reportError(`Failed to orient selection: ${errMessage(err)}`);
     }
   }
 
@@ -2698,6 +3056,9 @@ export class MolstarAdapter implements ViewerPort {
     const plugin = this.plugin;
     if (!plugin) return;
     this.lastFocusEntry = entry;
+    // Mol* rebuilds the focus cells on its own state update; the queued sync
+    // also runs after that update (see subscribeFocusColors).
+    void this.scheduleFocusOverpaint();
     const target = entry ? this.keysFromLoci(entry.loci) : undefined;
     this.lastFocusObjectId = target?.objectId;
     this.focusLabelsSuppressed = this.overlayLabelsObject(target?.objectId);
@@ -2905,7 +3266,7 @@ export class MolstarAdapter implements ViewerPort {
         contact.aKey < contact.bKey ? [contact.aKey, contact.bKey] : [contact.bKey, contact.aKey];
       if (covered.has(`${first}|${second}`)) continue;
       entries.push({
-        text: `${contact.distance.toFixed(2)} Å`,
+        text: contact.distance.toFixed(2),
         x: (a.x + b.x) / 2,
         y: (a.y + b.y) / 2,
         z: (a.z + b.z) / 2,
@@ -2942,6 +3303,165 @@ export class MolstarAdapter implements ViewerPort {
       return [];
     }
     return refs;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Domain colours for Mol*'s native focus representation
+  //
+  // The focus representation is built by Mol*'s `StructureFocusRepresentation`
+  // behavior, so MolStudio cannot colour it through its own representation
+  // cells. Instead an overpaint layer hangs under each atom-drawing focus cell
+  // and mirrors `colorLayers()` (atom colour → `sticks_color` → object colour),
+  // so a colour change is visible on the focused residue even when the user
+  // never showed sticks of their own.
+
+  /**
+   * Mol* creates and updates the focus cells inside its own state update, which
+   * is not awaited by the focus subscription. Re-syncing after every state
+   * update is what keeps the layers alive across focus changes; an unchanged
+   * sync commits nothing, so the event never feeds itself.
+   */
+  private subscribeFocusColors(): void {
+    const changed: any = (this.plugin as any)?.state?.data?.events?.changed;
+    if (!changed || typeof changed.subscribe !== 'function') return;
+    this.focusColorStateSub = changed.subscribe(() => {
+      void this.scheduleFocusOverpaint();
+    });
+  }
+
+  /** Queues one sync; repeated triggers while a sync is pending coalesce. */
+  private scheduleFocusOverpaint(): Promise<void> {
+    this.focusColorDirty = true;
+    if (!this.focusColorScheduled) {
+      this.focusColorScheduled = true;
+      this.focusColorQueue = this.focusColorQueue
+        .then(async () => {
+          this.focusColorScheduled = false;
+          if (!this.focusColorDirty) return;
+          this.focusColorDirty = false;
+          await this.syncFocusOverpaint();
+        })
+        .catch((err) => {
+          this.focusColorScheduled = false;
+          this.reportError(`Failed to color the focus representation: ${errMessage(err)}`);
+        });
+    }
+    return this.focusColorQueue;
+  }
+
+  private focusColorTokenFor(structure: Structure): number {
+    let token = this.focusColorStructureToken.get(structure);
+    if (token === undefined) {
+      token = ++this.focusColorTokenSeq;
+      this.focusColorStructureToken.set(structure, token);
+    }
+    return token;
+  }
+
+  /** Forgets the layers of a structure cell that is about to disappear. */
+  private forgetFocusColors(rootRef: string): void {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    try {
+      const refs = StateSelection.findUniqueTagsInSubtree(
+        plugin.state.data.tree,
+        rootRef,
+        FOCUS_REPR_TAG_SET,
+      ) as Record<string, string | undefined>;
+      for (const tag of FOCUS_REPR_TAGS) {
+        const ref = refs[tag];
+        if (ref) this.focusColorApplied.delete(ref);
+      }
+    } catch {
+      // the cells go away with their parent anyway
+    }
+  }
+
+  /**
+   * Creates, updates or drops the overpaint layer under every native focus
+   * representation of every loaded object. Unrestricted on purpose: the focus
+   * representation also draws atoms no MolStudio representation mask covers.
+   */
+  private async syncFocusOverpaint(): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    const state: any = plugin.state.data;
+    const tree = state.tree;
+    if (!tree) return;
+    const byId = new Map((this.latestProjection?.objects ?? []).map((o) => [o.objectId, o]));
+    const b = state.build();
+    let changed = false;
+    const live = new Set<string>();
+    for (const record of this.records.values()) {
+      let refs: Record<string, string | undefined>;
+      try {
+        refs = StateSelection.findUniqueTagsInSubtree(tree, record.rootRef, FOCUS_REPR_TAG_SET) as Record<
+          string,
+          string | undefined
+        >;
+      } catch {
+        continue;
+      }
+      const reprRefs = FOCUS_REPR_TAGS.map((tag) => refs[tag]).filter((ref): ref is string => !!ref);
+      if (reprRefs.length === 0) continue;
+      const obj = byId.get(record.objectId);
+      // The signature is derived from the domain colours only, so an unchanged
+      // projection never rebuilds a layer (and never re-triggers the state event).
+      const signature = obj
+        ? JSON.stringify([this.focusColorTokenFor(record.structure), this.colorSignature(obj, 'sticks')])
+        : '';
+      let layers: { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] | undefined;
+      for (const reprRef of reprRefs) {
+        live.add(reprRef);
+        let existing: string | undefined;
+        try {
+          existing = StateSelection.findTagInSubtree(tree, reprRef, FOCUS_OVERPAINT_TAG);
+        } catch {
+          existing = undefined;
+        }
+        if (existing && this.focusColorApplied.get(reprRef) === signature) continue;
+        layers =
+          layers ??
+          (obj
+            ? this.colorLayers(
+                record.structure,
+                obj.colors,
+                null,
+                'sticks',
+                obj.repColors?.get('sticks'),
+                this.objectColorLayer(obj, record),
+              )
+            : []);
+        if (layers.length === 0) {
+          if (existing) {
+            b.delete(existing);
+            changed = true;
+          }
+          this.focusColorApplied.delete(reprRef);
+          continue;
+        }
+        if (existing) {
+          b.to(existing).update({ layers } as any);
+        } else {
+          b.to(reprRef).apply(
+            StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
+            { layers } as any,
+            { tags: FOCUS_OVERPAINT_TAG } as any,
+          );
+        }
+        this.focusColorApplied.set(reprRef, signature);
+        changed = true;
+      }
+    }
+    for (const ref of [...this.focusColorApplied.keys()]) {
+      if (!live.has(ref)) this.focusColorApplied.delete(ref);
+    }
+    if (!changed) return;
+    try {
+      await b.commit();
+    } catch (err) {
+      this.reportError(`Failed to color the focus representation: ${errMessage(err)}`);
+    }
   }
 
   // ---------------------------------------------------------------------------

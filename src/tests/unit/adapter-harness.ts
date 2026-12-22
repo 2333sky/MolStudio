@@ -33,17 +33,27 @@ export class FakeCamera {
   focusCalls: { target: number[]; radius: number }[] = [];
 
   getSnapshot(): FakeCameraState {
-    return { ...this.state, position: [...this.state.position] as any, target: [...this.state.target] as any };
+    return {
+      ...this.state,
+      position: [...this.state.position] as any,
+      target: [...this.state.target] as any,
+      up: [...this.state.up] as any,
+    };
   }
 
   setState(snapshot: any, durationMs = 0): void {
     this.setCalls.push({ snapshot, durationMs });
     if (typeof snapshot?.target !== 'undefined') this.state.target = [...snapshot.target] as any;
     if (typeof snapshot?.position !== 'undefined') this.state.position = [...snapshot.position] as any;
+    if (typeof snapshot?.up !== 'undefined') this.state.up = [...snapshot.up] as any;
     if (typeof snapshot?.radius !== 'undefined') this.state.radius = snapshot.radius;
     if (typeof snapshot?.radiusMax !== 'undefined') this.state.radiusMax = snapshot.radiusMax;
     if (this.state.radius > this.state.radiusMax) this.state.radius = this.state.radiusMax;
     if (this.state.radius < 0.01) this.state.radius = 0.01;
+  }
+
+  getTargetDistance(radius: number): number {
+    return radius * 2.5;
   }
 
   getFocus(target: number[], radius: number): any {

@@ -229,9 +229,9 @@ describe('native focus interaction labels', () => {
     const entries = labelEntries(fixture.applied);
     expect(entries).toHaveLength(2);
 
-    // Sorted by distance; two decimals in Å at the contact midpoint.
+    // Sorted by distance; two decimals at the contact midpoint (no unit on the line).
     expect(entries[0]).toMatchObject({
-      text: '3.00 Å',
+      text: '3.00',
       x: 0,
       y: 1.5,
       z: 0,
@@ -239,7 +239,7 @@ describe('native focus interaction labels', () => {
     });
     expect(entries[0]!.color).toBe('#2b83ba');
     expect(entries[1]).toMatchObject({
-      text: '4.12 Å',
+      text: '4.12',
       x: 0.5,
       y: 2,
       z: 0,
@@ -292,7 +292,7 @@ describe('native focus interaction labels', () => {
               from: { objectId: 'obj', key: 'B:1:MK1:C1' },
               to: { objectId: 'obj', key: 'A:1:GLY:CA' },
               label: 'Hydrogen Bond',
-              text: '3.00 Å',
+              text: '3.00',
             },
           ],
         },
@@ -312,7 +312,7 @@ describe('native focus interaction labels', () => {
     (fixture.adapter as any).syncFocusLabelSuppression();
     await settle();
     const entries = labelEntries(fixture.applied);
-    expect(entries.map((entry) => entry.text)).toEqual(['3.00 Å', '4.12 Å']);
+    expect(entries.map((entry) => entry.text)).toEqual(['3.00', '4.12']);
     expect([...getInteractionTypes()]).toEqual(['Hydrogen Bond', 'Pi Stacking']);
   });
 
@@ -339,7 +339,7 @@ describe('native focus interaction labels', () => {
 
     const entries = labelEntries(fixture.applied);
     expect(entries).toHaveLength(1);
-    expect(entries[0]!.text).toBe('4.12 Å');
+    expect(entries[0]!.text).toBe('4.12');
     expect([...getInteractionTypes()]).toEqual(['Pi Stacking']);
   });
 

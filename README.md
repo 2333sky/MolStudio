@@ -91,9 +91,10 @@ bg_color white
 | 选择语言（链/残基/名称/布尔/`byres`/`within`/命名选择） | ✅ | CLI、Sequence、3D 拾取、HUD、ASHLC、Recipe 共用同一 AtomSet；命名选择支持嵌套、重命名、删除；序列栏支持整残基、范围与多位点加选（见「交互参考」） |
 | 表示与颜色（cartoon/sticks/spheres/surface/lines） | ✅ | `show`/`hide`/`show_as`/`as`/`color`/`set_color`；Surface 以局部补丁投影，不产生子集气泡；着色原位更新 overpaint 层，不重建表示几何（E2E 回归覆盖） |
 | Selection HUD 与右栏 ASHLC / Rep Chips | ✅ | 非空选区自动出现；右侧逐行/逐表示控制独立于当前选区；`C`/`L` 菜单层级与开源 PyMOL 一致（见「交互参考」） |
-| 双鼠标预设（Modern / PyMOL Classic） | ✅ | 真实浏览器 E2E 验证 Modern 单击原生聚焦/高亮且不写 `(sele)`、空白重置、Shift+单击加入；PyMOL 单击按粒度切换 `(sele)`、250 ms 内双击回滚且不留下多余 Undo；两预设共享左拖旋转、中键/Shift+左拖平移、滚轮缩放、右键菜单 |
+| 双鼠标预设（Modern / PyMOL Classic） | ✅ | 真实浏览器 E2E 验证 Modern 单击原生聚焦/高亮且不写 `(sele)`、空白重置、Shift+单击加入；PyMOL 单击按粒度切换 `(sele)`、250 ms 内双击回滚且不留下多余 Undo；两预设共享左拖旋转、中键/Shift+左拖平移、滚轮缩放、右键菜单；PyMOL 预设下中键**单击**以光标下残基质心居中相机（移动超过 4px 仍按平移处理），Modern 预设保持 Mol* 原生行为 |
+| Modern 聚焦表示跟随 MolStudio 颜色 | ✅ | 聚焦（focus）时 Mol* 原生聚焦表示会在 MolStudio 掩码之外绘制原子；MolStudio 把原子颜色 / `stick_color` / 对象颜色同步到这些原生单元的 overpaint 层，因此对残基改色无需先手动 `show sticks`；相互作用圆柱（`structure-focus-surr-nci-repr`）不参与着色 |
 | 磁吸 Measure 与类型切换 | ✅ | 工具条提供 Distance / Angle / Dihedral 分段（原生 radio、支持键盘切换、切换清空已有 picks），悬停 Cartoon 优先磁吸 `CA`；独立坐标公式单元测试覆盖距离/角度/二面角，T13 会话测试覆盖 2/3/4 picks、取消与切换，真实浏览器 E2E 通过同一拾取路径完成 Distance、3 点 Angle 与 4 点 Dihedral 并验证结果/overlay |
-| 无表示提示与 390 窄屏空态 | ✅ / ◐ | 载入对象但无可见表示时，视口居中显示 `Nothing shown yet` 卡片，`Show cartoon` 按钮经 `executeCommand('show cartoon, polymer')` 执行；工具面板打开时提示右移避让（`<900px` 暂时隐藏，关闭后恢复）。390px 空态标题自动换行完整显示，Measure 条在 480/320px 不溢出。以上由真实浏览器探针与改前/改后实拍验证，**未加入 E2E 断言** |
+| 无表示提示与 390 窄屏空态 | ✅ / ◐ | 载入结构后默认直接显示 cartoon（无需再点一次）；只有在没有可见表示时（`hide everything` 之后，或结构不含聚合物）视口才居中显示 `Nothing shown yet` 卡片，`Show cartoon` 按钮经 `executeCommand('show cartoon, polymer')` 执行；工具面板打开时提示右移避让（`<900px` 暂时隐藏，关闭后恢复）。390px 空态标题自动换行完整显示，Measure 条在 480/320px 不溢出。以上由真实浏览器探针与改前/改后实拍验证，**未加入 E2E 断言** |
 | 3D 右键菜单 | ✅ | 配体/残基/链/口袋等上下文动作，直接拉起 Pocket/Interactions 且不污染 `(sele)` |
 | 底部 Results 抽屉与 Active Overlays | ✅ | 宽表 Results、CSV 导出、overlay 独立显隐、Focus/Sele/删除动作；展开时右栏 ASHLC 可并行操作 |
 | Pocket / Interactions | ✅ | 口袋按配体 5 Å heavy-atom/byres 几何启发式；Interactions 为 heavy-atom 几何启发式（无氢原子时给出警告），经 Mol* 原生 `extensions/interactions` 渲染，Results 含参数、单位与 Angle (°) 列，可开关 3D 键长标签，ligand/cutoff/showLabels 随项目持久化 |
@@ -102,8 +103,9 @@ bg_color white
 | 保存 / 重载项目与基础 Undo/Redo | ✅ | 项目 JSON 保存对象、选择、结果、overlay、光照、profile 与相机，阶段 6 追加裁剪、场景、相机模式、stick 半径与 Superpose 元数据；重载恢复状态；Script 历史不随项目持久化 |
 | PNG 截图 | ✅ / ⚠️ | 输出真实视口 PNG（需已加载结构并挂载 Viewer），支持 1×/2×/4× 与当前场景/白色背景并在出图后恢复场景；E2E 实测 2× + White 覆盖（先设自定义浅色 `#e2e8f0`，出图后恢复），软件 WebGL 下较慢（1× 约 20–25 秒，2× 约 1–2 分钟） |
 | 光照预设与背景 | ✅ | 单一浅色主题；Classic/Flat/Outline/Soft shadows/Publication 预设与背景切换，默认白色，Lighting 仅提供 White 与自定义 hex（无 Dark 选项）；旧项目/旧脚本中的 `dark` 自动映射为 `white`，自定义 `#hex` 保留用于科研出图 |
-| Superpose / Clipping / Scenes、PML 导入导出 | ✅（阶段 6） | 左栏三处 ComingSoon 占位已替换为真实面板：Superpose（mobile/reference、序列或显式原子对、预览/应用、匹配对表、RMSD、恢复/撤销，标 MolStudio extension，不宣称 PyMOL `super`/`cealign` 等价）；Clipping（near/far/slab、Fit all、Reset，映射到 Mol* 相机裁剪，不改 Domain 原子）；Scenes（capture/recall/rename/delete/场景文件导入导出，快照相机/裁剪/光照/可见性/表示）；PML 白名单子集导出/导入与 Script 编辑器（逐行结果、默认遇错停止、Atomic 回滚一次撤销）；`orient`/`view`/`save`/`align` 显式 unsupported，`super`/`cealign` 仍 P2 未注册；阶段 8 补齐旧项目加载对不可改写 Superpose 源的显式 UI 拒绝，以及非恒等变换/多模型拒绝的真实浏览器回归 |
+| Superpose / Clipping / Scenes、PML 导入导出 | ✅（阶段 6） | 左栏三处 ComingSoon 占位已替换为真实面板：Superpose（mobile/reference、序列或显式原子对、预览/应用、匹配对表、RMSD、恢复/撤销，标 MolStudio extension，不宣称 PyMOL `super`/`cealign` 等价）；Clipping（near/far/slab、Fit all、Reset，映射到 Mol* 相机裁剪，不改 Domain 原子）；Scenes（capture/recall/rename/delete/场景文件导入导出，快照相机/裁剪/光照/可见性/表示）；PML 白名单子集导出/导入与 Script 编辑器（逐行结果、默认遇错停止、Atomic 回滚一次撤销）；`orient`/`turn`/`move`/`bg`/`copy`/`delete all` 已实现（approximate），`view`/`save`/`align` 显式 unsupported，`super`/`cealign` 仍 P2 未注册；阶段 8 补齐旧项目加载对不可改写 Superpose 源的显式 UI 拒绝，以及非恒等变换/多模型拒绝的真实浏览器回归 |
 | SASA、密度、轨迹、校验、突变等 P2/P3 | ❌ | 明确不在本次范围 |
+| TMol 左栏工具与径向轮盘 | ✅ / ⚠️ | 左栏直接显示 TMol 图标（不进 More）；面板指向 MolBridge 兼容后端（`localStorage` 保存地址，未配置时明确显示「No backend configured」且完全惰性，不发请求、不产生演示数据）；Score / Repack / Minimize / Mutate 四类作业、逐残基能量着色（蓝负红正）、已校验修订历史（产物 SHA-256 通过后才替换显示结构）、作业取消；命令面 `tmol <verb> [object, key=value ...]`；TMol 面板固定时在残基上右键打开径向轮盘（Score / Repack / Minimize 直接执行，Mutate 交给面板）。算法在服务端（RosettaCommons/tmol 无法在浏览器运行），未接真实后端前仅由注入 fake fetch 的单元测试覆盖，详见 `docs/tmol.md` |
 
 ## 科学限制与已知边界
 
