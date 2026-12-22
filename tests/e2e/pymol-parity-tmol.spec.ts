@@ -74,7 +74,7 @@ async function atomPointOffCentre(page: Page, minOffset: number): Promise<{ x: n
   const candidates = scanPoints(box, 12)
     .map((point) => ({ point, distance: Math.hypot(point.x - cx, point.y - cy) }))
     .filter(({ distance }) => distance >= minOffset)
-    .sort((a, b) => b.distance - a.distance)
+    .sort((a, b) => a.distance - b.distance)
     .map(({ point }) => point);
   for (const point of candidates) {
     const onCanvas = await page.evaluate(
