@@ -148,6 +148,9 @@ describe('TmolClient', () => {
     expect(outcome.jobId).toBe('job-1');
     expect(outcome.status.result?.totalScore).toBe(-12.5);
     expect(outcome.status.result?.terms[0]).toEqual({ name: 'fa_atr', value: -30.2, weight: 1 });
+    // A provider that echoes no parameters leaves the field unset; nothing is
+    // guessed for it.
+    expect(outcome.status.result?.parameters).toBeUndefined();
     expect(seen).toEqual(['id:job-1', 'state:succeeded']);
 
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
@@ -208,6 +211,58 @@ describe('TmolClient', () => {
     expect(status.result?.totalGradientNorm).toBe(35.8);
     expect(status.result?.artifacts[0]).toEqual({ name: 'final.pdb', sha256: 'a'.repeat(64), size: 12 });
     expect(status.result?.computeMs).toBe(61.5);
+  });
+
+  it('reads the accepted parameters and the full residue identifier of a job', async () => {
+    const { fetchImpl } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-1' });
+      return jsonResponse(
+        statusBody('succeeded', {
+          result: {
+            ...RESULT,
+            operation: 'tmol.minimize',
+            parameters: { repack: [], repack_all: false, space: 'chi', max_iterations: 50 },
+            residues: [
+              {
+                chain: 'B',
+                resi: '102A',
+                resn: 'ALA',
+                score: -1.25,
+                ins_code: 'A',
+                auth_chain: 'B',
+                auth_seq: 102,
+                label_chain: 'A',
+                label_seq: 2,
+              },
+            ],
+          },
+        }),
+      );
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    const { status } = await client.execute({ ...TASK, operation: 'tmol.minimize' });
+    // The whole accepted parameter set travels with the result, exactly as the
+    // provider echoed it.
+    expect(status.result?.parameters).toEqual({
+      repack: [],
+      repack_all: false,
+      space: 'chi',
+      max_iterations: 50,
+    });
+    // The full identifier travels with the residue, so a comparison never has
+    // to guess which numbering it is looking at.
+    expect(status.result?.residues[0]).toEqual({
+      chain: 'B',
+      resi: '102A',
+      resn: 'ALA',
+      score: -1.25,
+      insCode: 'A',
+      authChain: 'B',
+      authSeq: 102,
+      labelChain: 'A',
+      labelSeq: 2,
+    });
   });
 
   it('reads a flat status payload and a bare job id', async () => {

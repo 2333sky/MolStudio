@@ -74,6 +74,19 @@ class ProviderTest(unittest.TestCase):
             for body in refused:
                 self.assertEqual(client.post("/v1/jobs", json=body).status_code, 422, body)
 
+            # `_parse_pdb` reads fixed columns from a str, so one non-ASCII
+            # character before column 54 shifts every field into a different
+            # but valid structure. Every PDB input of a batch is checked, not
+            # only the single structure a job may carry.
+            shifted = PDB.replace("ATOM      1", "ATOM      1é", 1)
+            for body in (dict(DATA, structure=shifted),
+                         dict(operation="tmol.batch", batch_operation="tmol.score", seed=1,
+                              inputs=[dict(structure=PDB, input_format="pdb"),
+                                      dict(structure=shifted, input_format="pdb")])):
+                answer = client.post("/v1/jobs", json=body)
+                self.assertEqual(answer.status_code, 422, body)
+                self.assertEqual(answer.json()["detail"], "Expected ASCII PDB")
+
             for bad in (PDB.replace("  GLY", " AGLY"), PDB + PDB, "ATOM", PDB.replace(" CA ", " N  ")):
                 self.assertFalse(client.post("/v1/inspect", json=dict(structure=bad, input_format="pdb")).json()["ok"])
             seen = client.post("/v1/inspect", json=dict(structure=PDB, input_format="pdb")).json()
@@ -104,6 +117,10 @@ class ProviderTest(unittest.TestCase):
             self.assertEqual(client.get(f"/v1/jobs/{ids[0]}?wait_s=30").status_code, 200)
             self.assertEqual(client.get(f"/v1/jobs/{ids[0]}?wait_s=31").status_code, 422)
             self.assertEqual(client.get(f"/v1/jobs/{ids[0]}/artifacts/final.pdb").status_code, 404)
+            # An ASCII batch is not caught by the guard: it is queued.
+            self.assertEqual(client.post("/v1/jobs", json=dict(
+                operation="tmol.batch", batch_operation="tmol.score", seed=1,
+                inputs=[dict(structure=PDB, input_format="pdb")])).status_code, 202)
 
     def test_recovery_and_lock(self):
         q = Queue(self.root, 60, 2)

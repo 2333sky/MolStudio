@@ -31,6 +31,7 @@ import type {
   TmolPairMatrixEntry,
   TmolResidueGradient,
   TmolResiduePair,
+  TmolResidueRef,
   TmolResidueScore,
   TmolScoreTerm,
   TmolTask,
@@ -203,13 +204,40 @@ function errorMessageFrom(body: unknown, fallback: string): string {
   return message ?? fallback;
 }
 
-function parseResidueRef(value: unknown): { chain: string; resi: string; resn: string } | null {
+function parseResidueRef(value: unknown): TmolResidueRef | null {
   const record = asRecord(value);
   const resi = pickString(record, ['resi', 'res_seq', 'resSeq', 'resid', 'residue_number', 'seq']);
   const chain = pickString(record, ['chain', 'chain_id', 'chainId', 'asym', 'auth_asym_id']) ?? '';
   const resn = pickString(record, ['resn', 'resname', 'res_name', 'residue_name']) ?? '';
   if (resi === null) return null;
-  return { chain, resi, resn: resn.toUpperCase() };
+  // The full identifier travels with the residue: a comparison matches two
+  // residues on authority, chain, sequence number and insertion code, so a
+  // provider that did not send them is recorded as not having sent them.
+  const insCode = typeof record.ins_code === 'string' ? record.ins_code.trim() : null;
+  const authChain = pickString(record, ['auth_chain', 'authChain']);
+  const authSeq = pickNumber(record, ['auth_seq', 'authSeq']);
+  const labelChain = pickString(record, ['label_chain', 'labelChain']);
+  const labelSeq = pickNumber(record, ['label_seq', 'labelSeq']);
+  return {
+    chain,
+    resi,
+    resn: resn.toUpperCase(),
+    ...(insCode !== null ? { insCode } : {}),
+    ...(authChain !== null ? { authChain } : {}),
+    ...(authSeq !== null ? { authSeq } : {}),
+    ...(labelChain !== null ? { labelChain } : {}),
+    ...(labelSeq !== null ? { labelSeq } : {}),
+  };
+}
+
+/** The accepted request parameters the provider echoed, exactly as sent. */
+function parseParameters(value: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(value)) return undefined;
+  try {
+    return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
 }
 
 function parsePairMatrix(value: unknown): TmolPairMatrix | undefined {
@@ -356,6 +384,7 @@ function parseResult(value: unknown): TmolJobResult {
 
   const pairMatrix = parsePairMatrix(record.pair_matrix);
   const convergence = parseConvergence(record.convergence);
+  const parameters = parseParameters(record.parameters);
 
   return {
     ...(typeof record.operation === 'string' ? { operation: record.operation } : {}),
@@ -368,6 +397,7 @@ function parseResult(value: unknown): TmolJobResult {
     residues,
     pairs,
     artifacts,
+    ...(parameters ? { parameters } : {}),
     ...(identity ? { identity } : {}),
     ...(writeback ? { writeback } : {}),
     ...(groups.length > 0 ? { groups } : {}),

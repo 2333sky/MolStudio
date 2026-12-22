@@ -187,6 +187,13 @@ export interface TmolResidueRef {
   chain: string;
   resi: string;
   resn: string;
+  /** Insertion code the provider read; `''` when the residue carries none. */
+  insCode?: string;
+  /** Author / label identifiers the provider read; absent when it sent none. */
+  authChain?: string;
+  authSeq?: number;
+  labelChain?: string;
+  labelSeq?: number;
 }
 
 export interface TmolResidueScore extends TmolResidueRef {
@@ -288,6 +295,13 @@ export interface TmolJobResult {
   residues: TmolResidueScore[];
   pairs: TmolResiduePair[];
   artifacts: TmolArtifact[];
+  /**
+   * The accepted request parameters the provider echoed, by name and at the
+   * value it used (a parameter the caller left out arrives at its default).
+   * Every key the provider reported is kept, so a comparison can fingerprint
+   * the whole set instead of a subset of what one side happened to send.
+   */
+  parameters?: Record<string, unknown>;
   identity?: TmolIdentity;
   /** Present for every edit; `safe === false` means the scene must not change. */
   writeback?: TmolWriteback;
@@ -423,7 +437,11 @@ export interface TmolScoreSnapshot {
 /**
  * How strictly two results may be compared. `exploratory` keeps a pair whose
  * two sides differ in device, seed, version, verified correspondence or
- * numbering authority and shows every difference; `controlled` refuses it.
+ * numbering authority and shows every difference. `controlled` is only
+ * reported when both sides report the same complete provenance, the same
+ * accepted parameters and the same residues under the same numbering; when any
+ * of that is missing or different the comparison is downgraded to
+ * `exploratory` and refused, with every shortfall as a reason.
  */
 export type TmolComparisonMode = 'exploratory' | 'controlled';
 

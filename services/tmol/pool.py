@@ -132,6 +132,12 @@ class Worker:
                         await self.stop()
                     return
                 result = reply["result"]
+                # Only a real computation counts towards TMOL_RECYCLE: a cache
+                # hit runs nothing natively and leaves no native state to
+                # reclaim, so a worker that only answers hits is deliberately
+                # never recycled (docs/tmol-deploy.md: 缓存命中不计数). `count`
+                # is also what `/v1/capabilities` reports as `processed`, so a
+                # restarted worker that served one hit still reports 0.
                 self.count += 1
             payload = json.loads(row["payload"])
             if result["request_sha256"] != digest(row["payload"]) or result["seed"] != payload["seed"] or (

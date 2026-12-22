@@ -435,6 +435,23 @@ def _groups(refs, scores, groups):
     return out
 
 
+def accepted_parameters(operation, request):
+    """Every parameter this operation accepts, at the value the engine used.
+
+    A parameter the caller left out is reported at its default, so a reader
+    compares the whole accepted set and never a subset of what one side
+    happened to send. A parameter this operation does not accept cannot be
+    anything but its default (`_validate_parameters` refuses the rest), so it
+    is not part of the fingerprint.
+    """
+    out = {}
+    for name in sorted(PARAMETERS[operation]):
+        value = request.get(name, DEFAULTS[name])
+        # A list default is shared module state; the result must not alias it.
+        out[name] = list(value) if isinstance(value, list) else value
+    return out
+
+
 def _validate_parameters(operation, request):
     allowed = PARAMETERS[operation]
     for name, default in DEFAULTS.items():
@@ -933,6 +950,10 @@ def _single(request, text, fmt, operation):
         operation=operation, input_sha256=digest(text), input_format=fmt, seed=seed,
         device=str(pose.coords.device), tmol=version("tmol"), torch=str(torch.__version__),
         parse_ms=parse_ms,
+        # The parameters this run accepted are part of the result, so a reader
+        # can tell two runs of one operation apart without guessing from the
+        # numbers they produced.
+        parameters=accepted_parameters(operation, request),
         identity=dict(authority=authority, verified=True, reason=None),
         **scored,
     )
@@ -983,6 +1004,12 @@ def _batch(request):
                 entry.update(ok=True, result=copy.deepcopy(computed[key]))
             except Rejected as exc:
                 entry["error"] = str(exc)
+            except Exception as exc:
+                # One input that parses but makes TMol raise anything else is
+                # still one input: it is reported on its own entry and the rest
+                # of the batch runs, so a native fault on one structure never
+                # aborts the batch or costs the worker its warm runtime.
+                entry["error"] = f"{type(exc).__name__}: {exc}"
         for artifact in (entry["result"] or {}).get("artifacts", []):
             artifact["name"] = f"{position}-{artifact['name']}"
         results.append(entry)

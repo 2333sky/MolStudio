@@ -137,8 +137,14 @@ async def preflight(data: Structure):
 async def submit(data: Task, idempotency_key: str | None = Header(None, max_length=128)):
     request = data.model_dump(mode="json", exclude_none=True)
     try:
+        # `_parse_pdb` reads fixed columns from a str, so one non-ASCII
+        # character before column 54 shifts every field into a different but
+        # valid structure. Every PDB input is checked, not only a single one.
         if request.get("input_format") == "pdb" and request.get("structure") and not request["structure"].isascii():
             raise ValueError("Expected ASCII PDB")
+        for item in request.get("inputs") or []:
+            if item.get("input_format", "pdb") == "pdb" and not item["structure"].isascii():
+                raise ValueError("Expected ASCII PDB")
         validate(request)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
