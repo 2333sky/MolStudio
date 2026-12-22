@@ -81,7 +81,7 @@ tmol: false 禁用工具。每个 iframe 同时执行一个交互任务。面板
 }
 ```
 
-调用 tmol_capabilities 检查 ready，tmol_score 提交原始 PDB、seed 与用于重试的 request_id。tmol_job_get 使用 job_id 和 wait_s 轮询，tmol_job_cancel 取消。宿主转交完成的 ID 给 studio.attachScore(jobId)，或执行 tmol attach JOB_ID, object_name，再执行 tmol color。相同任务必须使用完全一致的输入文本。共享任务 ID 仍由宿主完成，尚无工作区事件同步。
+调用 tmol_capabilities 检查 ready，tmol_score 提交原始 PDB、seed 与用于重试的 request_id。tmol_job_get 使用 job_id 和 wait_s 轮询，tmol_job_cancel 取消。宿主转交完成的 ID 给 studio.attachScore(jobId)，或执行 tmol attach JOB_ID, object_name，再执行 tmol color。相同任务必须使用完全一致的输入文本。以上为独立模式。需要自动同步与跨会话恢复，请使用 [Workspace 与 pi-science 集成](../../docs/workspace-pi-science.md) 的 workspace_* 工具。
 
 ## 科学边界
 

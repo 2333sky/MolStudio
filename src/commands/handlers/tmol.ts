@@ -450,6 +450,7 @@ async function runAction(
   const pushed = pushResults(ctx, action, shownObject, result, warnings);
   if (nextHistory) useTmolStore.getState().setRevisions(obj.id, nextHistory);
   useTmolStore.getState().setScores(shownObject.id, {
+    jobId: outcome.jobId,
     objectId: shownObject.id,
     revision: shownObject.revision,
     scoreFunction: result.scoreFunction,

@@ -181,6 +181,7 @@ export interface TmolRevisionHistory {
 
 /** Per-residue scores of the last successful job for one object. */
 export interface TmolScoreSnapshot {
+  jobId?: string;
   objectId: string;
   /** Object revision the scores were computed for. */
   revision: number;

@@ -408,6 +408,20 @@ export class StudioSession implements StudioApi {
   // View subscription
   // ---------------------------------------------------------------------------
 
+  workspaceSelection(objectId: string, keys?: string[]): string[] {
+    const object = this.domain.objects.find(item => item.id === objectId);
+    if (!object) throw new Error('Workspace object was removed');
+    if (keys) {
+      const valid = new Set(object.atoms.map(atom => atom.key));
+      if (keys.some(key => !valid.has(key))) throw new Error('Selection does not match the loaded structure');
+      const next: AtomSelection = keys.length ? new Map([[objectId, new Set(keys)]]) : new Map();
+      if (!selectionsEqual(next, this.domain.currentSelection)) {
+        this.runDomainMutation(work => { work.currentSelection = next; return true; }, true);
+      }
+    }
+    return [...(this.domain.currentSelection.get(objectId) ?? [])].sort();
+  }
+
   pdbSnapshot(objectId: string) {
     const obj = this.domain.objects.find(candidate => candidate.id === objectId);
     if (!obj || obj.superpose || obj.format !== 'pdb') throw new Error('Expected an untransformed PDB object');

@@ -14,6 +14,7 @@ from credentials import token
 from engine import inspect
 from pool import Worker, devices, number
 from storage import Queue
+from workspace import router
 
 
 @asynccontextmanager
@@ -41,6 +42,9 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+app.include_router(router)
 
 
 @app.middleware("http")

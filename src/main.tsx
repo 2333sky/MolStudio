@@ -2,6 +2,8 @@ import { createRoot } from 'react-dom/client';
 import { embedded } from './app/extensionHost';
 import { disposeBuiltinExtensions } from './app/builtinRailExtensions';
 import { session } from './stores/studioStore';
+import { bindWorkspace } from './tmol/workspace';
+import { useTmolStore } from './tmol/store';
 import { scoreInBackground } from './tmol/background';
 import type { StudioBridge } from './sdk';
 import { App } from '@/app/App';
@@ -34,6 +36,12 @@ function bootstrap() {
       execute: line => session.executeCommand(line),
       loadPdb: text => session.loadFile(new File([text], 'input.pdb')),
       score: scoreInBackground,
+      bindWorkspace,
+      selection: (id, keys) => session.workspaceSelection(id, keys),
+      scoreState: id => {
+        const store = useTmolStore.getState();
+        return { busy: Boolean(store.job), attached: store.scores[id]?.jobId };
+      },
       attachScore(jobId) {
         if (!/^[a-f0-9]{32}$/.test(jobId)) throw new Error('Invalid job ID');
         return session.executeCommand('tmol attach ' + jobId);

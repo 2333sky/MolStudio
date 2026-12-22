@@ -1,11 +1,13 @@
 """stdio adapter. The host supplies the trusted provider URL."""
 
+import re
+
 import httpx
 from mcp.server.fastmcp import FastMCP
 
 from credentials import endpoint, token
 
-mcp = FastMCP("MolStudio Score")
+mcp = FastMCP("MolStudio Workspace", stateless_http=True, json_response=True)
 
 base = endpoint()
 
@@ -46,6 +48,55 @@ def tmol_job_get(job_id: str, wait_s: int = 2) -> dict:
 def tmol_job_cancel(job_id: str) -> dict:
     """Cancel a queued or running job."""
     return request("POST", job_path(job_id) + "/cancel")
+
+
+def project_path(project, sha=None):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", project):
+        raise ValueError("Invalid project")
+    if sha is None:
+        return "projects/" + project
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise ValueError("Invalid structure digest")
+    return f"projects/{project}/structures/{sha}"
+
+
+@mcp.tool()
+def workspace_list(project: str = "") -> dict:
+    """List shared project IDs, or immutable structures in one project."""
+    return request("GET", project_path(project) if project else "projects")
+
+
+@mcp.tool()
+def workspace_add(project: str, name: str, pdb: str) -> dict:
+    """Add a PDB snapshot to the project. Existing selections are preserved."""
+    return request("POST", project_path(project) + "/structures",
+                   json=dict(name=name, pdb=pdb, origin="agent"))
+
+
+@mcp.tool()
+def workspace_read(project: str, sha: str, include_pdb: bool = False) -> dict:
+    """Read atom selection, revision and recent job summaries. Optionally return PDB."""
+    return request("GET", project_path(project, sha), params={"include_pdb": include_pdb})
+
+
+@mcp.tool()
+def workspace_select(project: str, sha: str, revision: int, keys: list[str]) -> dict:
+    """Replace selection with chain:resi:resname:atom keys, [] clears. Re-read on 409."""
+    return request("PUT", project_path(project, sha) + "/selection",
+                   json=dict(revision=revision, keys=keys, origin="agent"))
+
+
+@mcp.tool()
+def workspace_score(project: str, sha: str, request_id: str, seed: int = 1) -> dict:
+    """Score the whole structure and record the selection at submission. Reuse request_id only for retries."""
+    return request("POST", project_path(project, sha) + "/score",
+                   json=dict(request_id=request_id, seed=seed, origin="agent"))
+
+
+@mcp.tool()
+def workspace_result(project: str, sha: str, job_id: str) -> dict:
+    """Read job state and persisted result with the original selection."""
+    return request("GET", project_path(project, sha) + "/" + job_path(job_id))
 
 
 if __name__ == "__main__":

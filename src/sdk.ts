@@ -1,6 +1,9 @@
 import type { CommandOutcomeView, StudioViewState } from './domain/types';
 
 export interface StudioBridge {
+  bindWorkspace(value: import('./tmol/workspace').Binding): void;
+  selection(id: string, keys?: string[]): string[];
+  scoreState(id: string): { busy: boolean; attached?: string };
   loadPdb(text: string): Promise<CommandOutcomeView>;
   execute(line: string): Promise<CommandOutcomeView>;
   score(objectId: string, submitted?: (id: string) => void): Promise<CommandOutcomeView>;

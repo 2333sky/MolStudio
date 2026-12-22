@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from engine import digest
+from workspace import initialize
 
 
 class Queue:
@@ -37,6 +38,7 @@ class Queue:
             CREATE INDEX IF NOT EXISTS by_state ON jobs(state, created);
             CREATE INDEX IF NOT EXISTS reusable ON jobs(cache_key, finished);
         """)
+        initialize(self.db)
         with self.db:
             self.db.execute("UPDATE jobs SET state='queued',device=NULL WHERE state='running'")
             self.db.execute("""UPDATE jobs SET state='failed', error='Interrupted repeatedly',
@@ -48,11 +50,11 @@ class Queue:
         self.lock.close()
 
     def trim(self):
-        self.db.execute("DELETE FROM jobs WHERE finished < ?", (time() - self.ttl,))
+        self.db.execute("DELETE FROM jobs WHERE finished < ? AND id NOT IN (SELECT job FROM project_jobs)", (time() - self.ttl,))
         self.db.execute("""DELETE FROM jobs WHERE id IN (
-            SELECT id FROM jobs WHERE finished IS NOT NULL ORDER BY finished DESC LIMIT -1 OFFSET 128)""")
+            SELECT id FROM jobs WHERE finished IS NOT NULL AND id NOT IN (SELECT job FROM project_jobs) ORDER BY finished DESC LIMIT -1 OFFSET 128)""")
 
-    def submit(self, payload, key):
+    def submit(self, payload, key, project_job=None):
         fingerprint = digest(payload)
         with self.db:
             self.trim()
@@ -68,6 +70,8 @@ class Queue:
             jid = uuid4().hex
             self.db.execute("""INSERT INTO jobs(id,idem,fingerprint,state,payload,created)
                 VALUES(?,?,?,'queued',?,?)""", (jid, key or None, fingerprint, payload, time()))
+            if project_job:
+                self.db.execute("INSERT INTO project_jobs VALUES(?,?,?,?,?,?)", (jid, *project_job))
             return jid
 
     def claim(self, device):

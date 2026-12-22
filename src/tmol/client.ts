@@ -7,6 +7,7 @@
  * backend is configured the caller must not construct a client at all.
  */
 
+import { binding } from './workspace';
 import { digestsMatch, sha256Hex } from './sha256';
 import type {
   TmolArtifact,
@@ -411,7 +412,16 @@ export class TmolClient {
   }
 
   async submit(task: TmolTask, idempotencyKey?: string): Promise<string> {
-    const body = await this.request('/v1/jobs', 'POST', task, idempotencyKey ?? newIdempotencyKey());
+    const key = idempotencyKey ?? newIdempotencyKey();
+    let body: unknown;
+    if (binding && task.operation === 'tmol.score') {
+      if (binding.provider !== this.baseUrl || typeof task.pdb !== 'string' ||
+          await sha256Hex(task.pdb) !== binding.sha) throw new Error('Workspace input or provider changed');
+      body = await this.request(`/v1/projects/${binding.project}/structures/${binding.sha}/score`,
+        'POST', { seed: task.seed, origin: binding.origin, request_id: key });
+    } else {
+      body = await this.request('/v1/jobs', 'POST', task, key);
+    }
     if (typeof body === 'string' && body.trim()) return body.trim();
     const record = asRecord(body);
     const inner = isRecord(record.job) ? record.job : record;
