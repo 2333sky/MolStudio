@@ -86,7 +86,9 @@ class Worker:
         info = json.loads(line)
         if info["device"] != self.device:
             raise RuntimeError("Incorrect worker device")
-        signature = {k: v for k, v in info.items() if k != "pid"}
+        # The warm-up timing changes on every start; it must not change the
+        # signature, or a restart would invalidate every cached result.
+        signature = {k: v for k, v in info.items() if k not in ("pid", "warmup")}
         signature.update(torch=version("torch"), tmol=version("tmol"),
                          engine=digest((ROOT / "engine.py").read_text()),
                          worker=digest((ROOT / "worker.py").read_text()),

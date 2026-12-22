@@ -1,0 +1,104 @@
+/* TMol analysis views: charts, pair list, convergence runs and the paged table.
+ * Flat surfaces and hairlines, like the rest of the TMol panel. */
+
+.ms-tmol-chart {
+  display: block;
+  width: 100%;
+  height: 60px;
+  background: var(--ms-bg-1);
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+}
+
+.ms-tmol-chart__zero {
+  stroke: var(--ms-border-2);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.ms-tmol-chart__line {
+  fill: none;
+  stroke: var(--ms-accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.ms-tmol__pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ms-tmol__pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-1);
+  padding: 2px var(--ms-space-1);
+  border: 0;
+  border-radius: var(--ms-radius-xs);
+  background: transparent;
+  color: var(--ms-text-2);
+  font: inherit;
+  font-size: var(--ms-fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ms-tmol__pair:hover,
+.ms-tmol__pair:focus-visible {
+  background: var(--ms-bg-hover);
+}
+
+.ms-tmol__pair-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-tmol__pair-value {
+  font-family: var(--ms-font-mono);
+}
+
+.ms-tmol__runs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-2);
+}
+
+.ms-tmol__run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-1);
+}
+
+.ms-tmol__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ms-fs-xs);
+}
+
+.ms-tmol__table th,
+.ms-tmol__table td {
+  padding: 2px var(--ms-space-1);
+  border-bottom: 1px solid var(--ms-border-1);
+  text-align: left;
+  color: var(--ms-text-2);
+}
+
+.ms-tmol__table th {
+  color: var(--ms-text-3);
+  font-weight: var(--ms-fw-medium);
+}
+
+.ms-tmol__table tr.is-hovered {
+  background: var(--ms-bg-hover);
+  color: var(--ms-text-1);
+}
+
+.ms-tmol__num {
+  font-family: var(--ms-font-mono);
+  text-align: right;
+}

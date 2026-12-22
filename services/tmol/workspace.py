@@ -131,7 +131,8 @@ async def submit(request: Request, project: Project, sha: StructureId, data: Run
                           "seed": data.seed, "output_format": "pdb"},
                          sort_keys=True, separators=(",", ":"))
     key = "\0project:" + digest(json.dumps([project, sha, data.request_id]))
-    jid = q.submit(payload, key, (project, sha, data.origin, row["selection"], row["revision"]))
+    jid = q.submit(payload, key, (project, sha, data.origin, row["selection"], row["revision"]),
+                   operation="tmol.score")
     for worker in request.app.state.workers:
         worker.wake.set()
     return {"job_id": jid}

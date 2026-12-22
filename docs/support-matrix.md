@@ -51,7 +51,7 @@
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
 | `h_add` | extension | extension | `h_add [selection]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 价键规则）；PyMOL `h_add` 的近似实现，非同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
-| `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / gradients / repack / minimize / relax / mutate，连接 MolStudio 原生 `services/tmol` 服务，协议 `molstudio.compute/1`）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
+| `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / gradients / repack / minimize / relax / mutate / batch / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color / jobs / compare，连接 MolStudio 原生 `services/tmol` 服务，协议 `molstudio.compute/1`）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
 | `set` | p1 | approximate | `set <setting>, <value>[, <selection>]` | 全局白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；原子级 `<rep>_color`（`cartoon_color` / `stick_color` / `sphere_color` / `surface_color` / `line_color` / `ribbon_color` / `label_color` / `dot_color` / `mesh_color`）可带选区，`-1` 表示跟随原子颜色 |
 | `unset` | p1 | approximate | `unset <setting>[, <selection>]` | 全局白名单恢复默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]）；`unset <rep>_color[, <selection>]` 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | p1 | approximate | `clip off` / `clip near, d` / `clip far, d` / `clip slab, n, f` | 映射到 Mol* 相机裁剪范围；状态级单元/E2E 验证，未做 PyMOL 相机数值 oracle |

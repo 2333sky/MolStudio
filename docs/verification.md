@@ -992,3 +992,96 @@ BUILD_EXIT:0
 - 真实 CUDA 设备、systemd unit、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）。
 - `tmol.batch` 仍只在引擎层验证，未通过 HTTP/MCP 走通。
 - 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行。
+
+## PR #12 阶段 6（交互与分析）验证记录
+
+> 同一分支 `qoder/general-session-ca443b`。范围是架构路线图的阶段 6：径向菜单参数预览、版本树、双视口、能量图、稀疏对矩阵、梯度、收敛、导出。验收门槛是「表格、序列、结构、图表联动，比较时固定色标与方法，导出含来源」。
+
+### 环境
+
+同阶段 4/5：Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu，beta2016，seed 1。本轮**没有**运行 Playwright。
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 30 tests，OK，14 项跳过，25.763 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 30 tests，OK，120.460 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 60 files / 592 tests passed |
+| `npm run build` | exit 0（3192 modules；`dist/assets/analysis.worker-*.js` 4.01 kB） |
+
+### 真实 MCP Streamable HTTP 网关新增用例
+
+`test_batch_reports_every_input_and_pages_the_history`（`TMOL_LIVE=1` 门禁，真实网关 + 真实 API + MCP SDK 传输）：
+
+| 断言 | 结果 |
+| --- | --- |
+| `tmol_batch` 同一结构提交三次 | `succeeded=3`、`failed=0`、`duplicates=2`；`results` 的 index 为 `[0,1,2]`；三个 `total_score` 都约等于固定参考 7.46028；`inputs_sha256` 三项相同 |
+| `tmol_jobs(limit=1, offset=0)` | 返回刚提交的任务（最新在前），`operation == "tmol.batch"`；摘要**不含** `result` 与 `payload` |
+| `tmol_jobs(limit=1, offset=total)` | `jobs == []` |
+| `tmol_jobs(state="succeeded")` | 全部条目 `state == "succeeded"` |
+
+工具集由阶段 5 的 10 个变为 12 个（新增 `tmol_batch`、`tmol_jobs`），`test_agent.py` 与 `test_mcp_http.py` 都按精确集合断言。
+
+### 本轮改动
+
+1. **服务端数据**：`engine._pair_matrix()`（阈值 0.05、最多 2048 对、严格上三角；`sum_intra + sum_pairs` 等于总分）、`_recorded()` 只读包装 `LBFGS_Armijo.step` 得到 `convergence`（不换优化器类，轨迹不变）、`parse_ms` 与 `peak_rss_bytes`。
+2. **任务历史**：`GET /v1/jobs`（`Queue.page()`，摘要不含 payload/result）+ 旧库 `operation` 列迁移；MCP `tmol_batch` / `tmol_jobs`。
+3. **命令层**：`tmol compare <object>, revision=<n>[, range=<v>]`（方法不同即拒绝、固定 Δ 色标、推比较结果表）、`tmol jobs` 写入 `jobPage`；每个 action 的快照补 `revisionIndex` 与 `result`——修复了「真实 job 跑完后分析区一直显示 No TMol result yet.」的缺陷。
+4. **面板**：分析区（能量图、梯度图、稀疏对、收敛、分项表、逐残基表、CSV/JSON 导出）、比较控件与比较表、版本树、Provider job history（状态过滤 + 分页）、径向菜单参数预览。
+5. **第二视口**：`CompareViewport` + `src/tmol/compareViewport.ts`，独立 `ViewerPort`（`COMPARE_OBJECT_ID = 'tmol-compare'`）、同一套 Δ 色标、`Match camera`；主场景不被写入。
+6. **联动**：`studioApi.highlightResidues()` 作为唯一 hover 入口，序列视图状态新增 `hovered`；结构与序列不会各说各话。
+7. **新增/扩展测试**：`tmol-analysis.test.ts`、`tmol-analysis.dom.test.tsx`、`tmol-analysis-worker.test.ts`、`tmol-text-pool.test.ts`、`tmol-compare-viewport.test.ts`、`tmol-compare-viewport.dom.test.tsx`、`tmol-batch-command.test.ts`；扩展 `tmol-command`、`tmol-panel.dom`、`tmol-wheel.dom`、`tmol-client`、`tmol-revisions`、`session`。
+
+### 未验证
+
+- **Playwright 未运行**：分析区、比较表、第二视口与联动只在 jsdom（假 viewer / 假 fetch）下验证，真实 Chromium + Mol* 的渲染与交互本轮没有看。
+- 真实 CUDA、Pi-Science / DeepSeek 实机联调仍未完成；仓库无 CI。
+
+## PR #12 阶段 7（性能与发布）验证记录
+
+> 同一分支。范围是架构路线图的阶段 7：结构去重、预热、按规模批处理、分页、Web Worker、压力测试。验收门槛是「按设备及规模报告冷暖启动、排队、解析、计算、传输、峰值内存、吞吐与数值偏差」。
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 30 tests，OK，14 项跳过，25.763 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 30 tests，OK，120.460 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 60 files / 592 tests passed |
+| `npm run build` | exit 0；`analysis.worker` 作为独立 chunk 产出 |
+| `(cd services/tmol && python stress.py --out /tmp/stress-fixtures-2.json)` | exit 0；冷启动 8859.1 ms，预热 7716.79 ms（ok=true）；gly.pdb 与 frag.pdb 两行 |
+| `(cd services/tmol && python stress.py --structure /data/workspace/molstudio/tests/fixtures/selection/1ubq.pdb --structure /data/workspace/molstudio/tests/e2e/fixtures/1hsg.pdb --structure /data/workspace/molstudio/tests/fixtures/selection/4hhb.pdb --protein-only --concurrency 4 --out /tmp/stress-scales-2.json)` | exit 0；冷启动 9354.3 ms，预热 8046.16 ms（ok=true）；三行，并输出 `no byte-identical recorded reference for: 1ubq.pdb (protein only), 1hsg.pdb (protein only), 4hhb.pdb (protein only)` |
+
+### 规模报告（device cpu，并发 4，seed 1，tmol 1.1.0 / torch 2.15.0+cpu）
+
+冷启动＝进程启动到 `/v1/capabilities` 返回 `ready`（含预热）；首次 wall 含提交、排队与长轮询；缓存 wall 为同载荷第二次提交（`cache_hit=true`，只反映传输与缓存读取）；`Δ twin` 为只改 `output_format` 的独立重算与首次结果之差；`Δ reference` 只对字节完全相同的输入与 `fixtures/reference.json` 比对。
+
+| 输入 | 原子/残基 | parse ms | 首次 compute ms | 首次 wall ms | 缓存 wall ms | 编辑 compute ms | 构件 B / 下载 ms | 排队 wall ms | 吞吐 /s | 结果 B | 峰值 RSS MiB | Δ reference | Δ twin |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gly.pdb | 13 / 3 | 0.07 | 222.45 | 406.8 | 4.7 | 582.83 | 2267 / 1.3 | 209.3 / 211.0 / 413.5 / 415.0 | 9.638 | 3260 | 2041.8 | 5.581e-08 | 0.0 |
+| frag.pdb | 102 / 12 | 0.24 | 110.44 | 205.1 | 4.8 | 237.72 | 19115 / 1.4 | 212.5 / 214.6 / 417.3 / 419.4 | 9.536 | 10087 | 2069.7 | 4.416e-08 | 0.0 |
+| 1ubq.pdb（仅蛋白） | 602 / 76 | 1.19 | 582.81 | 611.1 | 9.2 | 544.58 | 111860 / 2.4 | 219.8 / 426.6 / 632.2 / 838.3 | 4.772 | 29999 | 2052.7 | — | 0.0 |
+| 1hsg.pdb（仅蛋白） | 1514 / 198 | 3.02 | 259.06 | 417.4 | 18.9 | 482.45 | 285119 / 2.0 | 434.9 / 658.5 / 867.7 / 1086.2 | 3.683 | 71476 | 2086.6 | — | 0.0 |
+| 4hhb.pdb（仅蛋白） | 4384 / 574 | 7.94 | 790.63 | 835.3 | 39.0 | 901.18 | 802385 / 2.8 | 705.6 / 1323.5 / 1978.1 / 2597.0 | 1.540 | 157985 | 2184.1 | — | 0.0 |
+
+- 总分：gly 7.4602799441927345、frag 32.054111044155434、1ubq 194.81933200359344、1hsg 213.3254359960556、4hhb 19476.80344247818。
+- 五个规模全部 `artifact_verified=true`、`writeback_safe=true`；batch（两份相同输入）`duplicates=1`、`succeeded=2`。
+- 三个大结构没有字节完全相同的固定参考，因此 `Δ reference` 为 `—`，不是 0。
+
+### 本轮改动
+
+1. **结构去重**：`src/tmol/textPool.ts` 按内容 intern 修订文本，上限 32 条、LRU 淘汰；被淘汰的修订仍持有自己的引用。
+2. **预热**：`engine.warmup()` 在 Worker 宣布 ready 之前跑三甘氨酸 pose（build → score → pack），如实上报 `workers[].warmup{ok, error, ms}`；预热耗时排除在缓存签名之外（`pool.py`），避免重启让缓存全部失效。
+3. **按规模批处理**：`planBatches()`（`max_batch`、`max_atoms`、`atoms=` 预算，语义为累加不超过）+ 服务端 batch 内相同输入只算一次并报 `duplicates`。
+4. **分页**：分析表 25/页、图 400 柱、对矩阵 200 格（截断写明）、任务历史由后端分页。
+5. **Web Worker**：`src/tmol/analysis.worker.ts` + `analysisClient.ts`；worker 与主线程共用 `runAnalysisRequest`，无 worker 或 worker 出错时回退主线程，`requestAnalysis()` 永不 reject。
+6. **压力测试**：`services/tmol/stress.py`（自拉 provider、真实 Worker；参考值只与字节相同的输入比对）。
+
+### 未验证
+
+- 真实 CUDA 设备上的数值、吞吐与显存；多 Worker、多卡、并发 > 4、以及接近 10000 原子上限的规模均未测。
+- 真实浏览器端到端未重跑；worker 路径在 Node 下走的是主线程回退（`typeof Worker === 'undefined'`），只由假 worker 单测与构建产物覆盖。
+- 仓库无 CI，以上均为本地执行。

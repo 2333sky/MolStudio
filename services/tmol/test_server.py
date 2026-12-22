@@ -15,6 +15,11 @@ from storage import Queue
 
 PDB = Path(__file__).with_name("gly.pdb").read_text()
 DATA = dict(structure=PDB, input_format="pdb", operation="tmol.score")
+# A worker warms itself before it reports ready, so a three-glycine score now
+# finishes well inside a second. The timeout case needs work that outlasts
+# TMOL_TIMEOUT_S=1 on its own, not the cold start it used to lean on.
+SLOW = dict(structure=(Path(__file__).with_name("fixtures") / "frag.pdb").read_text(),
+            input_format="pdb", operation="tmol.relax", num_repeats=4)
 
 
 class ProviderTest(unittest.TestCase):
@@ -80,6 +85,20 @@ class ProviderTest(unittest.TestCase):
                 self.assertEqual(client.get(url).json()["state"], state)
                 client.post(url + "/cancel").raise_for_status()
                 self.assertEqual(client.get(url).json()["state"], "cancelled")
+            # The history is paged newest first and never carries a payload or a
+            # result, so a long session cannot be read back in one response.
+            page = client.get("/v1/jobs?limit=1&offset=0").json()
+            self.assertEqual((page["total"], page["limit"], page["offset"]), (2, 1, 0))
+            self.assertEqual([entry["job_id"] for entry in page["jobs"]], [ids[1]])
+            self.assertEqual(page["jobs"][0]["operation"], "tmol.score")
+            self.assertNotIn("payload", page["jobs"][0])
+            self.assertNotIn("result", page["jobs"][0])
+            self.assertEqual(client.get("/v1/jobs?limit=1&offset=1").json()["jobs"][0]["job_id"], ids[0])
+            self.assertEqual(client.get("/v1/jobs?limit=1&offset=2").json()["jobs"], [])
+            self.assertEqual(client.get("/v1/jobs?state=cancelled").json()["total"], 2)
+            self.assertEqual(client.get("/v1/jobs?state=succeeded").json()["total"], 0)
+            self.assertEqual(client.get("/v1/jobs?limit=0").status_code, 422)
+            self.assertEqual(client.get("/v1/jobs?state=nope").status_code, 422)
             # The long-poll window is a contract shared with the browser client,
             # which clamps to 30 s; a tighter server bound answered 422.
             self.assertEqual(client.get(f"/v1/jobs/{ids[0]}?wait_s=30").status_code, 200)
@@ -146,6 +165,39 @@ class ProviderTest(unittest.TestCase):
             self.assertEqual(hit["result"], first["result"])
             self.assertEqual(client.get("/v1/capabilities").json()["workers"][0]["processed"], 0)
 
+    @unittest.skipUnless(os.getenv("TMOL_LIVE") == "1", "set TMOL_LIVE=1 for real batch scoring")
+    def test_batch_reports_every_input(self):
+        auth = {"Authorization": "Bearer " + token()}
+        good = dict(structure=PDB, input_format="pdb")
+        with TestClient(app, headers=auth) as client:
+            # The same structure twice is computed once and reported twice.
+            job = self._run(client, dict(operation="tmol.batch", batch_operation="tmol.score",
+                                         seed=1, inputs=[good, good]))
+            result = job["result"]
+            self.assertEqual((result["succeeded"], result["failed"], result["duplicates"]), (2, 0, 1))
+            self.assertEqual([entry["index"] for entry in result["results"]], [0, 1])
+            for entry in result["results"]:
+                self.assertAlmostEqual(entry["result"]["total_score"], 7.46028, delta=.01)
+                self.assertIn("parse_ms", entry["result"])
+
+            # One refused input is reported on its own; the rest still run.
+            mixed = self._run(client, dict(operation="tmol.batch", batch_operation="tmol.score",
+                                           seed=1, inputs=[good, dict(structure=PDB + PDB,
+                                                                     input_format="pdb")]))
+            entries = mixed["result"]["results"]
+            self.assertEqual((mixed["result"]["succeeded"], mixed["result"]["failed"]), (1, 1))
+            self.assertEqual((entries[0]["ok"], entries[1]["ok"]), (True, False))
+            self.assertIsNone(entries[1]["result"])
+            self.assertIn("atom", entries[1]["error"].lower())
+            self.assertEqual(client.get("/v1/jobs?limit=1").json()["jobs"][0]["operation"], "tmol.batch")
+
+            # A batch without a batch_operation is a contract violation, not a guess.
+            self.assertEqual(client.post("/v1/jobs", json=dict(operation="tmol.batch",
+                                                              inputs=[good])).status_code, 422)
+            self.assertEqual(client.post("/v1/jobs", json=dict(operation="tmol.batch",
+                                                              batch_operation="tmol.batch",
+                                                              inputs=[good])).status_code, 422)
+
     @unittest.skipUnless(os.getenv("TMOL_LIVE") == "1", "set TMOL_LIVE=1 for real edits")
     def test_edit_artifact_matches_its_digest(self):
         import hashlib
@@ -187,7 +239,7 @@ class ProviderTest(unittest.TestCase):
     def test_interruption_timeout_and_replacement(self):
         auth = {"Authorization": "Bearer " + token()}
         with TestClient(app, headers=auth) as client:
-            jid = client.post("/v1/jobs", json=DATA).json()["job_id"]
+            jid = client.post("/v1/jobs", json=SLOW).json()["job_id"]
             path = "/v1/jobs/" + jid
             self.assertEqual(client.get(path).json()["state"], "running")
         with patch.dict(os.environ, TMOL_TIMEOUT_S="1"), TestClient(app, headers=auth) as client:

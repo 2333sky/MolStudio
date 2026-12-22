@@ -13,7 +13,8 @@ class AgentContractTest(unittest.TestCase):
     def test_tool_surface(self):
         tools = asyncio.run(agent.mcp.list_tools())
         self.assertEqual(sorted(tool.name for tool in tools), [
-            "tmol_capabilities", "tmol_job_cancel", "tmol_job_get", "tmol_score",
+            "tmol_batch", "tmol_capabilities", "tmol_job_cancel", "tmol_job_get",
+            "tmol_jobs", "tmol_score",
             "workspace_add", "workspace_list", "workspace_read", "workspace_result",
             "workspace_score", "workspace_select",
         ])
@@ -52,6 +53,10 @@ class AgentContractTest(unittest.TestCase):
             agent.workspace_select("lab", SHA, 2, ["A:1:GLY:CA"])
             agent.workspace_score("lab", SHA, "request-1", seed=5)
             agent.workspace_result("lab", SHA, JID)
+            agent.tmol_batch("tmol.score", ["PDB", "PDB2"], seed=2, request_id="batch-1")
+            agent.tmol_batch("tmol.score", ["PDB"])
+            agent.tmol_jobs()
+            agent.tmol_jobs(limit=5, offset=10, state="succeeded")
 
         self.assertEqual(calls[0], ("POST", "jobs", dict(
             json=dict(operation="tmol.score", structure="PDB", input_format="pdb", seed=3),
@@ -75,3 +80,16 @@ class AgentContractTest(unittest.TestCase):
         self.assertEqual(calls[10], ("POST", f"projects/lab/structures/{SHA}/score", dict(
             json=dict(request_id="request-1", seed=5, origin="agent"))))
         self.assertEqual(calls[11], ("GET", f"projects/lab/structures/{SHA}/jobs/{JID}", {}))
+        self.assertEqual(calls[12], ("POST", "jobs", dict(
+            json=dict(operation="tmol.batch", batch_operation="tmol.score",
+                      inputs=[dict(structure="PDB", input_format="pdb"),
+                              dict(structure="PDB2", input_format="pdb")], seed=2),
+            headers={"Idempotency-Key": "batch-1"})))
+        self.assertEqual(calls[13], ("POST", "jobs", dict(
+            json=dict(operation="tmol.batch", batch_operation="tmol.score",
+                      inputs=[dict(structure="PDB", input_format="pdb")], seed=1),
+            headers={})))
+        # An empty state must not be sent: the provider would reject it.
+        self.assertEqual(calls[14], ("GET", "jobs", dict(params={"limit": 20, "offset": 0})))
+        self.assertEqual(calls[15], ("GET", "jobs", dict(
+            params={"limit": 5, "offset": 10, "state": "succeeded"})))

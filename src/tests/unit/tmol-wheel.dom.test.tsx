@@ -315,3 +315,108 @@ describe('TmolWheel', () => {
     expect(top + size).toBeLessThanOrEqual(window.innerHeight);
   });
 });
+
+/**
+ * Parameter preview: what a wedge would submit is shown while that wedge is
+ * hovered or focused, outside the disc, so no button ever reads differently.
+ */
+describe('TmolWheel parameter preview', () => {
+  const DETAILED: TmolWheelAction[] = ACTIONS.map((action) => ({
+    ...action,
+    detail: `tmol ${action.id}, 1ubq, seed=1`,
+  }));
+
+  function preview(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('[data-testid="tmol-wheel-preview"]');
+  }
+
+  /** Clears the preview the wheel's focus entry produced on open. */
+  function dropFocus(): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) act(() => active.blur());
+  }
+
+  it('previews the wedge the wheel focuses on open', () => {
+    render(<TmolWheel {...props({ actions: DETAILED })} />);
+
+    expect(document.activeElement).toBe(wedges()[0]);
+    expect(preview()?.textContent).toBe('tmol score, 1ubq, seed=1');
+  });
+
+  it('previews the hovered wedge and drops the preview when the pointer leaves', () => {
+    render(<TmolWheel {...props({ actions: DETAILED })} />);
+    dropFocus();
+
+    fireEvent.pointerOver(wedges()[1]);
+    expect(preview()?.textContent).toBe('tmol repack, 1ubq, seed=1');
+
+    fireEvent.pointerOut(wedges()[1]);
+    expect(preview()).toBeNull();
+  });
+
+  it('previews the focused wedge and drops the preview on blur', () => {
+    render(<TmolWheel {...props({ actions: DETAILED })} />);
+    dropFocus();
+
+    act(() => wedges()[2].focus());
+    expect(preview()?.textContent).toBe('tmol minimize, 1ubq, seed=1');
+
+    act(() => wedges()[2].blur());
+    expect(preview()).toBeNull();
+  });
+
+  it('keeps the preview outside the disc, so no button reads differently', () => {
+    render(<TmolWheel {...props({ actions: DETAILED })} />);
+    dropFocus();
+    const labelsBefore = wedges().map((wedge) => wedge.textContent);
+    const captionBefore = core().textContent;
+
+    fireEvent.pointerOver(wedges()[1]);
+    const shown = preview();
+
+    expect(shown).not.toBeNull();
+    expect(wheel().contains(shown)).toBe(false);
+    expect(shown?.tagName).toBe('P');
+    expect(shown?.getAttribute('role')).toBe('status');
+    expect(wedges().map((wedge) => wedge.textContent)).toEqual(labelsBefore);
+    expect(core().textContent).toBe(captionBefore);
+    // No button carries the preview text, so a label query can never find it.
+    expect(
+      Array.from(document.querySelectorAll('button')).some((button) =>
+        button.textContent?.includes('tmol repack, 1ubq, seed=1'),
+      ),
+    ).toBe(false);
+  });
+
+  it('shows no preview for an action the tool cannot describe', () => {
+    render(<TmolWheel {...props()} />);
+    dropFocus();
+
+    fireEvent.pointerOver(wedges()[0]);
+
+    expect(preview()).toBeNull();
+  });
+
+  it('puts the preview under the disc, and above it when there is no room below', () => {
+    const anchored = render(<TmolWheel {...props({ actions: DETAILED })} />);
+    dropFocus();
+    fireEvent.pointerOver(wedges()[0]);
+
+    const root = wheel();
+    const size = wheelSize(root);
+    expect(Number.parseFloat(preview()!.style.top)).toBe(Number.parseFloat(root.style.top) + size + 6);
+    expect(preview()!.style.left).toBe(root.style.left);
+    expect(preview()!.style.width).toBe(`${size}px`);
+
+    anchored.rerender(
+      <TmolWheel {...props({ actions: DETAILED, y: window.innerHeight - 2 })} />,
+    );
+    dropFocus();
+    fireEvent.pointerOver(wedges()[0]);
+
+    expect(Number.parseFloat(preview()!.style.top)).toBeLessThan(
+      Number.parseFloat(wheel().style.top),
+    );
+    expect(Number.parseFloat(preview()!.style.top)).toBeGreaterThanOrEqual(0);
+  });
+});

@@ -1428,5 +1428,88 @@ describe('StudioSession core', () => {
     expect(viewer.xrayCalls.at(-1)).toBeNull();
   });
 
+  it('hover-highlights whole residues without touching the selection', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB, '1hsg');
+    const objectId = session.getView().objects[0].id;
+
+    session.highlightResidues([{ objectId, chain: 'A', resi: '1' }]);
+    const view = session.getView();
+    const chainA = view.sequences.find(
+      (seq) => seq.objectId === objectId && seq.chain === 'A',
+    );
+    expect(chainA?.residues.map((residue) => residue.hovered ?? false)).toEqual([true]);
+    // A hover is never a selection.
+    expect(view.selection.atomCount).toBe(0);
+
+    session.highlightResidues(null);
+    const cleared = session.getView();
+    expect(
+      cleared.sequences.every((seq) => seq.residues.every((residue) => !residue.hovered)),
+    ).toBe(true);
+  });
+
+  it('hover-highlights a ligand residue and several residues at once', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB, '1hsg');
+    const objectId = session.getView().objects[0].id;
+
+    session.highlightResidues([
+      { objectId, chain: 'A', resi: '1' },
+      { objectId, chain: 'B', resi: '1' },
+    ]);
+
+    const hovered = session
+      .getView()
+      .sequences.flatMap((seq) =>
+        seq.residues
+          .filter((residue) => residue.hovered)
+          .map((residue) => `${seq.chain}:${residue.resi}`),
+      )
+      .sort();
+    expect(hovered).toEqual(['A:1', 'B:1']);
+  });
+
+  it('ignores residues it does not have and publishes only real changes', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(PDB, '1hsg');
+    const objectId = session.getView().objects[0].id;
+    let published = 0;
+    const unsubscribe = session.subscribe(() => {
+      published += 1;
+    });
+
+    session.highlightResidues([{ objectId: 'missing', chain: 'A', resi: '1' }]);
+    session.highlightResidues([{ objectId, chain: 'A', resi: '999' }]);
+    expect(published).toBe(0);
+
+    session.highlightResidues([{ objectId, chain: 'A', resi: '1' }]);
+    expect(published).toBe(1);
+    // The same highlight again changes nothing, so nothing is republished.
+    session.highlightResidues([{ objectId, chain: 'A', resi: '1' }]);
+    expect(published).toBe(1);
+
+    session.highlightResidues(null);
+    expect(published).toBe(2);
+    session.highlightResidues(null);
+    expect(published).toBe(2);
+
+    unsubscribe();
+  });
+
+  it('shows the hovered residues in the structure as a transient X-ray', async () => {
+    const viewer = new FakeViewer();
+    const session = new StudioSession({ createViewer: async () => viewer });
+    await session.mountViewer({} as HTMLElement);
+    await session.openPdbText(PDB, '1hsg');
+    await settle();
+    const objectId = session.getView().objects[0].id;
+
+    session.highlightResidues([{ objectId, chain: 'A', resi: '1' }]);
+    expect(selectionSize(viewer.xrayCalls.at(-1)!)).toBe(5);
+
+    session.highlightResidues(null);
+    expect(viewer.xrayCalls.at(-1)).toBeNull();
+  });
 });
 

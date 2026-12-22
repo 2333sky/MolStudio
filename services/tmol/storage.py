@@ -33,7 +33,7 @@ class Queue:
                 id TEXT PRIMARY KEY, idem TEXT UNIQUE, fingerprint TEXT NOT NULL,
                 state TEXT NOT NULL, payload TEXT, created REAL, finished REAL,
                 attempts INTEGER DEFAULT 0, result TEXT, error TEXT, device TEXT,
-                cache_key TEXT, hit INTEGER DEFAULT 0
+                cache_key TEXT, hit INTEGER DEFAULT 0, operation TEXT
             );
             CREATE INDEX IF NOT EXISTS by_state ON jobs(state, created);
             CREATE INDEX IF NOT EXISTS reusable ON jobs(cache_key, finished);
@@ -45,6 +45,11 @@ class Queue:
                 PRIMARY KEY(job, name)
             );
         """)
+        # A queue written before the history page existed has no operation
+        # column; a finished job has dropped its payload, so it cannot be
+        # recovered afterwards.
+        if "operation" not in {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN operation TEXT")
         initialize(self.db)
         with self.db:
             self.db.execute("UPDATE jobs SET state='queued',device=NULL WHERE state='running'")
@@ -63,7 +68,7 @@ class Queue:
         self.db.execute("DELETE FROM job_artifacts WHERE job NOT IN (SELECT id FROM jobs)")
         self.db.execute("DELETE FROM artifacts WHERE sha NOT IN (SELECT sha FROM job_artifacts)")
 
-    def submit(self, payload, key, project_job=None):
+    def submit(self, payload, key, project_job=None, operation=None):
         fingerprint = digest(payload)
         with self.db:
             self.trim()
@@ -77,8 +82,8 @@ class Queue:
             if count >= self.capacity:
                 raise HTTPException(429, "Queue full")
             jid = uuid4().hex
-            self.db.execute("""INSERT INTO jobs(id,idem,fingerprint,state,payload,created)
-                VALUES(?,?,?,'queued',?,?)""", (jid, key or None, fingerprint, payload, time()))
+            self.db.execute("""INSERT INTO jobs(id,idem,fingerprint,state,payload,created,operation)
+                VALUES(?,?,?,'queued',?,?,?)""", (jid, key or None, fingerprint, payload, time(), operation))
             if project_job:
                 self.db.execute("INSERT INTO project_jobs VALUES(?,?,?,?,?,?)", (jid, *project_job))
             return jid
@@ -135,3 +140,17 @@ class Queue:
         if data["result"]:
             data["result"] = json.loads(data["result"])
         return data
+
+    def page(self, limit, offset, state=None):
+        """One page of job summaries, newest first; payloads and results stay out."""
+        clause, args = ("WHERE state=?", (state,)) if state else ("", ())
+        total = self.db.execute(f"SELECT count(*) FROM jobs {clause}", args).fetchone()[0]
+        rows = self.db.execute(f"""SELECT id AS job_id,state,operation,created,finished,
+            attempts,error,device,hit FROM jobs {clause}
+            ORDER BY created DESC,rowid DESC LIMIT ? OFFSET ?""", (*args, limit, offset)).fetchall()
+        jobs = []
+        for row in rows:
+            data = dict(row)
+            data["cache_hit"] = bool(data.pop("hit"))
+            jobs.append(data)
+        return total, jobs

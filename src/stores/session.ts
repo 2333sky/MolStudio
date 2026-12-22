@@ -456,6 +456,7 @@ export class StudioSession implements StudioApi {
       canRedo: this.redoStack.length > 0,
       activeResultId: this.activeResultId,
       dirty: this.dirty,
+      hover: this.hoverHighlight,
     });
   }
 
@@ -2645,12 +2646,10 @@ export class StudioSession implements StudioApi {
 
   highlightTarget(target: TargetRef, on: boolean): void {
     if (!on) {
-      this.hoverHighlight = null;
-    } else {
-      const sel = this.pruneSelection(resolveTargetSelection(target, this.domain));
-      this.hoverHighlight = selectionSize(sel) > 0 ? sel : null;
+      this.setHoverHighlight(null);
+      return;
     }
-    this.applyTransientXRay();
+    this.setHoverHighlight(this.pruneSelection(resolveTargetSelection(target, this.domain)));
   }
 
   // ---------------------------------------------------------------------------
@@ -3318,6 +3317,11 @@ export class StudioSession implements StudioApi {
     }
   }
 
+  /** Camera of the main viewport, for a second viewport to line up with. */
+  cameraSnapshot(): unknown {
+    return this.liveCameraSnapshot();
+  }
+
   async renameScene(sceneId: string, name: string): Promise<void> {
     const trimmed = name.trim();
     if (!trimmed) throw new Error('Scene name cannot be empty.');
@@ -3493,13 +3497,53 @@ export class StudioSession implements StudioApi {
 
   highlightResultRow(resultId: string, rowId: string | null): void {
     if (rowId === null) {
-      this.hoverHighlight = null;
-    } else {
-      const result = this.domain.results.find((item) => item.id === resultId);
-      const row = result?.rows.find((item) => item.id === rowId);
-      this.hoverHighlight = row ? this.pruneSelection(row.members) : null;
+      this.setHoverHighlight(null);
+      return;
     }
+    const result = this.domain.results.find((item) => item.id === resultId);
+    const row = result?.rows.find((item) => item.id === rowId);
+    this.setHoverHighlight(row ? this.pruneSelection(row.members) : null);
+  }
+
+  highlightResidues(
+    residues: readonly { objectId: string; chain: string; resi: string }[] | null,
+  ): void {
+    if (!residues || residues.length === 0) {
+      this.setHoverHighlight(null);
+      return;
+    }
+    const wanted = new Map<string, Set<string>>();
+    for (const residue of residues) {
+      const keys = wanted.get(residue.objectId) ?? new Set<string>();
+      keys.add(`${residue.chain}|${residue.resi}`);
+      wanted.set(residue.objectId, keys);
+    }
+    const members: AtomSelection = new Map();
+    for (const [objectId, keys] of wanted) {
+      const obj = findObject(this.domain, objectId);
+      if (!obj) continue;
+      const picked = new Set<string>();
+      for (const atom of obj.atoms) {
+        if (keys.has(`${atom.chain}|${atom.resi}`)) picked.add(atom.key);
+      }
+      if (picked.size > 0) members.set(objectId, picked);
+    }
+    this.setHoverHighlight(this.pruneSelection(members));
+  }
+
+  /**
+   * One entry point for every hover highlight, so the structure (transient
+   * X-ray) and the sequence bar (published view) can never disagree.
+   */
+  private setHoverHighlight(next: AtomSelection | null): void {
+    const normalized = next && selectionSize(next) > 0 ? next : null;
+    const previous = this.hoverHighlight;
+    const changed =
+      (normalized === null) !== (previous === null) ||
+      (normalized !== null && previous !== null && !selectionsEqual(normalized, previous));
+    this.hoverHighlight = normalized;
     this.applyTransientXRay();
+    if (changed) this.publish();
   }
 
   async focusResultRow(resultId: string, rowId: string): Promise<void> {

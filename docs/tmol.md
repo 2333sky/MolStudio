@@ -41,12 +41,13 @@ TMol（[RosettaCommons/tmol](https://github.com/RosettaCommons/tmol)）是基于
 ## 3. 命令表面
 
 ```
-tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]
+tmol <score|gradients|repack|minimize|relax|mutate|batch|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color|jobs|compare> [object[, key=value ...]]
 ```
 
 | 动词 | 作用 |
 | --- | --- |
 | `score` / `gradients` / `repack` / `minimize` / `relax` / `mutate` | 提交任务（inspect → submit → 长轮询）。 |
+| `batch [obj, obj, …]` | 一个**只读**操作跑多个输入（`action=score\|gradients`）；按后端 `max_batch`/`max_atoms` 与可选 `atoms=` 预算分批，内容相同的结构只算一次、每个重复位置都指向同一结果，超过原子上限的输入被点名而不提交。编辑类操作永不入批（每个构件都要各自决定是否回写）。 |
 | `attach <job_id>` | 导入一个已完成的 Score 任务结果（要求结果带输入摘要且与当前结构一致）。 |
 | `inspect [object]` | 只做预检（`POST /v1/inspect`），不提交任务；blockers 会写进消息与 warnings。 |
 | `capabilities` | 读取并缓存后端能力。 |
@@ -55,6 +56,8 @@ tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|b
 | `undo` / `redo` / `show <object>, revision=<n>` | 在修订历史中切换显示版本（切换前重新校验 SHA-256）。 |
 | `revisions [object]` | 列出修订。 |
 | `color [object[, range=<v>]]` / `color off[, object]` | 按逐残基分数着色 / 还原。 |
+| `jobs [limit=, offset=, state=]` | 读取后端自己的任务历史（`GET /v1/jobs`），分页、可按状态过滤。 |
+| `compare <object>, revision=<n>[, range=<v>]` | 把**当前显示的修订**与另一个修订逐残基比较并推出一张结果表；两侧方法不同即拒绝。纯本地读取，不需要后端。 |
 
 对象参数省略时：只有一个对象就用它；否则用 `(sele)` 唯一命中的对象；否则报错并列出对象名。
 
@@ -70,8 +73,11 @@ tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|b
 | `mutations=[A:25:VAL, B:30:LEU]`（别名 `substitutions=`） | mutate | 替换列表；也接受 `A25V` / `A25VAL` 紧凑写法（紧凑写法不支持插入码）。 |
 | `format=pdb\|cif` | 全部任务 | 请求的构件格式；缺省**跟随输入格式**，mmCIF 不会被静默降级为 PDB。 |
 | `idempotency=<key>` | 全部任务 | 显式 Idempotency-Key。 |
-| `range=<v>` | color | 固定对称色标；缺省取数据最大绝对值。 |
-| `revision=<n>` | show | 要显示的修订号。 |
+| `range=<v>` | color / compare | 固定对称色标；缺省取数据最大绝对值（compare 缺省取 Δ 的最大绝对值）。 |
+| `revision=<n>` | show / compare | 要显示或比较的修订号。 |
+| `action=score\|gradients`（别名 `operation=`） | batch | 批内操作；只读，编辑类操作被拒绝。 |
+| `atoms=<n>`（别名 `budget=`、`max_atoms=`） | batch | 单个任务携带的原子预算（客户端策略，语义为「累加不超过」）；缺省不设预算，只受后端 `max_batch`/`max_atoms` 约束。 |
+| `limit=<1..100>` / `offset=<n>` / `state=<queued\|running\|succeeded\|failed\|cancelled>` | jobs | 分页与状态过滤（缺省 20 / 0 / 不过滤）。 |
 
 不适用的选项会明确报错（例如 `tmol score, x, shell=8` → “option 'shell' does not apply to score. score accepts: seed, format, idempotency.”），不会静默忽略。`chi=` 不再是选项：重堆积采样由 `seed` 决定。
 
@@ -80,7 +86,7 @@ tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|b
 ```ts
 {
   name: 'tmol',
-  usage: 'tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]',
+  usage: 'tmol <score|gradients|repack|minimize|relax|mutate|batch|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color|jobs|compare> [object[, key=value ...]]',
   summary: 'Run Rosetta TMol jobs (score, gradients, repack, minimize, relax, mutate) on the MolStudio provider; an edit only replaces the displayed structure when the provider proves the residue mapping and the artifact passes a SHA-256 check.',
   compatibility: 'extension',
   phase: 'extension',
@@ -97,10 +103,17 @@ client.capabilities(): Promise<TmolCapabilities>                     // GET  /v1
 client.inspect(structure, inputFormat = 'pdb'): Promise<TmolInspectReport> // POST /v1/inspect
 client.submit(task, idempotencyKey?): Promise<string>                // POST /v1/jobs
 client.status(jobId, waitSeconds = 2, signal?): Promise<TmolJobStatus> // GET /v1/jobs/{id}?wait_s=2
+client.jobs({ limit?, offset?, state? }): Promise<TmolJobPage>       // GET  /v1/jobs?limit=&offset=&state=
 client.cancel(jobId): Promise<void>                                  // POST /v1/jobs/{id}/cancel
 client.artifact(jobId, name, expectedSha256): Promise<{ text, sha256 }>
+client.submitBatch(task, idempotencyKey?): Promise<string>           // POST /v1/jobs（tmol.batch）
 client.execute(task, { signal, onProgress, onJobId, idempotencyKey, waitSeconds, maxPollMs })
+client.executeBatch(task, { … })                                     // submitBatch + 长轮询，解析 batch 结果
 ```
+
+- 响应解析是具名函数，便于单测：`parseCapabilities()`、`parseInspect()`、`parseJobStatus()`、`parseBatchResult()`。
+- `jobs()` 的 `limit` 夹到 1..100、`offset` 不小于 0；`state` 只接受五种任务状态；页内每条只读 `job_id / state / operation / created / finished / attempts / device / cache_hit / error`，缺字段留空而不猜。
+- `executeBatch()` 与 `execute()` 共用同一个 `awaitTerminal()`：只有 `succeeded` 才 resolve。
 
 - `fetch` 可注入（构造函数或 `setTmolFetch()`），测试完全不联网。
 - `execute()` = inspect → submit → 长轮询；只有 `succeeded` 才 resolve，其余抛错。
@@ -139,11 +152,12 @@ client.execute(task, { signal, onProgress, onJobId, idempotencyKey, waitSeconds,
 | `GET /v1/capabilities` | — | `version`、`operations[]`、`tmol_device`、`ready`、`workers[]`、`formats[]`、`protocol`、`max_residues`、`max_atoms`、`max_batch` |
 | `POST /v1/inspect` | `{ structure, input_format }` | `ok`、`blockers[]`、`atom_count`、`residue_count`、`chains[]`、`identity`（`auth` 或 `label`） |
 | `POST /v1/jobs` | 任务 + `Idempotency-Key` 头 | `job_id`；契约或选择器错误返回 422 |
+| `GET /v1/jobs?limit=&offset=&state=` | — | `{ total, limit, offset, jobs[{ job_id, state, operation, created, finished, attempts, error, device, cache_hit }] }`，最新在前 |
 | `GET /v1/jobs/{id}?wait_s=2` | — | `state`（queued/running/succeeded/failed/cancelled）、`progress`、`message`、`error`、`result` |
 | `POST /v1/jobs/{id}/cancel` | — | 任务行 |
 | `GET /v1/jobs/{id}/artifacts/{name}` | — | 构件字节 + `X-Artifact-SHA256` 头 |
 
-单操作 `result`：`operation`、`input_sha256`、`input_format`、`seed`、`device`、`tmol`、`torch`、`identity{authority, verified, reason}`、`total_score`、`score_function`、`terms[{name,value,weight}]`、`residues[{chain,resi,resn,…,score}]`、`pairs[{a,b,score}]`、`groups[{name,kind,residues,score}]`、`gradients[{…,gradient}]` + `total_gradient_norm`、`writeback{safe,reason,identity,notes,residues}`、`artifacts[{name,sha256,size}]`。
+单操作 `result`：`operation`、`input_sha256`、`input_format`、`seed`、`device`、`tmol`、`torch`、`identity{authority, verified, reason}`、`total_score`、`score_function`、`terms[{name,value,weight}]`、`residues[{chain,resi,resn,…,score}]`、`pairs[{a,b,score}]`、`groups[{name,kind,residues,score}]`、`gradients[{…,gradient}]` + `total_gradient_norm`、`writeback{safe,reason,identity,notes,residues}`、`artifacts[{name,sha256,size}]`、`pair_matrix{size,threshold,kept,total,truncated,sum_kept,sum_pairs,sum_intra,entries:[[i,j,value]]}`、`convergence{kind,runs:[{index,iterations,evaluations,points:[[step,best]]}],truncated}`、`peak_rss_bytes`、`peak_allocated_bytes`、`compute_ms`、`parse_ms`。
 
 `result` 的解析是宽松的，但信任规则不是：`writeback` 缺失或 `safe !== true` 时命令层拒绝写入场景并报错（`the provider refused to write the result back (…)`）。
 
@@ -154,6 +168,9 @@ client.execute(task, { signal, onProgress, onJobId, idempotencyKey, waitSeconds,
 - **只读**任务（score / gradients）不追加修订，也不改动坐标。
 - `undo` / `redo` / `show` 切换前会重新计算所存文本的 SHA-256 并与记录的摘要比对；不一致则报错且**不改动场景**。
 - 每个对象最多保留 12 条修订（`TMOL_HISTORY_LIMIT`），旧的从头部丢弃，修订号保持稳定。
+- 面板的 Revisions 区块按**版本树**渲染（`revisionTree()`）：分支缩进、父修订写在 title 里、已通过 SHA-256 校验的修订带标记；点击任一节点走 `tmol show, <object>, revision=<n>`。
+- 修订文本按**内容**去重（`src/tmol/textPool.ts`，`internStructureText()`）：字节相同才共享同一实例，池上限 32 条、最久未用先淘汰（`TMOL_TEXT_POOL_LIMIT`）；淘汰后各修订仍持有自己的引用，只是失去共享。
+- **结果按修订归档**：每个修订一条快照，键为 `resultKey(objectId, revisionIndex)`；每个对象最多保留最近 8 个修订的结果（`TMOL_RESULT_LIMIT`），更旧的修订先被丢弃，被丢弃的结果只是不再可比。面板与命令 `tmol compare` 读的都是「显示中的那个修订」的结果，undo 之后不会把另一个修订的数字留在结构旁边。
 
 ## 6. 分数着色（不改 Mol* 适配层）
 
@@ -165,7 +182,38 @@ client.execute(task, { signal, onProgress, onJobId, idempotencyKey, waitSeconds,
 - 分数来自该对象最近一次任务；若对象修订已变化则拒绝着色并要求重跑。
 - 对象当前没有任何表示时给出提示（颜色要等表示显示后才可见）。
 
-## 7. 径向菜单
+## 7. 分析视图（`src/components/tmol/TmolAnalysis.tsx`）
+
+面板在 Revisions 之后渲染**当前显示修订**的分析区。所有派生视图由 `runAnalysisRequest()`（`src/tmol/analysis.ts`）在 Web Worker 中构建（`src/tmol/analysis.worker.ts` + `analysisClient.ts`）；平台没有 module worker 时同一纯函数在主线程执行，数字不变。
+
+- 摘要行：operation、`score_function`、总分、device、seed、tmol 版本、parse / compute ms、峰值 RSS（`formatBytes()`）。
+- 逐残基能量图（`tmol-energy-chart`）：最多画 400 根柱，超出时写明「前 400 / 共 N」，其余由表格分页可达；不静默截断。
+- 逐残基梯度范数图（`tmol-gradient-chart`）与总梯度范数。
+- 稀疏残基对（`tmol-pair-matrix`）：只列服务端保留的对（`kept / total`，截断有标记），按 |值| 取最强的 200 个，并给出 pairs / intra / kept 三项和与阈值。
+- 收敛曲线（`tmol-convergence`）：每次 run 一条折线，标注迭代数、评估数与起止值。
+- 加权分项表（`tmol-terms`）与逐残基表（`tmol-residue-table`，每页 25）。
+- **联动**：悬停任一柱、单元格或表行 → 同一残基在表格、序列栏（视图状态 `hovered`）与结构（瞬时 X-ray 高亮）同时高亮；`studioApi.highlightResidues()` 是唯一入口，结构与序列不会各说各话。悬停不改动选区。
+- **固定色标**：每个视图一个对称色标（`symmetricRange()`），同一视图里同一颜色永远代表同一量级。
+- **导出**（`src/tmol/export.ts`）：`Export residues (CSV)` / `Export result (JSON)`，文件名 `<object>_<operation>_residues.csv` 与 `<object>_<operation>.json`。来源行（object、operation、score_function、total_score、device、seed、input_sha256、tmol、torch、job_id、revision、object_id、exported_at）写在 CSV 的 `# ` 注释头与 JSON 的 `provenance` 里；后端没给的字段留空，不猜。
+
+## 8. 修订比较与第二视口
+
+- 面板比较控件（`tmol-compare-revision` + `tmol-compare-range`）：选另一个修订，并可固定 Δ 色标（缺省取 Δ 的最大绝对值）。控件在分析重建期间保持渲染，不会从指针下消失。
+- `compareResults()`（`src/tmol/analysis.ts`）：两侧必须是同一 `score_function` 与同一 `operation`，否则 `comparable=false` 并给出原因，比较表与第二视口都拒绝；device、seed、tmol 版本差异只作为 notes 提示，不影响可比性。
+- 比较表（`tmol-comparison-table`）：Residue / v{base} / v{other} / Δ，每页 25，Δ 带固定色标的色块。
+- **第二视口**（`src/components/tmol/CompareViewport.tsx` + `src/tmol/compareViewport.ts`）：主视口继续显示当前修订，第二视口（第二个 `ViewerPort` 实例，`COMPARE_OBJECT_ID = 'tmol-compare'`）显示被固定的那个修订，着色用同一套 Δ 色标，所以同一个颜色在表与两个结构里含义一致；`Match camera` 用主视口相机快照对齐。主场景不被写入。
+- 命令 `tmol compare <object>, revision=<n>[, range=<v>]`：与面板同一套判定，往 Results 面板推一张 `TMol compare v{a} vs v{b}` 结果表（provenance 记录 `action=compare` 与两侧修订号）。纯本地读取，不需要后端。
+
+## 9. 任务历史与性能
+
+- **任务历史**：面板 Provider job history 区块带状态过滤、Refresh 与上一页/下一页（每页 10 条），全部走命令层 `tmol jobs, limit=10, offset=…, state=…`；未配置后端时整块惰性（`Not read yet.`），不发请求。
+- **预热**：后端 Worker 启动即预热原生运行时，`/v1/capabilities` 的 `workers[].warmup{ok, error, ms}` 如实上报，面板状态行显示；预热失败不会被当作成功。
+- **按规模批处理**：`planBatches()` 用后端 `max_batch`、`max_atoms` 与可选 `atoms=` 预算分批（累加不超过预算），内容相同的输入合并为一次计算，超限输入点名而不提交。
+- **分页**：分析表每页 25、图最多 400 根柱、对矩阵最多 200 格（被截断的部分都写明）；任务历史由后端分页。
+- **结构去重与结果上限**：见 §5。
+- **Web Worker**：`requestAnalysis()` 永不 reject；worker 启动失败或抛错时回退主线程并停止再问同一个 worker。
+
+## 10. 径向菜单
 
 TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单（`src/components/tmol/TmolWheel.tsx`，由另一位同事维护）而不是标准右键菜单：
 
@@ -173,8 +221,9 @@ TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单�
 - 目标残基由菜单标题（`ASP A:25`）与序列视图解析；**存在歧义（多个对象含同一残基）时动作全部禁用**，不做猜测。
 - 未配置后端或有任务在跑时同样禁用。
 - Score / Repack / Minimize 直接以面板当前设置执行；Mutate 只把残基带进面板（目标残基类型由用户选择），不会替用户决定。
+- **参数预览**：悬停或聚焦任一扇区时，在轮盘旁显示该动作的参数预览（`data-testid="tmol-wheel-preview"`，`role="status"`），不改变任何状态；预览是轮盘的兄弟节点，不放进扇区或中心按钮里。位置自适应：下方放不下时翻到上方。
 
-## 8. 限制与边界
+## 11. 限制与边界
 
 - 后端限制：单模型不对称单元、≤ 10,000 原子、≤ 1,024 残基、`tmol.batch` ≤ 16 个输入。原子数超限在提交前就会报错。
 - 发送的结构：PDB 与 mmCIF 对象原样发送 `sourceText`（mmCIF 走服务端原生解析，保留 auth/label 与插入码）；其他格式按原子序列化为 PDB（`src/tmol/pdbText.ts`），链名超过 1 字符或残基名超过 3 字符时明确报错。
@@ -182,11 +231,13 @@ TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单�
 - 构件必须是 PDB/mmCIF；`tmol.score` / `tmol.gradients` 不返回构件时不会改动场景。
 - 回写被拒绝的典型原因：`PDB cannot carry label numbering`（label 权威 + PDB 输出）、构件残基数或编号与输入不一致、引擎内残基身份未通过校验。
 - 工具历史是工具自己的（面板里的 undo/redo），与全局 `undo`/`redo` 相互独立。
+- 内存边界：修订 12 条 / 对象、结构文本池 32 条、每对象最近 8 个修订的结果；被淘汰的内容只是不再显示或不再可比，不会算错。
+- 第二视口只显示被固定的修订，不参与选择、命令与 Undo/Redo；方法不同的比较在表与视口里都被拒绝。
 
-## 9. 测试
+## 12. 测试
 
 ```bash
 npx vitest run src/tests/unit/tmol-*.test.ts src/tests/unit/tmol-*.test.tsx
 ```
 
-全部使用假 `fetch`，无网络访问：客户端生命周期与协议校验、参数语法、PDB 序列化往返、修订历史、命令处理器（无后端 inert、只读保坐标、构件校验通过/失败、writeback 拒绝、undo/redo、颜色）、面板与径向菜单目标解析。真实计算与固定参考结果见 [服务说明](../services/tmol/README.md) 与 `services/tmol/test_compute.py`。
+全部使用假 `fetch`，无网络访问：客户端生命周期与协议校验、参数语法、PDB 序列化往返、修订历史、命令处理器（无后端 inert、只读保坐标、构件校验通过/失败、writeback 拒绝、undo/redo、颜色、batch 分批与逐修订结果、compare 判定）、分析视图与比较（`tmol-analysis*`）、worker 与回退路径（`tmol-analysis-worker`）、文本池（`tmol-text-pool`）、第二视口（`tmol-compare-viewport*`）、面板与径向菜单目标解析（`tmol-panel.dom`、`tmol-wheel.dom`）。真实计算与固定参考结果见 [服务说明](../services/tmol/README.md) 与 `services/tmol/test_compute.py`；规模、排队、内存与数值偏差报告见 [测试、验收与排障](tmol-testing.md) 的压力测试一节。

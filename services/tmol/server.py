@@ -143,10 +143,21 @@ async def submit(data: Task, idempotency_key: str | None = Header(None, max_leng
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     payload = json.dumps(request, sort_keys=True, separators=(",", ":"))
-    jid = app.state.queue.submit(payload, idempotency_key)
+    jid = app.state.queue.submit(payload, idempotency_key, operation=request["operation"])
     for worker in app.state.workers:
         worker.wake.set()
     return {"job_id": jid}
+
+
+JOB_STATES = Literal["queued", "running", "succeeded", "failed", "cancelled"]
+
+
+@app.get("/v1/jobs")
+async def history(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+                  state: JOB_STATES | None = None):
+    """Newest-first page of job summaries; payloads and results are never paged."""
+    total, jobs = app.state.queue.page(limit, offset, state)
+    return dict(total=total, limit=limit, offset=offset, jobs=jobs)
 
 
 @app.get("/v1/jobs/{jid}")

@@ -12,6 +12,7 @@ import hashlib
 import io
 import math
 import os
+from contextlib import contextmanager
 from importlib.metadata import version
 
 DEVICE = os.getenv("TMOL_DEVICE", "cpu")
@@ -25,6 +26,15 @@ OPERATIONS = ("tmol.score", "tmol.gradients", "tmol.repack", "tmol.minimize",
 BATCH_OPERATIONS = ("tmol.score", "tmol.gradients", "tmol.repack", "tmol.minimize",
                     "tmol.relax", "tmol.edit")
 EDIT_OPERATIONS = ("tmol.repack", "tmol.minimize", "tmol.relax", "tmol.edit")
+
+# A residue pair enters the sparse matrix when it contributes at least this much
+# (REU); at most PAIR_MATRIX_LIMIT pairs are kept, largest magnitude first.
+PAIR_MATRIX_THRESHOLD = 0.05
+PAIR_MATRIX_LIMIT = 2048
+# Convergence traces are downsampled to this many points per minimization run,
+# and at most this many runs are reported.
+CONVERGENCE_POINTS = 512
+CONVERGENCE_RUNS = 16
 
 # Parameters each operation accepts beyond the common ones. Anything else in a
 # request is a contract violation, not a silently ignored option. A parameter
@@ -457,6 +467,34 @@ def _verify_identity(refs, blocks):
     return True, None
 
 
+def _pair_matrix(size, first, second, values, diagonal):
+    """Sparse residue-pair contributions, addressed by block index.
+
+    `values` is the strict upper triangle, so it holds only the inter-residue
+    part of the score; the intra-residue part is half of `diagonal`, which the
+    per-residue scores count once per side. The whole pose therefore adds up to
+    `sum_intra + sum_pairs`, `sum_kept` is how much of `sum_pairs` the kept
+    entries carry, and `truncated` says whether pairs were dropped.
+    """
+    import torch
+
+    keep = values.abs() >= PAIR_MATRIX_THRESHOLD
+    kept = int(keep.sum().item())
+    truncated = kept > PAIR_MATRIX_LIMIT
+    if truncated:
+        order = values.abs().topk(PAIR_MATRIX_LIMIT).indices
+        keep = torch.zeros_like(keep)
+        keep[order] = True
+        kept = PAIR_MATRIX_LIMIT
+    entries = [[a, b, value] for a, b, value in
+               zip(first[keep].tolist(), second[keep].tolist(), values[keep].tolist(), strict=True)]
+    return dict(size=size, threshold=PAIR_MATRIX_THRESHOLD, kept=kept,
+                total=int(values.numel()), truncated=truncated,
+                sum_kept=sum(entry[2] for entry in entries),
+                sum_pairs=float(values.sum().item()),
+                sum_intra=float(diagonal.sum().item()) / 2, entries=entries)
+
+
 def _score(pose, refs):
     import torch
     import tmol
@@ -482,6 +520,7 @@ def _score(pose, refs):
             residues=[dict(ref, block=position, score=value)
                       for position, (ref, value) in enumerate(zip(refs, scores, strict=True))],
             pairs=[dict(a=refs[int(first[i])], b=refs[int(second[i])], score=values[i].item()) for i in top],
+            pair_matrix=_pair_matrix(len(refs), first, second, values, pairs.diagonal()),
         )
 
 
@@ -570,27 +609,90 @@ def _neighbourhood(pose, seeds, shell):
     return sorted(picked)
 
 
-def _minimize(pose, function, blocks, space, max_iterations):
+class _Trace:
+    """Energy evaluations of every minimization run inside one operation."""
+
+    def __init__(self):
+        self.runs = []
+
+
+@contextmanager
+def _recorded(trace):
+    """Record the energy of every L-BFGS closure evaluation.
+
+    The optimizer keeps its own class and its reuse behaviour: swapping in a
+    recording subclass makes the relax schedule rebuild its optimizer and
+    changes the trajectory. Wrapping `step` for the duration of one operation
+    only reads losses the optimizer already computed, and the worker runs one
+    operation at a time, so nothing else observes the patch.
+    """
+    from tmol.optimization._lbfgs_armijo import LBFGS_Armijo
+
+    original = LBFGS_Armijo.step
+
+    def step(self, closure, value_only_closure=None):
+        scores = []
+
+        def recording():
+            loss = closure()
+            scores.append(float(loss.detach().double().sum().item()))
+            return loss
+
+        outcome = original(self, recording, value_only_closure)
+        iterations = max((int(state.get("n_iter", 0)) for state in self.state.values()), default=0)
+        trace.runs.append(dict(iterations=iterations, scores=scores))
+        return outcome
+
+    LBFGS_Armijo.step = step
+    try:
+        yield
+    finally:
+        LBFGS_Armijo.step = original
+
+
+def _thin(points, limit):
+    if len(points) <= limit:
+        return points
+    step = (len(points) - 1) / (limit - 1)
+    picked = sorted({round(index * step) for index in range(limit)} | {len(points) - 1})
+    return [points[index] for index in picked]
+
+
+def _convergence(kind, trace):
+    """Best energy so far per evaluation, one entry per minimization run."""
+    runs = []
+    for index, run in enumerate(trace.runs[:CONVERGENCE_RUNS]):
+        best, floor = [], math.inf
+        for step, score in enumerate(run["scores"], start=1):
+            floor = min(floor, score)
+            best.append([step, floor])
+        runs.append(dict(index=index, iterations=run["iterations"], evaluations=len(run["scores"]),
+                         points=_thin(best, CONVERGENCE_POINTS)))
+    return dict(kind=kind, runs=runs, truncated=len(trace.runs) > CONVERGENCE_RUNS)
+
+
+def _minimize(pose, function, blocks, space, max_iterations, trace):
     import torch
     from tmol.optimization._minimizers import run_cart_min, run_kin_min
 
     options = {"max_iter": max_iterations} if max_iterations else {}
-    if space == "chi":
-        from tmol.kinematics._fold_forest import FoldForest
-        from tmol.kinematics._move_map import MoveMap
+    with _recorded(trace):
+        if space == "chi":
+            from tmol.kinematics._fold_forest import FoldForest
+            from tmol.kinematics._move_map import MoveMap
 
-        if not any(any(torsion.name.startswith("chi") for torsion in pose.block_type(0, block).torsions)
-                   for block in blocks):
-            raise Rejected("The selected residues have no side-chain torsions to minimize")
-        forest = FoldForest.reasonable_fold_forest(pose)
-        move_map = MoveMap.from_pose_stack(pose)
-        selection = torch.tensor(blocks, dtype=torch.int64, device=pose.device)
-        move_map.set_move_all_sc_tors_for_blocks(0, selection)
-        return run_kin_min(pose, function, forest, move_map, optimizer_kwargs=options)
-    return run_cart_min(pose, function, coord_mask=_atom_mask(pose, blocks), optimizer_kwargs=options)
+            if not any(any(torsion.name.startswith("chi") for torsion in pose.block_type(0, block).torsions)
+                       for block in blocks):
+                raise Rejected("The selected residues have no side-chain torsions to minimize")
+            forest = FoldForest.reasonable_fold_forest(pose)
+            move_map = MoveMap.from_pose_stack(pose)
+            selection = torch.tensor(blocks, dtype=torch.int64, device=pose.device)
+            move_map.set_move_all_sc_tors_for_blocks(0, selection)
+            return run_kin_min(pose, function, forest, move_map, optimizer_kwargs=options)
+        return run_cart_min(pose, function, coord_mask=_atom_mask(pose, blocks), optimizer_kwargs=options)
 
 
-def _relax(pose, function, blocks, num_repeats, max_iterations):
+def _relax(pose, function, blocks, num_repeats, max_iterations, trace):
     from tmol.kinematics._move_map import CartesianMoveMap
     from tmol.relax import CartesianRelaxMinimizer, fast_relax
     from tmol.relax._fast_relax import default_relax_task_operation
@@ -600,8 +702,9 @@ def _relax(pose, function, blocks, num_repeats, max_iterations):
         CartesianMoveMap(coord_mask=_atom_mask(pose, blocks)), max_iter=max_iterations)
     operations = [default_relax_task_operation(pose, function),
                   lambda task: task.disable_packing_by_block_mask(frozen)]
-    return fast_relax(pose, function, minimizer=minimizer, task_operations=operations,
-                      num_repeats=num_repeats)
+    with _recorded(trace):
+        return fast_relax(pose, function, minimizer=minimizer, task_operations=operations,
+                          num_repeats=num_repeats)
 
 
 def _writeback(text, fmt, refs, design, authority):
@@ -639,10 +742,15 @@ def _writeback(text, fmt, refs, design, authority):
 def _single(request, text, fmt, operation):
     import torch
     import tmol
+    from time import monotonic
 
     seed = int(request.get("seed", 1))
     output_format = request.get("output_format", "pdb")
+    # Reading the file is reported apart from the engine work, so a caller can
+    # tell a slow parse from a slow energy evaluation.
+    started = monotonic()
     _, entries = parse(text, fmt)
+    parse_ms = round((monotonic() - started) * 1000, 2)
     refs = [_identity(entry) for entry in entries]
     authority = _authority(entries)
     index = _index(refs)
@@ -651,6 +759,7 @@ def _single(request, text, fmt, operation):
 
     design = {}
     result_refs = refs
+    trace = _Trace()
     if operation in EDIT_OPERATIONS:
         function = tmol.beta2016_score_function(device=pose.device)
         if operation == "tmol.repack":
@@ -659,11 +768,11 @@ def _single(request, text, fmt, operation):
         elif operation == "tmol.minimize":
             blocks = _movable(request, refs, index, default_all=True)
             pose = _minimize(pose, function, blocks, request.get("space", "cartesian"),
-                             request.get("max_iterations"))
+                             request.get("max_iterations"), trace)
         elif operation == "tmol.relax":
             blocks = _movable(request, refs, index, default_all=True)
             pose = _relax(pose, function, blocks, int(request.get("num_repeats", 2)),
-                          request.get("max_iterations"))
+                          request.get("max_iterations"), trace)
         else:
             for item in request["replacements"]:
                 block = _resolve(index, item["chain"], item["resi"])
@@ -688,6 +797,7 @@ def _single(request, text, fmt, operation):
     result = dict(
         operation=operation, input_sha256=digest(text), input_format=fmt, seed=seed,
         device=str(pose.coords.device), tmol=version("tmol"), torch=str(torch.__version__),
+        parse_ms=parse_ms,
         identity=dict(authority=authority, verified=verified, reason=reason),
         **scored,
     )
@@ -696,6 +806,9 @@ def _single(request, text, fmt, operation):
         result["groups"] = _groups(result_refs, scores, request["groups"])
     if operation == "tmol.gradients":
         result.update(_gradients(pose, result_refs))
+    if trace.runs:
+        result["convergence"] = _convergence(
+            "relax" if operation == "tmol.relax" else "minimize", trace)
     if operation in EDIT_OPERATIONS:
         artifact = tmol.file_from_pose_stack(pose, file_format=output_format)
         writeback = _writeback(artifact, output_format, refs, design, authority)
@@ -707,6 +820,8 @@ def _single(request, text, fmt, operation):
 
 
 def _batch(request):
+    import copy
+
     import torch
     import tmol
 
@@ -714,20 +829,29 @@ def _batch(request):
     batch_operation = request["batch_operation"]
     seed = int(request.get("seed", 1))
     results = []
+    computed = {}
+    duplicates = 0
     for position, item in enumerate(inputs):
         single = {key: value for key, value in request.items()
                   if key not in ("inputs", "batch_operation", "operation")}
         single["operation"] = batch_operation
         single["structure"] = item["structure"]
         single["input_format"] = item.get("input_format", "pdb")
+        # Identical inputs in one batch are computed once; the same seed makes
+        # the second copy the same result, so only the artifact names differ.
+        key = (digest(item["structure"]), single["input_format"])
         entry = dict(index=position, ok=False, error=None, result=None)
-        try:
-            computed = _single(single, item["structure"], single["input_format"], batch_operation)
-            for artifact in computed.get("artifacts", []):
-                artifact["name"] = f"{position}-{artifact['name']}"
-            entry.update(ok=True, result=computed)
-        except Rejected as exc:
-            entry["error"] = str(exc)
+        if key in computed:
+            duplicates += 1
+            entry.update(ok=True, result=copy.deepcopy(computed[key]))
+        else:
+            try:
+                computed[key] = _single(single, item["structure"], single["input_format"], batch_operation)
+                entry.update(ok=True, result=copy.deepcopy(computed[key]))
+            except Rejected as exc:
+                entry["error"] = str(exc)
+        for artifact in (entry["result"] or {}).get("artifacts", []):
+            artifact["name"] = f"{position}-{artifact['name']}"
         results.append(entry)
     succeeded = sum(1 for entry in results if entry["ok"])
     if not succeeded:
@@ -737,7 +861,8 @@ def _batch(request):
         operation="tmol.batch", batch_operation=batch_operation, seed=seed,
         device=str(_device()), tmol=version("tmol"), torch=str(torch.__version__),
         inputs_sha256=[digest(item["structure"]) for item in inputs],
-        succeeded=succeeded, failed=len(results) - succeeded, results=results,
+        succeeded=succeeded, failed=len(results) - succeeded, duplicates=duplicates,
+        results=results,
     )
 
 
@@ -747,6 +872,47 @@ def compute(request):
         return _batch(request)
     return _single(request, request["structure"], request.get("input_format", "pdb"),
                    request["operation"])
+
+
+# Three glycines: the smallest input that still builds a pose, scores it and
+# runs the packer, which is what a first caller job would otherwise pay for.
+WARMUP_PDB = """ATOM      1  N   GLY A   1       0.000   0.000   0.000  1.00  0.00           N
+ATOM      2  CA  GLY A   1       1.460   0.000   0.000  1.00  0.00           C
+ATOM      3  C   GLY A   1       2.000   1.420   0.000  1.00  0.00           C
+ATOM      4  O   GLY A   1       1.320   2.400   0.200  1.00  0.00           O
+ATOM      5  N   GLY A   2       3.290   1.510  -0.240  1.00  0.00           N
+ATOM      6  CA  GLY A   2       4.000   0.300  -0.600  1.00  0.00           C
+ATOM      7  C   GLY A   2       5.500   0.550  -0.400  1.00  0.00           C
+ATOM      8  O   GLY A   2       6.000   1.660  -0.200  1.00  0.00           O
+ATOM      9  N   GLY A   3       6.200  -0.560  -0.470  1.00  0.00           N
+ATOM     10  CA  GLY A   3       7.640  -0.460  -0.260  1.00  0.00           C
+ATOM     11  C   GLY A   3       8.200  -1.840   0.050  1.00  0.00           C
+ATOM     12  O   GLY A   3       7.500  -2.860   0.100  1.00  0.00           O
+END
+"""
+
+
+def warmup():
+    """Build, score and pack one tiny pose so the first caller job is warm.
+
+    Reports what happened instead of raising: a provider must still start when
+    one stage cannot be warmed, and the caller can see that it was not.
+    """
+    from time import monotonic
+
+    started = monotonic()
+    try:
+        import tmol
+
+        _, entries = parse(WARMUP_PDB, "pdb")
+        refs = [_identity(entry) for entry in entries]
+        pose = _build_pose(WARMUP_PDB, "pdb", 1)
+        _score(pose, refs)
+        _pack(pose, tmol.beta2016_score_function(device=pose.device), list(range(len(refs))), None, 1)
+        return dict(ok=True, error=None, ms=round((monotonic() - started) * 1000, 2))
+    except Exception as exc:  # a warm-up must never keep the provider down
+        return dict(ok=False, error=f"{type(exc).__name__}: {exc}",
+                    ms=round((monotonic() - started) * 1000, 2))
 
 
 if __name__ == "__main__":

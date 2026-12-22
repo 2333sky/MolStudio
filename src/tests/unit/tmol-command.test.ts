@@ -136,6 +136,8 @@ function json(body: unknown, status = 200): TmolResponseLike {
 interface BackendOptions {
   inspect?: unknown;
   result?: unknown;
+  /** Result of the n-th submitted job, in order; falls back to `result`. */
+  results?: unknown[];
   state?: string;
   artifactText?: string;
   artifactName?: string;
@@ -148,6 +150,7 @@ interface BackendOptions {
 function makeBackend(options: BackendOptions = {}) {
   const calls: { url: string; method: string; body: unknown }[] = [];
   let submitted: { structure?: string } | null = null;
+  let submissions = 0;
   const fetchImpl: TmolFetch = async (url, init) => {
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(init.body) : null;
@@ -159,6 +162,7 @@ function makeBackend(options: BackendOptions = {}) {
     }
     if (url.endsWith('/v1/jobs')) {
       submitted = body as { structure?: string };
+      submissions += 1;
       return json({ job_id: 'job-1' });
     }
     if (url.includes('/artifacts/')) {
@@ -170,9 +174,10 @@ function makeBackend(options: BackendOptions = {}) {
     }
     if (url.includes('/v1/jobs/job-1')) {
       // The provider digests what it received; a test may override it.
-      const result = options.result
-        ? { input_sha256: await sha256Hex(submitted?.structure ?? ''), ...(options.result as object) }
-        : options.result;
+      const reported = options.results ? options.results[submissions - 1] : options.result;
+      const result = reported
+        ? { input_sha256: await sha256Hex(submitted?.structure ?? ''), ...(reported as object) }
+        : reported;
       return json({ job_id: 'job-1', state: options.state ?? 'succeeded', result });
     }
     if (url.endsWith('/v1/capabilities')) {
@@ -510,5 +515,122 @@ describe('tmol inspect, capabilities and backend', () => {
     await expect(run(ctx, ['nope', '1ubq'])).rejects.toThrow(/unknown verb/);
     await expect(run(ctx, ['score', '1ubq', 'nope=1'])).rejects.toThrow(/unknown option/);
     await expect(run(ctx, ['score', 'nope'])).rejects.toThrow(/no object named/);
+  });
+});
+
+describe('tmol results per revision', () => {
+  /**
+   * v1 is scored, a repack makes v2 and v2 is scored again, so both revisions
+   * carry a result of the same method and v2 is the one on display.
+   */
+  async function twoScores() {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      results: [
+        { ...SCORE_RESULT, operation: 'tmol.score' },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.repack',
+          artifacts: [{ name: 'final.pdb', sha256: digest }],
+          writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+        },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.score',
+          residues: [
+            { chain: 'A', resi: '1', resn: 'ALA', score: -1 },
+            { chain: 'A', resi: '2', resn: 'ASP', score: 4 },
+          ],
+        },
+      ],
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['score', '1ubq']);
+    await run(ctx, ['repack', '1ubq']);
+    await run(ctx, ['score', '1ubq']);
+    return { state, ctx };
+  }
+
+  it('files every result under the revision it was computed for', async () => {
+    await twoScores();
+
+    const results = useTmolStore.getState().results;
+    expect(Object.keys(results).sort()).toEqual(['obj#1', 'obj#2']);
+    expect(results['obj#1'].revisionIndex).toBe(1);
+    expect(results['obj#1'].result?.operation).toBe('tmol.score');
+    expect(results['obj#2'].revisionIndex).toBe(2);
+    // The snapshot the panel reads keeps the whole payload, not just the scores.
+    expect(useTmolStore.getState().scores.obj?.result?.residues).toHaveLength(2);
+  });
+
+  it('compares the revision on display with another one on one fixed scale', async () => {
+    const { state, ctx } = await twoScores();
+
+    const outcome = await run(ctx, ['compare', '1ubq', 'revision=1']);
+
+    expect(outcome?.status).toBe('ok');
+    expect(outcome?.message).toContain('Comparing v2 with v1');
+    const table = state.results.at(-1);
+    expect(table?.title).toBe('TMol compare v2 vs v1');
+    expect(table?.columns.map((column) => column.label)).toEqual(['Residue', 'v2', 'v1', 'Δ']);
+    expect(table?.rows.map((row) => row.values)).toEqual([
+      { residue: 'ALA A:1', base: -1, other: -2, delta: -1 },
+      { residue: 'ASP A:2', base: 4, other: 4, delta: 0 },
+    ]);
+    expect(useTmolStore.getState().compare).toEqual({ objectId: 'obj', revision: 1, range: null });
+  });
+
+  it('honours a fixed Δ scale given on the command line', async () => {
+    const { ctx } = await twoScores();
+
+    await run(ctx, ['compare', '1ubq', 'revision=1', 'range=10']);
+
+    expect(useTmolStore.getState().compare).toEqual({ objectId: 'obj', revision: 1, range: 10 });
+  });
+
+  it('refuses two sides that did not use the same method', async () => {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      results: [
+        { ...SCORE_RESULT, operation: 'tmol.score' },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.repack',
+          artifacts: [{ name: 'final.pdb', sha256: digest }],
+          writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+        },
+      ],
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['score', '1ubq']);
+    await run(ctx, ['repack', '1ubq']);
+
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1'])).rejects.toThrow(
+      /not a like-for-like comparison/,
+    );
+    expect(useTmolStore.getState().compare).toBeNull();
+    expect(state.results.at(-1)?.title).not.toContain('compare');
+  });
+
+  it('names what is missing instead of guessing', async () => {
+    await useBackend({ result: SCORE_RESULT });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+
+    await expect(run(ctx, ['compare', '1ubq'])).rejects.toThrow(/give revision=<n>/);
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1'])).rejects.toThrow(/no TMol revisions/);
+
+    await run(ctx, ['score', '1ubq']);
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1'])).rejects.toThrow(
+      /is the revision on display/,
+    );
+    await expect(run(ctx, ['compare', '1ubq', 'revision=2'])).rejects.toThrow(/no result for v2/);
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1', 'nope=1'])).rejects.toThrow(
+      /unknown option/,
+    );
   });
 });

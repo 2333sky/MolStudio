@@ -323,4 +323,179 @@ describe('TmolClient', () => {
     await client.capabilities();
     expect(fallback).not.toHaveBeenCalled();
   });
+
+  it('reads the pair matrix, the convergence trace, parse time and the worker warm-up', async () => {
+    const { fetchImpl } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/capabilities')) {
+        return jsonResponse({
+          version: '1.1.0',
+          operations: ['tmol.score'],
+          tmol_device: 'cpu',
+          workers: [
+            {
+              device: 'cpu',
+              pid: 4321,
+              processed: 3,
+              busy: false,
+              cuda_runtime: null,
+              warmup: { ok: true, error: null, ms: 8094.08 },
+            },
+          ],
+        });
+      }
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-1' });
+      return jsonResponse(
+        statusBody('succeeded', {
+          result: {
+            ...RESULT,
+            parse_ms: 1.5,
+            pair_matrix: {
+              size: 2,
+              threshold: 0.05,
+              kept: 1,
+              total: 1,
+              truncated: true,
+              sum_kept: 0.5,
+              sum_pairs: 0.5,
+              sum_intra: -13,
+              entries: [[0, 1, 0.5]],
+            },
+            convergence: {
+              kind: 'minimize',
+              truncated: false,
+              runs: [{ index: 0, iterations: 4, evaluations: 9, points: [[0, 3], [9, 1]] }],
+            },
+          },
+        }),
+      );
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+
+    const capabilities = await client.capabilities();
+    expect(capabilities.workers).toEqual([
+      {
+        device: 'cpu',
+        pid: 4321,
+        processed: 3,
+        busy: false,
+        cudaRuntime: null,
+        gpu: null,
+        warmup: { ok: true, error: null, ms: 8094.08 },
+      },
+    ]);
+
+    const { status } = await client.execute(TASK);
+    expect(status.result?.parseMs).toBe(1.5);
+    expect(status.result?.pairMatrix).toEqual({
+      size: 2,
+      threshold: 0.05,
+      kept: 1,
+      total: 1,
+      truncated: true,
+      sumKept: 0.5,
+      sumPairs: 0.5,
+      sumIntra: -13,
+      entries: [{ a: 0, b: 1, value: 0.5 }],
+    });
+    expect(status.result?.convergence).toEqual({
+      kind: 'minimize',
+      truncated: false,
+      runs: [{ index: 0, iterations: 4, evaluations: 9, points: [[0, 3], [9, 1]] }],
+    });
+  });
+
+  it('reports every input of a batch, including the refused ones', async () => {
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-2' });
+      return jsonResponse(
+        statusBody('succeeded', {
+          result: {
+            operation: 'tmol.batch',
+            batch_operation: 'tmol.score',
+            seed: 1,
+            device: 'cpu',
+            tmol: '1.1.0',
+            torch: '2.15.0+cpu',
+            inputs_sha256: ['a'.repeat(64), 'b'.repeat(64)],
+            succeeded: 1,
+            failed: 1,
+            duplicates: 1,
+            results: [
+              { index: 0, ok: true, error: null, result: RESULT },
+              { index: 1, ok: false, error: 'Invalid atom', result: null },
+            ],
+          },
+        }),
+      );
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    const { status } = await client.executeBatch({
+      operation: 'tmol.batch',
+      batch_operation: 'tmol.score',
+      seed: 1,
+      output_format: 'pdb',
+      inputs: [
+        { structure: STRUCTURE, input_format: 'pdb' },
+        { structure: `${STRUCTURE}ATOM\n`, input_format: 'pdb' },
+      ],
+    });
+
+    expect(status.result).toBeNull();
+    expect(status.batch?.batchOperation).toBe('tmol.score');
+    expect(status.batch?.succeeded).toBe(1);
+    expect(status.batch?.failed).toBe(1);
+    expect(status.batch?.duplicates).toBe(1);
+    expect(status.batch?.inputsSha256).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+    expect(status.batch?.results[0].result?.totalScore).toBe(-12.5);
+    expect(status.batch?.results[1]).toEqual({ index: 1, ok: false, error: 'Invalid atom', result: null });
+    // One batch job carries both inputs; the pre-flight inspected each of them.
+    expect(calls.filter((call) => call.url.endsWith('/v1/jobs')).length).toBe(1);
+  });
+
+  it('pages the job history newest first and never reads payloads', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse({
+        total: 3,
+        limit: 1,
+        offset: 1,
+        jobs: [
+          {
+            job_id: 'job-3',
+            state: 'succeeded',
+            operation: 'tmol.score',
+            created: 30,
+            finished: 31,
+            attempts: 1,
+            device: 'cpu',
+            cache_hit: true,
+            error: null,
+          },
+        ],
+      }),
+    );
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    const page = await client.jobs({ limit: 1, offset: 1, state: 'succeeded' });
+
+    expect(calls[0].url).toBe('http://tmol.test/v1/jobs?limit=1&offset=1&state=succeeded');
+    expect(page).toEqual({
+      total: 3,
+      limit: 1,
+      offset: 1,
+      jobs: [
+        {
+          jobId: 'job-3',
+          state: 'succeeded',
+          operation: 'tmol.score',
+          created: 30,
+          finished: 31,
+          attempts: 1,
+          device: 'cpu',
+          cacheHit: true,
+          error: null,
+        },
+      ],
+    });
+  });
 });

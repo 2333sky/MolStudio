@@ -14,9 +14,11 @@ def send(message):
 
 
 def main():
+    import resource
+
     import torch
     import tmol
-    from engine import DEVICE, Rejected, compute, digest
+    from engine import DEVICE, Rejected, compute, digest, warmup
 
     device = torch.device(DEVICE)
     info = {"device": DEVICE, "pid": os.getpid(), "cuda_runtime": torch.version.cuda}
@@ -27,6 +29,9 @@ def main():
         info["gpu"] = torch.cuda.get_device_name(device)
         info["compute_capability"] = torch.cuda.get_device_capability(device)
     torch.empty(1, device=device)
+    # Warm before announcing readiness: the first caller job then measures the
+    # engine, not the import and parameter-database cost.
+    info["warmup"] = warmup()
     send(info)
     # Binary lines: the reply echoes the digest of the exact bytes received, so
     # the API can tell that a result belongs to the request it queued.
@@ -46,6 +51,8 @@ def main():
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
                 result["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+            # ru_maxrss is KiB on Linux; it covers the whole worker process.
+            result["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
             result["compute_ms"] = round((monotonic() - started) * 1000, 2)
             send({"result": result})
         except Rejected as exc:

@@ -1,0 +1,52 @@
+/* Second viewport of a revision comparison: same shell as the main viewport,
+ * split beside it, with one flat bar naming the comparison and its scale. */
+
+.ms-compare {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--ms-border-1);
+  background: var(--ms-bg-viewport);
+  isolation: isolate;
+}
+
+.ms-compare__canvas {
+  position: absolute;
+  inset: 0;
+  z-index: var(--ms-z-base);
+}
+
+.ms-compare__canvas canvas {
+  display: block;
+}
+
+.ms-compare__bar {
+  position: relative;
+  z-index: var(--ms-z-hud);
+  display: flex;
+  align-items: center;
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-1) var(--ms-space-2);
+  border-bottom: 1px solid var(--ms-border-1);
+  background: var(--ms-surface-float);
+  font-size: var(--ms-fs-xs);
+  color: var(--ms-text-2);
+}
+
+.ms-compare__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-compare .ms-error-text {
+  position: relative;
+  z-index: var(--ms-z-hud);
+  margin: var(--ms-space-2);
+}

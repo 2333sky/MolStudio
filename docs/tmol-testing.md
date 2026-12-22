@@ -13,7 +13,7 @@ npm test
 npm run build
 ```
 
-第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过需要真实原生计算的用例（解析、身份、契约与回写判定不需要原生运行时）。第二条在 `TMOL_LIVE=1` 下跑全套，包括与 `services/tmol/fixtures/reference.json` 的逐项比对（`test_compute.py`，19 个 case，seed 1）、子集最小化冻结其余残基、batch 逐输入报告与全部被拒时整单失败，以及 `test_mcp_http.py`：以两个独立子进程启动 API 与 MCP Streamable HTTP 网关，用 MCP SDK 的 Streamable HTTP 传输核对 10 个工具、协议标识 `molstudio.compute/1`、用户选区可读、旧 revision 409 不合并、Agent 任务可见与跨项目隔离。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
+第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过需要真实原生计算的用例（解析、身份、契约与回写判定不需要原生运行时）。第二条在 `TMOL_LIVE=1` 下跑全套，包括与 `services/tmol/fixtures/reference.json` 的逐项比对（`test_compute.py`，19 个 case，seed 1）、子集最小化冻结其余残基、batch 逐输入报告与全部被拒时整单失败，以及 `test_mcp_http.py`：以两个独立子进程启动 API 与 MCP Streamable HTTP 网关，用 MCP SDK 的 Streamable HTTP 传输核对 12 个工具（6 个 `tmol_*` + 6 个 `workspace_*`）、协议标识 `molstudio.compute/1`、用户选区可读、旧 revision 409 不合并、Agent 任务可见、跨项目隔离、batch 逐输入报告与任务历史分页。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
 
 |检查|通过标准|
 |---|---|
@@ -93,6 +93,34 @@ node tests/live-score.mjs score-job.json
 |GPU 内存不足|减少同卡竞争和输入规模，确认后续 Worker 已恢复。必要时调整回收次数并重跑|
 |MCP 连接失败|确认宿主使用正确 Python、mcp 1.x、绝对脚本路径、文件权限和代理设置，查看 stderr|
 
+## 五、规模、排队、内存与数值偏差（`stress.py`）
+
+`services/tmol/stress.py` 为每个设备**自己拉起一个 provider 进程**（临时数据目录、临时令牌、独立端口），只通过 HTTP 驱动真实原生 Worker，从不代替 provider 作答。报告里的每个数字都来自那次运行。
+
+```sh
+(cd services/tmol && python stress.py)                                   # 仓库自带的 gly.pdb 与 fixtures/frag.pdb
+(cd services/tmol && python stress.py --structure 1ubq.pdb --protein-only \
+    --devices cpu --concurrency 4 --out /tmp/stress.json)                # 真实蛋白规模
+```
+
+每个规模测以下内容：
+
+| 项 | 含义 |
+| --- | --- |
+| 冷启动 | 进程启动到 `/v1/capabilities` 返回 `ready` 的墙钟 |
+| 引擎预热 | `workers[0].warmup{ok, error, ms}`，Worker 启动时预热原生运行时 |
+| 首次计算 | `parse_ms`、`compute_ms`（Worker 内）与整次提交到终态的 `wall_ms` |
+| 缓存命中 | 同一载荷再提交一次；只反映传输与缓存读取，不代表计算耗时 |
+| Δ twin | 只改一个惰性参数（`output_format`）后的独立重算，用于衡量两次独立运行的最大漂移 |
+| 编辑与构件 | 一次 `tmol.minimize` 的 `compute_ms`、构件字节数、下载耗时、`X-Artifact-SHA256` 校验与 `writeback.safe` |
+| batch | 两份相同输入的一次 `tmol.batch`，核对 `duplicates` 与 `succeeded` |
+| 排队与吞吐 | 连续提交 `concurrency` 个不同 seed 的任务，记录每个的墙钟与整体吞吐 |
+| 内存与传输 | `peak_rss_bytes`（报告换算为 MiB）与结果字节数 |
+
+数值偏差的做法：固定参考值（`fixtures/reference.json`）**只与字节完全相同的输入比对**——按提交文本的 sha256 查表；没有字节相同参考的规模写 `—`，绝不写 0。`--protein-only` 先丢掉非蛋白记录（`ATOM`/`TER`/`END`/`MODEL`/`ENDMDL` 之外），因为引擎本来就只要蛋白。
+
 ## 本次验证范围
 
 Linux CPU、Python 3.12、TMol 1.1.0、PyTorch 2.15.0+cpu。认证后的 MCP/HTTP 与 Chromium 联调通过，三残基总分约 7.46028，13 个原子着色。两次不同 seed 的进程内计算在一次测试中分别约 8.80 秒和 76 毫秒。三残基样本只验证链路，无法外推到真实蛋白或 GPU。无 CUDA 时配置 cuda:0 触发启动失败。CUDA 13 安装组合仅做依赖解析。当前容器无法建立 systemd-analyze 工作目录，未完成目标机 unit 校验、开机启动、真实 GPU、跨机 SSH 与多卡验收。
+
+阶段 6/7 那一轮（同一环境）的实测：`python -m unittest` 30 tests / OK（14 项跳过）25.763 s；`TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest` 30 tests / OK 120.460 s。`stress.py` 两次独立运行：冷启动 8859.1 ms 与 9354.3 ms，预热 7716.79 ms 与 8046.16 ms（均 ok=true）；gly 13 原子、frag 102 原子、1ubq 602 原子、1hsg 1514 原子、4hhb 4384 原子五个规模的 parse / compute / wall / 缓存 wall / 排队 / 吞吐 / 峰值 RSS / Δ reference / Δ twin 见 [架构路线图](architecture-tmol.md) 第七阶段与 [验证记录](verification.md)。那一轮前端只跑了类型检查、单元测试与构建，**没有**重跑 Playwright。

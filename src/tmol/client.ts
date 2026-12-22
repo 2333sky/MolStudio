@@ -11,20 +11,30 @@ import { binding } from './workspace';
 import { digestsMatch, sha256Hex } from './sha256';
 import type {
   TmolArtifact,
+  TmolBatchEntry,
+  TmolBatchResult,
+  TmolBatchTask,
   TmolCapabilities,
+  TmolConvergence,
+  TmolConvergenceRun,
   TmolGroupScore,
   TmolIdentity,
   TmolInputFormat,
   TmolInspectReport,
   TmolJobOutcome,
+  TmolJobPage,
   TmolJobResult,
   TmolJobState,
   TmolJobStatus,
+  TmolJobSummary,
+  TmolPairMatrix,
+  TmolPairMatrixEntry,
   TmolResidueGradient,
   TmolResiduePair,
   TmolResidueScore,
   TmolScoreTerm,
   TmolTask,
+  TmolWorkerInfo,
   TmolWriteback,
 } from './types';
 
@@ -202,6 +212,62 @@ function parseResidueRef(value: unknown): { chain: string; resi: string; resn: s
   return { chain, resi, resn: resn.toUpperCase() };
 }
 
+function parsePairMatrix(value: unknown): TmolPairMatrix | undefined {
+  if (!isRecord(value)) return undefined;
+  const entries: TmolPairMatrixEntry[] = [];
+  for (const raw of pickArray(value, ['entries', 'pairs'])) {
+    // The provider sends `[i, j, value]` triples to keep large matrices small.
+    const triple = Array.isArray(raw) ? raw : null;
+    const a = triple ? pickNumber({ v: triple[0] }, ['v']) : pickNumber(asRecord(raw), ['a', 'i', 'first']);
+    const b = triple ? pickNumber({ v: triple[1] }, ['v']) : pickNumber(asRecord(raw), ['b', 'j', 'second']);
+    const score = triple ? pickNumber({ v: triple[2] }, ['v']) : pickNumber(asRecord(raw), ['value', 'score']);
+    if (a === null || b === null || score === null) continue;
+    entries.push({ a, b, value: score });
+  }
+  const size = pickNumber(value, ['size', 'n', 'residues']);
+  if (size === null) return undefined;
+  return {
+    size,
+    threshold: pickNumber(value, ['threshold', 'cutoff']) ?? 0,
+    kept: pickNumber(value, ['kept', 'count']) ?? entries.length,
+    total: pickNumber(value, ['total', 'pairs']) ?? entries.length,
+    truncated: value.truncated === true,
+    sumKept: pickNumber(value, ['sum_kept']) ?? 0,
+    sumPairs: pickNumber(value, ['sum_pairs']) ?? 0,
+    sumIntra: pickNumber(value, ['sum_intra']) ?? 0,
+    entries,
+  };
+}
+
+function parseConvergence(value: unknown): TmolConvergence | undefined {
+  if (!isRecord(value)) return undefined;
+  const runs: TmolConvergenceRun[] = [];
+  for (const raw of pickArray(value, ['runs', 'traces'])) {
+    const run = asRecord(raw);
+    const points: [number, number][] = [];
+    for (const point of pickArray(run, ['points', 'trace'])) {
+      const pair = Array.isArray(point) ? point : null;
+      const step = pair ? pickNumber({ v: pair[0] }, ['v']) : pickNumber(asRecord(point), ['step', 'x']);
+      const best = pair ? pickNumber({ v: pair[1] }, ['v']) : pickNumber(asRecord(point), ['best', 'energy', 'y']);
+      if (step === null || best === null) continue;
+      points.push([step, best]);
+    }
+    if (points.length === 0) continue;
+    runs.push({
+      index: pickNumber(run, ['index', 'run']) ?? runs.length,
+      iterations: pickNumber(run, ['iterations', 'iters']) ?? 0,
+      evaluations: pickNumber(run, ['evaluations', 'evals']) ?? points.length,
+      points,
+    });
+  }
+  if (runs.length === 0) return undefined;
+  return {
+    kind: pickString(value, ['kind', 'operation']) ?? 'minimize',
+    runs,
+    truncated: value.truncated === true,
+  };
+}
+
 function parseResult(value: unknown): TmolJobResult {
   const record = asRecord(value);
   const terms: TmolScoreTerm[] = [];
@@ -288,9 +354,14 @@ function parseResult(value: unknown): TmolJobResult {
     });
   }
 
+  const pairMatrix = parsePairMatrix(record.pair_matrix);
+  const convergence = parseConvergence(record.convergence);
+
   return {
     ...(typeof record.operation === 'string' ? { operation: record.operation } : {}),
     ...(typeof record.input_sha256 === 'string' ? { inputSha256: record.input_sha256 } : {}),
+    ...(typeof record.input_format === 'string' ? { inputFormat: record.input_format } : {}),
+    ...(typeof record.seed === 'number' ? { seed: record.seed } : {}),
     totalScore: pickNumber(record, ['total_score', 'total', 'score', 'energy']),
     scoreFunction: pickString(record, ['score_function', 'scorefunction', 'sf', 'function']) ?? 'beta2016',
     terms,
@@ -304,10 +375,46 @@ function parseResult(value: unknown): TmolJobResult {
     ...(typeof record.total_gradient_norm === 'number'
       ? { totalGradientNorm: record.total_gradient_norm }
       : {}),
+    ...(pairMatrix ? { pairMatrix } : {}),
+    ...(convergence ? { convergence } : {}),
     device: pickString(record, ['device']),
     tmolVersion: pickString(record, ['tmol']),
     torchVersion: pickString(record, ['torch']),
     computeMs: pickNumber(record, ['compute_ms']),
+    parseMs: pickNumber(record, ['parse_ms']),
+    peakRssBytes: pickNumber(record, ['peak_rss_bytes']),
+    peakAllocatedBytes: pickNumber(record, ['peak_allocated_bytes']),
+  };
+}
+
+/** A `tmol.batch` result: one entry per input, reported on its own. */
+export function parseBatchResult(value: unknown): TmolBatchResult | null {
+  const record = asRecord(value);
+  if (!Array.isArray(record.results)) return null;
+  const results: TmolBatchEntry[] = [];
+  for (const raw of record.results) {
+    const entry = asRecord(raw);
+    const index = pickNumber(entry, ['index', 'position']);
+    if (index === null) continue;
+    const inner = entry.result;
+    results.push({
+      index,
+      ok: entry.ok === true,
+      error: pickString(entry, ['error', 'reason']),
+      result: isRecord(inner) ? parseResult(inner) : null,
+    });
+  }
+  return {
+    batchOperation: pickString(record, ['batch_operation', 'operation']) ?? 'tmol.score',
+    seed: pickNumber(record, ['seed']),
+    device: pickString(record, ['device']),
+    tmolVersion: pickString(record, ['tmol']),
+    torchVersion: pickString(record, ['torch']),
+    inputsSha256: pickStringArray(record, ['inputs_sha256']),
+    succeeded: pickNumber(record, ['succeeded']) ?? results.filter((entry) => entry.ok).length,
+    failed: pickNumber(record, ['failed']) ?? results.filter((entry) => !entry.ok).length,
+    duplicates: pickNumber(record, ['duplicates']) ?? 0,
+    results,
   };
 }
 
@@ -337,7 +444,8 @@ export function parseJobStatus(jobId: string, body: unknown): TmolJobStatus {
   const progress =
     rawProgress === null ? null : rawProgress > 1 ? Math.min(1, rawProgress / 100) : Math.max(0, rawProgress);
   const rawResult = inner.result ?? inner.output ?? inner.outputs ?? inner.data;
-  const result = isRecord(rawResult) ? parseResult(rawResult) : null;
+  const batch = isRecord(rawResult) ? parseBatchResult(rawResult) : null;
+  const result = isRecord(rawResult) && !batch ? parseResult(rawResult) : null;
   return {
     jobId: id,
     state: parseState(inner.state ?? inner.status ?? record.state ?? record.status),
@@ -345,6 +453,7 @@ export function parseJobStatus(jobId: string, body: unknown): TmolJobStatus {
     message: pickString(inner, ['message', 'detail', 'stage', 'info']),
     error: pickString(inner, ['error', 'failure', 'reason']),
     result,
+    ...(batch ? { batch } : {}),
   };
 }
 
@@ -365,8 +474,36 @@ export function parseInspect(body: unknown): TmolInspectReport {
   };
 }
 
+function parseWorkers(value: unknown): TmolWorkerInfo[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const workers: TmolWorkerInfo[] = [];
+  for (const raw of value) {
+    const worker = asRecord(raw);
+    const device = pickString(worker, ['device']);
+    if (!device) continue;
+    const warmup = asRecord(worker.warmup);
+    workers.push({
+      device,
+      pid: pickNumber(worker, ['pid']),
+      processed: pickNumber(worker, ['processed']),
+      busy: typeof worker.busy === 'boolean' ? worker.busy : null,
+      cudaRuntime: pickString(worker, ['cuda_runtime']),
+      gpu: pickString(worker, ['gpu']),
+      warmup: 'ok' in warmup
+        ? {
+            ok: warmup.ok === true,
+            error: pickString(warmup, ['error']),
+            ms: pickNumber(warmup, ['ms']),
+          }
+        : null,
+    });
+  }
+  return workers;
+}
+
 export function parseCapabilities(body: unknown): TmolCapabilities {
   const record = asRecord(body);
+  const workers = parseWorkers(record.workers);
   return {
     ...(typeof record.protocol === 'string' ? { protocol: record.protocol } : {}),
     version: pickString(record, ['version', 'api_version', 'tmol_version']) ?? 'unknown',
@@ -378,6 +515,7 @@ export function parseCapabilities(body: unknown): TmolCapabilities {
     maxResidues: pickNumber(record, ['max_residues']),
     maxAtoms: pickNumber(record, ['max_atoms']),
     maxBatch: pickNumber(record, ['max_batch']),
+    ...(workers ? { workers } : {}),
   };
 }
 
@@ -505,6 +643,39 @@ export class TmolClient {
     return parseJobStatus(jobId, body);
   }
 
+  /** One page of the provider's job history, newest first. */
+  async jobs(options: { limit?: number; offset?: number; state?: TmolJobState } = {}): Promise<TmolJobPage> {
+    const limit = Math.max(1, Math.min(100, Math.round(options.limit ?? 20)));
+    const offset = Math.max(0, Math.round(options.offset ?? 0));
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (options.state) query.set('state', options.state);
+    const body = await this.request(`/v1/jobs?${query.toString()}`, 'GET');
+    const record = asRecord(body);
+    const jobs: TmolJobSummary[] = [];
+    for (const raw of pickArray(record, ['jobs', 'items', 'results'])) {
+      const entry = asRecord(raw);
+      const jobId = pickString(entry, ['job_id', 'id', 'jobId']);
+      if (!jobId) continue;
+      jobs.push({
+        jobId,
+        state: parseState(entry.state ?? entry.status),
+        operation: pickString(entry, ['operation']),
+        created: pickNumber(entry, ['created', 'created_at']),
+        finished: pickNumber(entry, ['finished', 'finished_at']),
+        attempts: pickNumber(entry, ['attempts']),
+        device: pickString(entry, ['device']),
+        cacheHit: entry.cache_hit === true || entry.hit === true,
+        error: pickString(entry, ['error']),
+      });
+    }
+    return {
+      total: pickNumber(record, ['total', 'count']) ?? jobs.length,
+      limit: pickNumber(record, ['limit']) ?? limit,
+      offset: pickNumber(record, ['offset']) ?? offset,
+      jobs,
+    };
+  }
+
   async cancel(jobId: string): Promise<void> {
     try {
       await this.request(`/v1/jobs/${encodeURIComponent(jobId)}/cancel`, 'POST', {});
@@ -557,23 +728,15 @@ export class TmolClient {
   }
 
   /**
-   * Full lifecycle: inspect → submit → long-poll until a terminal state.
-   * Resolves only for a succeeded job; every other outcome throws.
+   * Long-polls one job until it reaches a terminal state. Resolves for a
+   * succeeded job and throws for every other outcome.
    */
-  async execute(task: TmolTask, options: TmolExecuteOptions = {}): Promise<TmolJobOutcome> {
+  private async awaitTerminal(
+    jobId: string,
+    options: TmolExecuteOptions,
+    accept: (status: TmolJobStatus) => boolean,
+  ): Promise<TmolJobOutcome> {
     const signal = options.signal;
-    if (signal?.aborted) throw new TmolCancelledError();
-
-    const report = await this.inspect(task.structure, task.input_format);
-    if (!report.ok) throw new TmolBlockedError(report.blockers, report.warnings);
-
-    const jobId = await this.submit(task, options.idempotencyKey);
-    options.onJobId?.(jobId);
-    if (signal?.aborted) {
-      await this.cancel(jobId).catch(() => undefined);
-      throw new TmolCancelledError();
-    }
-
     const waitSeconds = options.waitSeconds ?? 2;
     const maxPollMs = options.maxPollMs ?? DEFAULT_MAX_POLL_MS;
     const startedAt = Date.now();
@@ -587,7 +750,7 @@ export class TmolClient {
       }
       options.onProgress?.(status);
       if (status.state === 'succeeded') {
-        if (!status.result) {
+        if (!accept(status)) {
           throw new TmolJobError('The TMol job finished without a result payload.', 'succeeded');
         }
         return { jobId, status };
@@ -610,5 +773,70 @@ export class TmolClient {
         );
       }
     }
+  }
+
+  /**
+   * Full lifecycle: inspect → submit → long-poll until a terminal state.
+   * Resolves only for a succeeded job; every other outcome throws.
+   */
+  async execute(task: TmolTask, options: TmolExecuteOptions = {}): Promise<TmolJobOutcome> {
+    const signal = options.signal;
+    if (signal?.aborted) throw new TmolCancelledError();
+
+    const report = await this.inspect(task.structure, task.input_format);
+    if (!report.ok) throw new TmolBlockedError(report.blockers, report.warnings);
+
+    const jobId = await this.submit(task, options.idempotencyKey);
+    options.onJobId?.(jobId);
+    if (signal?.aborted) {
+      await this.cancel(jobId).catch(() => undefined);
+      throw new TmolCancelledError();
+    }
+    return this.awaitTerminal(jobId, options, (status) => Boolean(status.result));
+  }
+
+  /**
+   * Batch lifecycle: every input is inspected first (identical structures are
+   * inspected once), then one job runs the operation on each of them. A refused
+   * input is named, and the provider reports every input on its own.
+   */
+  async executeBatch(task: TmolBatchTask, options: TmolExecuteOptions = {}): Promise<TmolJobOutcome> {
+    const signal = options.signal;
+    if (signal?.aborted) throw new TmolCancelledError();
+    if (task.inputs.length === 0) throw new TmolError('A batch job needs at least one structure.');
+
+    const seen = new Set<string>();
+    for (const [position, input] of task.inputs.entries()) {
+      const key = `${input.input_format}:${await sha256Hex(input.structure)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const report = await this.inspect(input.structure, input.input_format);
+      if (!report.ok) {
+        throw new TmolBlockedError(
+          report.blockers.map((blocker) => `Input ${position + 1}: ${blocker}`),
+          report.warnings,
+        );
+      }
+    }
+
+    const jobId = await this.submitBatch(task, options.idempotencyKey);
+    options.onJobId?.(jobId);
+    if (signal?.aborted) {
+      await this.cancel(jobId).catch(() => undefined);
+      throw new TmolCancelledError();
+    }
+    return this.awaitTerminal(jobId, options, (status) => Boolean(status.batch));
+  }
+
+  /** Posts one `tmol.batch` task; the workspace score path does not apply. */
+  async submitBatch(task: TmolBatchTask, idempotencyKey?: string): Promise<string> {
+    const key = idempotencyKey ?? newIdempotencyKey();
+    const body = await this.request('/v1/jobs', 'POST', task, key);
+    if (typeof body === 'string' && body.trim()) return body.trim();
+    const record = asRecord(body);
+    const inner = isRecord(record.job) ? record.job : record;
+    const jobId = pickString(inner, ['job_id', 'id', 'jobId']);
+    if (!jobId) throw new TmolError('The TMol backend accepted the batch but returned no job id.');
+    return jobId;
   }
 }

@@ -182,6 +182,7 @@ export function SequenceBar() {
                           className={classNames(
                             'ms-seq__residue',
                             residue.selected && 'is-selected',
+                            residue.hovered && 'is-hovered',
                             !residue.polymer && 'is-ligand',
                           )}
                           aria-label={`${residue.resn} ${seq.chain}:${residue.resi}`}

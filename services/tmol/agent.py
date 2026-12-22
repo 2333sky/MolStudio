@@ -34,6 +34,32 @@ def tmol_score(structure: str, input_format: str = "pdb", seed: int = 1, request
                    headers={"Idempotency-Key": request_id} if request_id else {})
 
 
+@mcp.tool()
+def tmol_batch(batch_operation: str, structures: list[str], input_format: str = "pdb",
+               seed: int = 1, request_id: str = "") -> dict:
+    """Run one operation (e.g. tmol.score) on up to 16 structures as a single job.
+
+    Identical structures are computed once and reported per input. Returns a job_id.
+    """
+    return request("POST", "jobs",
+                   json=dict(operation="tmol.batch", batch_operation=batch_operation,
+                             inputs=[dict(structure=text, input_format=input_format)
+                                     for text in structures], seed=seed),
+                   headers={"Idempotency-Key": request_id} if request_id else {})
+
+
+@mcp.tool()
+def tmol_jobs(limit: int = 20, offset: int = 0, state: str = "") -> dict:
+    """Read one newest-first page of job summaries without their payloads or results.
+
+    `state` is one of queued, running, succeeded, failed, cancelled; omit it for every state.
+    """
+    params = {"limit": limit, "offset": offset}
+    if state:
+        params["state"] = state
+    return request("GET", "jobs", params=params)
+
+
 def job_path(job_id):
     if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
         raise ValueError("Invalid job ID")

@@ -29,6 +29,7 @@ PDB = (ROOT / "gly.pdb").read_text()
 TOKEN = "gateway-test-token-" + "0" * 32
 LIVE = os.getenv("TMOL_LIVE") == "1"
 TOOLS = {"tmol_capabilities", "tmol_score", "tmol_job_get", "tmol_job_cancel",
+         "tmol_batch", "tmol_jobs",
          "workspace_list", "workspace_add", "workspace_read", "workspace_select",
          "workspace_score", "workspace_result"}
 # gly.pdb, beta2016, seed 1 — the same total the fixed reference records.
@@ -149,6 +150,41 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(capabilities["protocol"], "molstudio.compute/1")
             self.assertTrue(capabilities["ready"])
             self.assertIn("tmol.score", capabilities["operations"])
+
+    async def test_batch_reports_every_input_and_pages_the_history(self):
+        async with Gateway() as mcp:
+            job = await mcp.call("tmol_batch", batch_operation="tmol.score",
+                                 structures=[PDB, PDB, PDB])
+            jid = job["job_id"]
+            for _ in range(240):
+                row = await mcp.call("tmol_job_get", job_id=jid, wait_s=5)
+                if row["state"] not in ("queued", "running"):
+                    break
+            self.assertEqual(row["state"], "succeeded", row.get("error"))
+            result = row["result"]
+            self.assertEqual((result["batch_operation"], result["succeeded"], result["failed"]),
+                             ("tmol.score", 3, 0))
+            # The same structure three times is computed once and reported thrice.
+            self.assertEqual(result["duplicates"], 2)
+            self.assertEqual([entry["index"] for entry in result["results"]], [0, 1, 2])
+            for entry in result["results"]:
+                self.assertAlmostEqual(entry["result"]["total_score"], REFERENCE_TOTAL, places=5)
+            self.assertEqual(result["inputs_sha256"], [result["inputs_sha256"][0]] * 3)
+
+            page = await mcp.call("tmol_jobs", limit=1, offset=0)
+            self.assertEqual((page["limit"], page["offset"]), (1, 0))
+            # Newest first: this job was submitted last, so it heads the page.
+            self.assertEqual([entry["job_id"] for entry in page["jobs"]], [jid])
+            self.assertEqual(page["jobs"][0]["operation"], "tmol.batch")
+            # A summary never carries the payload or the result.
+            self.assertNotIn("result", page["jobs"][0])
+            self.assertNotIn("payload", page["jobs"][0])
+            self.assertGreaterEqual(page["total"], 1)
+            beyond = await mcp.call("tmol_jobs", limit=1, offset=page["total"])
+            self.assertEqual(beyond["jobs"], [])
+            done = await mcp.call("tmol_jobs", state="succeeded")
+            self.assertTrue(done["jobs"])
+            self.assertEqual({entry["state"] for entry in done["jobs"]}, {"succeeded"})
 
     async def test_user_selection_is_readable_and_a_stale_revision_conflicts(self):
         project = "alpha-" + uuid4().hex[:8]

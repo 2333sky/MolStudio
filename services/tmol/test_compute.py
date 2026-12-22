@@ -214,7 +214,7 @@ class ReferenceTest(unittest.TestCase):
         pose = engine._build_pose(FRAG, "pdb", 1)
         before = pose.coords.clone()
         function = tmol.beta2016_score_function(device=pose.device)
-        moved = engine._minimize(pose, function, [2, 3], "cartesian", None)
+        moved = engine._minimize(pose, function, [2, 3], "cartesian", None, engine._Trace())
         offsets = pose.block_coord_offset64[0].tolist()
         counts = pose.n_ats_per_block[0].tolist()
         delta = (moved.coords - before).abs().max(dim=-1).values[0]

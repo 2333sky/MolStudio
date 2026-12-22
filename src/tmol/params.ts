@@ -8,6 +8,7 @@
 import type {
   TmolActionId,
   TmolInputFormat,
+  TmolJobState,
   TmolOperation,
   TmolOutputFormat,
   TmolResidueSelector,
@@ -17,6 +18,15 @@ import type {
 } from './types';
 
 export const DEFAULT_TMOL_SEED = 1;
+
+/** States a provider may report for a job. */
+export const TMOL_JOB_STATES: readonly TmolJobState[] = [
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'cancelled',
+];
 
 export interface ParsedTmolArgs {
   /** First positional argument, when it is not a `key=value` pair. */
@@ -47,6 +57,182 @@ export function splitTmolArgs(args: string[], command = 'tmol'): ParsedTmolArgs 
     options.set(key, value);
   }
   return { object, options };
+}
+
+export interface ParsedTmolMultiArgs {
+  /** Every positional argument, in order; a batch names one input each. */
+  objects: string[];
+  options: Map<string, string>;
+}
+
+/** Same grammar as `splitTmolArgs`, but every positional names an input. */
+export function splitTmolMultiArgs(args: string[], command = 'tmol'): ParsedTmolMultiArgs {
+  const options = new Map<string, string>();
+  const objects: string[] = [];
+  for (const raw of args) {
+    const text = raw.trim();
+    if (!text) continue;
+    const eq = text.indexOf('=');
+    const looksLikePair = eq > 0 && !/^["']/.test(text);
+    if (!looksLikePair) {
+      objects.push(text);
+      continue;
+    }
+    const key = text.slice(0, eq).trim().toLowerCase();
+    const value = text.slice(eq + 1).trim();
+    if (!key) throw new Error(`${command}: missing a key before '=' in '${text}'.`);
+    if (options.has(key)) throw new Error(`${command}: option '${key}' was given twice.`);
+    options.set(key, value);
+  }
+  return { objects, options };
+}
+
+/** Actions a batch may run; an edit is never batched (see `readTmolBatchParams`). */
+export type TmolBatchAction = 'score' | 'gradients';
+
+export interface TmolBatchParams {
+  action: TmolBatchAction;
+  seed: number;
+  /** Artifact format; null means "follow each input's format". */
+  outputFormat: TmolOutputFormat | null;
+  /** Atoms one job may carry; a client policy, null means "no budget". */
+  atomsBudget: number | null;
+  idempotencyKey: string | null;
+}
+
+const BATCH_ALIASES: Record<string, string> = {
+  action: 'action',
+  operation: 'action',
+  seed: 'seed',
+  format: 'format',
+  output_format: 'format',
+  atoms: 'atoms',
+  budget: 'atoms',
+  max_atoms: 'atoms',
+  idempotency: 'idempotency',
+  idempotency_key: 'idempotency',
+};
+
+/**
+ * Reads the options of `tmol batch`. An edit action is refused on purpose:
+ * batching an edit would mean writing one artifact back per input, and that
+ * write-back is a per-object decision this command does not make.
+ */
+export function readTmolBatchParams(
+  options: Map<string, string>,
+  command = 'tmol batch',
+): TmolBatchParams {
+  let action: TmolBatchAction = 'score';
+  let seed = DEFAULT_TMOL_SEED;
+  let outputFormat: TmolOutputFormat | null = null;
+  let atomsBudget: number | null = null;
+  let idempotencyKey: string | null = null;
+
+  for (const [key, value] of options) {
+    const canonical = BATCH_ALIASES[key];
+    if (!canonical) {
+      throw new Error(
+        `${command}: unknown option '${key}'. Supported: ${Object.keys(BATCH_ALIASES).sort().join(', ')}.`,
+      );
+    }
+    switch (canonical) {
+      case 'action': {
+        const text = value.trim().toLowerCase();
+        if (text !== 'score' && text !== 'gradients') {
+          throw new Error(
+            `${command}: action must be score or gradients (got '${value}'); an edit is never batched because each artifact would need its own write-back.`,
+          );
+        }
+        action = text;
+        break;
+      }
+      case 'seed': {
+        const parsed = parseInteger(value, 'seed', command);
+        if (parsed < 0 || parsed > 0xffffffff) {
+          throw new Error(`${command}: seed must be between 0 and 4294967295 (got ${parsed}).`);
+        }
+        seed = parsed;
+        break;
+      }
+      case 'format': {
+        const format = value.trim().toLowerCase();
+        if (format !== 'pdb' && format !== 'cif') {
+          throw new Error(`${command}: format must be pdb or cif (got '${value}').`);
+        }
+        outputFormat = format;
+        break;
+      }
+      case 'atoms': {
+        const parsed = parseInteger(value, 'atoms', command);
+        if (parsed < 1) {
+          throw new Error(`${command}: atoms must be 1 or greater (got ${parsed}).`);
+        }
+        atomsBudget = parsed;
+        break;
+      }
+      case 'idempotency':
+        idempotencyKey = value.trim() || null;
+        break;
+      default:
+        break;
+    }
+  }
+
+  return { action, seed, outputFormat, atomsBudget, idempotencyKey };
+}
+
+export interface TmolJobsParams {
+  limit: number;
+  offset: number;
+  state: TmolJobState | null;
+}
+
+const JOBS_ALIASES: Record<string, string> = {
+  limit: 'limit',
+  offset: 'offset',
+  state: 'state',
+};
+
+/** Reads the paging options of `tmol jobs`; the history belongs to the provider. */
+export function readTmolJobsParams(
+  options: Map<string, string>,
+  command = 'tmol jobs',
+): TmolJobsParams {
+  let limit = 20;
+  let offset = 0;
+  let state: TmolJobState | null = null;
+
+  for (const [key, value] of options) {
+    const canonical = JOBS_ALIASES[key];
+    if (!canonical) {
+      throw new Error(
+        `${command}: unknown option '${key}'. Supported: ${Object.keys(JOBS_ALIASES).sort().join(', ')}.`,
+      );
+    }
+    if (canonical === 'limit') {
+      const parsed = parseInteger(value, 'limit', command);
+      if (parsed < 1 || parsed > 100) {
+        throw new Error(`${command}: limit must be between 1 and 100 (got ${parsed}).`);
+      }
+      limit = parsed;
+    } else if (canonical === 'offset') {
+      const parsed = parseInteger(value, 'offset', command);
+      if (parsed < 0) {
+        throw new Error(`${command}: offset must be 0 or greater (got ${parsed}).`);
+      }
+      offset = parsed;
+    } else {
+      const text = value.trim().toLowerCase();
+      if (!TMOL_JOB_STATES.includes(text as TmolJobState)) {
+        throw new Error(
+          `${command}: state must be one of ${TMOL_JOB_STATES.join(', ')} (got '${value}').`,
+        );
+      }
+      state = text as TmolJobState;
+    }
+  }
+
+  return { limit, offset, state };
 }
 
 const ONE_TO_THREE: Record<string, string> = {
@@ -183,6 +369,7 @@ const APPLICABLE: Record<string, readonly string[]> = {
   mutate: ['seed', 'mutations', 'shell_angstrom', 'residues', 'repack_all', 'format', 'idempotency'],
   color: ['range'],
   show: ['revision'],
+  compare: ['revision', 'range'],
 };
 
 function parseNumber(raw: string, key: string, command: string): number {

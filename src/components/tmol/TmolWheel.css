@@ -173,6 +173,25 @@
   line-height: var(--ms-lh-tight);
 }
 
+/* ---------- Parameter preview ---------- */
+/* A sibling of the disc, so it never changes what a wedge or the caption is.
+ * It takes no pointer: the click belongs to whatever is underneath. */
+.ms-tmol-wheel__preview {
+  position: fixed;
+  z-index: var(--ms-z-popover);
+  margin: 0;
+  padding: var(--ms-space-1) var(--ms-space-2);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-float);
+  color: var(--ms-text-2);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  line-height: var(--ms-lh-tight);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
 /* ---------- Exiting ---------- */
 /* While fading out the layer steps aside: nothing in it is clickable. */
 .ms-tmol-wheel[data-state='closing'] .ms-tmol-wheel__wedge,

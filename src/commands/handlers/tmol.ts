@@ -13,6 +13,7 @@
 
 import { tmolEnabled } from '../../app/extensionHost';
 import { ACTION_OPERATION } from '../../tmol/params';
+import { compareResults, formatBytes, planBatches } from '../../tmol/analysis';
 import { addKeys, type AtomSelection } from '../../domain/atoms';
 import {
   addResult,
@@ -33,34 +34,40 @@ import { sha256Hex } from '../../tmol/sha256';
 import {
   ACTION_LABEL,
   buildTmolTask,
+  readTmolBatchParams,
+  readTmolJobsParams,
   readTmolParams,
   splitTmolArgs,
+  splitTmolMultiArgs,
 } from '../../tmol/params';
 import { toPdbText } from '../../tmol/pdbText';
 import {
   appendRevision,
   createHistory,
   currentRevision,
+  revisionTree,
   stepHistory,
   verifyRevision,
   type NewRevisionInput,
 } from '../../tmol/revisions';
-import { useTmolStore } from '../../tmol/store';
+import { resultKey, useTmolStore } from '../../tmol/store';
 import {
   isTmolEditAction,
   TMOL_MAX_ATOMS,
   TMOL_MAX_RESIDUE_ROWS,
   TMOL_PROTOCOL,
   type TmolActionId,
+  type TmolBatchTask,
   type TmolCapabilities,
   type TmolInputFormat,
   type TmolInspectReport,
   type TmolJobResult,
   type TmolRevisionHistory,
+  type TmolScoreSnapshot,
 } from '../../tmol/types';
 
 export const TMOL_USAGE =
-  'tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]';
+  'tmol <score|gradients|repack|minimize|relax|mutate|batch|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color|jobs|compare> [object[, key=value ...]]';
 
 const NO_BACKEND =
   'tmol: no backend configured. Open the TMol panel or run "tmol backend <url>".';
@@ -490,19 +497,26 @@ async function runAction(
 
   const pushed = pushResults(ctx, action, shownObject, result, warnings);
   if (nextHistory) useTmolStore.getState().setRevisions(obj.id, nextHistory);
-  useTmolStore.getState().setScores(shownObject.id, {
+  const revision = currentRevision(nextHistory ?? history);
+  // The result is filed under the revision now on display and carries the whole
+  // payload, so the analysis views and a later comparison read the numbers of
+  // the structure the user is looking at.
+  const snapshot: TmolScoreSnapshot = {
     jobId: outcome.jobId,
     objectId: shownObject.id,
     revision: shownObject.revision,
+    revisionIndex: revision?.index ?? null,
     scoreFunction: result.scoreFunction,
     totalScore: result.totalScore,
     residues: result.residues,
-  });
+    result,
+  };
+  useTmolStore.getState().setScores(shownObject.id, snapshot);
+  if (revision) useTmolStore.getState().setResult(obj.id, revision.index, snapshot);
   if (pushed.activeId) ctx.setActiveResult(pushed.activeId);
   ctx.markChanged();
 
   useTmolStore.getState().setJob(null);
-  const revision = currentRevision(useTmolStore.getState().revisions[obj.id]);
   const parts = [
     `TMol ${ACTION_LABEL[action].toLowerCase()} on '${obj.name}': ${result.scoreFunction} total ${formatScore(result.totalScore)}`,
     `${result.residues.length} residue${result.residues.length === 1 ? '' : 's'} scored`,
@@ -598,6 +612,356 @@ function runCancel(): CommandRunResult {
   return { status: 'ok', message: 'Cancelling the TMol job…' };
 }
 
+interface BatchRow {
+  object: DomainObject;
+  ok: boolean;
+  error: string | null;
+  totalScore: number | null;
+  device: string | null;
+  computeMs: number | null;
+  peakRssBytes: number | null;
+}
+
+/**
+ * `tmol batch` — one operation over several inputs, sized by the provider's
+ * limits and by an optional atom budget.
+ *
+ * Identical structures share one digest, so they are planned (and computed)
+ * once and every position that repeats them is reported against that result.
+ * An input over the provider's atom limit is named instead of submitted, and a
+ * digest the provider reports for an input must match the bytes that left the
+ * app, otherwise nothing is reported as a result.
+ */
+async function runBatch(ctx: CommandContext, rest: string[]): Promise<CommandRunResult> {
+  const command = 'tmol batch';
+  requireBackendUrl();
+  const parsed = splitTmolMultiArgs(rest, command);
+  const params = readTmolBatchParams(parsed.options, command);
+  const names =
+    parsed.objects.length > 0 ? parsed.objects : ctx.state.objects.map((obj) => obj.name);
+  if (names.length === 0) throw new Error(`${command}: no structure loaded.`);
+  const objects = names.map((name) => resolveObject(ctx, name, command));
+
+  const caps = await requireCapabilities();
+  // Only the two read-only operations are batched; see `readTmolBatchParams`.
+  const operation = params.action === 'gradients' ? 'tmol.gradients' : 'tmol.score';
+  if (caps.operations.length && !caps.operations.includes(operation)) {
+    throw new Error(`Unsupported provider operation: ${params.action}`);
+  }
+
+  const candidates = [];
+  for (const obj of objects) {
+    const input = structureForJob(obj);
+    candidates.push({
+      key: await sha256Hex(input.text),
+      atoms: obj.atoms.length,
+      object: obj,
+      input,
+    });
+  }
+  const limits = {
+    maxBatch: caps.maxBatch ?? 16,
+    maxAtoms: caps.maxAtoms ?? TMOL_MAX_ATOMS,
+    maxAtomsPerBatch: params.atomsBudget,
+  };
+  const plan = planBatches(candidates, limits);
+  const warnings: string[] = [];
+  const rows: BatchRow[] = objects.map((obj) => ({
+    object: obj,
+    ok: false,
+    error: 'not submitted',
+    totalScore: null,
+    device: null,
+    computeMs: null,
+    peakRssBytes: null,
+  }));
+  for (const entry of plan.oversized) {
+    for (const position of entry.positions) {
+      rows[position].error = `too large: ${entry.item.atoms} atoms, the backend accepts at most ${limits.maxAtoms}`;
+    }
+  }
+  if (plan.oversized.length > 0) {
+    warnings.push(
+      `${plan.oversized.length} input${plan.oversized.length === 1 ? ' was' : 's were'} over the atom limit and never left the app.`,
+    );
+  }
+  if (plan.duplicates > 0) {
+    warnings.push(
+      `${plan.duplicates} input${plan.duplicates === 1 ? '' : 's'} repeated an earlier structure and ${plan.duplicates === 1 ? 'was' : 'were'} computed once.`,
+    );
+  }
+  if (plan.batches.length === 0) {
+    return { status: 'noop', message: `${command}: nothing to submit.`, warnings };
+  }
+
+  const store = useTmolStore.getState();
+  if (store.job) throw new Error('Another TMol job is active');
+  const controller = new AbortController();
+  registerTmolJobCancel(() => controller.abort());
+  store.setJob({
+    action: params.action,
+    objectId: objects[0].id,
+    jobId: null,
+    state: 'queued',
+    progress: null,
+    message: null,
+  });
+
+  const client = makeClient();
+  let jobs = 0;
+  try {
+    for (const batch of plan.batches) {
+      const task: TmolBatchTask = {
+        operation: 'tmol.batch',
+        batch_operation: operation,
+        seed: params.seed,
+        output_format: params.outputFormat ?? batch[0].item.input.format,
+        inputs: batch.map((entry) => ({
+          structure: entry.item.input.text,
+          input_format: entry.item.input.format,
+        })),
+      };
+      const outcome = await client.executeBatch(task, {
+        signal: controller.signal,
+        // One key per job: the same key on two different inputs is a conflict.
+        idempotencyKey: params.idempotencyKey ? `${params.idempotencyKey}:${jobs}` : undefined,
+        onJobId: (jobId) => {
+          useTmolStore.getState().setJob({
+            action: params.action,
+            objectId: objects[0].id,
+            jobId,
+            state: 'queued',
+            progress: null,
+            message: null,
+          });
+        },
+      });
+      jobs += 1;
+      const reported = outcome.status.batch;
+      if (!reported) throw new Error('the job finished without a batch payload');
+      batch.forEach((entry, index) => {
+        if (reported.inputsSha256[index] !== entry.item.key) {
+          throw new Error(
+            `Batch input ${index + 1} ran on a different structure (expected ${entry.item.key}, got ${reported.inputsSha256[index] ?? 'nothing'}).`,
+          );
+        }
+        const row = reported.results[index];
+        for (const position of entry.positions) {
+          const target = rows[position];
+          target.ok = row?.ok === true;
+          target.error = row?.ok ? null : (row?.error ?? 'the provider reported no result for this input');
+          target.totalScore = row?.result?.totalScore ?? null;
+          target.device = row?.result?.device ?? null;
+          target.computeMs = row?.result?.computeMs ?? null;
+          target.peakRssBytes = row?.result?.peakRssBytes ?? null;
+          if (row?.ok && row.result) {
+            // A batch reads the structure on display, so when the object already
+            // has a TMol history the result is filed under that revision too.
+            const shown = currentRevision(useTmolStore.getState().revisions[target.object.id]);
+            const snapshot: TmolScoreSnapshot = {
+              jobId: outcome.jobId,
+              objectId: target.object.id,
+              revision: target.object.revision,
+              revisionIndex: shown?.index ?? null,
+              scoreFunction: row.result.scoreFunction,
+              totalScore: row.result.totalScore,
+              residues: row.result.residues,
+              result: row.result,
+            };
+            useTmolStore.getState().setScores(target.object.id, snapshot);
+            if (shown) useTmolStore.getState().setResult(target.object.id, shown.index, snapshot);
+          }
+        }
+      });
+    }
+  } catch (error) {
+    useTmolStore.getState().setJob(null);
+    if (error instanceof TmolIntegrityError) throw error;
+    throw new Error(`${command}: ${errorText(error)}`);
+  } finally {
+    registerTmolJobCancel(null);
+    useTmolStore.getState().setJob(null);
+  }
+
+  const columns: ResultColumn[] = [
+    { key: 'input', label: 'Input' },
+    { key: 'status', label: 'Status' },
+    { key: 'total', label: 'Total', align: 'right' },
+    { key: 'device', label: 'Device' },
+    { key: 'compute', label: 'Compute (ms)', align: 'right' },
+    { key: 'peak', label: 'Peak memory' },
+  ];
+  const table = makeResult(ctx.state, {
+    tool: 'tmol',
+    title: `TMol batch ${params.action}`,
+    subtitle: `${rows.length} input${rows.length === 1 ? '' : 's'} · ${jobs} job${jobs === 1 ? '' : 's'}`,
+    columns,
+    rows: rows.map((row) => ({
+      values: {
+        input: row.object.name,
+        status: row.ok ? 'ok' : (row.error ?? 'failed'),
+        total: formatScore(row.totalScore),
+        device: row.device ?? '—',
+        // A batch reports its timings per job, not per input.
+        compute: row.computeMs === null ? '—' : round(row.computeMs, 1),
+        peak: formatBytes(row.peakRssBytes),
+      },
+      members: new Map() as AtomSelection,
+    })),
+    warnings,
+    canExportCsv: true,
+    canSaveSelection: false,
+    canShowSticks: false,
+    parameters: { action: params.action, operation },
+    units: ['REU'],
+    algorithm: 'tmol',
+    algorithmVersion: caps.version,
+    inputObjectIds: objects.map((obj) => obj.id),
+    idPrefix: 'tmol-batch',
+  });
+  addResult(ctx.state, table);
+  ctx.setActiveResult(table.id);
+  ctx.markChanged();
+
+  const succeeded = rows.filter((row) => row.ok).length;
+  const failed = rows.length - succeeded;
+  const parts = [
+    `TMol batch ${params.action} on ${rows.length} input${rows.length === 1 ? '' : 's'}: ${succeeded} succeeded, ${failed} failed`,
+    `${jobs} job${jobs === 1 ? '' : 's'}`,
+  ];
+  if (plan.duplicates > 0) parts.push(`${plan.duplicates} duplicate${plan.duplicates === 1 ? '' : 's'}`);
+  return {
+    status: 'ok',
+    message: `${parts.join(', ')}.`,
+    warnings: warnings.length > 0 ? warnings : undefined,
+  };
+}
+
+/** `tmol jobs` — one page of the provider's own job history, newest first. */
+async function runJobs(rest: string[]): Promise<CommandRunResult> {
+  const command = 'tmol jobs';
+  requireBackendUrl();
+  const parsed = splitTmolMultiArgs(rest, command);
+  if (parsed.objects.length > 0) {
+    throw new Error(`${command}: name no object; the history belongs to the provider. Options: limit, offset, state.`);
+  }
+  const params = readTmolJobsParams(parsed.options, command);
+  let page;
+  try {
+    page = await makeClient().jobs({
+      limit: params.limit,
+      offset: params.offset,
+      ...(params.state ? { state: params.state } : {}),
+    });
+  } catch (error) {
+    throw new Error(`${command}: ${errorText(error)}`);
+  }
+  const lines = page.jobs.map(
+    (job) =>
+      `${job.jobId} · ${job.state}${job.operation ? ` · ${job.operation}` : ''}${job.device ? ` · ${job.device}` : ''}${job.cacheHit ? ' · cache hit' : ''}${job.error ? ` · ${job.error}` : ''}`,
+  );
+  // The panel pages this history, so the page that was read is kept for it.
+  useTmolStore.getState().setJobPage(page);
+  return {
+    status: 'ok',
+    message: `TMol jobs ${page.offset + 1}–${page.offset + page.jobs.length} of ${page.total}:\n${lines.join('\n') || '(none)'}`,
+  };
+}
+
+/**
+ * `tmol compare` — the revision on display against another one, like for like.
+ *
+ * Both sides must carry a result for the same score function and the same
+ * operation; a comparison that would mix methods is refused instead of being
+ * shown on a scale that means nothing. The Δ scale is fixed for the table, the
+ * panel and the second viewport, so one colour means one magnitude everywhere.
+ */
+async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandRunResult> {
+  const command = 'tmol compare';
+  const parsed = splitTmolArgs(rest, command);
+  const params = readTmolParams(parsed.options, 'compare', command);
+  const obj = resolveObject(ctx, parsed.object, command);
+  if (params.revision === null) {
+    throw new Error(`${command}: give revision=<n>, e.g. "tmol compare, ${obj.name}, revision=1".`);
+  }
+  const history = useTmolStore.getState().revisions[obj.id];
+  const base = currentRevision(history);
+  if (!base) {
+    throw new Error(`${command}: '${obj.name}' has no TMol revisions; run a job first.`);
+  }
+  if (params.revision === base.index) {
+    throw new Error(`${command}: v${base.index} is the revision on display; name another one.`);
+  }
+  const kept = useTmolStore.getState().results;
+  const left = kept[resultKey(obj.id, base.index)]?.result ?? null;
+  const right = kept[resultKey(obj.id, params.revision)]?.result ?? null;
+  if (!left) {
+    throw new Error(
+      `${command}: no result for v${base.index} (the revision on display); run a job on it first.`,
+    );
+  }
+  if (!right) {
+    throw new Error(`${command}: no result for v${params.revision}; run a job on that revision first.`);
+  }
+  const comparison = compareResults(left, right, { range: params.range });
+  if (!comparison.comparable) {
+    throw new Error(`${command}: not a like-for-like comparison. ${comparison.reasons.join(' ')}`);
+  }
+
+  const byResidue = residueMembers(obj);
+  const columns: ResultColumn[] = [
+    { key: 'residue', label: 'Residue' },
+    { key: 'base', label: `v${base.index}`, align: 'right' },
+    { key: 'other', label: `v${params.revision}`, align: 'right' },
+    { key: 'delta', label: 'Δ', align: 'right' },
+  ];
+  const table = makeResult(ctx.state, {
+    tool: 'tmol',
+    title: `TMol compare v${base.index} vs v${params.revision}`,
+    subtitle: `${comparison.method.scoreFunction} · ${comparison.method.operation ?? 'operation unknown'} · Δ scale ±${comparison.range.toFixed(2)} · ${obj.name}`,
+    columns,
+    rows: comparison.rows.map((row) => ({
+      values: {
+        residue: row.label,
+        base: row.a === null ? '—' : round(row.a, 3),
+        other: row.b === null ? '—' : round(row.b, 3),
+        delta: row.delta === null ? '—' : round(row.delta, 3),
+      },
+      members: selectionFor(obj, byResidue.get(residueColorKey(row.chain, row.resi)) ?? []),
+    })),
+    warnings: comparison.notes,
+    canExportCsv: true,
+    canSaveSelection: true,
+    canShowSticks: true,
+    parameters: {
+      action: 'compare',
+      operation: comparison.method.operation,
+      base_revision: base.index,
+      revision: params.revision,
+      range: comparison.range,
+    },
+    units: ['REU'],
+    algorithm: 'tmol',
+    algorithmVersion: useTmolStore.getState().capabilities?.version ?? 'unknown',
+    inputObjectIds: [obj.id],
+    idPrefix: 'tmol-compare',
+  });
+  addResult(ctx.state, table);
+  ctx.setActiveResult(table.id);
+  ctx.markChanged();
+  useTmolStore.getState().setCompare({
+    objectId: obj.id,
+    revision: params.revision,
+    range: params.range,
+  });
+
+  return {
+    status: 'ok',
+    message: `Comparing v${base.index} with v${params.revision} of '${obj.name}': ${comparison.method.scoreFunction} total ${formatScore(comparison.totalA)} → ${formatScore(comparison.totalB)} (Δ ${formatScore(comparison.totalDelta)}), ${comparison.rows.length} residue${comparison.rows.length === 1 ? '' : 's'}, Δ scale ±${comparison.range.toFixed(2)}.`,
+    warnings: comparison.notes.length > 0 ? comparison.notes : undefined,
+  };
+}
+
 async function runStep(
   ctx: CommandContext,
   verb: 'undo' | 'redo' | 'show',
@@ -660,10 +1024,16 @@ function runRevisions(ctx: CommandContext, rest: string[]): CommandRunResult {
   if (!history || history.entries.length === 0) {
     return { status: 'noop', message: `No TMol revisions for '${obj.name}'.` };
   }
-  const list = history.entries
-    .map((entry, index) => `v${entry.index} ${entry.label}${index === history.index ? ' (shown)' : ''}`)
-    .join(', ');
-  return { status: 'ok', message: `${obj.name}: ${list}.` };
+  const lines: string[] = [];
+  const walk = (nodes: ReturnType<typeof revisionTree>, depth: number) => {
+    for (const node of nodes) {
+      const shown = node.position === history.index ? ' (shown)' : '';
+      lines.push(`${'  '.repeat(depth)}v${node.revision.index} ${node.revision.label}${shown}`);
+      walk(node.children, depth + 1);
+    }
+  };
+  walk(revisionTree(history), 0);
+  return { status: 'ok', message: `${obj.name}:\n${lines.join('\n')}` };
 }
 
 function runColor(ctx: CommandContext, rest: string[]): CommandRunResult {
@@ -769,6 +1139,12 @@ export const tmolHandler: CommandHandler = async (ctx, args) => {
       return runAction(ctx, verb as TmolActionId, rest);
     case 'inspect':
       return runInspect(ctx, rest);
+    case 'batch':
+      return runBatch(ctx, rest);
+    case 'jobs':
+      return runJobs(rest);
+    case 'compare':
+      return runCompare(ctx, rest);
     case 'capabilities':
       return runCapabilities();
     case 'backend':
@@ -804,6 +1180,6 @@ export const tmolCommandSpec: CommandSpec = {
   compatibility: 'extension',
   phase: 'extension',
   details:
-    'Verbs: score | gradients | repack | minimize | relax | mutate (run a job), inspect (pre-flight), capabilities, backend <url>|off, cancel, undo | redo | show (verified revision history), revisions, color [range=<v>] | color off. Options: seed, residues, all, shell, space, iterations, repeats, mutations, format, idempotency, range, revision. With no backend configured every verb reports that plainly and changes nothing.',
+    'Verbs: score | gradients | repack | minimize | relax | mutate (run a job), batch (one score/gradients operation over several inputs, sized by the provider limits and an optional atoms budget), inspect (pre-flight), capabilities, backend <url>|off, cancel, undo | redo | show (verified revision history), revisions, color [range=<v>] | color off, jobs [limit, offset, state] (the provider job history), compare revision=<n> [range=<v>] (the revision on display against another one, refused unless both sides used the same method). Options: seed, residues, all, shell, space, iterations, repeats, mutations, format, idempotency, range, revision; batch also takes action=score|gradients and atoms=<n>. With no backend configured every verb reports that plainly and changes nothing.',
   handler: tmolHandler,
 };

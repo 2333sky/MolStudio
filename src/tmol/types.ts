@@ -101,6 +101,34 @@ export interface TmolTask {
   groups?: TmolGroup[];
 }
 
+/** Operations a `tmol.batch` job may run on each of its inputs. */
+export type TmolBatchOperation = Exclude<TmolOperation, 'tmol.batch'>;
+
+export interface TmolBatchInput {
+  structure: string;
+  input_format: TmolInputFormat;
+}
+
+/**
+ * One batch job: the same operation and parameters applied to every input.
+ * Inputs are reported one by one, and identical structures are computed once.
+ */
+export interface TmolBatchTask {
+  operation: 'tmol.batch';
+  batch_operation: TmolBatchOperation;
+  seed: number;
+  output_format: TmolOutputFormat;
+  inputs: TmolBatchInput[];
+  repack?: TmolResidueSelector[];
+  repack_all?: boolean;
+  replacements?: TmolSubstitution[];
+  shell_angstrom?: number;
+  space?: 'cartesian' | 'chi';
+  max_iterations?: number;
+  num_repeats?: number;
+  groups?: TmolGroup[];
+}
+
 export interface TmolCapabilities {
   protocol?: string;
   version: string;
@@ -113,6 +141,26 @@ export interface TmolCapabilities {
   maxResidues: number | null;
   maxAtoms: number | null;
   maxBatch: number | null;
+  /** Resident workers the provider reports, when it reports them. */
+  workers?: TmolWorkerInfo[];
+}
+
+/** One resident native worker as the provider describes it. */
+export interface TmolWorkerInfo {
+  device: string;
+  pid: number | null;
+  processed: number | null;
+  busy: boolean | null;
+  cudaRuntime: string | null;
+  gpu: string | null;
+  /** What the warm-up did before the worker announced itself. */
+  warmup: TmolWarmup | null;
+}
+
+export interface TmolWarmup {
+  ok: boolean;
+  error: string | null;
+  ms: number | null;
 }
 
 /** Pre-flight report; `ok === false` blocks every `tmol.*` job. */
@@ -186,9 +234,52 @@ export interface TmolResidueGradient extends TmolResidueRef {
   gradient: number;
 }
 
+/** One kept residue pair of the sparse matrix, addressed by block index. */
+export interface TmolPairMatrixEntry {
+  /** Block index of the first residue (`residues[a]`). */
+  a: number;
+  /** Block index of the second residue (`residues[b]`). */
+  b: number;
+  value: number;
+}
+
+/**
+ * Sparse residue-pair contributions. `sumIntra + sumPairs` is the whole-pose
+ * score; `sumKept` is the part of `sumPairs` the kept entries carry, and
+ * `truncated` says whether pairs above `threshold` were dropped.
+ */
+export interface TmolPairMatrix {
+  size: number;
+  threshold: number;
+  kept: number;
+  total: number;
+  truncated: boolean;
+  sumKept: number;
+  sumPairs: number;
+  sumIntra: number;
+  entries: TmolPairMatrixEntry[];
+}
+
+/** Best energy so far per closure evaluation of one minimization run. */
+export interface TmolConvergenceRun {
+  index: number;
+  iterations: number;
+  evaluations: number;
+  /** `[evaluation, best energy]`, downsampled by the provider. */
+  points: [number, number][];
+}
+
+export interface TmolConvergence {
+  kind: string;
+  runs: TmolConvergenceRun[];
+  truncated: boolean;
+}
+
 export interface TmolJobResult {
   operation?: string;
   inputSha256?: string;
+  inputFormat?: string;
+  seed?: number | null;
   /** Total energy in the reported score function (beta2016), when present. */
   totalScore: number | null;
   scoreFunction: string;
@@ -203,10 +294,40 @@ export interface TmolJobResult {
   groups?: TmolGroupScore[];
   gradients?: TmolResidueGradient[];
   totalGradientNorm?: number | null;
+  pairMatrix?: TmolPairMatrix;
+  convergence?: TmolConvergence;
   device?: string | null;
   tmolVersion?: string | null;
   torchVersion?: string | null;
   computeMs?: number | null;
+  /** Time the provider spent reading the structure, apart from the engine. */
+  parseMs?: number | null;
+  /** Resident-set peak of the worker process that ran the job. */
+  peakRssBytes?: number | null;
+  /** CUDA allocator peak, when the job ran on a GPU. */
+  peakAllocatedBytes?: number | null;
+}
+
+/** One input of a `tmol.batch` job, reported on its own. */
+export interface TmolBatchEntry {
+  index: number;
+  ok: boolean;
+  error: string | null;
+  result: TmolJobResult | null;
+}
+
+export interface TmolBatchResult {
+  batchOperation: string;
+  seed: number | null;
+  device: string | null;
+  tmolVersion: string | null;
+  torchVersion: string | null;
+  inputsSha256: string[];
+  succeeded: number;
+  failed: number;
+  /** Inputs whose structure and format matched an earlier one in the batch. */
+  duplicates: number;
+  results: TmolBatchEntry[];
 }
 
 export interface TmolJobStatus {
@@ -217,11 +338,33 @@ export interface TmolJobStatus {
   message: string | null;
   error: string | null;
   result: TmolJobResult | null;
+  /** Present when the job was a `tmol.batch`. */
+  batch?: TmolBatchResult;
 }
 
 export interface TmolJobOutcome {
   jobId: string;
   status: TmolJobStatus;
+}
+
+/** One row of the provider's paginated job history. */
+export interface TmolJobSummary {
+  jobId: string;
+  state: TmolJobState;
+  operation: string | null;
+  created: number | null;
+  finished: number | null;
+  attempts: number | null;
+  device: string | null;
+  cacheHit: boolean;
+  error: string | null;
+}
+
+export interface TmolJobPage {
+  total: number;
+  limit: number;
+  offset: number;
+  jobs: TmolJobSummary[];
 }
 
 /** Hard limits of the provider; checked before a job is submitted. */
@@ -232,6 +375,8 @@ export const TMOL_MAX_RESIDUE_ROWS = 1024;
 export interface TmolRevision {
   /** 1-based display label source: `v1`, `v2`, … */
   index: number;
+  /** Revision this one was computed from; null for the input. */
+  parent: number | null;
   label: string;
   operation: string;
   jobId: string | null;
@@ -243,6 +388,11 @@ export interface TmolRevision {
   createdAt: number;
 }
 
+/**
+ * Revision tree of one object. Every edit hangs off the revision it was
+ * computed from, so an edit made on an older revision becomes a branch instead
+ * of deleting the revisions that followed it.
+ */
 export interface TmolRevisionHistory {
   objectId: string;
   objectName: string;
@@ -251,6 +401,8 @@ export interface TmolRevisionHistory {
   index: number;
   /** Next 1-based display number, so trimmed entries never renumber the rest. */
   nextIndex: number;
+  /** Child each revision continues into on redo; the newest child otherwise. */
+  path: Record<number, number>;
 }
 
 /** Per-residue scores of the last successful job for one object. */
@@ -259,9 +411,22 @@ export interface TmolScoreSnapshot {
   objectId: string;
   /** Object revision the scores were computed for. */
   revision: number;
+  /** Revision of the TMol history the result belongs to; null when unknown. */
+  revisionIndex?: number | null;
   scoreFunction: string;
   totalScore: number | null;
   residues: TmolResidueScore[];
+  /** The whole result the snapshot was taken from, for the analysis views. */
+  result?: TmolJobResult;
+}
+
+/** What the second viewport compares against the revision on display. */
+export interface TmolCompareRequest {
+  objectId: string;
+  /** Revision compared with the one currently displayed. */
+  revision: number;
+  /** Fixed symmetric colour scale; null derives one scale from the deltas. */
+  range: number | null;
 }
 
 export interface TmolJobProgress {
