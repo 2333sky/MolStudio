@@ -129,7 +129,11 @@ async def submit(request: Request, project: Project, sha: StructureId, data: Run
     row = structure(q.db, project, sha)
     payload = json.dumps({"pdb": row["pdb"], "seed": data.seed}, separators=(",", ":"))
     key = "\0project:" + digest(json.dumps([project, sha, data.request_id]))
-    jid = q.submit(payload, key, (project, sha, data.origin, row["selection"], row["revision"]))
+    def capture(db):
+        current = structure(db, project, sha)
+        return (project, sha, data.origin, current["selection"], current["revision"])
+
+    jid = q.submit(payload, key, capture)
     for worker in request.app.state.workers:
         worker.wake.set()
     return {"job_id": jid}

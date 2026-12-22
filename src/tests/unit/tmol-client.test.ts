@@ -12,6 +12,7 @@ import {
   type TmolResponseLike,
 } from '@/tmol/client';
 import { sha256Hex } from '@/tmol/sha256';
+import { bindWorkspace } from '@/tmol/workspace';
 import type { TmolTask } from '@/tmol/types';
 
 /**
@@ -85,6 +86,7 @@ function statusBody(state: string, extra: Record<string, unknown> = {}) {
 }
 
 afterEach(() => {
+  bindWorkspace(undefined);
   setTmolFetch(null);
   vi.restoreAllMocks();
 });
@@ -209,6 +211,20 @@ describe('TmolClient', () => {
     expect(calls.some((call) => call.url.endsWith('/v1/jobs/job-1/cancel'))).toBe(true);
   });
 
+  it('cancels the remote job when the pending poll aborts', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-1' });
+      if (call.url.endsWith('/cancel')) return jsonResponse({ ok: true });
+      controller.abort();
+      throw new Error('poll aborted');
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    await expect(client.execute(TASK, { signal: controller.signal })).rejects.toBeInstanceOf(TmolCancelledError);
+    expect(calls.some(call => call.url.endsWith('/job-1/cancel'))).toBe(true);
+  });
+
   it('keeps polling a running job and reports progress', async () => {
     let polls = 0;
     const { fetchImpl } = fakeFetch((call) => {
@@ -259,4 +275,14 @@ describe('TmolClient', () => {
     await client.capabilities();
     expect(fallback).not.toHaveBeenCalled();
   });
+});
+
+// Workspace provenance is flushed before sending the legacy score request.
+it('flushes workspace selection before submitting', async () => {
+  const order: string[] = [];
+  const { fetchImpl } = fakeFetch(() => { order.push('submit'); return jsonResponse({ job_id: 'job-1' }); });
+  bindWorkspace({ project: 'p', sha: await sha256Hex(TASK.pdb as string), provider: 'http://tmol.test', origin: 'view', flush: async () => { order.push('flush'); } });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  await client.submit(TASK, 'request-1');
+  expect(order).toEqual(['flush', 'submit']);
 });

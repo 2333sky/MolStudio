@@ -1,5 +1,7 @@
 # TMol 工具（左工具轨扩展）
 
+> 集成路线及文件级迁移计划见[MolBridge 迁移计划](molbridge-migration.md)。本阶段仍受当前后端协议限制，不将构件校验等同于原生计算验收。
+
 > 独立 Score 服务、嵌入 SDK 与 MCP 实测步骤见 [Score v1](../services/tmol/README.md)。下文记录 PR #11 的兼容客户端，编辑操作需要另行支持。
 
 

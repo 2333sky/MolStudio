@@ -35,6 +35,14 @@ async function api<T>(url: string, method = 'GET', data?: unknown): Promise<T> {
 
 const signature = (keys: string[]) => JSON.stringify([...keys].sort());
 
+export const CONFLICT =
+  'The shared selection changed while you were editing; your selection was kept. ' +
+  'Choose "keep mine" to share it, or "take shared" to adopt the shared selection.';
+
+export const CONFLICT_SCORE =
+  'The shared selection changed while you were editing; resolve the conflict before scoring, ' +
+  'so the job records the selection you mean.';
+
 export async function projectId(cwd: string) {
   if (!cwd.trim()) throw new Error('Missing pi-science workspace');
   return 'pi-' + await sha256Hex(cwd);
@@ -48,6 +56,7 @@ export async function openWorkspace(options: {
   provider?: string;
   onState?: (state: Snapshot) => void;
   onError?: (error: string) => void;
+  onConflict?: (conflict: boolean) => void;
 }) {
   const { project, structure } = options;
   if (!/^[a-zA-Z0-9_-]{1,96}$/.test(project)) throw new Error('Invalid project');
@@ -62,11 +71,14 @@ export async function openWorkspace(options: {
   if (!initial.pdb || await sha256Hex(initial.pdb) !== sha) throw new Error('Structure digest mismatch');
   const studio = await createMolStudio({ container: options.container, url: options.url, tmol: { provider } });
   try {
-    studio.bindWorkspace({ project, sha, origin, provider });
+    // The studio keeps this object, so the loop below can hand it the flush it
+    // has to run before a workspace score is submitted.
+    const binding = { project, sha, origin, provider, flush: async () => {} };
+    studio.bindWorkspace(binding);
     const loaded = await studio.loadPdb(initial.pdb);
     if (loaded.status !== 'ok') throw new Error(loaded.message);
     delete initial.pdb;
-    return synchronize(studio, path, initial, origin, options.onState, options.onError);
+    return synchronize(studio, path, initial, origin, binding, options.onState, options.onError, options.onConflict);
   } catch (err) {
     studio.dispose();
     throw err;
@@ -74,10 +86,14 @@ export async function openWorkspace(options: {
 }
 
 function synchronize(studio: StudioBridge, path: string, initial: Snapshot, origin: string,
-                     onState?: (s: Snapshot) => void, onError?: (e: string) => void) {
+                     binding: import('./tmol/workspace').Binding,
+                     onState?: (s: Snapshot) => void, onError?: (e: string) => void,
+                     onConflict?: (conflict: boolean) => void) {
   const id = studio.view().objects[0].id;
   let revision = initial.revision;
   let baseline = signature(studio.selection(id, initial.selection));
+  let seen = baseline;
+  let generation = 0;
   let disposed = false;
   let applied = '';
   let conflict = false;
@@ -85,49 +101,87 @@ function synchronize(studio: StudioBridge, path: string, initial: Snapshot, orig
   let lastState = '';
   let dirty = false;
   let applying = false;
+  let latest = initial;
   const publish = (s: Snapshot) => {
     const json = JSON.stringify(s);
     if (lastState !== json) { lastState = json; onState?.(s); }
   };
   publish(initial);
 
+  /**
+   * Reads the local selection and counts an edit whenever it differs from the
+   * value this loop last accounted for. Comparing generations across an await
+   * therefore also catches an edit that was made and undone again while the
+   * provider was answering, which comparing values alone cannot see.
+   */
+  const observe = () => {
+    const now = signature(studio.selection(id));
+    if (now !== seen) { seen = now; generation += 1; }
+    return now;
+  };
+  const setConflict = (next: boolean) => {
+    if (conflict === next) return;
+    conflict = next;
+    onConflict?.(next);
+  };
+  const adopt = (state: Snapshot) => {
+    applying = true;
+    try {
+      baseline = signature(studio.selection(id, state.selection));
+      seen = baseline;
+      revision = state.revision;
+      setConflict(false);
+    } finally { applying = false; }
+  };
+
   async function sync() {
     if (disposed) return;
-    const selection = studio.selection(id);
-    if (signature(selection) !== baseline && !conflict) {
+    const draft = observe();
+    const before = generation;
+    let stale = false;
+    if (draft !== baseline && !conflict) {
       try {
         const written = await api<{ revision: number }>(path + '/selection', 'PUT', {
-          revision, origin, keys: selection,
+          revision, origin, keys: studio.selection(id),
         });
         revision = written.revision;
-        baseline = signature(selection);
+        baseline = draft;
       } catch (e) {
         if (!(e instanceof ResponseError && e.status === 409)) throw e;
-        conflict = true;
-        onError?.('Selection changed elsewhere. Restored the shared selection.');
+        stale = true;
       }
     }
     if (disposed) return;
     const state = await api<Snapshot>(path);
     if (disposed) return;
-    // A local edit may have arrived while this GET was in flight.
-    if (conflict || (state.revision > revision && signature(studio.selection(id)) === baseline)) {
-      applying = true;
-      try {
-        baseline = signature(studio.selection(id, state.selection));
-        revision = state.revision;
-        conflict = false;
-      } finally { applying = false; }
+    latest = state;
+    const after = observe();
+    const moved = generation !== before;
+    const remote = signature(state.selection);
+    if (after === remote) {
+      // The view already shows what the provider reports, so nothing local can
+      // be lost by recording the shared revision.
+      baseline = remote;
+      revision = state.revision;
+      setConflict(false);
+    } else if (stale || conflict) {
+      // The write lost the race while the view holds a selection this loop has
+      // not written. Keep the draft and let the user resolve it explicitly
+      // instead of applying the snapshot over a newer edit.
+      if (stale && !conflict) onError?.(CONFLICT);
+      setConflict(true);
+    } else if (!moved && after === baseline && state.revision > revision) {
+      adopt(state);
     }
     publish(state);
-    const latest = state.jobs.find(job => job.state === 'succeeded');
+    const latestJob = state.jobs.find(job => job.state === 'succeeded');
     const score = studio.scoreState(id);
-    if (latest && latest.job_id !== applied && !score.busy) {
-      if (score.attached !== latest.job_id) {
-        const result = await studio.attachScore(latest.job_id);
+    if (latestJob && latestJob.job_id !== applied && !score.busy) {
+      if (score.attached !== latestJob.job_id) {
+        const result = await studio.attachScore(latestJob.job_id);
         if (result.status !== 'ok') throw new Error(result.message);
       }
-      applied = latest.job_id;
+      applied = latestJob.job_id;
     }
   }
   const flush = () => {
@@ -148,14 +202,50 @@ function synchronize(studio: StudioBridge, path: string, initial: Snapshot, orig
   const unsubscribe = studio.subscribe(() => {
     if (applying || disposed) return;
     try {
-      if (signature(studio.selection(id)) !== baseline) tick();
+      if (observe() !== baseline) tick();
     } catch (error) { onError?.(String(error)); }
   });
   // Do not starve a waiting flush/dispose on a slow provider.
   const timer = window.setInterval(() => { if (!pending) tick(); }, 1000);
+  // A workspace score records the shared selection and revision, so the view's
+  // own selection has to be shared first. A draft that lost a write race stays
+  // local, and scoring it would attribute the job to a selection the viewer
+  // does not hold.
+  binding.flush = async () => {
+    await flush();
+    if (conflict) throw new Error(CONFLICT_SCORE);
+  };
   tick();
   return {
     studio, flush,
+    get conflict() { return conflict; },
+    /** Shares the selection the view holds now at the newest revision read. */
+    async keepLocal() {
+      if (disposed) return;
+      const keys = [...studio.selection(id)];
+      try {
+        const written = await api<{ revision: number }>(path + '/selection', 'PUT', {
+          revision: latest.revision, origin, keys,
+        });
+        revision = written.revision;
+        baseline = signature(keys);
+        setConflict(false);
+      } catch (e) {
+        if (!(e instanceof ResponseError && e.status === 409)) throw e;
+        // Somebody wrote again while the user was deciding; keep the draft.
+        onError?.(CONFLICT);
+      }
+      await flush();
+    },
+    /** Adopts the shared selection, discarding the local draft on request. */
+    async takeShared() {
+      if (disposed) return;
+      const state = await api<Snapshot>(path);
+      if (disposed) return;
+      latest = state;
+      adopt(state);
+      publish(state);
+    },
     async list() {
       const url = path.slice(0, path.lastIndexOf('/structures/'));
       return (await api<{ structures: {name: string; sha: string}[] }>(url)).structures;

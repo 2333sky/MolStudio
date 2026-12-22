@@ -55,6 +55,21 @@ class Queue:
             SELECT id FROM jobs WHERE finished IS NOT NULL AND id NOT IN (SELECT job FROM project_jobs) ORDER BY finished DESC LIMIT -1 OFFSET 128)""")
 
     def submit(self, payload, key, project_job=None):
+        """Enqueue a job, or answer a retry of a key this queue already accepted.
+
+        ``key`` is the caller's idempotency token. A retry that carries it back
+        with the same payload fingerprint returns the original job id and
+        creates nothing, so a lost answer can be recovered by repeating the
+        request. The fingerprint covers the payload only: the provenance row
+        written to ``project_jobs`` belongs to the first submission and is
+        deliberately neither keyed nor fingerprinted, so a retry answers with
+        the original captured snapshot instead of re-attributing that job to a
+        newer selection or origin. A changed payload under a reused key is a
+        different job, and is refused with 409.
+
+        ``project_job`` may be a callable; it is then read inside this
+        transaction, so the provenance is captured together with the job.
+        """
         fingerprint = digest(payload)
         with self.db:
             self.trim()
@@ -71,7 +86,7 @@ class Queue:
             self.db.execute("""INSERT INTO jobs(id,idem,fingerprint,state,payload,created)
                 VALUES(?,?,?,'queued',?,?)""", (jid, key or None, fingerprint, payload, time()))
             if project_job:
-                self.db.execute("INSERT INTO project_jobs VALUES(?,?,?,?,?,?)", (jid, *project_job))
+                self.db.execute("INSERT INTO project_jobs VALUES(?,?,?,?,?,?)", (jid, *(project_job(self.db) if callable(project_job) else project_job)))
             return jid
 
     def claim(self, device):

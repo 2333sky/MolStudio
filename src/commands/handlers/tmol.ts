@@ -132,13 +132,13 @@ function selectionFor(obj: DomainObject, keys: readonly string[]): AtomSelection
   return members;
 }
 
-async function replaceObjectSource(
+async function parseReplacement(
   ctx: CommandContext,
   obj: DomainObject,
   text: string,
   format: 'pdb' | 'mmcif',
-): Promise<DomainObject> {
-  const parsed = await ctx.parseStructure({
+) {
+  return ctx.parseStructure({
     objectId: obj.id,
     name: obj.name,
     format,
@@ -147,16 +147,80 @@ async function replaceObjectSource(
     sourceHash: hashText(text),
     revision: obj.revision + 1,
   });
+}
+
+function commitReplacement(ctx: CommandContext, obj: DomainObject, parsed: { object: DomainObject }) {
   const index = ctx.state.objects.findIndex((candidate) => candidate.id === obj.id);
   if (index < 0) throw new Error(`Object '${obj.name}' disappeared while applying a TMol structure.`);
   ctx.state.objects[index] = parsed.object;
   return parsed.object;
 }
 
+async function replaceObjectSource(
+  ctx: CommandContext,
+  obj: DomainObject,
+  text: string,
+  format: 'pdb' | 'mmcif',
+): Promise<DomainObject> {
+  return commitReplacement(ctx, obj, await parseReplacement(ctx, obj, text, format));
+}
+
+/** Residue identities of an object, in the order the file declares them. */
+function residueIdentities(obj: DomainObject): string[] {
+  const seen: string[] = [];
+  const known = new Set<string>();
+  for (const atom of obj.atoms) {
+    if (known.has(atom.residueKey)) continue;
+    known.add(atom.residueKey);
+    seen.push(atom.residueKey);
+  }
+  return seen;
+}
+
+function residueNames(obj: DomainObject): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const atom of obj.atoms) {
+    if (!names.has(atom.residueKey)) names.set(atom.residueKey, atom.resn);
+  }
+  return names;
+}
+
+/**
+ * The job ran on the structure that was on display when it started. A delete,
+ * a reload or an edit that landed while it ran makes the result belong to a
+ * structure the user is no longer looking at, so it is refused instead of
+ * replacing newer work or filing numbers against the wrong revision.
+ */
+async function assertInputStillOnDisplay(
+  ctx: CommandContext,
+  command: string,
+  obj: DomainObject,
+  digest: string,
+): Promise<void> {
+  const live = ctx.state.objects.find((candidate) => candidate.id === obj.id);
+  if (!live) {
+    throw new Error(`${command}: '${obj.name}' was deleted while the job ran; nothing was changed.`);
+  }
+  if (live.revision !== obj.revision) {
+    throw new Error(
+      `${command}: '${obj.name}' changed while the job ran (revision ${obj.revision} is now ${live.revision}); nothing was changed. Run the job again.`,
+    );
+  }
+  if ((await sha256Hex(structureTextForJob(live))) !== digest) {
+    throw new Error(
+      `${command}: '${obj.name}' was edited while the job ran; nothing was changed. Run the job again.`,
+    );
+  }
+}
+
 /** Captures the input as v1 the first time an object takes part in a job. */
 async function ensureHistory(obj: DomainObject): Promise<TmolRevisionHistory> {
   const existing = useTmolStore.getState().revisions[obj.id];
-  if (existing) return existing;
+  // A history describes the structure it was started from. When the object was
+  // changed outside the tool — reloaded, edited by another command — its
+  // current revision is no longer the text on display, and filing a new result
+  // under it would bind that result to a structure nobody is looking at.
+  if (existing && currentRevision(existing)?.text === obj.sourceText) return existing;
   const format = obj.format === 'mmcif' ? 'mmcif' : 'pdb';
   const text = obj.sourceText;
   const base: NewRevisionInput = {
@@ -351,6 +415,7 @@ async function runAction(
   if (action === 'score' && (obj.format !== 'pdb' || obj.superpose)) {
     throw new Error('Score requires an untransformed PDB input for exact identity mapping.');
   }
+  const inputDigest = await sha256Hex(structureTextForJob(obj));
   const history = await ensureHistory(obj);
   const task = buildTmolTask({
     action,
@@ -407,7 +472,7 @@ async function runAction(
     });
     const hash = outcome.status.result?.inputSha256;
     if (caps?.protocol === 'molstudio.score/1' && !hash) throw new Error('Missing Score input digest');
-    if (hash && hash !== await sha256Hex(obj.sourceText)) throw new Error('Score input mismatch');
+    if (hash && hash !== inputDigest) throw new Error('Score input mismatch');
   } catch (error) {
     useTmolStore.getState().setJob(null);
     if (error instanceof TmolIntegrityError) throw error;
@@ -419,6 +484,7 @@ async function runAction(
 
   const result = outcome.status.result;
   if (!result) throw new Error(`${command}: the job finished without a result payload.`);
+  await assertInputStillOnDisplay(ctx, command, obj, inputDigest);
   const warnings: string[] = [];
   let shownObject = obj;
   let nextHistory: TmolRevisionHistory | null = null;
@@ -433,7 +499,30 @@ async function runAction(
     }
     const { text, sha256 } = await makeClient().artifact(outcome.jobId, artifact.name, artifact.sha256);
     const format = /\.cif$/i.test(artifact.name) ? 'mmcif' : 'pdb';
-    shownObject = await replaceObjectSource(ctx, obj, text, format);
+    const parsed = await parseReplacement(ctx, obj, text, format);
+    // The bytes are the right bytes; they still have to be the right structure.
+    // The artifact may only replace the object it was computed from, so the
+    // residues must be the caller's residues in the caller's order, and every
+    // requested substitution must be the residue that was built.
+    const before = residueIdentities(obj);
+    const after = residueIdentities(parsed.object);
+    if (before.length !== after.length || before.some((identity, index) => identity !== after[index])) {
+      throw new Error(
+        `${command}: the returned structure does not map onto '${obj.name}' (${before.length} residue${before.length === 1 ? '' : 's'} in, ${after.length} out); nothing was changed.`,
+      );
+    }
+    const built = residueNames(parsed.object);
+    for (const substitution of params.substitutions) {
+      const identity = residueColorKey(substitution.chain, substitution.resi);
+      const name = built.get(identity);
+      if (!name || name.toUpperCase() !== substitution.to.toUpperCase()) {
+        throw new Error(
+          `${command}: the returned structure has ${name ?? 'no residue'} at ${substitution.chain}:${substitution.resi}, expected ${substitution.to}; nothing was changed.`,
+        );
+      }
+    }
+    await assertInputStillOnDisplay(ctx, command, obj, inputDigest);
+    shownObject = commitReplacement(ctx, obj, parsed);
     // Committed to the tool history only once the whole command succeeds, so a
     // later failure rolls the domain back without leaving a phantom revision.
     nextHistory = appendRevision(history, {

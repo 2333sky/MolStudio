@@ -7,6 +7,12 @@ export interface Workspace {
   list(): Promise<Entry[]>;
   dispose(): Promise<void>;
   flush(): Promise<void>;
+  /** True while a local selection lost a write race and the user has not decided. */
+  readonly conflict: boolean;
+  /** Shares the selection the view holds now at the newest revision read. */
+  keepLocal(): Promise<void>;
+  /** Adopts the shared selection, discarding the local draft. */
+  takeShared(): Promise<void>;
   studio: {
     view(): { objects: { id: string }[] };
     score(id: string): Promise<Outcome>;
@@ -23,4 +29,5 @@ export function openWorkspace(options: {
   structure: { name: string; pdb: string } | { sha: string };
   onState(state: Snapshot): void;
   onError(message: string): void;
+  onConflict?(conflict: boolean): void;
 }): Promise<Workspace>;
