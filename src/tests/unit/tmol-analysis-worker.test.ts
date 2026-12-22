@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runAnalysisRequest, type TmolAnalysisRequest } from '@/tmol/analysis';
 import {
+  ANALYSIS_TIMEOUT_MS,
+  analysisPendingCount,
   analysisWorkerActive,
   requestAnalysis,
   setAnalysisWorker,
@@ -40,7 +42,7 @@ const REQUEST: TmolAnalysisRequest = {
   range: null,
 };
 
-type Behaviour = 'answer' | 'throw' | 'error';
+type Behaviour = 'answer' | 'throw' | 'error' | 'empty' | 'silent';
 
 interface FakeWorker {
   worker: AnalysisWorkerLike;
@@ -63,6 +65,13 @@ function fakeWorker(behaviour: Behaviour = 'answer'): FakeWorker {
         queueMicrotask(() => worker.onerror?.(new Error('worker died')));
         return;
       }
+      // A reply that carries the id and no response at all.
+      if (behaviour === 'empty') {
+        queueMicrotask(() => worker.onmessage?.({ data: { id } }));
+        return;
+      }
+      // A worker that takes the request and never answers it.
+      if (behaviour === 'silent') return;
       queueMicrotask(() => worker.onmessage?.({ data: { id, response: runAnalysisRequest(request) } }));
     },
     terminate() {
@@ -134,5 +143,36 @@ describe('analysis client', () => {
     const response = await requestAnalysis({ result: null, other: null, range: null });
 
     expect(response).toEqual({ view: null, comparison: null });
+  });
+
+  it('fails a reply that carries no response, and stops waiting for it', async () => {
+    setAnalysisWorker(fakeWorker('empty').worker);
+
+    const outcome = await requestAnalysis(REQUEST).then(
+      () => 'resolved',
+      (error: Error) => error.message,
+    );
+
+    // Answering it as "nothing to show" would pin the panel on "Building…".
+    expect(outcome).toMatch(/without a result/);
+    expect(analysisPendingCount()).toBe(0);
+  });
+
+  it('fails a request the worker never answers, and stops waiting for it', async () => {
+    setAnalysisWorker(fakeWorker('silent').worker);
+    vi.useFakeTimers();
+    try {
+      const outcome = requestAnalysis(REQUEST).then(
+        () => 'resolved',
+        (error: Error) => error.message,
+      );
+
+      vi.advanceTimersByTime(ANALYSIS_TIMEOUT_MS);
+
+      expect(await outcome).toMatch(/did not answer within/);
+      expect(analysisPendingCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
