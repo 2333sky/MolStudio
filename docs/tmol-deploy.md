@@ -67,6 +67,8 @@ sudo journalctl -u molstudio-tmol -n 60 --no-pager
 |TMOL_TIMEOUT_S|600|单次原生调用秒数。超时杀掉 Worker 并拉起新进程，不含排队时间|
 |TMOL_RECYCLE|100|每个进程完成指定次数真实计算后回收，缓存命中不计数|
 |TMOL_RETENTION_S|604800|普通非项目任务的保留上限，另有最近 128 条终态记录的数量限制|
+|TMOL_PROJECT_STRUCTURES|64|单个项目可保存的结构数上限，超出返回 429。同一 sha 重复上传仍幂等|
+|TMOL_PROJECT_HISTORY|100|每个（项目，结构）保留的已完成 Score 结果数，超出的旧结果随队列过期释放|
 |TMOL_CACHE_S|3600|从原始成功时间起算的复用窗口，受记录保留限制。0 禁止读取缓存，不清除历史|
 |TMOL_CACHE_NAMESPACE|default|部署模板为 lab-v1。更换驱动、硬件、依赖或计算策略后更改此值使旧缓存失效|
 |OMP_NUM_THREADS|由运行环境决定|模板每个进程 2 线程，按实际 CPU 和并发测试调整|
