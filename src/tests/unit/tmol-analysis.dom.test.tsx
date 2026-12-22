@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAnalysisWorker, type AnalysisWorkerLike } from '@/tmol/analysisClient';
 import { resultKey, resetTmolStore, useTmolStore } from '@/tmol/store';
 import type { TmolJobResult, TmolResidueScore } from '@/tmol/types';
 import TmolAnalysis from '@/components/tmol/TmolAnalysis';
@@ -99,6 +100,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setAnalysisWorker(null);
   resetTmolStore();
 });
 
@@ -179,6 +181,43 @@ describe('TMol analysis panel', () => {
 
     fireEvent.pointerOut(bar);
     expect(mocks.highlightResidues).toHaveBeenLastCalledWith(null);
+  });
+
+  it('clears the highlight when the panel closes mid-hover', async () => {
+    const { unmount } = show();
+    await screen.findByTestId('tmol-energy-chart');
+    const bar = document.querySelector<SVGRectElement>('[data-testid="tmol-energy-chart"] [data-index="1"]');
+    if (!bar) throw new Error('no energy bar');
+
+    fireEvent.pointerOver(bar);
+    expect(mocks.highlightResidues).toHaveBeenLastCalledWith([
+      { objectId: 'obj', chain: 'A', resi: '2' },
+    ]);
+
+    unmount();
+
+    // The highlight is session state, so a closed panel must not leave the
+    // residue lit in the structure.
+    expect(mocks.highlightResidues).toHaveBeenLastCalledWith(null);
+  });
+
+  it('reports a worker that answers nothing instead of waiting for ever', async () => {
+    const silent: AnalysisWorkerLike = {
+      onmessage: null,
+      onerror: null,
+      postMessage(message) {
+        const { id } = message as { id: number };
+        queueMicrotask(() => silent.onmessage?.({ data: { id } }));
+      },
+      terminate() {},
+    };
+    setAnalysisWorker(silent);
+
+    show();
+
+    const alert = await screen.findByTestId('tmol-analysis-error');
+    expect(alert.textContent).toContain('without a result');
+    expect(screen.queryByTestId('tmol-analysis-pending')).toBeNull();
   });
 
   it('highlights both residues of a hovered pair', async () => {

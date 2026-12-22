@@ -20,6 +20,8 @@ export interface AnalysisWorkerLike {
 interface PendingRequest {
   request: TmolAnalysisRequest;
   resolve(response: TmolAnalysisResponse): void;
+  reject(reason: Error): void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 let worker: AnalysisWorkerLike | null = null;
@@ -27,9 +29,13 @@ let workerUnavailable = false;
 let nextId = 1;
 const pending = new Map<number, PendingRequest>();
 
+/** How long a worker has to answer before the request is failed. */
+export const ANALYSIS_TIMEOUT_MS = 30_000;
+
 function answerInline(): void {
   for (const [id, entry] of [...pending]) {
     pending.delete(id);
+    clearTimeout(entry.timer);
     entry.resolve(runAnalysisRequest(entry.request));
   }
 }
@@ -41,7 +47,15 @@ function attach(candidate: AnalysisWorkerLike): AnalysisWorkerLike {
     const entry = pending.get(data.id);
     if (!entry) return;
     pending.delete(data.id);
-    entry.resolve(data.response ?? { view: null, comparison: null });
+    clearTimeout(entry.timer);
+    // A reply that carries no response is a failed request, not an empty
+    // analysis: answering it as "nothing to show" would pin the panel on
+    // "Building analysis…" for good.
+    if (!data.response) {
+      entry.reject(new Error('The analysis worker answered without a result.'));
+      return;
+    }
+    entry.resolve(data.response);
   };
   candidate.onerror = () => {
     // A broken worker must not strand a panel: answer what is waiting inline
@@ -78,17 +92,26 @@ function ensureWorker(): AnalysisWorkerLike | null {
   return worker;
 }
 
-/** One analysis pass; resolves with the views, never rejects. */
+/**
+ * One analysis pass. Rejects when a worker answers without a result or does
+ * not answer at all, so a caller can show the failure instead of waiting.
+ */
 export function requestAnalysis(request: TmolAnalysisRequest): Promise<TmolAnalysisResponse> {
   const active = ensureWorker();
   if (!active) return Promise.resolve(runAnalysisRequest(request));
   const id = nextId++;
-  return new Promise((resolve) => {
-    pending.set(id, { request, resolve });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      // A request the worker never answers must not stay in `pending` for ever.
+      if (!pending.delete(id)) return;
+      reject(new Error(`The analysis worker did not answer within ${ANALYSIS_TIMEOUT_MS} ms.`));
+    }, ANALYSIS_TIMEOUT_MS);
+    pending.set(id, { request, resolve, reject, timer });
     try {
       active.postMessage({ id, request });
     } catch {
       pending.delete(id);
+      clearTimeout(timer);
       resolve(runAnalysisRequest(request));
     }
   });
@@ -105,4 +128,9 @@ export function setAnalysisWorker(next: AnalysisWorkerLike | null): void {
 /** Whether requests currently go to a worker. */
 export function analysisWorkerActive(): boolean {
   return worker !== null;
+}
+
+/** Test seam: how many requests are still waiting for the worker. */
+export function analysisPendingCount(): number {
+  return pending.size;
 }

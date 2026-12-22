@@ -846,3 +846,131 @@ describe('tmol results per revision', () => {
     );
   });
 });
+
+describe('tmol batch', () => {
+  /** A provider that answers one batch job and digests what it was sent. */
+  function batchBackend(mutate?: (digests: string[]) => void): TmolFetch {
+    let task: { inputs: { structure: string }[] } | null = null;
+    return async (url, init) => {
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/v1/capabilities')) {
+        return json({
+          protocol: 'molstudio.compute/1',
+          version: '1.1.0',
+          operations: ['tmol.score', 'tmol.gradients', 'tmol.batch'],
+          tmol_device: 'cpu',
+          ready: true,
+          formats: ['pdb', 'cif'],
+          max_residues: 1024,
+          max_atoms: 10000,
+          max_batch: 16,
+        });
+      }
+      if (url.endsWith('/v1/inspect')) {
+        return json({ ok: true, atom_count: 4, residue_count: 2, chains: ['A'], identity: 'auth' });
+      }
+      if (method === 'POST' && url.endsWith('/v1/jobs')) {
+        task = JSON.parse(init?.body ?? '{}');
+        return json({ job_id: 'job-1' });
+      }
+      if (url.includes('/v1/jobs/job-1')) {
+        const inputs = task?.inputs ?? [];
+        const digests: string[] = [];
+        for (const input of inputs) digests.push(await sha256Hex(input.structure));
+        mutate?.(digests);
+        return json({
+          job_id: 'job-1',
+          state: 'succeeded',
+          result: {
+            operation: 'tmol.batch',
+            batch_operation: 'tmol.score',
+            seed: 1,
+            inputs_sha256: digests,
+            results: inputs.map((_input, index) => ({
+              index,
+              ok: true,
+              error: null,
+              result: SCORE_RESULT,
+            })),
+          },
+        });
+      }
+      throw new Error(`unexpected request ${method} ${url}`);
+    };
+  }
+
+  it('files nothing when a later input of the batch does not verify', async () => {
+    // The provider answers a digest for the second input that never left the app.
+    setTmolFetch(batchBackend((digests) => (digests[1] = 'f'.repeat(64))));
+    useTmolStore.getState().setBackendUrl('http://tmol.test');
+    const state = emptyDomain();
+    state.objects.push(makeObject(SOURCE, 'obj', '1ubq'), makeObject(EDITED, 'obj2', '1hsg'));
+    const { ctx } = makeCtx(state);
+
+    await expect(run(ctx, ['batch', '1ubq', '1hsg'])).rejects.toThrow(/ran on a different structure/);
+
+    // The command errored and added no table, so it must not have filed the
+    // result of the input that did verify either.
+    expect(state.results).toHaveLength(0);
+    expect(useTmolStore.getState().scores).toEqual({});
+    expect(useTmolStore.getState().results).toEqual({});
+    expect(useTmolStore.getState().job).toBeNull();
+  });
+
+  it('files every result once the whole batch verified', async () => {
+    setTmolFetch(batchBackend());
+    useTmolStore.getState().setBackendUrl('http://tmol.test');
+    const state = emptyDomain();
+    state.objects.push(makeObject(SOURCE, 'obj', '1ubq'), makeObject(EDITED, 'obj2', '1hsg'));
+    const { ctx } = makeCtx(state);
+
+    const outcome = await run(ctx, ['batch', '1ubq', '1hsg']);
+
+    expect(outcome?.status).toBe('ok');
+    expect(state.results.at(-1)?.title).toBe('TMol batch score');
+    expect(useTmolStore.getState().scores.obj?.totalScore).toBe(-12.5);
+    expect(useTmolStore.getState().scores.obj2?.totalScore).toBe(-12.5);
+  });
+});
+
+describe('the job guard', () => {
+  it('is held until the command has finished committing', async () => {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.repack',
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    // The replacement is parsed after the artifact was downloaded, so the
+    // command is still committing when this runs.
+    const parse = ctx.parseStructure;
+    let guardWhileCommitting: unknown = 'unset';
+    let refused = false;
+    ctx.parseStructure = async (params) => {
+      guardWhileCommitting = useTmolStore.getState().job;
+      try {
+        await run(ctx, ['score', '1ubq']);
+      } catch (error) {
+        refused = /Another TMol job is active/.test(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+      return parse(params);
+    };
+
+    const outcome = await run(ctx, ['repack', '1ubq', 'residues=[A:1]']);
+
+    expect(outcome?.status).toBe('ok');
+    expect(guardWhileCommitting).not.toBeNull();
+    expect(guardWhileCommitting).not.toBe('unset');
+    expect(refused).toBe(true);
+    // Released again once the command is done.
+    expect(useTmolStore.getState().job).toBeNull();
+  });
+});

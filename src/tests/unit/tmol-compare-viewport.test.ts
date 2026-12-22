@@ -115,6 +115,61 @@ class FakeViewer implements ViewerPort {
 
 const CONTAINER = { tagName: 'DIV' } as unknown as HTMLElement;
 
+/** The class the adapter adds on mount and removes at the very end of a teardown. */
+const HOST_CLASS = 'molstudio-viewport-host';
+
+/** A container that only tracks the host class the adapter toggles on it. */
+function hostContainer() {
+  const classes = new Set<string>();
+  const container = {
+    tagName: 'DIV',
+    classList: {
+      add: (name: string) => void classes.add(name),
+      remove: (name: string) => void classes.delete(name),
+      contains: (name: string) => classes.has(name),
+    },
+  } as unknown as HTMLElement;
+  return { container, hasHostClass: () => classes.has(HOST_CLASS) };
+}
+
+/**
+ * A viewer that tears down the way the adapter does: the host class of the
+ * container goes last, after the awaits, so a teardown that lands after the
+ * next mount strips the CSS of the viewport that is on display.
+ */
+class HostViewer extends FakeViewer {
+  readonly events: string[];
+  readonly label: string;
+  /** Resolves once this viewer is on the container. */
+  readonly whenMounted: Promise<void>;
+  private announceMounted: () => void = () => {};
+
+  constructor(events: string[], label: string) {
+    super();
+    this.events = events;
+    this.label = label;
+    this.whenMounted = new Promise<void>((resolve) => {
+      this.announceMounted = resolve;
+    });
+  }
+
+  async mount(container: HTMLElement, callbacks: ViewerCallbacks): Promise<void> {
+    await super.mount(container, callbacks);
+    container.classList.add(HOST_CLASS);
+    this.events.push(`mount:${this.label}`);
+    this.announceMounted();
+  }
+
+  async unmount(): Promise<void> {
+    // The plugin, the React root and the DOM nodes go first; the container is
+    // only touched once they are gone.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    this.mounted?.classList.remove(HOST_CLASS);
+    this.events.push(`teardown:${this.label}`);
+    await super.unmount();
+  }
+}
+
 function request(overrides: Partial<Parameters<CompareViewport['open']>[1]> = {}) {
   return {
     name: 'Repack v2',
@@ -202,5 +257,64 @@ describe('comparison viewport', () => {
 
     expect(viewer.unmounts).toBe(1);
     expect(controller.isOpen()).toBe(false);
+  });
+
+  it('keeps the second of two opens on one container after the first teardown lands', async () => {
+    const host = hostContainer();
+    const events: string[] = [];
+    const first = new HostViewer(events, 'first');
+    const second = new HostViewer(events, 'second');
+    let created = 0;
+    const controller = new CompareViewport(async () => (created++ === 0 ? first : second));
+
+    await controller.open(host.container, request({ name: 'Repack v2' }));
+    // The panel tears the viewport down without waiting for it and opens the
+    // next revision on the same container straight away.
+    const closing = controller.close();
+    const opening = controller.open(host.container, request({ name: 'Minimize v3' }));
+    await Promise.all([closing, opening]);
+
+    // The teardown of the first viewport never lands after the second mount,
+    // so the viewport on display keeps the host CSS the adapter gave it.
+    expect(events).toEqual(['mount:first', 'teardown:first', 'mount:second']);
+    expect(host.hasHostClass()).toBe(true);
+    expect(second.mounted).toBe(host.container);
+    expect(second.loads[0].params.name).toBe('Minimize v3');
+    expect(first.unmounts).toBe(1);
+    expect(second.unmounts).toBe(0);
+    expect(controller.isOpen()).toBe(true);
+  });
+
+  it('tears a superseded open down exactly once', async () => {
+    const host = hostContainer();
+    const events: string[] = [];
+    const first = new HostViewer(events, 'first');
+    const second = new HostViewer(events, 'second');
+    let created = 0;
+    const controller = new CompareViewport(async () => (created++ === 0 ? first : second));
+
+    // The first open is still loading when the second one supersedes it.
+    let releaseLoad: () => void = () => {};
+    const loading = new Promise<void>((resolve) => {
+      releaseLoad = resolve;
+    });
+    const load = first.loadObject.bind(first);
+    first.loadObject = async (objectId, params) => {
+      await loading;
+      return load(objectId, params);
+    };
+
+    const opening = controller.open(host.container, request({ name: 'Repack v2' }));
+    await first.whenMounted;
+    const superseded = controller.open(host.container, request({ name: 'Minimize v3' }));
+    releaseLoad();
+    await Promise.all([opening, superseded]);
+
+    // A second teardown of the same viewer would land on the container the
+    // second viewport is on.
+    expect(first.unmounts).toBe(1);
+    expect(events).toEqual(['mount:first', 'teardown:first', 'mount:second']);
+    expect(host.hasHostClass()).toBe(true);
+    expect(controller.isOpen()).toBe(true);
   });
 });

@@ -736,36 +736,76 @@ export class TmolClient {
    * Downloads one artifact and verifies it against the digest the backend
    * reported. Throws `TmolIntegrityError` instead of returning unverifiable
    * bytes, so callers can never display an unverified structure.
+   *
+   * A download is a request like any other: it honours the caller's signal (a
+   * cancelled job must not leave an edit waiting on a stalled body) and it
+   * gives up after the configured timeout.
    */
   async artifact(
     jobId: string,
     name: string,
     expectedSha256: string,
+    signal?: AbortSignal,
   ): Promise<{ text: string; sha256: string }> {
+    // A call whose signal is already aborted must not reach the backend.
+    if (signal?.aborted) throw new TmolCancelledError();
     const url = joinUrl(this.baseUrl, `/v1/jobs/${encodeURIComponent(jobId)}/artifacts/${encodeURIComponent(name)}`);
-    let response: TmolResponseLike;
-    try {
-      response = await this.fetchImpl(url, { method: 'GET', headers: { ...this.extraHeaders } });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new TmolError(`Could not download artifact '${name}': ${reason}`);
-    }
-    if (!response.ok) {
-      throw new TmolHttpError(
-        `Could not download artifact '${name}' (HTTP ${response.status}).`,
-        response.status,
-      );
-    }
+    const controller = this.timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), this.timeoutMs) : null;
+    const onAbort = () => controller?.abort();
+    signal?.addEventListener('abort', onAbort);
+
     let bytes: Uint8Array;
     let text: string;
-    if (typeof response.arrayBuffer === 'function') {
-      const buffer = await response.arrayBuffer();
-      bytes = new Uint8Array(buffer);
-      text = new TextDecoder().decode(bytes);
-    } else {
-      text = await response.text();
-      bytes = new TextEncoder().encode(text);
+    try {
+      let response: TmolResponseLike;
+      try {
+        response = await this.fetchImpl(url, {
+          method: 'GET',
+          headers: { ...this.extraHeaders },
+          ...(controller ? { signal: controller.signal } : signal ? { signal } : {}),
+        });
+      } catch (error) {
+        if (signal?.aborted) throw new TmolCancelledError();
+        const reason = controller?.signal.aborted
+          ? `the download timed out after ${this.timeoutMs} ms`
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        throw new TmolError(`Could not download artifact '${name}': ${reason}`);
+      }
+      if (!response.ok) {
+        throw new TmolHttpError(
+          `Could not download artifact '${name}' (HTTP ${response.status}).`,
+          response.status,
+        );
+      }
+      // The body is where a download stalls, so it is read under the same
+      // clock and the same signal as the request itself.
+      if (typeof response.arrayBuffer === 'function') {
+        const buffer = await response.arrayBuffer();
+        bytes = new Uint8Array(buffer);
+        text = new TextDecoder().decode(bytes);
+      } else {
+        text = await response.text();
+        bytes = new TextEncoder().encode(text);
+      }
+    } catch (error) {
+      if (signal?.aborted) throw new TmolCancelledError();
+      // A refusal the client already worded (HTTP status, unreachable backend)
+      // keeps its own message.
+      if (error instanceof TmolError) throw error;
+      const reason = controller?.signal.aborted
+        ? `the download timed out after ${this.timeoutMs} ms`
+        : error instanceof Error
+          ? error.message
+          : String(error);
+      throw new TmolError(`Could not download artifact '${name}': ${reason}`);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
+
     const digest = await sha256Hex(bytes);
     if (!digestsMatch(digest, expectedSha256)) {
       throw new TmolIntegrityError(name, expectedSha256, digest);

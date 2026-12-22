@@ -71,6 +71,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
   const baseRevision = snapshot?.revisionIndex ?? revisionIndex;
 
   const [analysis, setAnalysis] = useState<TmolAnalysisResponse | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [comparePage, setComparePage] = useState(1);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -156,13 +157,30 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
   useEffect(() => {
     let cancelled = false;
     setAnalysis(null);
-    void requestAnalysis({ result, other, range, mode }).then((response) => {
-      if (!cancelled) setAnalysis(response);
-    });
+    setAnalysisError(null);
+    void requestAnalysis({ result, other, range, mode }).then(
+      (response) => {
+        if (!cancelled) setAnalysis(response);
+      },
+      (cause: unknown) => {
+        // A worker that answers nothing (or never answers) must not leave the
+        // panel on "Building analysis…" for good.
+        if (!cancelled) setAnalysisError(cause instanceof Error ? cause.message : String(cause));
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [result, other, range, mode]);
+
+  useEffect(
+    () => () => {
+      // The highlight lives in the session, so a panel closed mid-hover must
+      // not leave the residue lit in the structure.
+      studioApi.highlightResidues?.(null);
+    },
+    [],
+  );
 
   useEffect(() => {
     setRangeDraft(range === null ? '' : String(range));
@@ -185,9 +203,15 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
     return (
       <section className="ms-tmol__section" data-testid="tmol-analysis">
         <span className="ms-field__label">Analysis</span>
-        <p className="ms-hint" data-testid="tmol-analysis-pending">
-          Building analysis…
-        </p>
+        {analysisError ? (
+          <p className="ms-error-text" role="alert" data-testid="tmol-analysis-error">
+            {analysisError}
+          </p>
+        ) : (
+          <p className="ms-hint" data-testid="tmol-analysis-pending">
+            Building analysis…
+          </p>
+        )}
         {compareControls}
       </section>
     );

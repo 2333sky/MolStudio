@@ -496,6 +496,50 @@ describe('TmolClient', () => {
     );
   });
 
+  it('aborts an artifact download when the caller cancels', async () => {
+    let requests = 0;
+    const fetchImpl: TmolFetch = (_url, init) => {
+      requests += 1;
+      // A download that never arrives, exactly like a stalled backend.
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('The operation was aborted.')));
+      });
+    };
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    const controller = new AbortController();
+
+    const download = client.artifact('job-1', 'final.pdb', 'a'.repeat(64), controller.signal);
+    controller.abort();
+
+    await expect(download).rejects.toBeInstanceOf(TmolCancelledError);
+
+    // A call whose signal is already aborted never reaches the backend.
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(
+      client.artifact('job-1', 'final.pdb', 'a'.repeat(64), cancelled.signal),
+    ).rejects.toBeInstanceOf(TmolCancelledError);
+    expect(requests).toBe(1);
+  });
+
+  it('gives up on an artifact download that stalls', async () => {
+    const fetchImpl: TmolFetch = async (_url, init) => ({
+      ok: true,
+      status: 200,
+      text: async () => '',
+      // The body is where a download stalls; it must be under the same clock.
+      arrayBuffer: () =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('The operation was aborted.')));
+        }),
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl, timeoutMs: 5 });
+
+    await expect(client.artifact('job-1', 'final.pdb', 'a'.repeat(64))).rejects.toThrow(
+      /Could not download artifact 'final\.pdb': the download timed out after 5 ms/,
+    );
+  });
+
   it('uses the injected fetch over the module default', async () => {
     const fallback = vi.fn();
     setTmolFetch(fallback as unknown as TmolFetch);

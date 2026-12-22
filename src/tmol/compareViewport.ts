@@ -45,6 +45,14 @@ export class CompareViewport {
   private viewer: ViewerPort | null = null;
   /** Bumped by every open and close, so stale work can tell it was superseded. */
   private sequence = 0;
+  /** Viewers already handed to teardown; one is never unmounted twice. */
+  private readonly released = new WeakSet<ViewerPort>();
+  /**
+   * Every teardown in order. The adapter removes the host class and clears the
+   * background of the container only after several awaits, so a mount that
+   * starts while a teardown is still landing loses its host CSS.
+   */
+  private teardown: Promise<void> = Promise.resolve();
 
   constructor(private readonly createViewer: CompareViewerFactory = defaultViewerFactory) {}
 
@@ -60,7 +68,7 @@ export class CompareViewport {
 
     const viewer = await this.createViewer();
     if (token !== this.sequence) {
-      await safeUnmount(viewer);
+      await this.release(viewer);
       return;
     }
     this.viewer = viewer;
@@ -75,7 +83,7 @@ export class CompareViewport {
         onError: (message) => request.onError?.(message),
       });
       if (token !== this.sequence) {
-        await safeUnmount(viewer);
+        await this.release(viewer);
         return;
       }
       const loaded = await viewer.loadObject(COMPARE_OBJECT_ID, {
@@ -84,7 +92,7 @@ export class CompareViewport {
         sourceText: request.sourceText,
       });
       if (token !== this.sequence) {
-        await safeUnmount(viewer);
+        await this.release(viewer);
         return;
       }
       const table = finalizeAtoms(COMPARE_OBJECT_ID, loaded.rawAtoms, loaded.bonds ?? []);
@@ -119,7 +127,21 @@ export class CompareViewport {
   private async closeViewer(): Promise<void> {
     const viewer = this.viewer;
     this.viewer = null;
-    if (viewer) await safeUnmount(viewer);
+    // Even with nothing of its own to close, a teardown an earlier call started
+    // may still be landing on the container: nothing may mount until it is done.
+    await (viewer ? this.release(viewer) : this.teardown);
+  }
+
+  /** Tears one viewer down once, behind every teardown already in flight. */
+  private release(viewer: ViewerPort): Promise<void> {
+    if (this.released.has(viewer)) return Promise.resolve();
+    this.released.add(viewer);
+    const queued = this.teardown.then(() => safeUnmount(viewer));
+    this.teardown = queued.then(
+      () => undefined,
+      () => undefined,
+    );
+    return queued;
   }
 }
 
