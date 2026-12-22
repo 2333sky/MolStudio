@@ -58,6 +58,10 @@ class ProviderTest(unittest.TestCase):
                 self.assertEqual(client.get(url).json()["state"], state)
                 client.post(url + "/cancel").raise_for_status()
                 self.assertEqual(client.get(url).json()["state"], "cancelled")
+            # The long-poll window is a contract shared with the browser client,
+            # which clamps to 30 s; a tighter server bound answered 422.
+            self.assertEqual(client.get(f"/v1/jobs/{ids[0]}?wait_s=30").status_code, 200)
+            self.assertEqual(client.get(f"/v1/jobs/{ids[0]}?wait_s=31").status_code, 422)
 
     def test_recovery_and_lock(self):
         q = Queue(self.root, 60, 2)

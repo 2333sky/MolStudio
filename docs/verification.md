@@ -856,3 +856,37 @@ BUILD_EXIT:0
 - gh-pages 提交 `c6cb399`：`/pr5/` 子路径部署功能构建（`vite build --base=/MolStudio/pr5/`），根路径同步刷新为同一代码；`/pr4/` 历史预览保留。
 - 线上冒烟（curl）：`/MolStudio/`、`/MolStudio/pr5/` 及两者入口 JS/CSS 资产均 HTTP 200。
 - 证据边界：浏览器内验证均在 CI 沙箱真实 Chromium + SwiftShader 完成；线上站点仅做 HTTP 冒烟，未做线上浏览器交互回归。
+
+## PR #12（`feat/embedded-tmol-score`）阶段 1–3 验证记录
+
+> 基线为 PR #11 的 `b3061e3`；本节记录叠加在其上的 5 个提交（`cd019b4` → `6c84199`）以及随后在 `qoder/general-session-ca443b` 上的修复。范围是架构路线图的阶段 1（Score）、阶段 3（Provider）与阶段 5 的 Workspace/pi-science 提前部分。
+
+### 环境
+
+- Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu；Node 22.23.2 / npm 10.9.8
+- 服务：`TMOL_DEVICES=cpu`，单 Uvicorn 进程，临时 `TMOL_DATA_DIR`
+
+### 实测
+
+| 项目 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 11 tests，3 项真实计算用例在未设 `TMOL_LIVE` 时跳过 |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 11 tests OK，23.9 s |
+| `npm test` | 52 files / 490 tests passed |
+| `npm run build`（`tsc --noEmit && vite build`） | exit 0 |
+| 三残基 `gly.pdb`、seed 1 | beta2016 总分 7.46028，与阶段 1 记录的 7.460280659448472 一致 |
+| 冷/热原生计算 | 首次约 9.6 s（含原生初始化），同进程第二次约 65 ms |
+
+### 本轮修复（阶段 1–3 复查发现）
+
+1. **拒绝输入不再重启 Worker**：`engine.Rejected` 区分确定性输入/一致性失败与运行期故障；`worker.py` 对前者返回 `fatal: false` 并保留进程，`pool.py` 只在 `fatal` 时回收。原先任何输入级错误都会杀掉常驻进程并丢失错误详情（只留异常类名）。新增 `test_worker.py` 用真实 Worker 断言：被拒任务后 PID 不变、错误含原因、且不计入回收计数。
+2. **长轮询窗口契约不一致**：浏览器客户端把 `wait_s` 钳到 30 s，服务端 `le=10` 会让 >10 s 的等待返回 422；服务端放宽到 `le=30` 并加断言。
+3. **共享结构名丢失**：`openWorkspace` 传给 iframe 的文件名恒为 `input.pdb`，与项目登记名不一致；`StudioBridge.loadPdb(text, name?)` 现在透传服务端名称，新增 `workspace-sdk.test.ts` 覆盖。
+4. **未声明的构建依赖**：`integrations/pi-science/install.py` 调用 `node_modules/.bin/esbuild`，但 `esbuild` 不在 `package.json` 中（依赖 vite 的传递提升）；已显式声明 `esbuild@0.25.12` 并在缺失时给出明确报错。
+5. **仓库卫生与文档漂移**：根 `.gitignore` 补 `.venv/`（部署手册要求在仓库根建虚拟环境）；`README.md`、`docs/support-matrix.md`、`docs/tmol.md` 仍描述「MolBridge 兼容后端」，已改为原生 `services/tmol` 服务。
+
+### 未验证
+
+- 真实 CUDA、systemd unit、开机自启、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）
+- pi-science 完整宿主会话与真实模型推理；DeepSeek Harness 联调
+- 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行

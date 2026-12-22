@@ -105,7 +105,7 @@ async def submit(data: Score, idempotency_key: str | None = Header(None, max_len
 
 
 @app.get("/v1/jobs/{jid}")
-async def status(jid: str, wait_s: float = Query(0, ge=0, le=10)):
+async def status(jid: str, wait_s: float = Query(0, ge=0, le=30)):
     loop = asyncio.get_running_loop()
     end = loop.time() + wait_s
     while True:

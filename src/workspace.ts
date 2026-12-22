@@ -63,7 +63,7 @@ export async function openWorkspace(options: {
   const studio = await createMolStudio({ container: options.container, url: options.url, tmol: { provider } });
   try {
     studio.bindWorkspace({ project, sha, origin, provider });
-    const loaded = await studio.loadPdb(initial.pdb);
+    const loaded = await studio.loadPdb(initial.pdb, initial.name);
     if (loaded.status !== 'ok') throw new Error(loaded.message);
     delete initial.pdb;
     return synchronize(studio, path, initial, origin, options.onState, options.onError);

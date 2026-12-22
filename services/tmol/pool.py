@@ -96,7 +96,10 @@ class Worker:
                 reply = await asyncio.wait_for(self.exchange(row["payload"]), self.timeout)
                 if "error" in reply:
                     self.queue.finish(jid, "failed", error=reply["error"])
-                    await self.stop()
+                    # Only a runtime fault recycles the process; a rejected
+                    # structure leaves the warm native runtime in place.
+                    if reply.get("fatal", True):
+                        await self.stop()
                     return
                 result = reply["result"]
                 self.count += 1

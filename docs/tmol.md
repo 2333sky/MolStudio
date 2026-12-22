@@ -6,7 +6,7 @@
 > 代码：`src/tmol/**`、`src/components/tmol/**`、`src/commands/handlers/tmol.ts`
 > 测试：`src/tests/unit/tmol-*.test.ts(x)`
 
-TMol（[RosettaCommons/tmol](https://github.com/RosettaCommons/tmol)）是基于 PyTorch 的 Rosetta 能量/堆积引擎（Python + C++），**无法在浏览器内运行**。因此 MolStudio 的 TMol 工具不内置算法，而是通过 REST 与一个 MolBridge 兼容后端通信（参考实现：[2333sky/MolBridge](https://github.com/2333sky/MolBridge)）。
+TMol（[RosettaCommons/tmol](https://github.com/RosettaCommons/tmol)）是基于 PyTorch 的 Rosetta 能量/堆积引擎（Python + C++），**无法在浏览器内运行**。MolStudio 自带原生 Python 服务 `services/tmol`（REST、stdio MCP 与回环 HTTP MCP），计算、任务生命周期、依赖与部署都由本仓库负责，**不依赖 MolBridge 运行时**；MolBridge 只作为残基对计分与 `gly.pdb` 样例的来源保留（见 `services/tmol/LICENSE.MolBridge`）。浏览器端通过 REST 与该服务通信，协议标识为 `molstudio.score/1`。
 
 未配置后端时，工具明确显示「No backend configured」并且完全惰性：不发任何请求，不产生任何演示数据。
 

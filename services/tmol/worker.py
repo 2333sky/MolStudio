@@ -16,7 +16,7 @@ def send(message):
 def main():
     import torch
     import tmol
-    from engine import DEVICE, score
+    from engine import DEVICE, Rejected, score
 
     device = torch.device(DEVICE)
     info = {"device": DEVICE, "pid": os.getpid(), "cuda_runtime": torch.version.cuda}
@@ -42,11 +42,15 @@ def main():
                 result["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
             result["compute_ms"] = round((monotonic() - started) * 1000, 2)
             send({"result": result})
+        except Rejected as exc:
+            # A refused structure is the caller's answer, not a runtime fault:
+            # report the reason and keep the native runtime warm.
+            send({"error": str(exc), "fatal": False})
         except torch.cuda.OutOfMemoryError:
-            send({"error": "CUDA out of memory"})
+            send({"error": "CUDA out of memory", "fatal": True})
             return
         except Exception as exc:
-            send({"error": f"TMol execution failed ({type(exc).__name__})"})
+            send({"error": f"TMol execution failed ({type(exc).__name__}): {exc}", "fatal": True})
             return
 
 
