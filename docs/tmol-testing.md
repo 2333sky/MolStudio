@@ -13,7 +13,7 @@ npm test
 npm run build
 ```
 
-第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过两项耗时的真实评分与恢复测试。第二条跑全套六项。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
+第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过需要真实原生计算的用例（解析、身份、契约与回写判定不需要原生运行时）。第二条在 `TMOL_LIVE=1` 下跑全套，包括与 `services/tmol/fixtures/reference.json` 的逐项比对（`test_compute.py`，19 个 case，seed 1）、子集最小化冻结其余残基、batch 逐输入报告与全部被拒时整单失败。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
 
 |检查|通过标准|
 |---|---|

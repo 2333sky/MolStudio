@@ -3,14 +3,15 @@ import { session } from '@/stores/studioStore';
 import { TmolClient } from './client';
 import { registerTmolJobCancel } from './jobs';
 import { useTmolStore } from './store';
+import { TMOL_PROTOCOL } from './types';
 import { tmolEnabled } from '@/app/extensionHost';
 
 /** Keep the long network wait out of StudioSession's editing transaction.
  * Only the final, digest-checked import needs a command. */
 export async function scoreInBackground(objectId: string, submitted?: (id: string) => void) {
   const store = useTmolStore.getState();
-  if (!tmolEnabled || store.capabilities?.protocol !== 'molstudio.score/1') {
-    throw new Error('Requires MolStudio Score v1');
+  if (!tmolEnabled || store.capabilities?.protocol !== TMOL_PROTOCOL) {
+    throw new Error(`Requires a MolStudio provider speaking ${TMOL_PROTOCOL}`);
   }
   if (store.job) throw new Error('A TMol job is already active in this view');
   const snapshot = session.pdbSnapshot(objectId);
@@ -21,7 +22,8 @@ export async function scoreInBackground(objectId: string, submitted?: (id: strin
   store.setJob({ ...initial, state: 'queued', jobId: null });
   try {
     const { jobId } = await client.execute({
-      operation: 'tmol.score', pdb: snapshot.text, seed: store.settings.seed ?? 1, output_format: 'pdb',
+      operation: 'tmol.score', structure: snapshot.text, input_format: 'pdb',
+      seed: store.settings.seed ?? 1, output_format: 'pdb',
     }, {
       signal: controller.signal,
       onJobId(id) {

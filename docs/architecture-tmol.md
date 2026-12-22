@@ -72,3 +72,33 @@ API 单进程持有私有 SQLite 队列和独占锁。每个指定 CUDA 设备�
 ## 第三阶段交付 · Workspace Runtime 与 pi-science
 
 [安装、SDK 和验收手册](workspace-pi-science.md)覆盖原生检查器、六个工作区工具和跨会话数据模型。已交付的是同源隔离视口、原子级版本选区、项目任务与结果持久化、轮询同步和 Streamable HTTP MCP。项目使用不可变 PDB 快照，独立运行的任务保持原有生命周期。上方事件日志、原生多实例、分支编辑、细粒度权限和其他科学格式仍是后续路线。
+
+## 第四阶段交付 · 原生结构与计算
+
+协议标识升级为 `molstudio.compute/1`（破坏性变更，浏览器、命令层与服务端同步）。`services/tmol/engine.py` 现在原生解析 PDB 与 mmCIF，保留 auth/label 两套编号与插入码，并实现七个操作：`tmol.score`、`tmol.gradients`、`tmol.repack`、`tmol.minimize`、`tmol.relax`、`tmol.edit`、`tmol.batch`。参数契约由 `engine.PARAMETERS` 与 `engine.DEFAULTS` 判定：不适用的参数直接拒绝，值等于默认即惰性；`repack` 与 `repack_all` 互斥，`tmol.edit` 必须带 `replacements`，`shell_angstrom` 与 `repack`/`repack_all` 互斥，`groups` 仅用于 score/gradients，`space`/`max_iterations` 仅用于 minimize（relax 另接受 `max_iterations` 与 `num_repeats`）。
+
+回写安全由服务端判定：权威编号优先 auth、缺失时回退 label；构件重新解析后逐残基比对编号与残基名；label 权威且输出 PDB 时直接拒绝；引擎内残基身份未通过校验（`identity.verified` 为假）也拒绝。浏览器在 `writeback` 缺失或不安全时不改动场景。命令未显式给 `format=` 时构件格式跟随输入格式，避免 mmCIF 被静默降级为 PDB。
+
+**选择器语义变更**：残基选择器改为严格精确匹配。写 `B:102` 而结构中只有 `B:102A` 时报 `Unknown residue B:102; B:102A carries an insertion code`，不再猜测。
+
+### 验收记录
+
+环境：Linux x86-64、4 vCPU、无 GPU；Python 3.12.16、TMol 1.1.0、PyTorch 2.15.0+cpu、beta2016、seed 1。固定参考结果在 `services/tmol/fixtures/reference.json`（19 个 case，记录 environment 与每个 case 的 `identity`/`total_score`/`writeback`）。
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 24 tests，OK（8 项真实计算用例在未设 `TMOL_LIVE` 时跳过） |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest -v)` | 24 tests，OK，48.650 s；冷/热原生计算 7269.93 ms / 62.76 ms |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 52 files / 498 tests passed |
+| `npm run build` | exit 0（3183 modules） |
+
+参考数值（节选）：`gly.score` 7.46028；`gly.gradients` 总范数 35.808563；`gly.repack_all` 7.101283；`gly.minimize` 2.01957；`gly.relax` 2.076；`frag.score` 32.054111；`frag.minimize_all` −3.22974；`cif.score` 156.366275；`cif.edit_cif` 90.082902（writeback safe）；`cif.edit_pdb` 90.082902（writeback 拒绝，原因 `PDB cannot carry label numbering`）。除该 case 外参考集中所有编辑的 writeback 均为 safe。
+
+### 未验证
+
+- 真实 CUDA 设备上的数值与吞吐（阶段 3 的 GPU 验收仍未完成）。
+- 新增操作在真实浏览器 + 真实后端上的端到端运行：本轮前端验证为类型检查、单元测试与构建，没有重跑 Playwright。
+- `tmol.batch` 只在引擎层验证（含逐输入报告与全部被拒时整单失败），未通过 HTTP/MCP 走通。
+- 仓库无 CI，以上均为本地执行。
+

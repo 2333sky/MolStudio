@@ -77,7 +77,7 @@ describe('TMol panel', () => {
     render(<TmolPanel extension={extension} onClose={() => {}} />);
 
     expect(screen.getByText('No backend configured')).toBeTruthy();
-    for (const action of ['score', 'repack', 'minimize', 'mutate']) {
+    for (const action of ['score', 'gradients', 'repack', 'minimize', 'relax', 'mutate']) {
       expect(actionButton(action).disabled).toBe(true);
     }
     expect(mocks.runCommandFromUi).not.toHaveBeenCalled();
@@ -89,9 +89,16 @@ describe('TMol panel', () => {
       status: 200,
       text: async () =>
         JSON.stringify({
-          version: '0.4.2',
-          operations: ['tmol.score', 'tmol.edit', 'tmol.minimize'],
-          platform: 'linux',
+          protocol: 'molstudio.compute/1',
+          version: '1.1.0',
+          operations: [
+            'tmol.score',
+            'tmol.gradients',
+            'tmol.repack',
+            'tmol.minimize',
+            'tmol.relax',
+            'tmol.edit',
+          ],
           tmol_device: 'cpu',
         }),
     }));
@@ -104,11 +111,11 @@ describe('TMol panel', () => {
 
     expect(useTmolStore.getState().backendUrl).toBe('http://tmol.test');
     await vi.waitFor(() => expect(useTmolStore.getState().capabilityState).toBe('ready'));
-    expect(screen.getByText(/0\.4\.2 · cpu · 3 operations/)).toBeTruthy();
+    expect(screen.getByText(/1\.1\.0 · cpu · 6 operations/)).toBeTruthy();
 
-    expect(actionButton('score').disabled).toBe(false);
-    expect(actionButton('repack').disabled).toBe(false);
-    expect(actionButton('minimize').disabled).toBe(false);
+    for (const action of ['score', 'gradients', 'repack', 'minimize', 'relax']) {
+      expect(actionButton(action).disabled).toBe(false);
+    }
     // A mutation still needs a residue and a target residue type.
     expect(actionButton('mutate').disabled).toBe(true);
   });

@@ -1,0 +1,211 @@
+{
+  "cases": {
+    "cif.edit_cif": {
+      "identity": "label",
+      "input_format": "cif",
+      "operation": "tmol.edit",
+      "residues": 2,
+      "total_score": 90.082902,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "cif.edit_pdb": {
+      "identity": "label",
+      "input_format": "cif",
+      "operation": "tmol.edit",
+      "residues": 2,
+      "total_score": 90.082902,
+      "writeback": {
+        "reason": "PDB cannot carry label numbering",
+        "safe": false
+      }
+    },
+    "cif.score": {
+      "identity": "label",
+      "input_format": "cif",
+      "operation": "tmol.score",
+      "residues": 2,
+      "total_score": 156.366275
+    },
+    "frag.edit": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.edit",
+      "residues": 12,
+      "total_score": 32.353563,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.edit_shell": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.edit",
+      "residues": 12,
+      "total_score": 13.299803,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.minimize_all": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.minimize",
+      "residues": 12,
+      "total_score": -3.22974,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.minimize_chi_subset": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.minimize",
+      "residues": 12,
+      "total_score": 30.773215,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.minimize_subset": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.minimize",
+      "residues": 12,
+      "total_score": 27.830147,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.relax_subset": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.relax",
+      "residues": 12,
+      "total_score": 27.836954,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.repack_all": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.repack",
+      "residues": 12,
+      "total_score": 7.291139,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.repack_subset": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.repack",
+      "residues": 12,
+      "total_score": 31.062557,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "frag.score": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.score",
+      "residues": 12,
+      "total_score": 32.054111
+    },
+    "gly.edit": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.edit",
+      "residues": 3,
+      "total_score": 27.072296,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "gly.gradients": {
+      "gradients": [
+        18.188341,
+        23.815582,
+        19.602442
+      ],
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.gradients",
+      "residues": 3,
+      "total_gradient_norm": 35.808563,
+      "total_score": 7.46028
+    },
+    "gly.minimize": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.minimize",
+      "residues": 3,
+      "total_score": 2.01957,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "gly.relax": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.relax",
+      "residues": 3,
+      "total_score": 2.076,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "gly.repack_all": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.repack",
+      "residues": 3,
+      "total_score": 7.101283,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "gly.repack_subset": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.repack",
+      "residues": 3,
+      "total_score": 7.105045,
+      "writeback": {
+        "reason": null,
+        "safe": true
+      }
+    },
+    "gly.score": {
+      "identity": "auth",
+      "input_format": "pdb",
+      "operation": "tmol.score",
+      "residues": 3,
+      "total_score": 7.46028
+    }
+  },
+  "environment": {
+    "device": "cpu",
+    "score_function": "beta2016",
+    "seed": 1,
+    "tmol": "1.1.0",
+    "torch": "2.15.0+cpu"
+  },
+  "note": "Recorded from this engine on real TMol; regenerated only when the engine, TMol or PyTorch version changes."
+}

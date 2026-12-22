@@ -16,7 +16,7 @@ def send(message):
 def main():
     import torch
     import tmol
-    from engine import DEVICE, Rejected, score
+    from engine import DEVICE, Rejected, compute, digest
 
     device = torch.device(DEVICE)
     info = {"device": DEVICE, "pid": os.getpid(), "cuda_runtime": torch.version.cuda}
@@ -28,13 +28,19 @@ def main():
         info["compute_capability"] = torch.cuda.get_device_capability(device)
     torch.empty(1, device=device)
     send(info)
-    for line in sys.stdin:
-        request = json.loads(line)
+    # Binary lines: the reply echoes the digest of the exact bytes received, so
+    # the API can tell that a result belongs to the request it queued.
+    for line in sys.stdin.buffer:
+        payload = line[:-1] if line.endswith(b"\n") else line
+        if not payload.strip():
+            continue
+        request = json.loads(payload)
         started = monotonic()
         try:
             if device.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(device)
-            result = score(**request)
+            result = compute(request)
+            result["request_sha256"] = digest(payload)
             if result["device"] != DEVICE:
                 raise RuntimeError("Unexpected tensor device")
             if device.type == "cuda":

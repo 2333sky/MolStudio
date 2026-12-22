@@ -34,6 +34,34 @@ def devices():
     return names
 
 
+def artifacts_of(result):
+    """Replace artifact texts with digests; return the rows the API must store.
+
+    A cached result already carries digests, so its rows reference content the
+    store holds instead of carrying the bytes again.
+    """
+    rows = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for artifact in node.get("artifacts") or []:
+                if "text" in artifact:
+                    data = artifact.pop("text").encode()
+                    artifact["sha256"] = digest(data)
+                    artifact["size"] = len(data)
+                    rows.append((artifact["name"], artifact["sha256"], data))
+                else:
+                    rows.append((artifact["name"], artifact["sha256"], None))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(result)
+    return rows
+
+
 class Worker:
     def __init__(self, device, queue):
         self.device = device
@@ -104,11 +132,12 @@ class Worker:
                 result = reply["result"]
                 self.count += 1
             payload = json.loads(row["payload"])
-            if result["input_sha256"] != digest(payload["pdb"]) or result["seed"] != payload["seed"] or (
+            if result["request_sha256"] != digest(row["payload"]) or result["seed"] != payload["seed"] or (
                 result["device"] != self.device
             ):
                 raise ValueError("Incompatible result")
-            self.queue.finish(jid, "succeeded", result, cache_key=key, hit=hit)
+            self.queue.finish(jid, "succeeded", result, cache_key=key, hit=hit,
+                              artifacts=artifacts_of(result))
             if self.count >= self.recycle:
                 await self.stop()
         except asyncio.CancelledError:

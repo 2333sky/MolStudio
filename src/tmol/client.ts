@@ -1,10 +1,10 @@
 /**
- * HTTP client for a MolBridge-compatible TMol backend.
+ * HTTP client for the MolStudio TMol provider.
  *
  * The `fetch` implementation is injected (constructor option, or
  * `setTmolFetch()` for the app default), so unit tests drive the whole job
  * lifecycle without a network. Nothing here fabricates results: when no
- * backend is configured the caller must not construct a client at all.
+ * provider is configured the caller must not construct a client at all.
  */
 
 import { binding } from './workspace';
@@ -12,16 +12,20 @@ import { digestsMatch, sha256Hex } from './sha256';
 import type {
   TmolArtifact,
   TmolCapabilities,
+  TmolGroupScore,
+  TmolIdentity,
+  TmolInputFormat,
   TmolInspectReport,
   TmolJobOutcome,
   TmolJobResult,
   TmolJobState,
   TmolJobStatus,
+  TmolResidueGradient,
   TmolResiduePair,
   TmolResidueScore,
   TmolScoreTerm,
-  TmolStructureRef,
   TmolTask,
+  TmolWriteback,
 } from './types';
 
 export interface TmolRequestInit {
@@ -238,7 +242,54 @@ function parseResult(value: unknown): TmolJobResult {
     artifacts.push({ name, sha256, ...(size !== null ? { size } : {}) });
   }
 
+  // An edit carries the provider's own verdict on whether the artifact may
+  // replace the caller's structure; a missing verdict is not a permission.
+  const identityRecord = record.identity;
+  const identity: TmolIdentity | undefined = isRecord(identityRecord)
+    ? {
+        authority: pickString(identityRecord, ['authority', 'identity']),
+        verified: identityRecord.verified === true,
+        reason: pickString(identityRecord, ['reason', 'detail']),
+      }
+    : undefined;
+  const writebackRecord = record.writeback;
+  const writeback: TmolWriteback | undefined = isRecord(writebackRecord)
+    ? {
+        safe: writebackRecord.safe === true,
+        reason: pickString(writebackRecord, ['reason', 'detail']),
+        identity: pickString(writebackRecord, ['identity', 'authority']),
+        notes: pickStringArray(writebackRecord, ['notes', 'warnings']),
+      }
+    : undefined;
+
+  const groups: TmolGroupScore[] = [];
+  for (const entry of pickArray(record, ['groups'])) {
+    const group = asRecord(entry);
+    const name = pickString(group, ['name', 'label']);
+    const score = pickNumber(group, ['score', 'total', 'value']);
+    if (!name || score === null) continue;
+    groups.push({
+      name,
+      kind: pickString(group, ['kind', 'type']) ?? '',
+      residues: pickNumber(group, ['residues', 'count', 'n']) ?? 0,
+      score,
+    });
+  }
+
+  const gradients: TmolResidueGradient[] = [];
+  for (const entry of pickArray(record, ['gradients'])) {
+    const ref = parseResidueRef(entry);
+    const gradient = pickNumber(asRecord(entry), ['gradient', 'norm', 'value']);
+    if (!ref || gradient === null) continue;
+    gradients.push({
+      ...ref,
+      block: pickNumber(asRecord(entry), ['block', 'index']) ?? gradients.length,
+      gradient,
+    });
+  }
+
   return {
+    ...(typeof record.operation === 'string' ? { operation: record.operation } : {}),
     ...(typeof record.input_sha256 === 'string' ? { inputSha256: record.input_sha256 } : {}),
     totalScore: pickNumber(record, ['total_score', 'total', 'score', 'energy']),
     scoreFunction: pickString(record, ['score_function', 'scorefunction', 'sf', 'function']) ?? 'beta2016',
@@ -246,6 +297,17 @@ function parseResult(value: unknown): TmolJobResult {
     residues,
     pairs,
     artifacts,
+    ...(identity ? { identity } : {}),
+    ...(writeback ? { writeback } : {}),
+    ...(groups.length > 0 ? { groups } : {}),
+    ...(gradients.length > 0 ? { gradients } : {}),
+    ...(typeof record.total_gradient_norm === 'number'
+      ? { totalGradientNorm: record.total_gradient_norm }
+      : {}),
+    device: pickString(record, ['device']),
+    tmolVersion: pickString(record, ['tmol']),
+    torchVersion: pickString(record, ['torch']),
+    computeMs: pickNumber(record, ['compute_ms']),
   };
 }
 
@@ -299,6 +361,7 @@ export function parseInspect(body: unknown): TmolInspectReport {
     atomCount: pickNumber(record, ['atom_count', 'atoms', 'n_atoms']) ?? 0,
     residueCount: pickNumber(record, ['residue_count', 'residues', 'n_residues']) ?? 0,
     chains: pickStringArray(record, ['chains', 'chain_ids']),
+    identity: pickString(record, ['identity', 'authority']),
   };
 }
 
@@ -306,10 +369,15 @@ export function parseCapabilities(body: unknown): TmolCapabilities {
   const record = asRecord(body);
   return {
     ...(typeof record.protocol === 'string' ? { protocol: record.protocol } : {}),
-    version: pickString(record, ['version', 'api_version', 'molbridge_version']) ?? 'unknown',
+    version: pickString(record, ['version', 'api_version', 'tmol_version']) ?? 'unknown',
     operations: pickStringArray(record, ['operations', 'ops', 'supported_operations']),
     platform: pickString(record, ['platform', 'os', 'system']) ?? 'unknown',
     tmol_device: pickString(record, ['tmol_device', 'device', 'torch_device']) ?? 'unknown',
+    ready: typeof record.ready === 'boolean' ? record.ready : null,
+    formats: pickStringArray(record, ['formats']),
+    maxResidues: pickNumber(record, ['max_residues']),
+    maxAtoms: pickNumber(record, ['max_atoms']),
+    maxBatch: pickNumber(record, ['max_batch']),
   };
 }
 
@@ -405,9 +473,9 @@ export class TmolClient {
     return parseCapabilities(await this.request('/v1/capabilities', 'GET'));
   }
 
-  /** Pre-flight check; `ok === false` means the backend refuses `tmol.*` jobs. */
-  async inspect(pdb: TmolStructureRef): Promise<TmolInspectReport> {
-    const body = await this.request('/v1/inspect', 'POST', { pdb });
+  /** Pre-flight check; `ok === false` means the provider refuses `tmol.*` jobs. */
+  async inspect(structure: string, inputFormat: TmolInputFormat = 'pdb'): Promise<TmolInspectReport> {
+    const body = await this.request('/v1/inspect', 'POST', { structure, input_format: inputFormat });
     return parseInspect(body);
   }
 
@@ -415,8 +483,9 @@ export class TmolClient {
     const key = idempotencyKey ?? newIdempotencyKey();
     let body: unknown;
     if (binding && task.operation === 'tmol.score') {
-      if (binding.provider !== this.baseUrl || typeof task.pdb !== 'string' ||
-          await sha256Hex(task.pdb) !== binding.sha) throw new Error('Workspace input or provider changed');
+      if (binding.provider !== this.baseUrl || await sha256Hex(task.structure) !== binding.sha) {
+        throw new Error('Workspace input or provider changed');
+      }
       body = await this.request(`/v1/projects/${binding.project}/structures/${binding.sha}/score`,
         'POST', { seed: task.seed, origin: binding.origin, request_id: key });
     } else {
@@ -495,7 +564,7 @@ export class TmolClient {
     const signal = options.signal;
     if (signal?.aborted) throw new TmolCancelledError();
 
-    const report = await this.inspect(task.pdb);
+    const report = await this.inspect(task.structure, task.input_format);
     if (!report.ok) throw new TmolBlockedError(report.blockers, report.warnings);
 
     const jobId = await this.submit(task, options.idempotencyKey);

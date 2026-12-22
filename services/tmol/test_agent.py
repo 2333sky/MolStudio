@@ -42,6 +42,7 @@ class AgentContractTest(unittest.TestCase):
         with patch.object(agent, "request", record):
             agent.tmol_score("PDB", seed=3, request_id="retry-1")
             agent.tmol_score("PDB")
+            agent.tmol_score("data_x", input_format="cif")
             agent.tmol_job_get(JID, wait_s=5)
             agent.tmol_job_cancel(JID)
             agent.workspace_list()
@@ -53,22 +54,24 @@ class AgentContractTest(unittest.TestCase):
             agent.workspace_result("lab", SHA, JID)
 
         self.assertEqual(calls[0], ("POST", "jobs", dict(
-            json=dict(operation="tmol.score", pdb="PDB", seed=3),
+            json=dict(operation="tmol.score", structure="PDB", input_format="pdb", seed=3),
             headers={"Idempotency-Key": "retry-1"})))
         # Without a request id the adapter must not invent one: a retry would
         # otherwise silently become a second job.
         self.assertEqual(calls[1], ("POST", "jobs", dict(
-            json=dict(operation="tmol.score", pdb="PDB", seed=1), headers={})))
-        self.assertEqual(calls[2], ("GET", f"jobs/{JID}", dict(params={"wait_s": 5})))
-        self.assertEqual(calls[3], ("POST", f"jobs/{JID}/cancel", {}))
-        self.assertEqual(calls[4], ("GET", "projects", {}))
-        self.assertEqual(calls[5], ("GET", "projects/lab", {}))
-        self.assertEqual(calls[6], ("POST", "projects/lab/structures", dict(
+            json=dict(operation="tmol.score", structure="PDB", input_format="pdb", seed=1), headers={})))
+        self.assertEqual(calls[2], ("POST", "jobs", dict(
+            json=dict(operation="tmol.score", structure="data_x", input_format="cif", seed=1), headers={})))
+        self.assertEqual(calls[3], ("GET", f"jobs/{JID}", dict(params={"wait_s": 5})))
+        self.assertEqual(calls[4], ("POST", f"jobs/{JID}/cancel", {}))
+        self.assertEqual(calls[5], ("GET", "projects", {}))
+        self.assertEqual(calls[6], ("GET", "projects/lab", {}))
+        self.assertEqual(calls[7], ("POST", "projects/lab/structures", dict(
             json=dict(name="gly.pdb", pdb="PDB", origin="agent"))))
-        self.assertEqual(calls[7], ("GET", f"projects/lab/structures/{SHA}",
+        self.assertEqual(calls[8], ("GET", f"projects/lab/structures/{SHA}",
                                     dict(params={"include_pdb": False})))
-        self.assertEqual(calls[8], ("PUT", f"projects/lab/structures/{SHA}/selection", dict(
+        self.assertEqual(calls[9], ("PUT", f"projects/lab/structures/{SHA}/selection", dict(
             json=dict(revision=2, keys=["A:1:GLY:CA"], origin="agent"))))
-        self.assertEqual(calls[9], ("POST", f"projects/lab/structures/{SHA}/score", dict(
+        self.assertEqual(calls[10], ("POST", f"projects/lab/structures/{SHA}/score", dict(
             json=dict(request_id="request-1", seed=5, origin="agent"))))
-        self.assertEqual(calls[10], ("GET", f"projects/lab/structures/{SHA}/jobs/{JID}", {}))
+        self.assertEqual(calls[11], ("GET", f"projects/lab/structures/{SHA}/jobs/{JID}", {}))

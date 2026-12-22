@@ -14,7 +14,7 @@ from server import app
 from storage import Queue
 
 PDB = Path(__file__).with_name("gly.pdb").read_text()
-DATA = dict(pdb=PDB, operation="tmol.score")
+DATA = dict(structure=PDB, input_format="pdb", operation="tmol.score")
 
 
 class ProviderTest(unittest.TestCase):
@@ -46,11 +46,33 @@ class ProviderTest(unittest.TestCase):
             client.headers["Authorization"] = "Bearer wrong"
             self.assertEqual(client.post("/v1/jobs", json=DATA).status_code, 401)
             client.headers["Authorization"] = "Bearer " + token()
-            self.assertTrue(client.get("/v1/capabilities").json()["ready"])
-            edit = client.post("/v1/jobs", json={**DATA, "operation": "tmol.edit"})
-            self.assertEqual(edit.status_code, 422)
+            caps = client.get("/v1/capabilities").json()
+            self.assertTrue(caps["ready"])
+            # The protocol string is the client's compatibility check: a browser
+            # that does not know it must refuse to submit rather than guess.
+            self.assertEqual(caps["protocol"], "molstudio.compute/1")
+            self.assertEqual(caps["formats"], ["pdb", "cif"])
+            self.assertEqual(caps["max_batch"], 16)
+            self.assertIn("tmol.batch", caps["operations"])
+
+            # A contract violation is refused before anything is queued.
+            refused = [
+                dict(DATA, operation="tmol.edit"),
+                dict(DATA, operation="tmol.nope"),
+                dict(DATA, repack_all=True),
+                dict(DATA, operation="tmol.repack", repack_all=True,
+                     repack=[dict(chain="A", resi="2")]),
+                dict(DATA, operation="tmol.repack", repack=[dict(chain="A", resi="9")]),
+                dict(DATA, pdb=PDB),
+                dict(DATA, structure=None),
+            ]
+            for body in refused:
+                self.assertEqual(client.post("/v1/jobs", json=body).status_code, 422, body)
+
             for bad in (PDB.replace("  GLY", " AGLY"), PDB + PDB, "ATOM", PDB.replace(" CA ", " N  ")):
-                self.assertFalse(client.post("/v1/inspect", json={"pdb": bad}).json()["ok"])
+                self.assertFalse(client.post("/v1/inspect", json=dict(structure=bad, input_format="pdb")).json()["ok"])
+            seen = client.post("/v1/inspect", json=dict(structure=PDB, input_format="pdb")).json()
+            self.assertEqual((seen["atom_count"], seen["residue_count"], seen["identity"]), (13, 3, "auth"))
             ids = [client.post("/v1/jobs", json=DATA).json()["job_id"] for _ in range(2)]
             self.assertEqual(client.post("/v1/jobs", json=DATA).status_code, 429)
             for jid, state in zip(reversed(ids), ("queued", "running"), strict=True):
@@ -62,6 +84,7 @@ class ProviderTest(unittest.TestCase):
             # which clamps to 30 s; a tighter server bound answered 422.
             self.assertEqual(client.get(f"/v1/jobs/{ids[0]}?wait_s=30").status_code, 200)
             self.assertEqual(client.get(f"/v1/jobs/{ids[0]}?wait_s=31").status_code, 422)
+            self.assertEqual(client.get(f"/v1/jobs/{ids[0]}/artifacts/final.pdb").status_code, 404)
 
     def test_recovery_and_lock(self):
         q = Queue(self.root, 60, 2)
@@ -104,15 +127,7 @@ class ProviderTest(unittest.TestCase):
     @unittest.skipUnless(os.getenv("TMOL_LIVE") == "1", "set TMOL_LIVE=1 for real scoring")
     def test_native_reuse_and_restart(self):
         def run(client, seed, key):
-            reply = client.post("/v1/jobs", json={**DATA, "seed": seed},
-                                headers={"Idempotency-Key": key})
-            jid = reply.json()["job_id"]
-            for _ in range(65):
-                job = client.get(f"/v1/jobs/{jid}?wait_s=10").json()
-                if job["finished"]:
-                    break
-            self.assertEqual(job["state"], "succeeded", job.get("error"))
-            return job
+            return self._run(client, {**DATA, "seed": seed}, key)
 
         with TestClient(app) as client:
             client.headers["Authorization"] = "Bearer " + token()
@@ -130,6 +145,43 @@ class ProviderTest(unittest.TestCase):
             self.assertTrue(hit["cache_hit"])
             self.assertEqual(hit["result"], first["result"])
             self.assertEqual(client.get("/v1/capabilities").json()["workers"][0]["processed"], 0)
+
+    @unittest.skipUnless(os.getenv("TMOL_LIVE") == "1", "set TMOL_LIVE=1 for real edits")
+    def test_edit_artifact_matches_its_digest(self):
+        import hashlib
+
+        auth = {"Authorization": "Bearer " + token()}
+        body = dict(DATA, operation="tmol.edit", replacements=[dict(chain="A", resi="2", to="VAL")])
+        with TestClient(app, headers=auth) as client:
+            first = self._run(client, body)
+            result = first["result"]
+            self.assertTrue(result["writeback"]["safe"], result["writeback"]["reason"])
+            self.assertEqual(result["writeback"]["identity"], "auth")
+            # The API stores content, not a second copy of the text.
+            self.assertNotIn("text", result["artifacts"][0])
+            sha = result["artifacts"][0]["sha256"]
+            fetched = client.get(f"/v1/jobs/{first['job_id']}/artifacts/final.pdb")
+            self.assertEqual(fetched.headers["X-Artifact-SHA256"], sha)
+            self.assertEqual(hashlib.sha256(fetched.content).hexdigest(), sha)
+            self.assertEqual(len(fetched.content), result["artifacts"][0]["size"])
+            self.assertIn(b"VAL", fetched.content)
+
+            # A cache hit references the stored content instead of resending it.
+            second = self._run(client, body)
+            self.assertTrue(second["cache_hit"])
+            self.assertEqual(second["result"]["artifacts"], result["artifacts"])
+            again = client.get(f"/v1/jobs/{second['job_id']}/artifacts/final.pdb")
+            self.assertEqual(hashlib.sha256(again.content).hexdigest(), sha)
+
+    def _run(self, client, body, key=None):
+        headers = {"Idempotency-Key": key} if key else {}
+        jid = client.post("/v1/jobs", json=body, headers=headers).json()["job_id"]
+        for _ in range(65):
+            job = client.get(f"/v1/jobs/{jid}?wait_s=10").json()
+            if job["finished"]:
+                break
+        self.assertEqual(job["state"], "succeeded", job.get("error"))
+        return job
 
     @unittest.skipUnless(os.getenv("TMOL_LIVE") == "1", "set TMOL_LIVE=1 for worker recovery")
     def test_interruption_timeout_and_replacement(self):

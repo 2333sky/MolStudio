@@ -7,9 +7,11 @@
 
 import type {
   TmolActionId,
+  TmolInputFormat,
+  TmolOperation,
   TmolOutputFormat,
+  TmolResidueSelector,
   TmolSettings,
-  TmolStructureRef,
   TmolSubstitution,
   TmolTask,
 } from './types';
@@ -66,8 +68,8 @@ export function normalizeResidueName(raw: string, command = 'tmol'): string {
   return value;
 }
 
-/** `A:25` or the compact `A25` → chain + residue identifier. */
-export function parseResidueRef(raw: string): { chain: string; resi: string } | null {
+/** `A:25`, `A:102A` or the compact `A25` → chain + residue identifier. */
+export function parseResidueRef(raw: string): TmolResidueSelector | null {
   const text = raw.trim();
   if (!text) return null;
   if (text.includes(':')) {
@@ -78,6 +80,23 @@ export function parseResidueRef(raw: string): { chain: string; resi: string } | 
   const match = /^([A-Za-z])(-?\d+[A-Za-z]?)$/.exec(text);
   if (!match) return null;
   return { chain: match[1], resi: match[2] };
+}
+
+/** `[A:3, A:4]`, `A:3` or `A3`; an insertion code needs the explicit form. */
+export function parseResidueRefs(raw: string, command = 'tmol'): TmolResidueSelector[] {
+  const text = raw.trim().replace(/^\[/, '').replace(/\]$/, '');
+  const parts = text
+    .split(/[,;]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) throw new Error(`${command}: no residue given.`);
+  return parts.map((part) => {
+    const ref = parseResidueRef(part);
+    if (!ref) {
+      throw new Error(`${command}: residue '${part}' must look like chain:resi (e.g. A:25 or A:102A).`);
+    }
+    return ref;
+  });
 }
 
 /**
@@ -116,8 +135,12 @@ export function parseSubstitutions(raw: string, command = 'tmol'): TmolSubstitut
 
 export interface TmolParamValues {
   settings: TmolSettings;
-  outputFormat: TmolOutputFormat;
+  /** Artifact format; null means "follow the input format". */
+  outputFormat: TmolOutputFormat | null;
   substitutions: TmolSubstitution[];
+  /** Residues an edit is limited to; empty means the operation's own default. */
+  residues: TmolResidueSelector[];
+  repackAll: boolean;
   /** Fixed symmetric colour range (`tmol color`); null means auto. */
   range: number | null;
   /** Revision number to display (`tmol show`); null means "not given". */
@@ -130,11 +153,15 @@ const SETTING_ALIASES: Record<string, string> = {
   seed: 'seed',
   shell: 'shell_angstrom',
   shell_angstrom: 'shell_angstrom',
-  chi: 'chi_iterations',
-  chi_iterations: 'chi_iterations',
   space: 'space',
   iterations: 'max_iterations',
   max_iterations: 'max_iterations',
+  repeats: 'num_repeats',
+  num_repeats: 'num_repeats',
+  residues: 'residues',
+  repack: 'residues',
+  all: 'repack_all',
+  repack_all: 'repack_all',
   format: 'format',
   output_format: 'format',
   mutations: 'mutations',
@@ -149,9 +176,11 @@ const SETTING_ALIASES: Record<string, string> = {
 /** Which keys each verb accepts; anything else is a clear error, never a silent no-op. */
 const APPLICABLE: Record<string, readonly string[]> = {
   score: ['seed', 'format', 'idempotency'],
-  repack: ['seed', 'shell_angstrom', 'chi_iterations', 'format', 'idempotency'],
-  minimize: ['seed', 'space', 'max_iterations', 'format', 'idempotency'],
-  mutate: ['seed', 'shell_angstrom', 'chi_iterations', 'mutations', 'format', 'idempotency'],
+  gradients: ['seed', 'format', 'idempotency'],
+  repack: ['seed', 'residues', 'repack_all', 'format', 'idempotency'],
+  minimize: ['seed', 'residues', 'repack_all', 'space', 'max_iterations', 'format', 'idempotency'],
+  relax: ['seed', 'residues', 'repack_all', 'max_iterations', 'num_repeats', 'format', 'idempotency'],
+  mutate: ['seed', 'mutations', 'shell_angstrom', 'residues', 'repack_all', 'format', 'idempotency'],
   color: ['range'],
   show: ['revision'],
 };
@@ -172,6 +201,13 @@ function parseInteger(raw: string, key: string, command: string): number {
   return value;
 }
 
+function parseBoolean(raw: string, key: string, command: string): boolean {
+  const text = raw.trim().toLowerCase();
+  if (['true', 'yes', 'on', '1'].includes(text)) return true;
+  if (['false', 'no', 'off', '0'].includes(text)) return false;
+  throw new Error(`${command}: ${key} expects true or false, got '${raw}'.`);
+}
+
 /** Reads and validates the typed settings of one verb. */
 export function readTmolParams(
   options: Map<string, string>,
@@ -181,8 +217,10 @@ export function readTmolParams(
   const applicable = APPLICABLE[verb] ?? [];
   const settings: TmolSettings = {};
   const raw: Record<string, string> = {};
-  let outputFormat: TmolOutputFormat = 'pdb';
+  let outputFormat: TmolOutputFormat | null = null;
   let substitutions: TmolSubstitution[] = [];
+  let residues: TmolResidueSelector[] = [];
+  let repackAll = false;
   let range: number | null = null;
   let revision: number | null = null;
   let idempotencyKey: string | null = null;
@@ -217,20 +255,20 @@ export function readTmolParams(
         settings.shell_angstrom = shell;
         break;
       }
-      case 'chi_iterations': {
-        const chi = parseInteger(value, 'chi', command);
-        if (chi < 1 || chi > 1000) {
-          throw new Error(`${command}: chi must be between 1 and 1000 iterations (got ${chi}).`);
-        }
-        settings.chi_iterations = chi;
-        break;
-      }
       case 'max_iterations': {
         const iterations = parseInteger(value, 'iterations', command);
         if (iterations < 1 || iterations > 100000) {
           throw new Error(`${command}: iterations must be between 1 and 100000 (got ${iterations}).`);
         }
         settings.max_iterations = iterations;
+        break;
+      }
+      case 'num_repeats': {
+        const repeats = parseInteger(value, 'repeats', command);
+        if (repeats < 1 || repeats > 8) {
+          throw new Error(`${command}: repeats must be between 1 and 8 (got ${repeats}).`);
+        }
+        settings.num_repeats = repeats;
         break;
       }
       case 'space': {
@@ -251,6 +289,12 @@ export function readTmolParams(
       }
       case 'mutations':
         substitutions = parseSubstitutions(value, command);
+        break;
+      case 'residues':
+        residues = parseResidueRefs(value, command);
+        break;
+      case 'repack_all':
+        repackAll = parseBoolean(value, 'all', command);
         break;
       case 'range': {
         const value2 = parseNumber(value, 'range', command);
@@ -275,54 +319,88 @@ export function readTmolParams(
   if (verb === 'mutate' && substitutions.length === 0) {
     throw new Error(`${command}: give at least one substitution, e.g. mutations=A:25:VAL.`);
   }
+  if (residues.length > 0 && repackAll) {
+    throw new Error(`${command}: give either residues or all=true, not both.`);
+  }
+  if (verb === 'mutate' && settings.shell_angstrom !== undefined && (residues.length > 0 || repackAll)) {
+    throw new Error(`${command}: give either shell or residues/all, not both.`);
+  }
 
-  return { settings, outputFormat, substitutions, range, revision, idempotencyKey, raw };
+  return {
+    settings,
+    outputFormat,
+    substitutions,
+    residues,
+    repackAll,
+    range,
+    revision,
+    idempotencyKey,
+    raw,
+  };
 }
 
-/** MolBridge operation behind each studio action. */
-export const ACTION_OPERATION: Record<TmolActionId, string> = {
+/** Provider operation behind each studio action. */
+export const ACTION_OPERATION: Record<TmolActionId, TmolOperation> = {
   score: 'tmol.score',
-  repack: 'tmol.edit',
+  gradients: 'tmol.gradients',
+  repack: 'tmol.repack',
   minimize: 'tmol.minimize',
+  relax: 'tmol.relax',
   mutate: 'tmol.edit',
 };
 
 export const ACTION_LABEL: Record<TmolActionId, string> = {
   score: 'Score',
+  gradients: 'Gradients',
   repack: 'Repack',
   minimize: 'Minimize',
+  relax: 'Relax',
   mutate: 'Mutate',
 };
 
 export interface BuildTaskInput {
   action: TmolActionId;
-  pdb: TmolStructureRef;
+  structure: string;
+  inputFormat: TmolInputFormat;
   settings: TmolSettings;
   outputFormat: TmolOutputFormat;
+  residues?: TmolResidueSelector[];
+  repackAll?: boolean;
   substitutions?: TmolSubstitution[];
 }
 
 /**
- * Flat task: `operation`, a `seed` on every task, the output format and the
- * structure (text or an artifact reference), plus only the settings that apply.
+ * Flat task: the operation, the structure with its input format, a `seed` on
+ * every task, the artifact format, plus only the parameters that operation
+ * accepts. The provider refuses a parameter that does not apply.
  */
 export function buildTmolTask(input: BuildTaskInput): TmolTask {
   const task: TmolTask = {
     operation: ACTION_OPERATION[input.action],
     seed: input.settings.seed ?? DEFAULT_TMOL_SEED,
+    structure: input.structure,
+    input_format: input.inputFormat,
     output_format: input.outputFormat,
-    pdb: input.pdb,
   };
-  if (input.action === 'repack' || input.action === 'mutate') {
-    if (input.settings.shell_angstrom !== undefined) task.shell_angstrom = input.settings.shell_angstrom;
-    if (input.settings.chi_iterations !== undefined) task.chi_iterations = input.settings.chi_iterations;
+  const residues = input.residues ?? [];
+  const repackAll = input.repackAll ?? false;
+  if (input.action === 'repack' || input.action === 'minimize' || input.action === 'relax') {
+    if (residues.length > 0) task.repack = residues;
+    else if (repackAll) task.repack_all = true;
   }
   if (input.action === 'minimize') {
     if (input.settings.space !== undefined) task.space = input.settings.space;
     if (input.settings.max_iterations !== undefined) task.max_iterations = input.settings.max_iterations;
   }
+  if (input.action === 'relax') {
+    if (input.settings.max_iterations !== undefined) task.max_iterations = input.settings.max_iterations;
+    if (input.settings.num_repeats !== undefined) task.num_repeats = input.settings.num_repeats;
+  }
   if (input.action === 'mutate') {
-    task.substitutions = input.substitutions ?? [];
+    task.replacements = input.substitutions ?? [];
+    if (input.settings.shell_angstrom !== undefined) task.shell_angstrom = input.settings.shell_angstrom;
+    if (residues.length > 0) task.repack = residues;
+    else if (repackAll) task.repack_all = true;
   }
   return task;
 }

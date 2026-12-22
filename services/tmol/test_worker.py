@@ -26,8 +26,9 @@ class WorkerRejectionTest(unittest.IsolatedAsyncioTestCase):
             pid = worker.proc.pid
 
             # The queue is fed directly: /v1/jobs pre-flights with the same
-            # inspect() and would refuse this payload with 422 first.
-            refused = queue.submit(json.dumps({"pdb": "ATOM\n", "seed": 1}), None)
+            # validate() and would refuse this payload with 422 first.
+            refused = queue.submit(json.dumps(dict(
+                operation="tmol.score", structure="ATOM\n", input_format="pdb", seed=1)), None)
             await worker.execute(queue.claim("cpu"))
             job = queue.get(refused)
             self.assertEqual(job["state"], "failed")
@@ -36,7 +37,8 @@ class WorkerRejectionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(worker.proc.pid, pid)
             self.assertEqual(worker.count, 0)
 
-            accepted = queue.submit(json.dumps({"pdb": PDB, "seed": 1}), None)
+            accepted = queue.submit(json.dumps(dict(
+                operation="tmol.score", structure=PDB, input_format="pdb", seed=1)), None)
             await worker.execute(queue.claim("cpu"))
             result = queue.get(accepted)
             self.assertEqual(result["state"], "succeeded", result.get("error"))

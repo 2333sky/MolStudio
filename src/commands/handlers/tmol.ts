@@ -1,12 +1,13 @@
 /**
- * `tmol` — Rosetta TMol energy/packing jobs against a MolBridge backend.
+ * `tmol` — Rosetta TMol energy/packing jobs against the MolStudio provider.
  *
  * Everything the tool does goes through the command layer, so each job is one
  * undo step, results land in the existing results panel, and colours are
  * written into the existing atom-colour state (no Mol* adapter changes).
  *
- * Trust rule: an edit (repack / minimize / mutate) only replaces the displayed
- * structure after the returned artifact hashes to the SHA-256 the backend
+ * Trust rule: an edit (repack / minimize / relax / mutate) only replaces the
+ * displayed structure when the provider says the residue mapping is safe to
+ * write back and the returned artifact hashes to the SHA-256 the provider
  * reported. A failed check leaves the scene exactly as it was.
  */
 
@@ -49,14 +50,17 @@ import {
   isTmolEditAction,
   TMOL_MAX_ATOMS,
   TMOL_MAX_RESIDUE_ROWS,
+  TMOL_PROTOCOL,
   type TmolActionId,
+  type TmolCapabilities,
+  type TmolInputFormat,
   type TmolInspectReport,
   type TmolJobResult,
   type TmolRevisionHistory,
 } from '../../tmol/types';
 
 export const TMOL_USAGE =
-  'tmol <score|repack|minimize|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]';
+  'tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]';
 
 const NO_BACKEND =
   'tmol: no backend configured. Open the TMol panel or run "tmol backend <url>".';
@@ -69,6 +73,25 @@ function requireBackendUrl(): string {
 
 function makeClient(): TmolClient {
   return new TmolClient({ baseUrl: requireBackendUrl() });
+}
+
+/**
+ * The provider states which protocol it speaks; a job is never sent to one
+ * that answers something else, because the task shape differs.
+ */
+async function requireCapabilities(): Promise<TmolCapabilities> {
+  const store = useTmolStore.getState();
+  if (!store.capabilities) await store.checkCapabilities();
+  const capabilities = useTmolStore.getState().capabilities;
+  if (!capabilities) {
+    throw new Error('The TMol backend did not report its capabilities.');
+  }
+  if (capabilities.protocol !== TMOL_PROTOCOL) {
+    throw new Error(
+      `Unsupported provider protocol '${capabilities.protocol ?? 'unknown'}'; MolStudio speaks ${TMOL_PROTOCOL}.`,
+    );
+  }
+  return capabilities;
 }
 
 function errorText(error: unknown): string {
@@ -110,10 +133,16 @@ function resolveObject(ctx: CommandContext, raw: string | null, command: string)
   );
 }
 
-/** The structure that leaves the app: original PDB text, or serialized atoms. */
-function structureTextForJob(obj: DomainObject): string {
-  if (!obj.superpose && obj.format === 'pdb') return obj.sourceText;
-  return toPdbText(obj.atoms);
+/** The structure that leaves the app, in the format the provider is told to read. */
+function structureForJob(obj: DomainObject): { text: string; format: TmolInputFormat } {
+  if (obj.superpose) {
+    throw new Error(
+      `'${obj.name}' carries a Superpose fit. Restore its coordinates before running a TMol job.`,
+    );
+  }
+  if (obj.format === 'mmcif') return { text: obj.sourceText, format: 'cif' };
+  if (obj.format === 'pdb') return { text: obj.sourceText, format: 'pdb' };
+  return { text: toPdbText(obj.atoms), format: 'pdb' };
 }
 
 function residueMembers(obj: DomainObject): Map<string, string[]> {
@@ -192,6 +221,9 @@ function pushResults(
   let activeId: string | null = null;
   const byResidue = residueMembers(obj);
   const algorithmVersion = useTmolStore.getState().capabilities?.version ?? 'unknown';
+  // Every table records the operation the provider actually ran, so an export
+  // never claims a repack was a score.
+  const operation = result.operation ?? ACTION_OPERATION[action];
 
   if (result.terms.length > 0) {
     const columns: ResultColumn[] = [
@@ -216,7 +248,7 @@ function pushResults(
       warnings,
       canSaveSelection: false,
       canShowSticks: false,
-      parameters: { action, operation: 'tmol.score' },
+      parameters: { action, operation },
       units: ['REU'],
       algorithm: 'tmol',
       algorithmVersion,
@@ -266,7 +298,7 @@ function pushResults(
       canExportCsv: true,
       canSaveSelection: true,
       canShowSticks: true,
-      parameters: { action },
+      parameters: { action, operation },
       units: ['REU'],
       algorithm: 'tmol',
       algorithmVersion,
@@ -305,7 +337,7 @@ function pushResults(
       columns,
       rows,
       warnings: [],
-      parameters: { action },
+      parameters: { action, operation },
       units: ['REU'],
       algorithm: 'tmol',
       algorithmVersion,
@@ -338,25 +370,23 @@ async function runAction(
       `${command}: '${obj.name}' has ${obj.atoms.length} atoms; the backend accepts at most ${TMOL_MAX_ATOMS}.`,
     );
   }
-  if (isTmolEditAction(action) && obj.superpose) {
-    throw new Error(
-      `${command}: '${obj.name}' carries a Superpose fit. Restore its coordinates before running an edit job.`,
-    );
-  }
+  const input = structureForJob(obj);
 
-  const caps = useTmolStore.getState().capabilities;
-  if (caps?.operations.length && !caps.operations.includes(ACTION_OPERATION[action])) {
+  const caps = await requireCapabilities();
+  if (caps.operations.length && !caps.operations.includes(ACTION_OPERATION[action])) {
     throw new Error('Unsupported provider operation: ' + action);
-  }
-  if (action === 'score' && (obj.format !== 'pdb' || obj.superpose)) {
-    throw new Error('Score requires an untransformed PDB input for exact identity mapping.');
   }
   const history = await ensureHistory(obj);
   const task = buildTmolTask({
     action,
-    pdb: structureTextForJob(obj),
+    structure: input.text,
+    inputFormat: input.format,
     settings: params.settings,
-    outputFormat: params.outputFormat,
+    // Without an explicit format the artifact follows the input, so an mmCIF
+    // structure is not silently downgraded to PDB numbering.
+    outputFormat: params.outputFormat ?? input.format,
+    residues: params.residues,
+    repackAll: params.repackAll,
     substitutions: params.substitutions,
   });
 
@@ -406,8 +436,8 @@ async function runAction(
       },
     });
     const hash = outcome.status.result?.inputSha256;
-    if (caps?.protocol === 'molstudio.score/1' && !hash) throw new Error('Missing Score input digest');
-    if (hash && hash !== await sha256Hex(obj.sourceText)) throw new Error('Score input mismatch');
+    if (!hash) throw new Error('The provider reported no input digest');
+    if (hash !== await sha256Hex(input.text)) throw new Error('The job ran on a different structure');
   } catch (error) {
     useTmolStore.getState().setJob(null);
     if (error instanceof TmolIntegrityError) throw error;
@@ -424,6 +454,17 @@ async function runAction(
   let nextHistory: TmolRevisionHistory | null = null;
 
   if (isTmolEditAction(action)) {
+    // The provider judges whether the artifact still maps onto the caller's
+    // residues; without a verdict, or with an unsafe one, the scene stays put.
+    const writeback = result.writeback;
+    if (!writeback || !writeback.safe) {
+      throw new Error(
+        `${command}: the provider refused to write the result back (${
+          writeback?.reason ?? 'no verdict'
+        }); nothing was changed.`,
+      );
+    }
+    warnings.push(...writeback.notes);
     const artifact =
       result.artifacts.find((entry) => /\.(pdb|cif)$/i.test(entry.name)) ?? result.artifacts[0];
     if (!artifact) {
@@ -482,7 +523,8 @@ async function runInspect(ctx: CommandContext, rest: string[]): Promise<CommandR
   const parsed = splitTmolArgs(rest, command);
   readTmolParams(parsed.options, 'inspect', command);
   const obj = resolveObject(ctx, parsed.object, command);
-  const report: TmolInspectReport = await makeClient().inspect(structureTextForJob(obj));
+  const input = structureForJob(obj);
+  const report: TmolInspectReport = await makeClient().inspect(input.text, input.format);
   useTmolStore.getState().setInspect(obj.id, report);
 
   const warnings = [...report.warnings];
@@ -719,8 +761,10 @@ export const tmolHandler: CommandHandler = async (ctx, args) => {
       return runAction(ctx, 'score', rest.slice(1), id);
     }
     case 'score':
+    case 'gradients':
     case 'repack':
     case 'minimize':
+    case 'relax':
     case 'mutate':
       return runAction(ctx, verb as TmolActionId, rest);
     case 'inspect':
@@ -756,10 +800,10 @@ export const tmolCommandSpec: CommandSpec = {
   name: 'tmol',
   usage: TMOL_USAGE,
   summary:
-    'Run Rosetta TMol jobs (score, repack, minimize, mutate) on a MolBridge backend; an edit only replaces the displayed structure after its artifact passes a SHA-256 check.',
+    'Run Rosetta TMol jobs (score, gradients, repack, minimize, relax, mutate) on the MolStudio provider; an edit only replaces the displayed structure when the provider proves the residue mapping and the artifact passes a SHA-256 check.',
   compatibility: 'extension',
   phase: 'extension',
   details:
-    'Verbs: score | repack | minimize | mutate (run a job), inspect (pre-flight), capabilities, backend <url>|off, cancel, undo | redo | show (verified revision history), revisions, color [range=<v>] | color off. Options: seed, shell, chi, space, iterations, mutations, format, idempotency, range, revision. With no backend configured every verb reports that plainly and changes nothing.',
+    'Verbs: score | gradients | repack | minimize | relax | mutate (run a job), inspect (pre-flight), capabilities, backend <url>|off, cancel, undo | redo | show (verified revision history), revisions, color [range=<v>] | color off. Options: seed, residues, all, shell, space, iterations, repeats, mutations, format, idempotency, range, revision. With no backend configured every verb reports that plainly and changes nothing.',
   handler: tmolHandler,
 };

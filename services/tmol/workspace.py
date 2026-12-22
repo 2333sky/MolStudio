@@ -81,7 +81,7 @@ async def upload(request: Request, project: Project, data: Upload):
     if not data.pdb.isascii():
         raise HTTPException(422, "Expected ASCII PDB")
     try:
-        inspect(data.pdb)
+        inspect(data.pdb, "pdb")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     sha = digest(data.pdb)
@@ -127,7 +127,9 @@ async def select(request: Request, project: Project, sha: StructureId, data: Sel
 async def submit(request: Request, project: Project, sha: StructureId, data: Run):
     q = request.app.state.queue
     row = structure(q.db, project, sha)
-    payload = json.dumps({"pdb": row["pdb"], "seed": data.seed}, separators=(",", ":"))
+    payload = json.dumps({"operation": "tmol.score", "structure": row["pdb"], "input_format": "pdb",
+                          "seed": data.seed, "output_format": "pdb"},
+                         sort_keys=True, separators=(",", ":"))
     key = "\0project:" + digest(json.dumps([project, sha, data.request_id]))
     jid = q.submit(payload, key, (project, sha, data.origin, row["selection"], row["revision"]))
     for worker in request.app.state.workers:

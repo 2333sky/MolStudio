@@ -64,11 +64,14 @@ function fakeFetch(
   return { fetchImpl, calls };
 }
 
+const STRUCTURE = 'ATOM      1  N   ALA A   1      11.104   6.134  -6.504  1.00  0.00           N\nEND\n';
+
 const TASK: TmolTask = {
   operation: 'tmol.score',
   seed: 7,
+  structure: STRUCTURE,
+  input_format: 'pdb',
   output_format: 'pdb',
-  pdb: 'ATOM      1  N   ALA A   1      11.104   6.134  -6.504  1.00  0.00           N\nEND\n',
 };
 
 const RESULT = {
@@ -90,22 +93,33 @@ afterEach(() => {
 });
 
 describe('TmolClient', () => {
-  it('reads capabilities', async () => {
+  it('reads capabilities, protocol and limits', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse({
-        version: '0.4.2',
+        protocol: 'molstudio.compute/1',
+        version: '1.1.0',
         operations: ['tmol.score', 'tmol.edit'],
-        platform: 'linux',
         tmol_device: 'cpu',
+        ready: true,
+        formats: ['pdb', 'cif'],
+        max_residues: 1024,
+        max_atoms: 10000,
+        max_batch: 16,
       }),
     );
     const client = new TmolClient({ baseUrl: 'http://tmol.test/', fetch: fetchImpl });
     const capabilities = await client.capabilities();
     expect(capabilities).toEqual({
-      version: '0.4.2',
+      protocol: 'molstudio.compute/1',
+      version: '1.1.0',
       operations: ['tmol.score', 'tmol.edit'],
-      platform: 'linux',
+      platform: 'unknown',
       tmol_device: 'cpu',
+      ready: true,
+      formats: ['pdb', 'cif'],
+      maxResidues: 1024,
+      maxAtoms: 10000,
+      maxBatch: 16,
     });
     expect(calls[0].url).toBe('http://tmol.test/v1/capabilities');
     expect(calls[0].method).toBe('GET');
@@ -140,9 +154,59 @@ describe('TmolClient', () => {
       'POST http://tmol.test/v1/jobs',
       'GET http://tmol.test/v1/jobs/job-1?wait_s=2',
     ]);
+    // The pre-flight names the structure and the format the provider must read.
+    expect(calls[0].body).toEqual({ structure: STRUCTURE, input_format: 'pdb' });
     const submit = calls[1];
     expect(submit.headers['idempotency-key']).toBe('key-1');
-    expect(submit.body).toMatchObject({ operation: 'tmol.score', seed: 7, output_format: 'pdb' });
+    expect(submit.body).toEqual({
+      operation: 'tmol.score',
+      seed: 7,
+      structure: STRUCTURE,
+      input_format: 'pdb',
+      output_format: 'pdb',
+    });
+  });
+
+  it('reads the writeback verdict, groups and gradients of a job', async () => {
+    const { fetchImpl } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-1' });
+      return jsonResponse(
+        statusBody('succeeded', {
+          result: {
+            ...RESULT,
+            operation: 'tmol.minimize',
+            device: 'cpu',
+            tmol: '1.1.0',
+            torch: '2.15.0+cpu',
+            compute_ms: 61.5,
+            identity: { authority: 'auth', verified: true, reason: null },
+            writeback: { safe: false, reason: 'PDB cannot carry label numbering', identity: 'label', notes: [] },
+            groups: [{ name: 'chain A', kind: 'chain', residues: 1, score: -1.25 }],
+            gradients: [{ chain: 'A', resi: '1', resn: 'ALA', block: 0, gradient: 18.5 }],
+            total_gradient_norm: 35.8,
+            artifacts: [{ name: 'final.pdb', sha256: 'a'.repeat(64), size: 12 }],
+          },
+        }),
+      );
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    const { status } = await client.execute({ ...TASK, operation: 'tmol.minimize' });
+    expect(status.result?.operation).toBe('tmol.minimize');
+    expect(status.result?.identity).toEqual({ authority: 'auth', verified: true, reason: null });
+    expect(status.result?.writeback).toEqual({
+      safe: false,
+      reason: 'PDB cannot carry label numbering',
+      identity: 'label',
+      notes: [],
+    });
+    expect(status.result?.groups).toEqual([{ name: 'chain A', kind: 'chain', residues: 1, score: -1.25 }]);
+    expect(status.result?.gradients).toEqual([
+      { chain: 'A', resi: '1', resn: 'ALA', block: 0, gradient: 18.5 },
+    ]);
+    expect(status.result?.totalGradientNorm).toBe(35.8);
+    expect(status.result?.artifacts[0]).toEqual({ name: 'final.pdb', sha256: 'a'.repeat(64), size: 12 });
+    expect(status.result?.computeMs).toBe(61.5);
   });
 
   it('reads a flat status payload and a bare job id', async () => {
@@ -233,7 +297,7 @@ describe('TmolClient', () => {
   });
 
   it('verifies an artifact against its SHA-256', async () => {
-    const text = 'ATOM      1  N   ALA A   1      11.104   6.134  -6.504  1.00  0.00           N\nEND\n';
+    const text = STRUCTURE;
     const digest = await sha256Hex(text);
     const { fetchImpl, calls } = fakeFetch(() => textResponse(text));
     const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });

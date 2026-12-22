@@ -890,3 +890,59 @@ BUILD_EXIT:0
 - 真实 CUDA、systemd unit、开机自启、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）
 - pi-science 完整宿主会话与真实模型推理；DeepSeek Harness 联调
 - 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行
+
+## PR #12 阶段 4（结构与计算）验证记录
+
+> 分支 `qoder/general-session-ca443b`（源分支 `feat/embedded-tmol-score` @ `6c84199`）。范围是架构路线图的阶段 4：原生 mmCIF、auth/label/插入码映射、batch、group、gradients、edit、minimize、relax，以及参数契约与回写判定。阶段 1–3 的复查修复见上一节。
+
+### 环境
+
+- Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu，beta2016，seed 1；Node 22.23.2 / npm 10.9.8
+- 服务：`TMOL_DEVICES=cpu`，单 Uvicorn 进程，临时 `TMOL_DATA_DIR`
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 24 tests，OK，8 项真实计算用例跳过 |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest -v)` | 24 tests，OK，48.650 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 52 files / 498 tests passed |
+| `npm run build`（`tsc --noEmit && vite build`） | exit 0，3183 modules |
+
+原生冷/热计算（同一 Worker 进程）：7269.93 ms / 62.76 ms。
+
+### 固定参考结果
+
+`services/tmol/fixtures/reference.json` 记录 19 个 case（环境、身份权威、总分、回写判定），由 `test_compute.py` 在 `TMOL_LIVE=1` 时逐项比对。节选：
+
+| case | 总分 | 回写 |
+| --- | --- | --- |
+| `gly.score` | 7.46028 | — |
+| `gly.gradients` | 总范数 35.808563，逐残基 [18.188341, 23.815582, 19.602442] | — |
+| `gly.repack_all` | 7.101283 | safe |
+| `gly.minimize` | 2.01957 | safe |
+| `gly.relax` | 2.076 | safe |
+| `frag.score` | 32.054111 | — |
+| `frag.repack_subset` | 31.062557 | safe |
+| `frag.minimize_all` | −3.22974 | safe |
+| `cif.score`（label 权威） | 156.366275 | — |
+| `cif.edit_cif` | 90.082902 | safe |
+| `cif.edit_pdb` | 90.082902 | 拒绝：`PDB cannot carry label numbering` |
+
+### 本轮改动
+
+1. **协议升级为 `molstudio.compute/1`**（破坏性）：`services/tmol/server.py`、`agent.py`、浏览器客户端与命令层同步；命令层在提交前校验后端声明的协议，不符即拒绝。
+2. **原生结构解析**：`engine.py` 解析 PDB 与 mmCIF，保留 auth/label 两套编号与插入码；权威编号优先 auth、缺失回退 label。
+3. **七个操作**：score / gradients / repack / minimize / relax / edit / batch；参数契约按 operation 判定，不适用的参数直接拒绝。
+4. **回写判定**：构件重新解析后逐残基比对编号与残基名；label 权威 + PDB 输出、身份未通过校验或残基数变化都拒绝；浏览器在 `writeback` 缺失或不安全时不改动场景。
+5. **构件格式跟随输入**：命令未显式给 `format=` 时不降级 mmCIF。
+6. **选择器语义变更（有意）**：残基选择器改为严格精确匹配；只有插入码不同的残基会被点名（`Unknown residue B:102; B:102A carries an insertion code`），不再宽松猜测。
+7. **结果表 provenance**：三张表的 `provenance.parameters.operation` 记录实际运行的 operation（此前固定写成 `tmol.score`，导出时会把 repack/relax 误记为 score）。
+
+### 未验证
+
+- 真实 CUDA 设备、systemd unit、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）。
+- 新增操作在真实浏览器 + 真实后端上的端到端运行：本轮前端验证为类型检查、单元测试与构建，未重跑 Playwright。
+- `tmol.batch` 仅在引擎层验证（含逐输入报告与全部被拒时整单失败），未通过 HTTP/MCP 走通。
+- 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行。

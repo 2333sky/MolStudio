@@ -1,11 +1,11 @@
 /**
  * TMol rail tool.
  *
- * The panel is deliberately thin: it configures the backend, exposes the four
- * MolBridge actions with their typed settings, shows job progress with a
- * cancel, and drives the verified revision history. Every action runs through
- * the command layer, so results land in the existing results panel and each
- * job is one undo step.
+ * The panel is deliberately thin: it configures the backend, exposes the TMol
+ * actions with their typed settings, shows job progress with a cancel, and
+ * drives the verified revision history. Every action runs through the command
+ * layer, so results land in the existing results panel and each job is one
+ * undo step.
  */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
@@ -29,7 +29,7 @@ import { cancelActiveTmolJob } from '@/tmol/jobs';
 import { ACTION_OPERATION, ACTION_LABEL, parseResidueRef } from '@/tmol/params';
 import { canRedo, canUndo } from '@/tmol/revisions';
 import { useTmolStore } from '@/tmol/store';
-import { TMOL_ACTIONS, type TmolActionId } from '@/tmol/types';
+import { TMOL_ACTIONS, TMOL_PROTOCOL, type TmolActionId } from '@/tmol/types';
 import './TmolPanel.css';
 
 const RESIDUE_CHOICES = [
@@ -117,7 +117,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
       action,
       objectName: object.name,
       settings,
-      outputFormat,
+      outputFormat: outputFormat || null,
       substitutions:
         action === 'mutate' && mutationRef
           ? [{ chain: mutationRef.chain, resi: mutationRef.resi, to: mutationTo }]
@@ -271,14 +271,14 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             onChange={(event) => setSettings({ shell_angstrom: numeric(event.target.value) })}
           />
         </label>
-        <label className="ms-field" htmlFor="tmol-chi">
-          <span className="ms-field__label">Chi iterations</span>
+        <label className="ms-field" htmlFor="tmol-repeats">
+          <span className="ms-field__label">Relax repeats</span>
           <input
-            id="tmol-chi"
+            id="tmol-repeats"
             className="ms-input ms-input--sm"
             inputMode="numeric"
-            value={settings.chi_iterations ?? ''}
-            onChange={(event) => setSettings({ chi_iterations: numeric(event.target.value) })}
+            value={settings.num_repeats ?? ''}
+            onChange={(event) => setSettings({ num_repeats: numeric(event.target.value) })}
           />
         </label>
         <label className="ms-field" htmlFor="tmol-iterations">
@@ -315,8 +315,11 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             id="tmol-format"
             className="ms-select"
             value={outputFormat}
-            onChange={(event) => setOutputFormat(event.target.value === 'cif' ? 'cif' : 'pdb')}
+            onChange={(event) =>
+              setOutputFormat(event.target.value === 'cif' || event.target.value === 'pdb' ? event.target.value : '')
+            }
           >
+            <option value="">Match input</option>
             <option value="pdb">PDB</option>
             <option value="cif">mmCIF</option>
           </select>
@@ -362,7 +365,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             data-tmol-action={action}
             disabled={!canRun || Boolean(capabilities?.operations.length && !capabilities.operations.includes(ACTION_OPERATION[action])) || (action === 'mutate' && !mutationReady)}
             onClick={() => {
-              if (object && action === 'score' && capabilities?.protocol === 'molstudio.score/1') {
+              if (object && action === 'score' && capabilities?.protocol === TMOL_PROTOCOL) {
                 setMessage(null);
                 setError(null);
                 void scoreInBackground(object.id).then(outcome => {

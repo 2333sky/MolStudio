@@ -26,9 +26,11 @@ def tmol_capabilities() -> dict:
 
 
 @mcp.tool()
-def tmol_score(pdb: str, seed: int = 1, request_id: str = "") -> dict:
-    """Submit an ASCII protein PDB for beta2016 scoring. Returns a job_id."""
-    return request("POST", "jobs", json=dict(operation="tmol.score", pdb=pdb, seed=seed),
+def tmol_score(structure: str, input_format: str = "pdb", seed: int = 1, request_id: str = "") -> dict:
+    """Submit a protein structure (PDB or mmCIF) for beta2016 scoring. Returns a job_id."""
+    return request("POST", "jobs",
+                   json=dict(operation="tmol.score", structure=structure,
+                             input_format=input_format, seed=seed),
                    headers={"Idempotency-Key": request_id} if request_id else {})
 
 

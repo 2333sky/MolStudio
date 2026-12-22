@@ -469,16 +469,18 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'tmol',
     stage: 'EXT',
-    summary: 'Run Rosetta TMol jobs on a MolBridge backend (MolStudio extension)',
+    summary: 'Run Rosetta TMol jobs on the MolStudio provider (MolStudio extension)',
     syntax:
-      'tmol <score|repack|minimize|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]',
+      'tmol <score|gradients|repack|minimize|relax|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]',
     example: 'tmol mutate 1hsg, mutations=A:25:VAL, seed=7',
     args: ['choice'],
     choices: [
       { value: 'score', detail: 'Score the structure (beta2016 terms per residue)' },
-      { value: 'repack', detail: 'Repack side chains (shell, chi)' },
-      { value: 'minimize', detail: 'Minimize (space, iterations)' },
-      { value: 'mutate', detail: 'Substitute residues and repack (mutations)' },
+      { value: 'gradients', detail: 'Per-residue gradient norms of the score' },
+      { value: 'repack', detail: 'Repack side chains (residues, all)' },
+      { value: 'minimize', detail: 'Minimize (space, iterations, residues)' },
+      { value: 'relax', detail: 'Fast relax (repeats, iterations, residues)' },
+      { value: 'mutate', detail: 'Substitute residues and repack (mutations, shell)' },
       { value: 'inspect', detail: 'Pre-flight the structure before a job' },
       { value: 'capabilities', detail: 'Backend version, operations and device' },
       { value: 'backend', detail: 'backend <url> | off' },

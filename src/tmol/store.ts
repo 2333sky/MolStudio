@@ -36,18 +36,19 @@ export interface TmolMutationDraft {
 
 interface PersistedSettings {
   settings: TmolSettings;
-  outputFormat: TmolOutputFormat;
+  /** '' means "follow the input format". */
+  outputFormat: TmolOutputFormat | '';
 }
 
 function readPersisted(): PersistedSettings {
-  const fallback: PersistedSettings = { settings: { seed: DEFAULT_TMOL_SEED }, outputFormat: 'pdb' };
+  const fallback: PersistedSettings = { settings: { seed: DEFAULT_TMOL_SEED }, outputFormat: '' };
   if (embedded || typeof localStorage === 'undefined') return fallback;
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
     const settings: TmolSettings = { ...fallback.settings, ...(parsed.settings ?? {}) };
-    const outputFormat = parsed.outputFormat === 'cif' ? 'cif' : 'pdb';
+    const outputFormat = parsed.outputFormat === 'cif' || parsed.outputFormat === 'pdb' ? parsed.outputFormat : '';
     return { settings, outputFormat };
   } catch {
     return fallback;
@@ -78,7 +79,7 @@ export interface TmolState {
   /** Atom colours replaced by the last `tmol color` (null = there was none). */
   colorRestore: Record<string, Record<string, string | null>>;
   settings: TmolSettings;
-  outputFormat: TmolOutputFormat;
+  outputFormat: TmolOutputFormat | '';
   /** Residue handed over by the radial wheel for a mutation. */
   mutationDraft: TmolMutationDraft | null;
   error: string | null;
@@ -92,7 +93,7 @@ export interface TmolState {
   setScores(objectId: string, snapshot: TmolScoreSnapshot | null): void;
   setColorRestore(objectId: string, previous: Record<string, string | null> | null): void;
   setSettings(patch: Partial<TmolSettings>): void;
-  setOutputFormat(format: TmolOutputFormat): void;
+  setOutputFormat(format: TmolOutputFormat | ''): void;
   setMutationDraft(draft: TmolMutationDraft | null): void;
   setError(message: string | null): void;
   reset(): void;

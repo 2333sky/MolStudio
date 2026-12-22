@@ -141,18 +141,26 @@ interface BackendOptions {
   artifactName?: string;
   /** Digest the job result advertises (defaults to the real one). */
   artifactDigest?: string;
+  /** Protocol the provider claims; the default is the one MolStudio speaks. */
+  protocol?: string;
 }
 
 function makeBackend(options: BackendOptions = {}) {
   const calls: { url: string; method: string; body: unknown }[] = [];
+  let submitted: { structure?: string } | null = null;
   const fetchImpl: TmolFetch = async (url, init) => {
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(init.body) : null;
     calls.push({ url, method, body });
     if (url.endsWith('/v1/inspect')) {
-      return json(options.inspect ?? { ok: true, atom_count: 4, residue_count: 2, chains: ['A'] });
+      return json(
+        options.inspect ?? { ok: true, atom_count: 4, residue_count: 2, chains: ['A'], identity: 'auth' },
+      );
     }
-    if (url.endsWith('/v1/jobs')) return json({ job_id: 'job-1' });
+    if (url.endsWith('/v1/jobs')) {
+      submitted = body as { structure?: string };
+      return json({ job_id: 'job-1' });
+    }
     if (url.includes('/artifacts/')) {
       return {
         ok: true,
@@ -161,10 +169,31 @@ function makeBackend(options: BackendOptions = {}) {
       };
     }
     if (url.includes('/v1/jobs/job-1')) {
-      return json({ job_id: 'job-1', state: options.state ?? 'succeeded', result: options.result });
+      // The provider digests what it received; a test may override it.
+      const result = options.result
+        ? { input_sha256: await sha256Hex(submitted?.structure ?? ''), ...(options.result as object) }
+        : options.result;
+      return json({ job_id: 'job-1', state: options.state ?? 'succeeded', result });
     }
     if (url.endsWith('/v1/capabilities')) {
-      return json({ version: '0.4.2', operations: ['tmol.score'], platform: 'linux', tmol_device: 'cpu' });
+      return json({
+        protocol: options.protocol ?? 'molstudio.compute/1',
+        version: '1.1.0',
+        operations: [
+          'tmol.score',
+          'tmol.gradients',
+          'tmol.repack',
+          'tmol.minimize',
+          'tmol.relax',
+          'tmol.edit',
+        ],
+        tmol_device: 'cpu',
+        ready: true,
+        formats: ['pdb', 'cif'],
+        max_residues: 1024,
+        max_atoms: 10000,
+        max_batch: 16,
+      });
     }
     throw new Error(`unexpected request ${method} ${url}`);
   };
@@ -196,7 +225,7 @@ describe('tmol command spec', () => {
     expect(tmolCommandSpec.name).toBe('tmol');
     expect(tmolCommandSpec.compatibility).toBe('extension');
     expect(tmolCommandSpec.phase).toBe('extension');
-    expect(tmolCommandSpec.usage).toContain('tmol <score|repack|minimize|mutate');
+    expect(tmolCommandSpec.usage).toContain('tmol <score|gradients|repack|minimize|relax|mutate');
   });
 });
 
@@ -212,7 +241,7 @@ describe('tmol without a backend', () => {
   it('reports the missing backend for every job verb', async () => {
     const state = makeState();
     const { ctx } = makeCtx(state);
-    for (const verb of ['repack', 'minimize', 'mutate', 'inspect', 'capabilities']) {
+    for (const verb of ['gradients', 'repack', 'minimize', 'relax', 'mutate', 'inspect', 'capabilities']) {
       await expect(run(ctx, [verb, '1ubq'])).rejects.toThrow(/no backend configured/);
     }
   });
@@ -249,7 +278,36 @@ describe('tmol score', () => {
     expect(revisions.index).toBe(0);
 
     const submitted = backend.calls.find((call) => call.url.endsWith('/v1/jobs'));
-    expect(submitted?.body).toMatchObject({ operation: 'tmol.score', seed: 7, output_format: 'pdb' });
+    expect(submitted?.body).toMatchObject({
+      operation: 'tmol.score',
+      seed: 7,
+      structure: SOURCE,
+      input_format: 'pdb',
+      output_format: 'pdb',
+    });
+  });
+
+  it('runs gradients with its own operation', async () => {
+    const backend = await useBackend({ result: SCORE_RESULT });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['gradients', '1ubq']);
+    const submitted = backend.calls.filter((call) => call.url.endsWith('/v1/jobs')).at(-1);
+    expect(submitted?.body).toMatchObject({ operation: 'tmol.gradients' });
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    // The pushed tables carry the operation that ran, not a hard-coded score.
+    expect(state.results.map((result) => result.provenance.parameters)).toEqual(
+      state.results.map(() => ({ action: 'gradients', operation: 'tmol.gradients' })),
+    );
+  });
+
+  it('refuses a provider that speaks another protocol', async () => {
+    await useBackend({ result: SCORE_RESULT, protocol: 'molstudio.score/1' });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['score', '1ubq'])).rejects.toThrow(/Unsupported provider protocol/);
+    expect(state.results).toHaveLength(0);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
   });
 
   it('stores the scores that the colour verb reads', async () => {
@@ -270,6 +328,7 @@ describe('tmol edits', () => {
       result: {
         ...SCORE_RESULT,
         artifacts: [{ name: overrides.artifactName ?? 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
       },
       artifactText: EDITED,
       ...overrides,
@@ -280,16 +339,54 @@ describe('tmol edits', () => {
   }
 
   it('replaces the object only after the artifact verifies', async () => {
-    const { state, ctx } = await repack();
-    const outcome = await run(ctx, ['repack', '1ubq', 'shell=8']);
+    const { backend, state, ctx } = await repack();
+    const outcome = await run(ctx, ['repack', '1ubq', 'residues=[A:1]']);
 
     expect(outcome?.status).toBe('ok');
+    const submitted = backend.calls.filter((call) => call.url.endsWith('/v1/jobs')).at(-1);
+    expect(submitted?.body).toMatchObject({
+      operation: 'tmol.repack',
+      repack: [{ chain: 'A', resi: '1' }],
+    });
     expect(state.objects[0].sourceText).toBe(EDITED);
     expect(state.objects[0].revision).toBe(2);
     const revisions = useTmolStore.getState().revisions.obj;
     expect(revisions.entries.map((entry) => entry.label)).toEqual(['Input', 'Repack']);
     expect(revisions.entries[1].verified).toBe(true);
     expect(revisions.index).toBe(1);
+  });
+
+  it('runs relax with its own operation and repeats', async () => {
+    const { backend, state, ctx } = await repack();
+    const outcome = await run(ctx, ['relax', '1ubq', 'repeats=3']);
+    expect(outcome?.status).toBe('ok');
+    expect(state.objects[0].sourceText).toBe(EDITED);
+    const submitted = backend.calls.filter((call) => call.url.endsWith('/v1/jobs')).at(-1);
+    expect(submitted?.body).toMatchObject({ operation: 'tmol.relax', num_repeats: 3 });
+  });
+
+  it('leaves the scene untouched when the provider refuses the writeback', async () => {
+    const digest = await sha256Hex(EDITED);
+    const backend = await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: {
+          safe: false,
+          reason: 'PDB cannot carry label numbering',
+          identity: 'label',
+          notes: [],
+        },
+      },
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/refused to write the result back/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(state.objects[0].revision).toBe(1);
+    expect(useTmolStore.getState().revisions.obj.entries).toHaveLength(1);
+    expect(backend.calls.some((call) => call.url.includes('/artifacts/'))).toBe(false);
   });
 
   it('leaves the scene untouched when the artifact digest does not match', async () => {
@@ -398,7 +495,7 @@ describe('tmol inspect, capabilities and backend', () => {
     const state = makeState();
     const { ctx } = makeCtx(state);
     const outcome = await run(ctx, ['capabilities']);
-    expect(outcome?.message).toMatch(/0\.4\.2/);
+    expect(outcome?.message).toMatch(/1\.1\.0/);
     expect(useTmolStore.getState().capabilities?.tmol_device).toBe('cpu');
 
     const cleared = await run(ctx, ['backend', 'off']);
@@ -410,7 +507,7 @@ describe('tmol inspect, capabilities and backend', () => {
     await useBackend({ result: SCORE_RESULT });
     const state = makeState();
     const { ctx } = makeCtx(state);
-    await expect(run(ctx, ['relax', '1ubq'])).rejects.toThrow(/unknown verb/);
+    await expect(run(ctx, ['nope', '1ubq'])).rejects.toThrow(/unknown verb/);
     await expect(run(ctx, ['score', '1ubq', 'nope=1'])).rejects.toThrow(/unknown option/);
     await expect(run(ctx, ['score', 'nope'])).rejects.toThrow(/no object named/);
   });

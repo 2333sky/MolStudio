@@ -37,6 +37,13 @@ class Queue:
             );
             CREATE INDEX IF NOT EXISTS by_state ON jobs(state, created);
             CREATE INDEX IF NOT EXISTS reusable ON jobs(cache_key, finished);
+            CREATE TABLE IF NOT EXISTS artifacts (
+                sha TEXT PRIMARY KEY, size INTEGER NOT NULL, data BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS job_artifacts (
+                job TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL,
+                PRIMARY KEY(job, name)
+            );
         """)
         initialize(self.db)
         with self.db:
@@ -53,6 +60,8 @@ class Queue:
         self.db.execute("DELETE FROM jobs WHERE finished < ? AND id NOT IN (SELECT job FROM project_jobs)", (time() - self.ttl,))
         self.db.execute("""DELETE FROM jobs WHERE id IN (
             SELECT id FROM jobs WHERE finished IS NOT NULL AND id NOT IN (SELECT job FROM project_jobs) ORDER BY finished DESC LIMIT -1 OFFSET 128)""")
+        self.db.execute("DELETE FROM job_artifacts WHERE job NOT IN (SELECT id FROM jobs)")
+        self.db.execute("DELETE FROM artifacts WHERE sha NOT IN (SELECT sha FROM job_artifacts)")
 
     def submit(self, payload, key, project_job=None):
         fingerprint = digest(payload)
@@ -91,14 +100,30 @@ class Queue:
             if row:
                 return json.loads(row["result"])
 
-    def finish(self, jid, state, result=None, error=None, cache_key=None, hit=False):
+    def finish(self, jid, state, result=None, error=None, cache_key=None, hit=False, artifacts=()):
         with self.db:
             changed = self.db.execute("""UPDATE jobs SET state=?,result=?,error=?,finished=?,
                 payload=NULL,cache_key=?,hit=? WHERE id=? AND finished IS NULL""",
                 (state, json.dumps(result, allow_nan=False) if result else None,
                  error, time(), cache_key, hit, jid)).rowcount
+            if changed:
+                for name, sha, data in artifacts:
+                    if data is not None:
+                        self.db.execute("INSERT OR IGNORE INTO artifacts(sha,size,data) VALUES(?,?,?)",
+                                        (sha, len(data), data))
+                    if not self.db.execute("SELECT 1 FROM artifacts WHERE sha=?", (sha,)).fetchone():
+                        raise ValueError(f"Artifact content for {name} is gone")
+                    self.db.execute("INSERT OR REPLACE INTO job_artifacts(job,name,sha) VALUES(?,?,?)",
+                                    (jid, name, sha))
             self.trim()
             return changed
+
+    def artifact(self, jid, name):
+        row = self.db.execute("""SELECT a.sha AS sha, a.data AS data FROM job_artifacts j
+            JOIN artifacts a ON a.sha = j.sha WHERE j.job=? AND j.name=?""", (jid, name)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Unknown or expired artifact")
+        return row["sha"], row["data"]
 
     def get(self, jid):
         row = self.db.execute("""SELECT id AS job_id,state,created,finished,attempts,

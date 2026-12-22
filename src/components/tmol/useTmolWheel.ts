@@ -78,7 +78,7 @@ export function useTmolWheel(menu: ContextMenuState): TmolWheelProps | null {
         action: id,
         objectName: target.objectName,
         settings,
-        outputFormat,
+        outputFormat: outputFormat || null,
       }),
       'gui',
     );

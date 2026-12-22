@@ -51,7 +51,7 @@
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
 | `h_add` | extension | extension | `h_add [selection]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 价键规则）；PyMOL `h_add` 的近似实现，非同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
-| `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / repack / minimize / mutate，连接 MolStudio 原生 `services/tmol` 服务）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
+| `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / gradients / repack / minimize / relax / mutate，连接 MolStudio 原生 `services/tmol` 服务，协议 `molstudio.compute/1`）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
 | `set` | p1 | approximate | `set <setting>, <value>[, <selection>]` | 全局白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；原子级 `<rep>_color`（`cartoon_color` / `stick_color` / `sphere_color` / `surface_color` / `line_color` / `ribbon_color` / `label_color` / `dot_color` / `mesh_color`）可带选区，`-1` 表示跟随原子颜色 |
 | `unset` | p1 | approximate | `unset <setting>[, <selection>]` | 全局白名单恢复默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]）；`unset <rep>_color[, <selection>]` 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | p1 | approximate | `clip off` / `clip near, d` / `clip far, d` / `clip slab, n, f` | 映射到 Mol* 相机裁剪范围；状态级单元/E2E 验证，未做 PyMOL 相机数值 oracle |
@@ -181,7 +181,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `move` | `move <dx>, <dy>, <dz>` | approximate | 单元测试 | 三个分量均为有限数；全零为 no-op；非数字分量显式报错 |
 | `move` | `move <axis>, <distance>` | approximate | 单元测试 | PyMOL 原生简写：轴 x/y/z 加距离映射为对应分量；第一个参数不是轴时显式报错 |
 | `view` / `save` / `align` | 任意参数 | unsupported | 单元测试 | 显式报错「not available in this build」；不写入 Script |
-| `tmol` | `tmol <verb> [object, key=value ...]`（verb：score / repack / minimize / mutate / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color） | extension | 单元测试（注入 fake fetch，无网络）+ 原生服务回归 | 需要 MolStudio 原生 Score 服务（`services/tmol`）；未配置后端时每个动词显式报「no backend configured」且不改动场景；编辑类结果仅在产物 SHA-256 校验通过后才替换显示结构；上限 10,000 原子、单模型 ASU；携带 Superpose 拟合的对象拒绝编辑 |
+| `tmol` | `tmol <verb> [object, key=value ...]`（verb：score / gradients / repack / minimize / relax / mutate / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color） | extension | 单元测试（注入 fake fetch，无网络）+ 原生服务回归（`services/tmol`，含固定参考结果） | 需要 MolStudio 原生服务（`services/tmol`）；后端声明的协议不是 `molstudio.compute/1` 时显式拒绝提交；未配置后端时每个动词显式报「no backend configured」且不改动场景；编辑类结果仅在服务端判定 `writeback.safe` 且产物 SHA-256 校验通过后才替换显示结构；PDB 与 mmCIF 原样发送（保留 auth/label 与插入码）；上限 10,000 原子、1,024 残基、单模型 ASU；携带 Superpose 拟合的对象拒绝任务 |
 | 未知命令 | 任意 | unsupported | parser/命令测试 | 报 `Unknown command`，不提交状态、不写 Script |
 | 参数数量/类型错误 | 任意命令的非法参数 | unsupported（错误路径） | 单元测试 | 显式 `Usage:` / 类型错误信息，不静默修正 |
 
