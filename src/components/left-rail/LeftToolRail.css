@@ -16,7 +16,10 @@
   gap: 6px;
   width: var(--ms-rail-w);
   max-height: calc(100% - var(--ms-space-6));
-  padding: 0;
+  /* The cards' ring and shadow sit outside their boxes; without this padding
+   * the scroll container clips the first card's top edge and the last card's
+   * bottom edge. */
+  padding: 4px 0;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;

@@ -212,14 +212,6 @@
   transition: transform var(--ms-dur) var(--ms-ease);
 }
 
-.ms-outliner__count {
-  flex: none;
-  padding: 0 var(--ms-space-1);
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-xs);
-  white-space: nowrap;
-}
-
 /* ---------- ASHLC letter strip ---------- */
 
 /* Five plain letters at the row end: no container, no fill, no ring. State is
