@@ -15,6 +15,23 @@ import {
  * the centre button dismiss it; and the disc never leaves the viewport.
  */
 
+// The wheel hook and the scene menu read the studio view; nothing here boots
+// the session or Mol*.
+const studioMocks = vi.hoisted(() => ({
+  state: {} as Record<string, any>,
+  api: { closeContextMenu: vi.fn(), openToolPanel: vi.fn() },
+  runCommandFromUi: vi.fn(),
+}));
+
+vi.mock('@/stores/studioStore', () => ({
+  useStudio: (selector: (state: any) => unknown) => selector(studioMocks.state),
+  studioApi: studioMocks.api,
+  session: {},
+  activeRepKinds: [],
+}));
+
+vi.mock('@/app/commands', () => ({ runCommandFromUi: studioMocks.runCommandFromUi }));
+
 const ACTIONS: TmolWheelAction[] = [
   { id: 'score', label: 'Score', icon: Activity },
   { id: 'repack', label: 'Repack', icon: RefreshCw },
@@ -313,5 +330,51 @@ describe('TmolWheel', () => {
     expect(top).toBeGreaterThanOrEqual(0);
     expect(left + size).toBeLessThanOrEqual(window.innerWidth);
     expect(top + size).toBeLessThanOrEqual(window.innerHeight);
+  });
+});
+
+describe('SceneContextMenu while the TMol tool is pinned', () => {
+  const MENU = {
+    x: 120,
+    y: 80,
+    title: 'ASP A:25',
+    hitKind: 'residue' as const,
+    actions: [{ id: 'reset-camera', label: 'Reset camera' }],
+  };
+
+  it('mounts the wheel and never the standard menu for that gesture', async () => {
+    const { SceneContextMenu } = await import('@/components/viewport/SceneContextMenu');
+    const { useTmolStore } = await import('@/tmol/store');
+    Object.assign(studioMocks.state, {
+      toolPanel: 'tmol',
+      sequences: [{ objectId: 'obj', chain: 'A', residues: [{ resi: '25', resn: 'ASP' }] }],
+      objects: [{ id: 'obj', name: '1ubq' }],
+    });
+    useTmolStore.setState({ backendUrl: 'http://tmol.test', job: null });
+
+    // The standard body portals into <body>; watch every insertion so a menu
+    // that mounts for a single frame is still caught.
+    const mounted: Element[] = [];
+    const collect = (records: MutationRecord[]) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof HTMLElement)) continue;
+          if (node.dataset.testid === 'context-menu') mounted.push(node);
+          for (const child of node.querySelectorAll('[data-testid="context-menu"]')) {
+            mounted.push(child);
+          }
+        }
+      }
+    };
+    const observer = new MutationObserver(collect);
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    render(<SceneContextMenu menu={MENU} />);
+    collect(observer.takeRecords());
+    observer.disconnect();
+
+    expect(mounted).toEqual([]);
+    expect(document.querySelector('.ms-tmol-wheel')).not.toBeNull();
+    expect(document.querySelector('[data-testid="context-menu"]')).toBeNull();
   });
 });
