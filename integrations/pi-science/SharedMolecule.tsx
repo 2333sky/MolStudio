@@ -11,6 +11,7 @@ export function SharedMolecule({ cwd, filename, text, children }: {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const workspace = useRef<Workspace | null>(null);
 
@@ -29,6 +30,7 @@ export function SharedMolecule({ cwd, filename, text, children }: {
         project, container: element, url: "/molstudio/index.html",
         structure: target === "file" ? { name: filename, pdb: text } : { sha: target },
         onState: (s: Snapshot) => { if (!closed) update(s); }, onError: report,
+        onConflict: (c: boolean) => { if (!closed) setConflict(c); },
       });
       if (closed) { await handle.dispose(); return; }
       workspace.current = handle;
@@ -49,6 +51,7 @@ export function SharedMolecule({ cwd, filename, text, children }: {
     setTarget(next);
     update(undefined);
     setError("");
+    setConflict(false);
   };
   const run = async (action: (handle: Workspace) => Promise<Outcome | void>) => {
     const current = workspace.current;
@@ -93,6 +96,15 @@ export function SharedMolecule({ cwd, filename, text, children }: {
         <span data-ms-selection title={snapshot?.project}>{snapshot ? snapshot.selection.length + " atoms · v" + snapshot.revision : "Connecting…"}</span>
       </div>
       {error && <div role="alert">{error}</div>}
+      {conflict && (
+        <div role="alert" data-ms-conflict>
+          The shared selection changed while you were editing; your selection was kept.{" "}
+          <button className="preview-control" data-ms-keep-mine disabled={busy}
+            onClick={() => void run(h => h.keepLocal())}>Keep mine</button>
+          <button className="preview-control" data-ms-take-shared disabled={busy}
+            onClick={() => void run(h => h.takeShared())}>Take shared</button>
+        </div>
+      )}
       <div ref={container} className="min-h-0 flex-1" style={{ minHeight: 440 }} />
       <div className="max-h-28 overflow-auto" aria-label="Shared Score jobs">
         {snapshot?.jobs.map(job => (

@@ -1,25 +1,32 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { sha256Hex } from '../../tmol/sha256';
 
 /**
  * The shared-view synchronisation loop: a local edit is written with the
- * revision it was read at, a stale revision is refused and the provider's
- * selection wins, and a job an agent finished is attached exactly once.
+ * revision it was read at, a stale write keeps the local draft and reports a
+ * conflict the user resolves explicitly, and a job an agent finished is
+ * attached exactly once.
  */
 
 const pdb = readFileSync('services/tmol/gly.pdb', 'utf8');
 
 const bridge = vi.hoisted(() => {
   // A real bridge keeps whatever selection was last applied to the view, so a
-  // read after a write returns the written keys instead of the stale ones.
+  // read after a write returns the written keys instead of the stale ones, and
+  // it notifies its subscribers on every change.
   const local = { keys: [] as string[] };
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of [...listeners]) listener(); };
   return {
     local,
+    listeners,
+    /** Applies a selection the way the studio does: store it, then notify. */
+    edit(keys: string[]) { local.keys = keys; notify(); },
     loadPdb: vi.fn(async () => ({ status: 'ok', message: '' })),
     bindWorkspace: vi.fn(),
     selection: vi.fn((_id: string, keys?: string[]) => {
-      if (keys) local.keys = keys;
+      if (keys) { local.keys = keys; notify(); }
       return local.keys;
     }),
     scoreState: vi.fn(() => ({ busy: false }) as { busy: boolean; attached?: string }),
@@ -27,24 +34,30 @@ const bridge = vi.hoisted(() => {
     score: vi.fn(),
     attachScore: vi.fn(async () => ({ status: 'ok', message: '' })),
     view: vi.fn(() => ({ objects: [{ id: 'obj-1' }] })),
-    subscribe: vi.fn(() => () => {}),
+    subscribe: vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    }),
     dispose: vi.fn(),
   };
 });
 
 vi.mock('../../sdk', () => ({ createMolStudio: vi.fn(async () => bridge) }));
 
-import { openWorkspace } from '../../workspace';
+import { CONFLICT, openWorkspace } from '../../workspace';
 
 interface Reply { status?: number; body: unknown }
+type Script = (url: string, method: string, body: unknown) => Reply | Promise<Reply>;
 
-function provider(script: (url: string, method: string) => Reply) {
+function provider(script: Script) {
   const calls: { url: string; method: string; body?: unknown }[] = [];
   const fetchImpl = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
     const method = init?.method ?? 'GET';
-    calls.push({ url: String(url), method, body: init?.body ? JSON.parse(init.body) : undefined });
-    const { status = 200, body } = script(String(url), method);
-    return { ok: status < 400, status, json: async () => body };
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url: String(url), method, body });
+    const reply = await script(String(url), method, body);
+    const status = reply.status ?? 200;
+    return { ok: status < 400, status, json: async () => reply.body };
   });
   vi.stubGlobal('fetch', fetchImpl);
   vi.stubGlobal('location', { href: 'http://127.0.0.1:5173/inspector' });
@@ -52,7 +65,20 @@ function provider(script: (url: string, method: string) => Reply) {
   return calls;
 }
 
-async function open(options: { onState?: (state: unknown) => void; onError?: (message: string) => void }) {
+/** A response the test releases by hand, so a local edit can land mid-request. */
+function gate() {
+  let arrive!: () => void;
+  let release!: () => void;
+  const arrived = new Promise<void>(resolve => { arrive = resolve; });
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  return { arrived, waiting, arrive, release };
+}
+
+async function open(options: {
+  onState?: (state: unknown) => void;
+  onError?: (message: string) => void;
+  onConflict?: (conflict: boolean) => void;
+}) {
   return openWorkspace({
     project: 'lab',
     container: {} as HTMLElement,
@@ -61,10 +87,17 @@ async function open(options: { onState?: (state: unknown) => void; onError?: (me
   });
 }
 
+const puts = (calls: { method: string; body?: unknown }[]) => calls.filter(call => call.method === 'PUT');
+
 describe('shared workspace synchronisation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     bridge.local.keys = [];
+    bridge.listeners.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('writes a local selection with the revision it was read at', async () => {
@@ -75,19 +108,15 @@ describe('shared workspace synchronisation', () => {
       if (method === 'PUT') return { body: { revision: 1, selection: ['A:2:GLY:CA'] } };
       return { body: url.includes('include_pdb=true') ? { ...snapshot, pdb } : snapshot };
     });
-    try {
-      const shared = await open({});
-      bridge.local.keys = ['A:2:GLY:CA'];
-      await shared.flush();
-      const write = calls.find((call) => call.method === 'PUT');
-      expect(write?.body).toEqual({ revision: 0, origin: expect.stringMatching(/^view-/), keys: ['A:2:GLY:CA'] });
-      await shared.dispose();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const shared = await open({});
+    bridge.edit(['A:2:GLY:CA']);
+    await shared.flush();
+    const write = puts(calls)[0];
+    expect(write?.body).toEqual({ revision: 0, origin: expect.stringMatching(/^view-/), keys: ['A:2:GLY:CA'] });
+    await shared.dispose();
   });
 
-  it('restores the shared selection when the revision it wrote is stale', async () => {
+  it('keeps the local selection and reports the conflict when the write is stale', async () => {
     const sha = await sha256Hex(pdb);
     const agent = { project: 'lab', sha, name: 'gly.pdb', revision: 3, selection: ['A:1:GLY:CA'], jobs: [], origin: 'agent' };
     let refused = false;
@@ -102,20 +131,146 @@ describe('shared workspace synchronisation', () => {
       return { body: url.includes('include_pdb=true') ? { ...state, pdb } : state };
     });
     const onError = vi.fn();
-    try {
-      const shared = await open({ onError });
-      bridge.local.keys = ['A:2:GLY:CA'];
-      await shared.flush();
-      expect(onError).toHaveBeenCalledWith('Selection changed elsewhere. Restored the shared selection.');
-      // The provider's selection wins; the viewer's stale keys are not re-sent.
-      expect(bridge.selection).toHaveBeenCalledWith('obj-1', ['A:1:GLY:CA']);
-      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1);
-      await shared.flush();
-      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1);
-      await shared.dispose();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const onConflict = vi.fn();
+    const shared = await open({ onError, onConflict });
+    bridge.edit(['A:2:GLY:CA']);
+    await shared.flush();
+    expect(shared.conflict).toBe(true);
+    expect(onError).toHaveBeenCalledWith(CONFLICT);
+    expect(onConflict).toHaveBeenCalledWith(true);
+    // The snapshot is not applied over the draft, and the draft is not re-sent
+    // while the user has not decided.
+    expect(bridge.selection).not.toHaveBeenCalledWith('obj-1', ['A:1:GLY:CA']);
+    expect(bridge.local.keys).toEqual(['A:2:GLY:CA']);
+    await shared.flush();
+    expect(puts(calls)).toHaveLength(1);
+    await shared.dispose();
+  });
+
+  it('keeps a newer local selection made while a stale write was being resolved', async () => {
+    vi.useFakeTimers();
+    const sha = await sha256Hex(pdb);
+    const state = { project: 'lab', sha, name: 'gly.pdb', revision: 0, selection: [] as string[], jobs: [], origin: 'viewer' };
+    const gates: ReturnType<typeof gate>[] = [];
+    let writes = 0;
+    const calls = provider(async (url, method, body) => {
+      if (method === 'POST') return { body: { sha } };
+      if (method === 'PUT') {
+        writes += 1;
+        if (writes === 1) {
+          // An agent wrote between this viewer's read and its write.
+          state.revision = 3;
+          state.selection = ['A:1:GLY:CA'];
+          state.origin = 'agent';
+          return { status: 409, body: { detail: 'Selection changed. Read the current revision before retrying.' } };
+        }
+        const keys = (body as { keys: string[] }).keys;
+        state.revision = 4;
+        state.selection = keys;
+        state.origin = (body as { origin: string }).origin;
+        return { body: { revision: state.revision, selection: keys } };
+      }
+      if (url.includes('include_pdb=true')) return { body: { ...state, pdb } };
+      const next = gates.shift();
+      if (next) { next.arrive(); await next.waiting; }
+      return { body: { ...state } };
+    });
+    const onError = vi.fn();
+    const onConflict = vi.fn();
+    const shared = await open({ onError, onConflict });
+    await shared.flush();
+    // Stale PUT -> 409 -> a new local selection while the GET is pending ->
+    // the remote response arrives.
+    bridge.edit(['A:2:GLY:CA']);
+    const pendingGet = gate();
+    gates.push(pendingGet);
+    const flushing = shared.flush();
+    await pendingGet.arrived;
+    bridge.edit(['A:3:GLY:CA']);
+    pendingGet.release();
+    await flushing;
+    expect(shared.conflict).toBe(true);
+    expect(onError).toHaveBeenCalledWith(CONFLICT);
+    // The newest edit survives; the agent's snapshot is not applied over it.
+    expect(bridge.local.keys).toEqual(['A:3:GLY:CA']);
+    expect(bridge.selection).not.toHaveBeenCalledWith('obj-1', ['A:1:GLY:CA']);
+    expect(puts(calls)).toHaveLength(1);
+    // The user resolves it by sharing the kept selection at the newest revision.
+    await shared.keepLocal();
+    expect(puts(calls)[1].body).toEqual({
+      revision: 3, origin: expect.stringMatching(/^view-/), keys: ['A:3:GLY:CA'],
+    });
+    expect(shared.conflict).toBe(false);
+    expect(onConflict).toHaveBeenLastCalledWith(false);
+    expect(bridge.local.keys).toEqual(['A:3:GLY:CA']);
+    await shared.dispose();
+  });
+
+  it('does not apply a snapshot over an edit that was made and undone while it answered', async () => {
+    vi.useFakeTimers();
+    const sha = await sha256Hex(pdb);
+    const state = { project: 'lab', sha, name: 'gly.pdb', revision: 0, selection: [] as string[], jobs: [], origin: 'viewer' };
+    const gates: ReturnType<typeof gate>[] = [];
+    provider(async (url, method) => {
+      if (method === 'POST') return { body: { sha } };
+      if (url.includes('include_pdb=true')) return { body: { ...state, pdb } };
+      const next = gates.shift();
+      if (next) { next.arrive(); await next.waiting; }
+      return { body: { ...state } };
+    });
+    const shared = await open({});
+    await shared.flush();
+    const first = gate();
+    gates.push(first);
+    const flushing = shared.flush();
+    await first.arrived;
+    // An agent writes, and the user selects and deselects again while the
+    // snapshot is on its way: the view moved, so the generation advanced.
+    state.revision = 3;
+    state.selection = ['A:1:GLY:CA'];
+    state.origin = 'agent';
+    bridge.edit(['A:2:GLY:CA']);
+    bridge.edit([]);
+    const second = gate();
+    gates.push(second);
+    first.release();
+    await second.arrived;
+    expect(bridge.local.keys).toEqual([]);
+    expect(bridge.selection).not.toHaveBeenCalledWith('obj-1', ['A:1:GLY:CA']);
+    // Once the view settles, the shared selection is adopted.
+    second.release();
+    await flushing;
+    expect(bridge.local.keys).toEqual(['A:1:GLY:CA']);
+    expect(shared.conflict).toBe(false);
+    await shared.dispose();
+  });
+
+  it('adopts the shared selection when the user takes it', async () => {
+    const sha = await sha256Hex(pdb);
+    const agent = { project: 'lab', sha, name: 'gly.pdb', revision: 3, selection: ['A:1:GLY:CA'], jobs: [], origin: 'agent' };
+    let refused = false;
+    const calls = provider((url, method) => {
+      if (method === 'POST') return { body: { sha } };
+      if (method === 'PUT') {
+        refused = true;
+        return { status: 409, body: { detail: 'Selection changed. Read the current revision before retrying.' } };
+      }
+      const state = refused ? agent : { ...agent, revision: 0, selection: [] };
+      return { body: url.includes('include_pdb=true') ? { ...state, pdb } : state };
+    });
+    const onConflict = vi.fn();
+    const shared = await open({ onConflict });
+    bridge.edit(['A:2:GLY:CA']);
+    await shared.flush();
+    expect(shared.conflict).toBe(true);
+    await shared.takeShared();
+    expect(bridge.local.keys).toEqual(['A:1:GLY:CA']);
+    expect(shared.conflict).toBe(false);
+    expect(onConflict).toHaveBeenLastCalledWith(false);
+    // The adopted selection is not rewritten back to the provider.
+    await shared.flush();
+    expect(puts(calls)).toHaveLength(1);
+    await shared.dispose();
   });
 
   it('attaches a job an agent finished exactly once', async () => {
@@ -126,15 +281,11 @@ describe('shared workspace synchronisation', () => {
       if (method === 'POST') return { body: { sha } };
       return { body: url.includes('include_pdb=true') ? { ...snapshot, pdb } : snapshot };
     });
-    try {
-      const shared = await open({});
-      await shared.flush();
-      await shared.flush();
-      expect(bridge.attachScore).toHaveBeenCalledTimes(1);
-      expect(bridge.attachScore).toHaveBeenCalledWith(job.job_id);
-      await shared.dispose();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const shared = await open({});
+    await shared.flush();
+    await shared.flush();
+    expect(bridge.attachScore).toHaveBeenCalledTimes(1);
+    expect(bridge.attachScore).toHaveBeenCalledWith(job.job_id);
+    await shared.dispose();
   });
 });
