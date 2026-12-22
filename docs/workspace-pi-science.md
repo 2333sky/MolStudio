@@ -61,7 +61,7 @@ python -m uvicorn mcp_http:app --app-dir services/tmol --host 127.0.0.1 --port 8
 |workspace_add|project、name、pdb。注册结构，返回 sha，用户点 Refresh structures 后可切换|
 |workspace_read|project、sha。返回 revision、selection、origin 和最近 100 个任务摘要，include_pdb 默认关闭|
 |workspace_select|project、sha、revision、keys。替换选区，空数组清空。409 时重读再决策|
-|workspace_score|project、sha、request_id、可选 seed。固定提交时的选区与版本，计算整结构 beta2016。重试沿用 request_id|
+|workspace_score|project、sha、request_id、revision（必填，传 workspace_read 读到的那个）、可选 seed。固定提交时的选区与版本，计算整结构 beta2016。修订已被别处替换时返回 409 stale_revision 且不入队，需重读后再提交；同一 request_id 的重试返回原任务|
 |workspace_result|project、sha、job_id。返回状态、原提交选区和结果。取消沿用 tmol_job_cancel|
 
 在预览中点击 **Copy agent reference** 获得 project 和 sha，不必让模型猜测当前文件。可在对话中要求 Agent 读取该引用的选区并报告原子数。再让 Agent 使用最新 revision 选择 A:1:GLY:CA，或用唯一 request_id 评分。例子对应 services/tmol/gly.pdb。任务列表区分 Agent 和 Viewer。点击完成的任务可重新导入，Color 应用当前结果的逐残基着色。
@@ -110,4 +110,4 @@ node --import "$PI/apps/server/node_modules/tsx/dist/loader.mjs" integrations/pi
 
 测试直接挂载 pi-science 的 FilePreviewInspector，使用其 connectAndListMcpTools 和 createMcpFetch 调用 MCP SDK。验证工具发现、选区双向同步、Agent 提交、关闭页面后继续评分、新浏览器恢复、用户提交后 Agent 读取结果、Agent 注册新结构与用户切换。通过标志为 PASS: workspace round trip。另有服务端测试验证重启恢复、过期清理保护、冲突、无效原子、幂等、跨项目错误引用。测试没有运行真实 LLM 推理或宿主完整会话审批。
 
-若出现 401，分别检查网关、API 与浏览器代理凭据。若出现 409，重读 revision。若显示连接失败，确认 5173 服务来自安装后的 pi-science，/molstudio/index.html 实际返回 MolStudio，代理转向正确的 8788。无法发现工具时检查 8789/mcp、私网访问授权、环境绑定与宿主工具缓存。
+若出现 401，分别检查网关、API 与浏览器代理凭据。若出现 409，重读 revision。若提示 provider 路由未配置（The MolStudio provider route is not configured），说明开发代理未开启，本地需设 TMOL_DEV_PROXY=1。若显示连接失败，确认 5173 服务来自安装后的 pi-science，/molstudio/index.html 实际返回 MolStudio，代理转向正确的 8788。无法发现工具时检查 8789/mcp、私网访问授权、环境绑定与宿主工具缓存。
