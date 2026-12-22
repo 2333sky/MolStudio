@@ -161,7 +161,7 @@ API 单进程持有私有 SQLite 队列和独占锁。每个指定 CUDA 设备�
 - **固定色标**：每个视图一个对称色标（`symmetricRange()`）。
 - **导出**（`src/tmol/export.ts`）：CSV 与 JSON 都带来源行（object、operation、score_function、total_score、device、seed、input_sha256、tmol、torch、job_id、revision、object_id、exported_at）；后端没给的字段留空。
 - 径向菜单参数预览（`tmol-wheel-preview`，`role="status"`）；面板按**版本树**渲染修订（`revisionTree()`），结果按修订归档（`resultKey(objectId, revision)`）。
-- **比较与第二视口**：`compareResults()` 要求两侧同一 `score_function` 与同一 `operation`，否则拒绝并给出原因（device / seed / tmol 版本差异只作提示）。Δ 色标可固定。第二视口是独立的 `ViewerPort`（`COMPARE_OBJECT_ID = 'tmol-compare'`），显示被固定的修订并用同一套 Δ 色标，`Match camera` 用主视口相机快照对齐；主场景不被写入。命令 `tmol compare <object>, revision=<n>[, range=<v>]` 与面板同一套判定，不需要后端。
+- **比较与第二视口**：`compareResults()` 要求两侧同一 `score_function` 与同一 `operation`，否则拒绝并给出原因；`mode=exploratory`（缺省）保留 device / seed / tmol / torch 版本与编号权威不同的配对并把差异写成 notes，`mode=controlled` 要求这些也一致且两侧残基身份已验证。Δ 色标可固定；每张比较都带 `REU_CAVEAT`（REU 不是实验 ΔG，也不是结合亲和力）。第二视口是独立的 `ViewerPort`（`COMPARE_OBJECT_ID = 'tmol-compare'`），显示被固定的修订并用同一套 Δ 色标，`Match camera` 用主视口相机快照对齐；主场景不被写入。命令 `tmol compare <object>, revision=<n>[, range=<v>][, mode=<exploratory|controlled>]` 与面板同一套判定，不需要后端。
 
 ### 验收记录
 
