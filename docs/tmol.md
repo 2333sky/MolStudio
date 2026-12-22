@@ -1,5 +1,7 @@
 # TMol 工具（左工具轨扩展）
 
+> 集成路线及文件级迁移计划见[MolBridge 迁移计划](molbridge-migration.md)。本阶段仍受当前后端协议限制，不将构件校验等同于原生计算验收。
+
 > 代码：`src/tmol/**`、`src/components/tmol/**`、`src/commands/handlers/tmol.ts`
 > 测试：`src/tests/unit/tmol-*.test.ts(x)`
 

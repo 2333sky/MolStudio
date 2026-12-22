@@ -264,6 +264,18 @@ describe('tmol score', () => {
 });
 
 describe('tmol edits', () => {
+  it('refuses a stale score after the object is replaced while polling', async () => {
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    const backend = await useBackend({ result: SCORE_RESULT });
+    setTmolFetch(async (url, init) => {
+      if (url.includes('/v1/jobs/job-1')) state.objects[0] = makeObject(EDITED);
+      return backend.fetchImpl(url, init);
+    });
+    await expect(run(ctx, ['score', '1ubq'])).rejects.toThrow(/edited while the job ran/);
+    expect(state.objects[0].sourceText).toBe(EDITED);
+  });
+
   async function repack(overrides: BackendOptions = {}) {
     const digest = overrides.artifactDigest ?? (await sha256Hex(EDITED));
     const backend = await useBackend({

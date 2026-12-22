@@ -346,6 +346,7 @@ export class TmolClient {
     idempotencyKey?: string,
     signal?: AbortSignal,
   ): Promise<unknown> {
+    if (signal?.aborted) throw new TmolCancelledError();
     const url = joinUrl(this.baseUrl, path);
     const headers: Record<string, string> = { accept: 'application/json', ...this.extraHeaders };
     let payload: string | undefined;
@@ -403,13 +404,13 @@ export class TmolClient {
   }
 
   /** Pre-flight check; `ok === false` means the backend refuses `tmol.*` jobs. */
-  async inspect(pdb: TmolStructureRef): Promise<TmolInspectReport> {
-    const body = await this.request('/v1/inspect', 'POST', { pdb });
+  async inspect(pdb: TmolStructureRef, signal?: AbortSignal): Promise<TmolInspectReport> {
+    const body = await this.request('/v1/inspect', 'POST', { pdb }, undefined, signal);
     return parseInspect(body);
   }
 
-  async submit(task: TmolTask, idempotencyKey?: string): Promise<string> {
-    const body = await this.request('/v1/jobs', 'POST', task, idempotencyKey ?? newIdempotencyKey());
+  async submit(task: TmolTask, idempotencyKey?: string, signal?: AbortSignal): Promise<string> {
+    const body = await this.request('/v1/jobs', 'POST', task, idempotencyKey ?? newIdempotencyKey(), signal);
     if (typeof body === 'string' && body.trim()) return body.trim();
     const record = asRecord(body);
     const inner = isRecord(record.job) ? record.job : record;
@@ -476,6 +477,84 @@ export class TmolClient {
   }
 
   /**
+   * Submits a task and guarantees that a cancelled call leaves no job running.
+   *
+   * A submit that is aborted may or may not have reached the backend. Posting
+   * the same idempotency key again returns the job the backend already has —
+   * or creates the one the first attempt never delivered — so the job can be
+   * cancelled before the call reports the cancellation.
+   */
+  private async submitOrCancel(
+    post: (signal?: AbortSignal) => Promise<string>,
+    signal: AbortSignal | undefined,
+    onJobId?: (jobId: string) => void,
+  ): Promise<string> {
+    if (signal?.aborted) throw new TmolCancelledError();
+    let jobId: string;
+    try {
+      jobId = await post(signal);
+    } catch (error) {
+      if (!signal?.aborted) throw error;
+      const recovered = await post().catch(() => null);
+      if (recovered) await this.cancel(recovered).catch(() => undefined);
+      throw new TmolCancelledError();
+    }
+    onJobId?.(jobId);
+    if (signal?.aborted) {
+      await this.cancel(jobId).catch(() => undefined);
+      throw new TmolCancelledError();
+    }
+    return jobId;
+  }
+
+  /**
+   * Long-polls one job until it reaches a terminal state. Resolves for a
+   * succeeded job and throws for every other outcome.
+   */
+  private async awaitTerminal(
+    jobId: string,
+    options: TmolExecuteOptions,
+    accept: (status: TmolJobStatus) => boolean,
+  ): Promise<TmolJobOutcome> {
+    const signal = options.signal;
+    const waitSeconds = options.waitSeconds ?? 2;
+    const maxPollMs = options.maxPollMs ?? DEFAULT_MAX_POLL_MS;
+    const startedAt = Date.now();
+    try {
+      for (;;) {
+        const status = await this.status(jobId, waitSeconds, signal);
+        options.onProgress?.(status);
+        if (signal?.aborted) throw new TmolCancelledError();
+        if (status.state === 'succeeded') {
+          if (!accept(status)) {
+            throw new TmolJobError('The TMol job finished without a result payload.', 'succeeded');
+          }
+          return { jobId, status };
+        }
+        if (status.state === 'failed') {
+          throw new TmolJobError(status.error ?? status.message ?? 'The TMol job failed.', 'failed');
+        }
+        if (status.state === 'cancelled') {
+          throw new TmolCancelledError(status.message ?? 'The TMol job was cancelled.');
+        }
+        if (signal?.aborted) throw new TmolCancelledError();
+        if (Date.now() - startedAt > maxPollMs) {
+          await this.cancel(jobId).catch(() => undefined);
+          throw new TmolJobError(
+            `The TMol job did not finish within ${Math.round(maxPollMs / 1000)} s and was cancelled.`,
+            'failed',
+          );
+        }
+      }
+    } catch (error) {
+      // A poll that was aborted throws before the caller can cancel anything,
+      // so every way out of a cancelled call stops the remote job here.
+      if (signal?.aborted) await this.cancel(jobId).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
    * Full lifecycle: inspect → submit → long-poll until a terminal state.
    * Resolves only for a succeeded job; every other outcome throws.
    */
@@ -483,45 +562,17 @@ export class TmolClient {
     const signal = options.signal;
     if (signal?.aborted) throw new TmolCancelledError();
 
-    const report = await this.inspect(task.pdb);
+    const report = await this.inspect(task.pdb, signal);
     if (!report.ok) throw new TmolBlockedError(report.blockers, report.warnings);
+    if (signal?.aborted) throw new TmolCancelledError();
 
-    const jobId = await this.submit(task, options.idempotencyKey);
-    options.onJobId?.(jobId);
-    if (signal?.aborted) {
-      await this.cancel(jobId).catch(() => undefined);
-      throw new TmolCancelledError();
-    }
-
-    const waitSeconds = options.waitSeconds ?? 2;
-    const maxPollMs = options.maxPollMs ?? DEFAULT_MAX_POLL_MS;
-    const startedAt = Date.now();
-    for (;;) {
-      const status = await this.status(jobId, waitSeconds, signal);
-      options.onProgress?.(status);
-      if (status.state === 'succeeded') {
-        if (!status.result) {
-          throw new TmolJobError('The TMol job finished without a result payload.', 'succeeded');
-        }
-        return { jobId, status };
-      }
-      if (status.state === 'failed') {
-        throw new TmolJobError(status.error ?? status.message ?? 'The TMol job failed.', 'failed');
-      }
-      if (status.state === 'cancelled') {
-        throw new TmolCancelledError(status.message ?? 'The TMol job was cancelled.');
-      }
-      if (signal?.aborted) {
-        await this.cancel(jobId).catch(() => undefined);
-        throw new TmolCancelledError();
-      }
-      if (Date.now() - startedAt > maxPollMs) {
-        await this.cancel(jobId).catch(() => undefined);
-        throw new TmolJobError(
-          `The TMol job did not finish within ${Math.round(maxPollMs / 1000)} s and was cancelled.`,
-          'failed',
-        );
-      }
-    }
+    const key = options.idempotencyKey ?? newIdempotencyKey();
+    const jobId = await this.submitOrCancel(
+      (submitSignal) => this.submit(task, key, submitSignal),
+      signal,
+      options.onJobId,
+    );
+    return this.awaitTerminal(jobId, options, (status) => Boolean(status.result));
   }
+
 }
