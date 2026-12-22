@@ -102,3 +102,44 @@ API 单进程持有私有 SQLite 队列和独占锁。每个指定 CUDA 设备�
 - `tmol.batch` 只在引擎层验证（含逐输入报告与全部被拒时整单失败），未通过 HTTP/MCP 走通。
 - 仓库无 CI，以上均为本地执行。
 
+## 第五阶段交付 · 协同
+
+本阶段把验收门槛落在真实链路上：MCP Streamable HTTP 网关与 API 作为两个独立进程运行，客户端使用 MCP SDK 自带的 Streamable HTTP 传输，没有进程内捷径，也没有模拟工具应答；返回的分数是 TMol 实际计算的结果。
+
+新增 `services/tmol/test_mcp_http.py`（`TMOL_LIVE=1` 门禁，因为要拉起真实原生 Worker），四个用例：
+
+| 用例 | 验证内容 |
+| --- | --- |
+| 无凭据 | 网关 `/mcp` 与 API `/v1/capabilities` 都返回 401 |
+| 工具与协议 | 工具集恰为 10 个（4 个 `tmol_*` + 6 个 `workspace_*`），`protocol` 为 `molstudio.compute/1`，`ready` 为真且含 `tmol.score` |
+| 用户选区 | 浏览器写入路径（REST，`origin="viewer"`）写入后 Agent 可读；持有旧 revision 的 `workspace_select` 返回 409 且不合并；按新 revision 写入返回 `{"revision": 2, "selection": [...]}` |
+| Agent 任务与跨项目 | `workspace_score` 的结果 `input_sha256` 等于结构摘要、提交选区与 `origin="agent"` 一致、总分约 7.460280659448472、同 `request_id` 幂等；另一项目中相同文本的结构既不列出该任务也不解析该结果（`workspace_result` 404） |
+
+同时修复两处阶段 4 遗留：
+
+- `services/tmol/smoke.py` 在协议升级后已失效，改为 `tmol_score(structure=…, input_format="pdb", …)`、冲突 POST 用 `{operation, structure, input_format, seed: 2}` 断言 409、inspect 用 `{"structure": "invalid", "input_format": "pdb"}`，并新增 `caps["protocol"] == "molstudio.compute/1"` 断言。
+- `src/commands/handlers/tmol.ts` 的摘要不符错误文案改为 `Score input mismatch: the job ran on a different structure`，恢复 `tests/live-score.mjs` 的 `/mismatch/i` 断言。
+
+前端新增 `src/tests/unit/workspace-sync.test.ts`（3 个用例）：按读取到的 revision 写入选区；写入被 409 拒绝时恢复服务端的选区且不重发旧键；Agent 完成的任务只 attach 一次。
+
+### 验收记录
+
+环境同阶段 4（Linux x86-64、4 vCPU、无 GPU；Python 3.12.16、TMol 1.1.0、PyTorch 2.15.0+cpu、beta2016、seed 1）。
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 28 tests，OK（12 项需要真实原生运行时的用例跳过），2.841 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 28 tests，OK，56.522 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 53 files / 501 tests passed |
+| `npm run build` | exit 0 |
+| `python services/tmol/smoke.py`（对已运行的 8788 服务） | exit 0，stdout 仅结果 JSON：总分 7.4602799441927345、device cpu |
+| `CHROMIUM_PATH=/usr/bin/chromium node tests/live-score.mjs /tmp/score-job.json` | exit 0；attached/direct 均为 `beta2016 total 7.46, 3 residues scored.`；着色 13 个原子（range ±2.98）；results 6；disabled 与 mismatch 分支报错正确；frames 0 |
+
+### 未验证
+
+- **Pi-Science 与 DeepSeek 实机联调未执行**：本环境没有 pi-science 检出，也没有 DeepSeek Harness，`integrations/pi-science/live.mjs` 未运行。已验证的是服务、MCP 网关契约与 MolStudio 侧的浏览器链路，不等同于宿主内联调通过。
+- 未运行真实 LLM 推理或宿主完整会话审批。
+- 真实 CUDA 设备（阶段 3 的 GPU 验收仍未完成）。
+- 仓库无 CI，以上均为本地执行。
+

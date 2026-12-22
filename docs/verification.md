@@ -946,3 +946,49 @@ BUILD_EXIT:0
 - 新增操作在真实浏览器 + 真实后端上的端到端运行：本轮前端验证为类型检查、单元测试与构建，未重跑 Playwright。
 - `tmol.batch` 仅在引擎层验证（含逐输入报告与全部被拒时整单失败），未通过 HTTP/MCP 走通。
 - 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行。
+
+## PR #12 阶段 5（协同）验证记录
+
+> 同一分支 `qoder/general-session-ca443b`。范围是架构路线图的阶段 5：Workspace、MCP Streamable HTTP、Pi-Science 与 DeepSeek 实机联调。本轮**没有**执行 Pi-Science / DeepSeek 实机联调（环境内无 pi-science 检出与 DeepSeek Harness），已验证的是服务、MCP 网关契约与 MolStudio 侧浏览器链路。
+
+### 环境
+
+- 同阶段 4：Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu，beta2016，seed 1；Node 22.23.2 / npm 10.9.8
+- 浏览器链路：系统 Chromium（`CHROMIUM_PATH=/usr/bin/chromium`），provider 8788 + `TMOL_DEV_PROXY=1` 的 Vite 5173
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 28 tests，OK，12 项跳过，2.841 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 28 tests，OK，56.522 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 53 files / 501 tests passed |
+| `npm run build` | exit 0 |
+| `python services/tmol/smoke.py`（对已运行的 8788 服务） | exit 0；`total 7.4602799441927345`、`device cpu`、`cache_hit true`（沿用上一轮缓存的 compute_ms 7472.82） |
+| `CHROMIUM_PATH=/usr/bin/chromium node tests/live-score.mjs /tmp/score-job.json` | exit 0；attached/direct 均 `beta2016 total 7.46, 3 residues scored.`；color 13 atoms（range ±2.98）；results 6；disabled `TMol extension disabled`；mismatch `tmol score: Score input mismatch: the job ran on a different structure`；frames 0 |
+
+### 真实 MCP Streamable HTTP 网关（`services/tmol/test_mcp_http.py`）
+
+网关（`mcp_http:app`）与 API（`server:app`）是两个独立子进程，客户端是 MCP SDK 的 Streamable HTTP 传输，四个用例全部通过：
+
+| 用例 | 结果 |
+| --- | --- |
+| 无凭据 | 网关 `/mcp` 与 API `/v1/capabilities` 均 401 |
+| 工具与协议 | 工具集恰为 10 个；`protocol = molstudio.compute/1`；`ready`；含 `tmol.score` |
+| 用户选区与旧版本冲突 | REST `origin="viewer"` 写入后 Agent 读到同一选区与 revision 1；持 revision 0 的 `workspace_select` 报 409 且选区未被合并；按 revision 1 写入返回 `{"revision": 2, "selection": ["A:2:GLY:CA"]}` |
+| Agent 任务与跨项目 | `input_sha256 == sha`、`selection == ["A:1:GLY:CA"]`、`origin == "agent"`、`total_score ≈ 7.460280659448472`、同 `request_id` 幂等；另一项目 `workspace_read` 无任务无选区，`workspace_result` 404 |
+
+### 本轮改动
+
+1. **`services/tmol/smoke.py` 修复**：阶段 4 协议升级后该脚本已失效（仍传 `pdb=`、用旧冲突/inspect 请求体）。改为 `structure` + `input_format`，并新增 `protocol == "molstudio.compute/1"` 断言。
+2. **摘要不符文案**：`src/commands/handlers/tmol.ts` 由 `The job ran on a different structure` 改为 `Score input mismatch: the job ran on a different structure`，恢复 `tests/live-score.mjs` 的 `/mismatch/i` 断言。
+3. **新增 `services/tmol/test_mcp_http.py`**：真实网关 + 真实 API + 真实 MCP 传输的契约测试（`TMOL_LIVE=1` 门禁）。
+4. **新增 `src/tests/unit/workspace-sync.test.ts`**：共享视图同步循环的三个用例（按读取 revision 写入、409 恢复服务端选区且不重发、Agent 完成的任务只 attach 一次）。桥接 mock 保留“最后一次应用的选区”，否则读取会返回过期键，测试会误判为重复写回。
+
+### 未验证
+
+- Pi-Science 检出内的联调（`integrations/pi-science/live.mjs` 未运行）、DeepSeek Harness 联调、真实 LLM 推理与宿主会话审批。
+- 真实 CUDA 设备、systemd unit、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）。
+- `tmol.batch` 仍只在引擎层验证，未通过 HTTP/MCP 走通。
+- 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行。

@@ -13,7 +13,7 @@ npm test
 npm run build
 ```
 
-第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过需要真实原生计算的用例（解析、身份、契约与回写判定不需要原生运行时）。第二条在 `TMOL_LIVE=1` 下跑全套，包括与 `services/tmol/fixtures/reference.json` 的逐项比对（`test_compute.py`，19 个 case，seed 1）、子集最小化冻结其余残基、batch 逐输入报告与全部被拒时整单失败。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
+第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过需要真实原生计算的用例（解析、身份、契约与回写判定不需要原生运行时）。第二条在 `TMOL_LIVE=1` 下跑全套，包括与 `services/tmol/fixtures/reference.json` 的逐项比对（`test_compute.py`，19 个 case，seed 1）、子集最小化冻结其余残基、batch 逐输入报告与全部被拒时整单失败，以及 `test_mcp_http.py`：以两个独立子进程启动 API 与 MCP Streamable HTTP 网关，用 MCP SDK 的 Streamable HTTP 传输核对 10 个工具、协议标识 `molstudio.compute/1`、用户选区可读、旧 revision 409 不合并、Agent 任务可见与跨项目隔离。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
 
 |检查|通过标准|
 |---|---|
@@ -40,7 +40,7 @@ npx playwright install chromium
 node tests/live-score.mjs score-job.json
 ```
 
-未认证 curl 应返回 401。smoke.py 通过 MCP stdio 子进程提交 gly.pdb，检查幂等重试、409 冲突、非法输入、加权分项总和及逐残基贡献总和。stdout 只有结果 JSON。已有 Chromium 可改设 CHROMIUM_PATH 指向二进制文件。浏览器使用 5173 端口，验证导入、着色、独立任务、输入错配、禁用和销毁。首次使用空目录时，CPU 任务应为 cache_hit=false，单 Worker 且缓存有效时相同结构和 seed 的新任务应为 true。任务 ID 不同。新 ID 的缓存命中不会刷新原缓存有效期。
+未认证 curl 应返回 401。smoke.py 通过 MCP stdio 子进程提交 gly.pdb，检查协议标识、幂等重试、409 冲突、非法输入、加权分项总和及逐残基贡献总和。stdout 只有结果 JSON。已有 Chromium 可改设 CHROMIUM_PATH 指向二进制文件。浏览器使用 5173 端口，验证导入、着色、独立任务、输入错配、禁用和销毁。首次使用空目录时，CPU 任务应为 cache_hit=false，单 Worker 且缓存有效时相同结构和 seed 的新任务应为 true。任务 ID 不同。新 ID 的缓存命中不会刷新原缓存有效期。
 
 在工作站检查认证过的状态，避免在命令行打印令牌。
 

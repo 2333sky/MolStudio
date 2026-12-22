@@ -437,7 +437,7 @@ async function runAction(
     });
     const hash = outcome.status.result?.inputSha256;
     if (!hash) throw new Error('The provider reported no input digest');
-    if (hash !== await sha256Hex(input.text)) throw new Error('The job ran on a different structure');
+    if (hash !== await sha256Hex(input.text)) throw new Error('Score input mismatch: the job ran on a different structure');
   } catch (error) {
     useTmolStore.getState().setJob(null);
     if (error instanceof TmolIntegrityError) throw error;
