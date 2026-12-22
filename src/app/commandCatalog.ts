@@ -471,7 +471,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
     stage: 'EXT',
     summary: 'Run Rosetta TMol jobs on a MolBridge backend (MolStudio extension)',
     syntax:
-      'tmol <score|repack|minimize|mutate|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]',
+      'tmol <score|repack|minimize|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]',
     example: 'tmol mutate 1hsg, mutations=A:25:VAL, seed=7',
     args: ['choice'],
     choices: [

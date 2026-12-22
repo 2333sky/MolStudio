@@ -1,3 +1,4 @@
+import { ACTION_OPERATION } from '@/tmol/params';
 /**
  * Radial wheel wiring for the TMol tool.
  *
@@ -30,6 +31,7 @@ export function useTmolWheel(menu: ContextMenuState): TmolWheelProps | null {
   const sequences = useStudio((state) => state.sequences);
   const objects = useStudio((state) => state.objects);
   const backendUrl = useTmolStore((state) => state.backendUrl);
+  const ops = useTmolStore(state => state.capabilities?.operations);
   const job = useTmolStore((state) => state.job);
   const revisions = useTmolStore((state) => state.revisions);
   const settings = useTmolStore((state) => state.settings);
@@ -81,10 +83,10 @@ export function useTmolWheel(menu: ContextMenuState): TmolWheelProps | null {
   };
 
   const actions: TmolWheelAction[] = [
-    { id: 'score', label: 'Score', icon: Activity, disabled: !runnable },
-    { id: 'repack', label: 'Repack', icon: RefreshCw, disabled: !runnable },
-    { id: 'minimize', label: 'Minimize', icon: Minimize2, disabled: !runnable },
-    { id: 'mutate', label: 'Mutate', icon: Replace, disabled: !runnable },
+    { id: 'score', label: 'Score', icon: Activity, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.score)) },
+    { id: 'repack', label: 'Repack', icon: RefreshCw, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.repack)) },
+    { id: 'minimize', label: 'Minimize', icon: Minimize2, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.minimize)) },
+    { id: 'mutate', label: 'Mutate', icon: Replace, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.mutate)) },
   ];
 
   if (!enabled || !anchor) return null;

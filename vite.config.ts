@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { scoreProxy } from './integrations/pi-science/molstudio-proxy';
 import react from '@vitejs/plugin-react';
 
 import { fileURLToPath, URL } from 'node:url';
@@ -13,6 +14,9 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
+    ...(process.env.TMOL_DEV_PROXY === '1' ? {
+      proxy: { '/compute/v1': scoreProxy() },
+    } : {}),
     strictPort: true,
   },
   preview: {

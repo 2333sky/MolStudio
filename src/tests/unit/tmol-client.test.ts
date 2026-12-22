@@ -7,12 +7,15 @@ import {
   TmolHttpError,
   TmolIntegrityError,
   TmolJobError,
+  TmolStaleRevisionError,
+  TmolUncertainSubmitError,
   setTmolFetch,
   type TmolFetch,
   type TmolRequestInit,
   type TmolResponseLike,
 } from '@/tmol/client';
 import { sha256Hex } from '@/tmol/sha256';
+import { bindWorkspace } from '@/tmol/workspace';
 import type { TmolTask } from '@/tmol/types';
 
 /**
@@ -86,6 +89,7 @@ function statusBody(state: string, extra: Record<string, unknown> = {}) {
 }
 
 afterEach(() => {
+  bindWorkspace(undefined);
   setTmolFetch(null);
   vi.restoreAllMocks();
 });
@@ -332,4 +336,189 @@ describe('TmolClient', () => {
     await client.capabilities();
     expect(fallback).not.toHaveBeenCalled();
   });
+});
+
+// Workspace provenance is flushed before sending the score request, and the
+// revision the flush confirmed travels with it.
+it('sends the revision the flush confirmed with the score request', async () => {
+  const order: string[] = [];
+  const sha = await sha256Hex(TASK.pdb as string);
+  const { fetchImpl, calls } = fakeFetch(() => { order.push('submit'); return jsonResponse({ job_id: 'job-1' }); });
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => { order.push('flush'); return 4; } });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  await client.submit(TASK, 'request-1');
+  expect(order).toEqual(['flush', 'submit']);
+  expect(calls[0].url).toBe(`http://tmol.test/v1/projects/p/structures/${sha}/score`);
+  expect(calls[0].body).toEqual({ seed: 7, origin: 'view', request_id: 'request-1', revision: 4 });
+});
+
+it('reports a stale revision without flushing or submitting again', async () => {
+  const sha = await sha256Hex(TASK.pdb as string);
+  let flushes = 0;
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => { flushes += 1; return 4; } });
+  const { fetchImpl, calls } = fakeFetch((call) => {
+    if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+    return jsonResponse({ detail: 'stale_revision', revision: 5 }, 409);
+  });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  const error = await client.execute(TASK, { idempotencyKey: 'request-1' }).catch((e) => e);
+  expect(error).toBeInstanceOf(TmolStaleRevisionError);
+  expect(error.requestId).toBe('request-1');
+  expect(error.submittedRevision).toBe(4);
+  expect(error.currentRevision).toBe(5);
+  expect(error.message).toMatch(/re-run/i);
+  // One flush, one submission: the caller decides whether to share again.
+  expect(flushes).toBe(1);
+  expect(calls.filter((call) => call.url.endsWith('/score'))).toHaveLength(1);
+});
+
+it('keeps an unrelated 409 an HTTP error', async () => {
+  const sha = await sha256Hex(TASK.pdb as string);
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => 4 });
+  const { fetchImpl } = fakeFetch((call) => {
+    if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+    return jsonResponse({ detail: 'another conflict' }, 409);
+  });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  const error = await client.execute(TASK, { idempotencyKey: 'request-1' }).catch((e) => e);
+  expect(error).toBeInstanceOf(TmolHttpError);
+  expect(error).not.toBeInstanceOf(TmolStaleRevisionError);
+  expect(error.message).toBe('another conflict');
+});
+
+it('retries the original request when a submit is interrupted', async () => {
+  const controller = new AbortController();
+  const sha = await sha256Hex(TASK.pdb as string);
+  let flushes = 0;
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => { flushes += 1; return 4; } });
+  const { fetchImpl, calls } = fakeFetch((call) => {
+    if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+    if (call.url.endsWith('/score')) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        throw new Error('connection reset');
+      }
+      return jsonResponse({ job_id: 'job-9' });
+    }
+    if (call.url.endsWith('/cancel')) return jsonResponse({ ok: true });
+    throw new Error(`unexpected ${call.url}`);
+  });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  await expect(
+    client.execute(TASK, { signal: controller.signal, idempotencyKey: 'request-1' }),
+  ).rejects.toBeInstanceOf(TmolCancelledError);
+  const posts = calls.filter((call) => call.url.endsWith('/score'));
+  expect(posts).toHaveLength(2);
+  expect(posts[0].body).toEqual({ seed: 7, origin: 'view', request_id: 'request-1', revision: 4 });
+  expect(posts[1].body).toEqual(posts[0].body);
+  // The retry repeats the request, so the selection is not shared a second time.
+  expect(flushes).toBe(1);
+  expect(calls.some((call) => call.url.endsWith('/v1/jobs/job-9/cancel'))).toBe(true);
+});
+
+it('recovers the original request after the workspace binding changed', async () => {
+  const controller = new AbortController();
+  const sha = await sha256Hex(TASK.pdb as string);
+  const switched: string[] = [];
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => 4 });
+  const { fetchImpl, calls } = fakeFetch((call) => {
+    if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+    if (call.url.endsWith('/score')) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        // Another structure is bound while the interrupted request is in flight.
+        bindWorkspace({
+          project: 'other', sha: 'b'.repeat(64), provider: 'http://other.test', origin: 'other-view',
+          flush: async () => { switched.push('flush'); return 9; },
+        });
+        throw new Error('connection reset');
+      }
+      return jsonResponse({ job_id: 'job-9' });
+    }
+    if (call.url.endsWith('/cancel')) return jsonResponse({ ok: true });
+    throw new Error(`unexpected ${call.url}`);
+  });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  await expect(
+    client.execute(TASK, { signal: controller.signal, idempotencyKey: 'request-1' }),
+  ).rejects.toBeInstanceOf(TmolCancelledError);
+  const posts = calls.filter((call) => call.url.endsWith('/score'));
+  expect(posts).toHaveLength(2);
+  expect(posts[1].url).toBe(`http://tmol.test/v1/projects/p/structures/${sha}/score`);
+  expect(posts[1].body).toEqual({ seed: 7, origin: 'view', request_id: 'request-1', revision: 4 });
+  expect(switched).toEqual([]);
+  expect(calls.some((call) => call.url.endsWith('/v1/jobs/job-9/cancel'))).toBe(true);
+});
+
+it('reports the request id when an interrupted submit cannot be recovered', async () => {
+  const controller = new AbortController();
+  const sha = await sha256Hex(TASK.pdb as string);
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => 4 });
+  const { fetchImpl, calls } = fakeFetch((call) => {
+    if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+    if (call.url.endsWith('/score')) {
+      controller.abort();
+      throw new Error('connection reset');
+    }
+    throw new Error(`unexpected ${call.url}`);
+  });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  const error = await client
+    .execute(TASK, { signal: controller.signal, idempotencyKey: 'request-1' })
+    .catch((e) => e);
+  expect(error).toBeInstanceOf(TmolUncertainSubmitError);
+  expect(error).not.toBeInstanceOf(TmolCancelledError);
+  expect(error.requestId).toBe('request-1');
+  expect(error.message).toMatch(/request-1/);
+  expect(error.message).toMatch(/may still be running/i);
+  expect(calls.some((call) => call.url.includes('/cancel'))).toBe(false);
+});
+
+it('reports the request id when a recovered job cannot be cancelled', async () => {
+  const controller = new AbortController();
+  const sha = await sha256Hex(TASK.pdb as string);
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => 4 });
+  const { fetchImpl } = fakeFetch((call) => {
+    if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+    if (call.url.endsWith('/score')) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        throw new Error('connection reset');
+      }
+      return jsonResponse({ job_id: 'job-9' });
+    }
+    if (call.url.endsWith('/cancel')) return jsonResponse({ detail: 'cancel refused' }, 500);
+    throw new Error(`unexpected ${call.url}`);
+  });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  const error = await client
+    .execute(TASK, { signal: controller.signal, idempotencyKey: 'request-1' })
+    .catch((e) => e);
+  expect(error).toBeInstanceOf(TmolUncertainSubmitError);
+  expect(error.requestId).toBe('request-1');
+  expect(error.jobId).toBe('job-9');
+});
+
+it('stops without cancelling when the recovery retry is refused as stale', async () => {
+  const controller = new AbortController();
+  const sha = await sha256Hex(TASK.pdb as string);
+  bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => 4 });
+  const { fetchImpl, calls } = fakeFetch((call) => {
+    if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+    if (call.url.endsWith('/score')) {
+      if (!controller.signal.aborted) {
+        controller.abort();
+        throw new Error('connection reset');
+      }
+      // A retry that reuses the request id returns the captured job, so a
+      // stale refusal proves nothing was ever created for it.
+      return jsonResponse({ detail: 'stale_revision', revision: 5 }, 409);
+    }
+    throw new Error(`unexpected ${call.url}`);
+  });
+  const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+  await expect(
+    client.execute(TASK, { signal: controller.signal, idempotencyKey: 'request-1' }),
+  ).rejects.toBeInstanceOf(TmolCancelledError);
+  expect(calls.some((call) => call.url.includes('/cancel'))).toBe(false);
 });

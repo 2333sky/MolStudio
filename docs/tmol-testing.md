@@ -1,0 +1,98 @@
+# TMol Score 测试、验收与排障
+
+先读[部署手册](tmol-deploy.md)。测试环境与生产使用不同数据目录、端口和令牌。下列命令从仓库根目录运行，假设 Python 3.12 环境已经按[快速开始](../services/tmol/README.md)装好。不要加 python -O，smoke.py 使用 Python 断言。
+
+## 一、离线与 CPU 回归
+
+```sh
+. .venv/bin/activate
+(cd services/tmol && python -m unittest -v)
+(cd services/tmol && OMP_NUM_THREADS=2 TMOL_LIVE=1 python -m unittest -v)
+npm ci
+npm test
+npm run build
+```
+
+第一条测试使用临时 SQLite、临时凭据和 CPU Worker，跳过两项耗时的真实评分与恢复测试。第二条跑全套六项。即使生产配置为 GPU，单元测试也强制 CPU。测试目录必须可写，Linux 需有可用临时目录。
+
+|检查|通过标准|
+|---|---|
+|配置|禁止弱或缺失凭据、非回环明文远端、重复或混合设备|
+|认证与取消|未认证及错误令牌 401，非法操作 422，队列满 429。queued 和 running 可取消|
+|SQLite 所有权|第二个所有者拒绝启动。恢复后等待项仍在，连续中断到上限后失败。已有终态不可改写|
+|缓存|禁用、不同签名或 TTL 到期不复用。记录过期后不可读取|
+|原生计算|不同 seed 在同一进程各执行一次。服务重建后原幂等键返回原 ID，新键复用相同输入，计算计数保持零|
+|恢复与超时|关闭时正在执行的任务可再次领取。强制短超时后任务失败，Worker PID 更新且 ready 恢复|
+
+## 二、完整 MCP、HTTP、浏览器链路
+
+终端 A 启动本地服务或 SSH 转发。终端 B 按快速开始启动 Vite。终端 C 使用相同认证文件，确保所有客户端连接同一实例。
+
+```sh
+. .venv/bin/activate
+export TMOL_TOKEN_FILE="$HOME/.config/molstudio/provider.token"
+export TMOL_URL=http://127.0.0.1:8788
+export NO_PROXY=127.0.0.1,localhost
+curl -s -o /dev/null -w '%{http_code}\n' "$TMOL_URL/v1/capabilities"
+python services/tmol/smoke.py > score-job.json
+cat score-job.json
+npx playwright install chromium
+node tests/live-score.mjs score-job.json
+```
+
+未认证 curl 应返回 401。smoke.py 通过 MCP stdio 子进程提交 gly.pdb，检查幂等重试、409 冲突、非法输入、加权分项总和及逐残基贡献总和。stdout 只有结果 JSON。已有 Chromium 可改设 CHROMIUM_PATH 指向二进制文件。浏览器使用 5173 端口，验证导入、着色、独立任务、输入错配、禁用和销毁。首次使用空目录时，CPU 任务应为 cache_hit=false，单 Worker 且缓存有效时相同结构和 seed 的新任务应为 true。任务 ID 不同。新 ID 的缓存命中不会刷新原缓存有效期。
+
+在工作站检查认证过的状态，避免在命令行打印令牌。
+
+```sh
+PYTHONPATH=services/tmol python - <<'PY'
+import json
+from pathlib import Path
+import httpx
+from credentials import endpoint, token
+with httpx.Client(headers={"Authorization": "Bearer " + token()}) as c:
+    base = endpoint() + "/v1"
+    print(c.get(base + "/capabilities").raise_for_status().json())
+    job = json.loads(Path("score-job.json").read_text())["job_id"]
+    row = c.get(base + "/jobs/" + job).raise_for_status().json()
+    print({k: row[k] for k in ("job_id", "state", "device", "attempts", "cache_hit")})
+PY
+```
+
+## 三、GPU 验收
+
+在目标 Linux 机器完成部署检查。先只暴露一张 GPU，禁用缓存，设置 TMOL_DEVICES=cuda:0，重启服务。工作站通过 SSH 转发执行以下命令。
+
+```sh
+python services/tmol/smoke.py --require-gpu > score-job.json
+cat score-job.json
+node tests/live-score.mjs score-job.json
+```
+
+必须看到真实 cuda:N、cache_hit=false、正数 peak_allocated_bytes、有限总分和通过分解检查。禁用缓存是为了排除读取旧结果。compute_ms 为 Worker 内计算耗时，包含第一次原生初始化，不含服务端排队与 HTTP 传输。缓存命中时返回原始值，不能拿它衡量缓存耗时。
+
+多卡时逐张设置 CUDA_VISIBLE_DEVICES 为对应物理编号，再按上述步骤测试可见 cuda:0。最后启用全部目标卡并设 TMOL_DEVICES=cuda:0,cuda:1，重启后同时发起两份 smoke.py --require-gpu，检查每个 Worker 的 busy、processed 和设备。单次成功不代表所有 GPU 都已验证。通过后恢复 TMOL_CACHE_S，提交同设备同输入两次，核查第二次缓存命中。跨设备会分别建立缓存。
+
+## 四、运维演练
+
+仅对测试实例操作。先记录 job_id，再执行以下检查。
+
+1. 关闭缓存，提交任务后在 running 时执行 sudo systemctl restart molstudio-tmol。恢复后用同一 ID 查询，确认 attempts 增加。对已完成任务重启，结果与 ID 应保持不变。
+2. 排队时取消一个任务，再取消一个运行任务，观察状态均为 cancelled。等待 Worker 重建，下一次评分应成功。不要将进程重启时间计入原生计算时间。
+3. 暂设 TMOL_TIMEOUT_S=1，冷启动提交，若执行超过一秒应得到 failed 和 Worker timeout。恢复配置并重新验收。检查磁盘余量、目录所有者与日志，禁止对线上数据库直接改表。
+4. 轮换令牌后检查旧令牌 401，新令牌通过。测试跨来源请求被本机开发代理拒绝。生产反向代理另行验收权限、限流和 TLS。
+
+|现象|排查|
+|---|---|
+|服务启动失败|查看 journalctl，核实凭据可读、数据目录独占、本地文件系统、Python 解释器位置与设备权限|
+|CUDA unavailable|检查 nvidia-smi、torch.version.cuda、tmol.has_cuda()、驱动和可见索引，核实安装环境。需要 CPU 时显式切换|
+|401 或代理拒绝|核实两个终端的凭据路径、重启代理、确认浏览器地址和 Origin 一致。不要把凭据放在 URL|
+|404|核实连接实例、路径前缀、记录保留期和最近 128 条终态上限|
+|409 或 429|检查请求 ID 与内容。新输入使用新键。满载时退避并重试原请求|
+|分解或摘要错误|确认同一原始文本、换行、seed、结构标识和变换状态，保留失败数据排查，不绕过校验|
+|GPU 内存不足|减少同卡竞争和输入规模，确认后续 Worker 已恢复。必要时调整回收次数并重跑|
+|MCP 连接失败|确认宿主使用正确 Python、mcp 1.x、绝对脚本路径、文件权限和代理设置，查看 stderr|
+
+## 本次验证范围
+
+Linux CPU、Python 3.12、TMol 1.1.0、PyTorch 2.15.0+cpu。认证后的 MCP/HTTP 与 Chromium 联调通过，三残基总分约 7.46028，13 个原子着色。两次不同 seed 的进程内计算在一次测试中分别约 8.80 秒和 76 毫秒。三残基样本只验证链路，无法外推到真实蛋白或 GPU。无 CUDA 时配置 cuda:0 触发启动失败。CUDA 13 安装组合仅做依赖解析。当前容器无法建立 systemd-analyze 工作目录，未完成目标机 unit 校验、开机启动、真实 GPU、跨机 SSH 与多卡验收。
