@@ -93,6 +93,25 @@ describe('analysis views', () => {
     expect(pairMatrixView(result())).toBeNull();
   });
 
+  it('drops a pair matrix whose size no longer matches the residue rows', () => {
+    const dropped = result({
+      pairMatrix: {
+        // The provider scored two residues; one row the client could not read
+        // was dropped, so block 1 no longer names the residue the engine meant.
+        size: 3,
+        threshold: 0.05,
+        kept: 1,
+        total: 1,
+        truncated: false,
+        sumKept: 4,
+        sumPairs: 4,
+        sumIntra: -1,
+        entries: [{ a: 0, b: 2, value: 4 }],
+      },
+    });
+    expect(pairMatrixView(dropped)).toBeNull();
+  });
+
   it('summarises every convergence run on one scale', () => {
     const view = convergenceView(
       result({
@@ -115,6 +134,19 @@ describe('analysis views', () => {
   const UNVERIFIED =
     'The provider did not verify which residues it computed on both sides, so a residue cannot be matched with certainty.';
 
+  /** A result whose provenance, parameters and residue identifiers are complete. */
+  function controlled(overrides: Partial<TmolJobResult> = {}): TmolJobResult {
+    return result({
+      identity: { authority: 'auth', verified: true, reason: null },
+      parameters: { groups: [] },
+      residues: [
+        { chain: 'A', resi: '1', resn: 'ALA', score: -2, insCode: '', authChain: 'A', authSeq: 1 },
+        { chain: 'A', resi: '2', resn: 'GLY', score: 5, insCode: '', authChain: 'A', authSeq: 2 },
+      ],
+      ...overrides,
+    });
+  }
+
   it('refuses to compare two results that used different methods', () => {
     const a = result();
     const b = result({ operation: 'tmol.minimize', seed: 2, device: 'cuda:0' });
@@ -131,48 +163,189 @@ describe('analysis views', () => {
     expect(comparison.mode).toBe('exploratory');
   });
 
-  it('refuses a controlled comparison until the correspondence is verified', () => {
-    const a = result();
-    const b = result({ seed: 2, device: 'cuda:0', tmolVersion: '1.2.0', torchVersion: '2.16.0+cpu' });
-    const controlled = compareResults(a, b, { mode: 'controlled' });
-    expect(controlled.comparable).toBe(false);
-    expect(controlled.reasons).toEqual([
-      'Different devices: cpu and cuda:0.',
-      'Different seeds: 1 and 2.',
-      'Different TMol versions: 1.1.0 and 1.2.0.',
-      'Different PyTorch versions: 2.15.0+cpu and 2.16.0+cpu.',
-      UNVERIFIED,
-    ]);
-    expect(controlled.notes).toEqual([]);
-
-    const verified = { authority: 'auth', verified: true, reason: null };
-    const same = compareResults(
-      result({ identity: verified }),
-      result({ identity: verified }),
-      { mode: 'controlled' },
-    );
+  it('reports a controlled comparison only when both sides are complete and equal', () => {
+    const same = compareResults(controlled(), controlled(), { mode: 'controlled' });
+    expect(same.mode).toBe('controlled');
     expect(same.comparable).toBe(true);
     expect(same.reasons).toEqual([]);
+    expect(same.notes).toEqual([]);
 
     // Same parameters, but the two sides were numbered by different authorities.
     const mixed = compareResults(
-      result({ identity: verified }),
-      result({ identity: { authority: 'label', verified: true, reason: null } }),
+      controlled(),
+      controlled({ identity: { authority: 'label', verified: true, reason: null } }),
       { mode: 'controlled' },
     );
+    expect(mixed.mode).toBe('exploratory');
     expect(mixed.comparable).toBe(false);
-    expect(mixed.reasons).toEqual(['Different numbering authorities: auth and label.']);
+    expect(mixed.reasons).toContain('Different numbering authorities: auth and label.');
 
     // A controlled comparison with no authority reported cannot match residues.
     const unknown = compareResults(
-      result({ identity: { authority: null, verified: true, reason: null } }),
-      result({ identity: verified }),
+      controlled({ identity: { authority: null, verified: true, reason: null } }),
+      controlled(),
       { mode: 'controlled' },
     );
+    expect(unknown.mode).toBe('exploratory');
     expect(unknown.comparable).toBe(false);
-    expect(unknown.reasons).toEqual([
+    expect(unknown.reasons).toContain(
       'The provider did not report which numbering authority it used, so chain and residue numbers cannot be compared.',
-    ]);
+    );
+
+    // A correspondence the provider did not verify is never controlled.
+    const unverified = compareResults(
+      controlled(),
+      controlled({ identity: { authority: 'auth', verified: false, reason: 'reordered' } }),
+      { mode: 'controlled' },
+    );
+    expect(unverified.mode).toBe('exploratory');
+    expect(unverified.comparable).toBe(false);
+    expect(unverified.reasons).toContain(UNVERIFIED);
+  });
+
+  it('treats provenance that is missing on both sides as missing, never equal', () => {
+    const blind = { device: undefined, seed: undefined, tmolVersion: undefined, torchVersion: undefined };
+    const comparison = compareResults(controlled(blind), controlled(blind), { mode: 'controlled' });
+    // Nothing is ever labelled controlled unless it is: the pair is downgraded
+    // and refused, and every missing field is a reason of its own.
+    expect(comparison.mode).toBe('exploratory');
+    expect(comparison.comparable).toBe(false);
+    expect(comparison.reasons).toContain(
+      'The provider did not report the device on either side, so the two runs cannot be shown to be like for like.',
+    );
+    expect(comparison.reasons).toContain(
+      'The provider did not report the seed on either side, so the two runs cannot be shown to be like for like.',
+    );
+    expect(comparison.reasons).toContain(
+      'The provider did not report the TMol version on either side, so the two runs cannot be shown to be like for like.',
+    );
+    expect(comparison.reasons).toContain(
+      'The provider did not report the PyTorch version on either side, so the two runs cannot be shown to be like for like.',
+    );
+    // Two absent values never read as "equal", and the rows are still built.
+    expect(comparison.reasons.some((reason) => reason.startsWith('Different '))).toBe(false);
+    expect(comparison.rows.map((row) => row.delta)).toEqual([0, 0]);
+    // The same pair read exploratorily is unchanged.
+    expect(compareResults(controlled(blind), controlled(blind)).comparable).toBe(true);
+  });
+
+  it('treats provenance that is missing on one side as missing', () => {
+    const comparison = compareResults(controlled({ seed: undefined }), controlled(), { mode: 'controlled' });
+    expect(comparison.mode).toBe('exploratory');
+    expect(comparison.comparable).toBe(false);
+    expect(comparison.reasons).toContain(
+      'The provider did not report the seed on the first side, so the two runs cannot be shown to be like for like.',
+    );
+
+    const other = compareResults(controlled(), controlled({ tmolVersion: undefined }), { mode: 'controlled' });
+    expect(other.mode).toBe('exploratory');
+    expect(other.reasons).toContain(
+      'The provider did not report the TMol version on the second side, so the two runs cannot be shown to be like for like.',
+    );
+    // The same pair in the default mode is untouched by any of it: it reports
+    // the difference the way it always did and stays comparable.
+    const exploratory = compareResults(controlled({ seed: undefined }), controlled());
+    expect(exploratory.mode).toBe('exploratory');
+    expect(exploratory.comparable).toBe(true);
+    expect(exploratory.notes).toEqual(['Different seeds: unknown and 1.']);
+  });
+
+  it('compares the whole accepted parameter set, not a subset of it', () => {
+    const minimize = (parameters: Record<string, unknown>) =>
+      controlled({ operation: 'tmol.minimize', parameters });
+
+    // A provider that echoes no parameters cannot be shown to match at all.
+    const silent = compareResults(controlled({ parameters: undefined }), controlled(), { mode: 'controlled' });
+    expect(silent.mode).toBe('exploratory');
+    expect(silent.comparable).toBe(false);
+    expect(silent.reasons).toContain(
+      'The provider did not report the parameters one or both runs were computed with, ' +
+        'so the two runs cannot be shown to have used the same settings.',
+    );
+
+    // One changed parameter is enough, and the reason names it.
+    const changed = compareResults(
+      minimize({ repack: [], repack_all: false, space: 'cartesian', max_iterations: 50 }),
+      minimize({ repack: [], repack_all: false, space: 'chi', max_iterations: 50 }),
+      { mode: 'controlled' },
+    );
+    expect(changed.mode).toBe('exploratory');
+    expect(changed.comparable).toBe(false);
+    expect(changed.reasons).toContain('Different parameters: space ("cartesian" and "chi").');
+
+    // A parameter only one side reports is a difference too: the fingerprint is
+    // the whole accepted set, so a shorter one cannot match a longer one.
+    const partial = compareResults(
+      minimize({ repack: [], repack_all: false, space: 'cartesian', max_iterations: 50 }),
+      minimize({ repack: [], repack_all: false, space: 'cartesian' }),
+      { mode: 'controlled' },
+    );
+    expect(partial.mode).toBe('exploratory');
+    expect(partial.reasons).toContain('Different parameters: max_iterations (50 and null).');
+
+    // Key order and default spelling are not differences.
+    const same = compareResults(
+      minimize({ space: 'cartesian', max_iterations: 50, repack_all: false, repack: [] }),
+      minimize({ repack: [], repack_all: false, space: 'cartesian', max_iterations: 50 }),
+      { mode: 'controlled' },
+    );
+    expect(same.mode).toBe('controlled');
+  });
+
+  it('refuses an ambiguous residue mapping instead of matching the first one', () => {
+    const duplicate = controlled({
+      residues: [
+        { chain: 'A', resi: '1', resn: 'ALA', score: -2, insCode: '', authChain: 'A', authSeq: 1 },
+        { chain: 'A', resi: '1', resn: 'ALA', score: 9, insCode: '', authChain: 'A', authSeq: 1 },
+      ],
+    });
+    const ambiguous = compareResults(controlled(), duplicate, { mode: 'controlled' });
+    expect(ambiguous.mode).toBe('exploratory');
+    expect(ambiguous.comparable).toBe(false);
+    expect(ambiguous.reasons).toContain(
+      'The provider reported the residue A:1 more than once on the second side, so residues cannot be matched with certainty.',
+    );
+
+    // The full identifier decides: an insertion code the two sides disagree on
+    // is not the same residue, whatever `chain|resi` says.
+    const coded = controlled({
+      residues: [
+        { chain: 'A', resi: '1', resn: 'ALA', score: -2, insCode: '', authChain: 'A', authSeq: 1 },
+        { chain: 'A', resi: '2A', resn: 'GLY', score: 5, insCode: 'A', authChain: 'A', authSeq: 2 },
+      ],
+    });
+    const shifted = compareResults(controlled(), coded, { mode: 'controlled' });
+    expect(shifted.mode).toBe('exploratory');
+    expect(shifted.reasons).toContain(
+      'The two results do not carry the same residues in the same order (residue 2 is A:2 on the first side ' +
+        'and A:2A on the second), so no residue can be matched with certainty.',
+    );
+
+    // The same residues in another order are not a correspondence either.
+    const reordered = controlled({
+      residues: [
+        { chain: 'A', resi: '2', resn: 'GLY', score: 5, insCode: '', authChain: 'A', authSeq: 2 },
+        { chain: 'A', resi: '1', resn: 'ALA', score: -2, insCode: '', authChain: 'A', authSeq: 1 },
+      ],
+    });
+    const outOfOrder = compareResults(controlled(), reordered, { mode: 'controlled' });
+    expect(outOfOrder.mode).toBe('exploratory');
+    expect(outOfOrder.reasons).toContain(
+      'The two results do not carry the same residues in the same order (residue 1 is A:1 on the first side ' +
+        'and A:2 on the second), so no residue can be matched with certainty.',
+    );
+
+    // A residue whose full identifier the provider did not report cannot be matched.
+    const bare = result({ identity: { authority: 'auth', verified: true, reason: null }, parameters: { groups: [] } });
+    const incomplete = compareResults(bare, controlled(), { mode: 'controlled' });
+    expect(incomplete.mode).toBe('exploratory');
+    expect(incomplete.reasons).toContain(
+      'The provider did not report the full residue identifier (numbering authority, chain, sequence number and ' +
+        'insertion code) of every residue on the first side, so residues cannot be matched with certainty.',
+    );
+
+    // Exploratory still matches them the way it always did.
+    expect(compareResults(controlled(), duplicate).rows).toHaveLength(2);
   });
 
   it('compares like for like and colours every row on one fixed scale', () => {

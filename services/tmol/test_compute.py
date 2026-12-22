@@ -454,6 +454,76 @@ class WritebackPostconditionTest(unittest.TestCase):
         self.assertIn("in the artifact but", refused["reason"])
 
 
+class ParameterEchoTest(unittest.TestCase):
+    """The result carries the parameters the run accepted, so a reader can compare them."""
+
+    def test_every_accepted_parameter_is_reported_at_the_value_used(self):
+        request = task(GLY, "tmol.minimize", repack=[residue("A", "2")], max_iterations=50)
+        self.assertEqual(engine.accepted_parameters("tmol.minimize", request),
+                         {"max_iterations": 50, "repack": [residue("A", "2")],
+                          "repack_all": False, "space": "cartesian"})
+        # A parameter the caller left out is reported at its default, so the
+        # fingerprint is the whole accepted set and never a subset of what one
+        # side happened to send. A parameter this operation does not accept is
+        # not part of it at all.
+        self.assertEqual(engine.accepted_parameters("tmol.score", task(GLY, "tmol.score")),
+                         {"groups": []})
+
+    def test_the_reported_default_is_not_the_shared_module_default(self):
+        reported = engine.accepted_parameters("tmol.score", task(GLY, "tmol.score"))
+        reported["groups"].append("mutated")
+        self.assertEqual(engine.DEFAULTS["groups"], [])
+        self.assertEqual(engine.accepted_parameters("tmol.score", task(GLY, "tmol.score")),
+                         {"groups": []})
+
+
+class BatchIsolationTest(unittest.TestCase):
+    """One input that fails is reported on its own; the batch still runs."""
+
+    BROKEN = GLY.replace("  CA ", "  CB ")
+
+    @staticmethod
+    def request(*structures):
+        return dict(operation="tmol.batch", batch_operation="tmol.score", seed=1, output_format="pdb",
+                    inputs=[dict(structure=text, input_format="pdb") for text in structures])
+
+    def test_an_input_that_fails_outside_rejected_does_not_abort_the_batch(self):
+        def single(request, text, fmt, operation):
+            if text == self.BROKEN:
+                raise RuntimeError("TMol could not build the pose")
+            return dict(operation=operation, total_score=7.5, artifacts=[])
+
+        request = self.request(GLY, self.BROKEN)
+        engine.validate(request)
+        with mock.patch.object(engine, "_single", side_effect=single):
+            result = engine.compute(request)
+        # The batch is not aborted and nothing is re-raised: the failure belongs
+        # to the one input that caused it.
+        self.assertEqual((result["succeeded"], result["failed"]), (1, 1))
+        self.assertTrue(result["results"][0]["ok"])
+        self.assertEqual(result["results"][0]["result"]["total_score"], 7.5)
+        self.assertFalse(result["results"][1]["ok"])
+        self.assertIsNone(result["results"][1]["result"])
+        self.assertIn("RuntimeError", result["results"][1]["error"])
+        self.assertIn("could not build the pose", result["results"][1]["error"])
+
+    def test_a_batch_whose_every_input_fails_is_refused(self):
+        request = self.request(self.BROKEN, self.BROKEN.replace("GLY", "ALA"))
+        with mock.patch.object(engine, "_single", side_effect=RuntimeError("boom")):
+            with self.assertRaises(Rejected):
+                engine.compute(request)
+
+    def test_a_refused_input_still_reports_the_reason_alone(self):
+        def single(request, text, fmt, operation):
+            raise Rejected("Invalid atom, alternate location or atom limit exceeded")
+
+        request = self.request(GLY, self.BROKEN)
+        with mock.patch.object(engine, "_single", side_effect=single):
+            with self.assertRaises(Rejected) as caught:
+                engine.compute(request)
+        self.assertIn("Invalid atom", str(caught.exception))
+
+
 @unittest.skipUnless(os.getenv("TMOL_LIVE") == "1", "set TMOL_LIVE=1 for real TMol compute")
 class GuardTest(unittest.TestCase):
     """A pose that is not the input structure is refused before any number is reported."""
@@ -480,6 +550,11 @@ class GuardTest(unittest.TestCase):
             with self.assertRaises(Rejected) as caught:
                 engine.compute(task(GLY, "tmol.edit", replacements=[residue("A", "2", "VAL")]))
         self.assertIn("The engine changed the residue identity", str(caught.exception))
+
+    def test_a_computed_result_carries_the_parameters_it_accepted(self):
+        result = engine.compute(task(GLY, "tmol.minimize", max_iterations=5))
+        self.assertEqual(result["parameters"], {"max_iterations": 5, "repack": [],
+                                                "repack_all": False, "space": "cartesian"})
 
     def test_a_real_mmcif_scores_and_writes_back(self):
         text = (FIXTURES / "1crn.cif").read_text()
@@ -552,6 +627,9 @@ class ReferenceTest(unittest.TestCase):
         self.assertTrue(result["results"][0]["ok"])
         self.assertAlmostEqual(result["results"][0]["result"]["total_score"],
                                REFERENCE["cases"]["gly.score"]["total_score"], delta=0.05)
+        # Every entry carries the parameters the batch ran with, so an entry
+        # can be compared with a single-structure result.
+        self.assertEqual(result["results"][0]["result"]["parameters"], {"groups": []})
         self.assertFalse(result["results"][1]["ok"])
         self.assertIn("Invalid atom", result["results"][1]["error"])
 

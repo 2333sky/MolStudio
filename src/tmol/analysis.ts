@@ -16,6 +16,7 @@ import type {
   TmolJobResult,
   TmolPairMatrix,
   TmolPairMatrixEntry,
+  TmolResidueRef,
   TmolResidueScore,
 } from './types';
 
@@ -105,10 +106,17 @@ function residueAt(result: TmolJobResult, block: number): TmolResidueScore | nul
 /**
  * The sparse pair matrix with its cells coloured on one symmetric scale, so a
  * colour means the same magnitude in every cell and in every comparison.
+ *
+ * Cells are addressed by block index, and `residues` is the engine's block
+ * order. A residue row the client could not read is dropped from `residues`,
+ * so a matrix whose `size` no longer matches the residue list would label
+ * every cell after the dropped row with the wrong residue. Such a matrix is
+ * dropped rather than shown mislabelled.
  */
 export function pairMatrixView(result: TmolJobResult | null | undefined): TmolPairMatrixView | null {
   const matrix: TmolPairMatrix | undefined = result?.pairMatrix;
   if (!result || !matrix) return null;
+  if (matrix.size !== result.residues.length) return null;
   const maxAbs = symmetricRange(matrix.entries.map((entry) => entry.value));
   const cells = matrix.entries.map((entry) => {
     const a = residueAt(result, entry.a);
@@ -220,6 +228,11 @@ export interface TmolComparison {
   reasons: string[];
   /** Differences that do not block a comparison but must be visible. */
   notes: string[];
+  /**
+   * What the comparison actually is. A requested `controlled` comparison that
+   * cannot be guaranteed is reported as `exploratory` and refused, never as
+   * `controlled`.
+   */
   mode: TmolComparisonMode;
   method: { scoreFunction: string; operation: string | null; device: string | null };
   /** Rows by what their Δ measures. */
@@ -282,22 +295,191 @@ function controlledDifferences(a: TmolJobResult, b: TmolJobResult): string[] {
   return reasons;
 }
 
+/** A stable textual form of a JSON value: object keys sorted, array order kept. */
+function canonicalJson(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? JSON.stringify(value) : 'null';
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** One canonical text per value; a value that cannot be read is not a fingerprint. */
+function canonicalText(value: unknown): string | null {
+  try {
+    return canonicalJson(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The fingerprint of the whole accepted parameter set one result carries.
+ * `null` means the provider reported no parameters, so nothing can be shown
+ * about the settings the two runs used.
+ */
+function parameterFingerprint(result: TmolJobResult): string | null {
+  const parameters = result.parameters;
+  if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) return null;
+  return canonicalText(parameters);
+}
+
+/** Why the two runs cannot be shown to have used the same parameters. */
+function parameterReasons(a: TmolJobResult, b: TmolJobResult): string[] {
+  const left = parameterFingerprint(a);
+  const right = parameterFingerprint(b);
+  if (left === null || right === null) {
+    return [
+      'The provider did not report the parameters one or both runs were computed with, ' +
+        'so the two runs cannot be shown to have used the same settings.',
+    ];
+  }
+  if (left === right) return [];
+  const names = new Set([...Object.keys(a.parameters ?? {}), ...Object.keys(b.parameters ?? {})]);
+  const changed = [...names]
+    .filter((name) => canonicalText(a.parameters?.[name]) !== canonicalText(b.parameters?.[name]))
+    .sort();
+  if (changed.length === 0) return ['The two runs report different parameters.'];
+  const details = changed
+    .map((name) => `${name} (${canonicalText(a.parameters?.[name]) ?? 'unreadable'} and ${canonicalText(b.parameters?.[name]) ?? 'unreadable'})`)
+    .join(', ');
+  return [`Different parameters: ${details}.`];
+}
+
+function isMissing(value: string | number | null | undefined): boolean {
+  return value === null || value === undefined;
+}
+
+/** The provenance a controlled comparison needs, and how each one is worded. */
+const PROVENANCE_FIELDS = [
+  { label: 'device', plural: 'devices', read: (result: TmolJobResult) => result.device },
+  { label: 'seed', plural: 'seeds', read: (result: TmolJobResult) => result.seed },
+  { label: 'TMol version', plural: 'TMol versions', read: (result: TmolJobResult) => result.tmolVersion },
+  { label: 'PyTorch version', plural: 'PyTorch versions', read: (result: TmolJobResult) => result.torchVersion },
+] as const;
+
+/**
+ * The full identifier of one residue under the numbering the provider chose:
+ * the authority itself, the chain and sequence number of that authority, and
+ * the insertion code. `null` when the provider did not report all of it, so a
+ * residue is never matched on a part of what identifies it.
+ */
+function fullResidueId(authority: string, residue: TmolResidueRef): { key: string; label: string } | null {
+  const chain = authority === 'auth' ? residue.authChain : authority === 'label' ? residue.labelChain : null;
+  const seq = authority === 'auth' ? residue.authSeq : authority === 'label' ? residue.labelSeq : null;
+  if (!chain || typeof seq !== 'number' || !Number.isFinite(seq)) return null;
+  if (residue.insCode === null || residue.insCode === undefined) return null;
+  return { key: JSON.stringify([authority, chain, seq, residue.insCode]), label: `${chain}:${seq}${residue.insCode}` };
+}
+
+/** Why the two residue lists are not a duplicate-free bijection in block order. */
+function residueBijectionReasons(a: TmolJobResult, b: TmolJobResult, authority: string): string[] {
+  const sides = [
+    { name: 'first', residues: a.residues },
+    { name: 'second', residues: b.residues },
+  ];
+  const lists: { key: string; label: string }[][] = [];
+  for (const side of sides) {
+    const ids: { key: string; label: string }[] = [];
+    const seen = new Set<string>();
+    for (const residue of side.residues) {
+      const id = fullResidueId(authority, residue);
+      if (!id) {
+        return [
+          'The provider did not report the full residue identifier (numbering authority, chain, sequence number ' +
+            `and insertion code) of every residue on the ${side.name} side, so residues cannot be matched with certainty.`,
+        ];
+      }
+      if (seen.has(id.key)) {
+        return [
+          `The provider reported the residue ${id.label} more than once on the ${side.name} side, ` +
+            'so residues cannot be matched with certainty.',
+        ];
+      }
+      seen.add(id.key);
+      ids.push(id);
+    }
+    lists.push(ids);
+  }
+  const [left, right] = lists;
+  const position = left.findIndex((id, index) => id.key !== right[index]?.key);
+  if (position === -1 && left.length === right.length) return [];
+  const at = position === -1 ? Math.min(left.length, right.length) : position;
+  const labelA = left[at]?.label ?? 'absent';
+  const labelB = right[at]?.label ?? 'absent';
+  return [
+    `The two results do not carry the same residues in the same order (residue ${at + 1} is ${labelA} on the ` +
+      `first side and ${labelB} on the second), so no residue can be matched with certainty.`,
+  ];
+}
+
+/**
+ * Everything that stops two results from being a *controlled* comparison.
+ *
+ * A controlled comparison is a claim, so every part of it must be present and
+ * equal: the provenance the provider reported (a field it did not report is
+ * missing, never equal), the whole accepted parameter set, and a duplicate-free
+ * correspondence of the two residue lists on the full identifier and in block
+ * order. An empty list is the only way to be controlled.
+ */
+function controlledShortfalls(a: TmolJobResult, b: TmolJobResult): string[] {
+  const reasons: string[] = [];
+  for (const field of PROVENANCE_FIELDS) {
+    const left = field.read(a);
+    const right = field.read(b);
+    if (isMissing(left) || isMissing(right)) {
+      const sides =
+        isMissing(left) && isMissing(right) ? 'either side' : isMissing(left) ? 'the first side' : 'the second side';
+      reasons.push(
+        `The provider did not report the ${field.label} on ${sides}, so the two runs cannot be shown to be like for like.`,
+      );
+    } else if (left !== right) {
+      reasons.push(`Different ${field.plural}: ${left} and ${right}.`);
+    }
+  }
+  if (!a.identity?.verified || !b.identity?.verified) {
+    reasons.push(
+      'The provider did not verify which residues it computed on both sides, so a residue cannot be matched with certainty.',
+    );
+  }
+  const authorityA = a.identity?.authority ?? null;
+  const authorityB = b.identity?.authority ?? null;
+  if (!authorityA || !authorityB) {
+    reasons.push('The provider did not report which numbering authority it used, so chain and residue numbers cannot be compared.');
+  } else if (authorityA !== authorityB) {
+    reasons.push(`Different numbering authorities: ${authorityA} and ${authorityB}.`);
+  }
+  reasons.push(...parameterReasons(a, b));
+  if (authorityA && authorityA === authorityB) {
+    reasons.push(...residueBijectionReasons(a, b, authorityA));
+  }
+  return reasons;
+}
+
 /**
  * Compares two results residue by residue. A comparison is refused unless both
  * sides used the same method — the same score function and the same operation —
  * and every row is coloured on one fixed scale so a colour means the same
  * magnitude on both sides. An exploratory comparison keeps a pair that differs
  * in device, seed, version, correspondence or numbering authority and reports
- * those differences as notes; a controlled one refuses such a pair (see
- * `controlledDifferences`). Rows tell a sequence change apart from a
- * conformational one, and `caveat` always states what the unit is not.
+ * those differences as notes. A controlled one is only ever reported when
+ * everything about the two runs is present and equal (see
+ * `controlledShortfalls`); when it cannot be, the pair is downgraded to
+ * `exploratory` and refused with every shortfall as a reason, so a pair is
+ * never labelled controlled unless it is. Rows tell a sequence change apart
+ * from a conformational one, and `caveat` always states what the unit is not.
  */
 export function compareResults(
   a: TmolJobResult | null | undefined,
   b: TmolJobResult | null | undefined,
   options: TmolComparisonOptions = {},
 ): TmolComparison {
-  const mode: TmolComparisonMode = options.mode ?? 'exploratory';
+  let mode: TmolComparisonMode = options.mode ?? 'exploratory';
   const reasons: string[] = [];
   const notes: string[] = [];
   const method = {
@@ -316,11 +498,19 @@ export function compareResults(
     if (operationA !== operationB) {
       reasons.push(`Different operations: ${operationA ?? 'unknown'} and ${operationB ?? 'unknown'}.`);
     }
-    const strict = controlledDifferences(a, b);
-    // Exploratory keeps the pair and shows every difference; controlled
-    // refuses it.
-    if (mode === 'controlled') reasons.push(...strict);
-    else notes.push(...strict);
+    if (mode === 'controlled') {
+      const shortfalls = controlledShortfalls(a, b);
+      if (shortfalls.length > 0) {
+        // Nothing may be labelled controlled unless it is. The pair is
+        // downgraded to the exploratory reading and refused, and every
+        // shortfall says why.
+        mode = 'exploratory';
+        reasons.push(...shortfalls);
+      }
+    } else {
+      // Exploratory keeps the pair and shows every difference.
+      notes.push(...controlledDifferences(a, b));
+    }
   }
 
   const rows: TmolComparisonRow[] = [];

@@ -158,7 +158,7 @@ client.executeBatch(task, { … })                                     // submit
 | `POST /v1/jobs/{id}/cancel` | — | 任务行 |
 | `GET /v1/jobs/{id}/artifacts/{name}` | — | 构件字节 + `X-Artifact-SHA256` 头 |
 
-单操作 `result`：`operation`、`input_sha256`、`input_format`、`seed`、`device`、`tmol`、`torch`、`identity{authority, verified, reason}`、`total_score`、`score_function`、`terms[{name,value,weight}]`、`residues[{chain,resi,resn,…,score}]`、`pairs[{a,b,score}]`、`groups[{name,kind,residues,score}]`、`gradients[{…,gradient}]` + `total_gradient_norm`、`writeback{safe,reason,identity,notes,residues}`、`artifacts[{name,sha256,size}]`、`pair_matrix{size,threshold,kept,total,truncated,sum_kept,sum_pairs,sum_intra,entries:[[i,j,value]]}`、`convergence{kind,runs:[{index,iterations,evaluations,points:[[step,best]]}],truncated}`、`peak_rss_bytes`、`peak_allocated_bytes`、`compute_ms`、`parse_ms`。
+单操作 `result`：`operation`、`input_sha256`、`input_format`、`seed`、`device`、`tmol`、`torch`、`parameters{…}`（该 operation 接受的全部参数，未给出者按默认值回显）、`identity{authority, verified, reason}`、`total_score`、`score_function`、`terms[{name,value,weight}]`、`residues[{chain,resi,resn,ins_code,auth_chain,auth_seq,label_chain,label_seq,block,score}]`、`pairs[{a,b,score}]`、`groups[{name,kind,residues,score}]`、`gradients[{…,gradient}]` + `total_gradient_norm`、`writeback{safe,reason,identity,notes,residues}`、`artifacts[{name,sha256,size}]`、`pair_matrix{size,threshold,kept,total,truncated,sum_kept,sum_pairs,sum_intra,entries:[[i,j,value]]}`、`convergence{kind,runs:[{index,iterations,evaluations,points:[[step,best]]}],truncated}`、`peak_rss_bytes`、`peak_allocated_bytes`、`compute_ms`、`parse_ms`。
 
 `result` 的解析是宽松的，但信任规则不是：`writeback` 缺失或 `safe !== true` 时命令层拒绝写入场景并报错（`the provider refused to write the result back (…)`）。
 
@@ -201,7 +201,7 @@ client.executeBatch(task, { … })                                     // submit
 
 - 面板比较控件（`tmol-compare-revision` + `tmol-compare-mode` + `tmol-compare-range`）：选另一个修订、选比较模式，并可固定 Δ 色标（缺省取 Δ 的最大绝对值）。控件在分析重建期间保持渲染，不会从指针下消失。
 - `compareResults()`（`src/tmol/analysis.ts`）：两侧必须是同一 `score_function` 与同一 `operation`，否则 `comparable=false` 并给出原因，比较表与第二视口都拒绝。
-- **探索性与受控**（`mode=`）：缺省 `exploratory` 保留 device、seed、tmol / torch 版本与编号权威不同的配对，把每一项差异写成 notes 显示在方法行下面；`controlled` 把这些差异升级为拒绝理由，并且要求两侧 `identity.verified` 都为真、编号权威相同。
+- **探索性与受控**（`mode=`）：缺省 `exploratory` 保留 device、seed、tmol / torch 版本与编号权威不同的配对，把每一项差异写成 notes 显示在方法行下面。`controlled` 只有在两侧都满足下列全部条件时才成立：provenance 完整（device、seed、tmol、torch 缺任一项即为缺失，不算相等）、`identity.verified` 为真且编号权威相同、回显的 `parameters` 规范化后整体一致、两侧残基在完整标识（权威、链、序号、插入码）上无重复且顺序一一对应。任何一条不满足，比较会降级为 `exploratory`（`mode` 字段如实写成 `exploratory`）并被拒绝（`comparable=false`），每一条原因写入 `reasons`，绝不标记为 `controlled`。
 - 比较表（`tmol-comparison-table`）：Residue / v{base} / v{other} / Δ，每页 25，Δ 带固定色标的色块；序列变化（`A → B`）、新增与缺失的残基在行内标出，构象变化不标。
 - 方法行（`tmol-comparison-method`）写明两侧修订、score function、operation、模式、Δ 色标与总分变化；不可比时给出 `role="alert"` 的原因。单位说明（`tmol-comparison-caveat`，`REU_CAVEAT`）**始终**显示：REU 是 provider 报告的能量函数的计分单位，不是实验 ΔG，也不是结合亲和力。
 - **第二视口**（`src/components/tmol/CompareViewport.tsx` + `src/tmol/compareViewport.ts`）：主视口继续显示当前修订，第二视口（第二个 `ViewerPort` 实例，`COMPARE_OBJECT_ID = 'tmol-compare'`）显示被固定的那个修订，着色用同一套 Δ 色标，所以同一个颜色在表与两个结构里含义一致；`Match camera` 用主视口相机快照对齐。主场景不被写入。
