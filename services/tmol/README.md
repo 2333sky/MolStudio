@@ -1,25 +1,38 @@
-# MolStudio Score v1
+# MolStudio Score v1 · Linux 服务
 
-See [architecture and roadmap](../../docs/architecture-tmol.md). This is a single-user, ephemeral provider for PR #11. No MolBridge installation, import or service is needed. Pair accounting and gly.pdb derive from [MolBridge](https://github.com/2333sky/MolBridge) under [MIT](LICENSE.MolBridge).
+[架构与开发计划](../../docs/architecture-tmol.md) · [部署手册](../../docs/tmol-deploy.md) · [测试、验收与故障演练](../../docs/tmol-testing.md)
 
-## Start on Linux
+独立的 TMol beta2016 服务，同时提供 REST、stdio MCP 和浏览器接入。每个设备一个常驻子进程，单个 ASGI 进程持有 SQLite 队列。支持本地 CPU 或远程 Linux CUDA。无需安装 MolBridge 或 OpenMM。残基对计分和 gly.pdb 源自 [MolBridge](https://github.com/2333sky/MolBridge)，见 [MIT 声明](LICENSE.MolBridge)。
 
-Run from the repository root with Python 3.12 and uv. Use a fresh environment.
+**升级注意**：所有 HTTP 接口现在都要求 Bearer 认证。旧版内存任务无法迁移。一个服务使用一个共享身份，持有凭据的人可以访问该实例的全部任务。各团队请使用独立数据目录、端口和凭据。
+
+## 本地 CPU 快速开始
+
+在 Linux 仓库根目录执行。凭据文件保存在仓库外，已有文件不覆盖。
 
 ```sh
 uv venv --python 3.12
 . .venv/bin/activate
 uv pip install --torch-backend cpu 'torch==2.15.0+cpu' -r services/tmol/requirements.txt
-OMP_NUM_THREADS=2 python -m uvicorn server:app --app-dir services/tmol --host 127.0.0.1 --port 8788
+umask 077
+mkdir -p "$HOME/.config/molstudio"
+export TMOL_TOKEN_FILE="$HOME/.config/molstudio/provider.token"
+test -e "$TMOL_TOKEN_FILE" || openssl rand -hex 32 > "$TMOL_TOKEN_FILE"
+TMOL_DEVICES=cpu OMP_NUM_THREADS=2 python -m uvicorn server:app --app-dir services/tmol --host 127.0.0.1 --port 8788 --workers 1
 ```
 
-Use one ASGI process. For a GPU host install a compatible CUDA PyTorch and matching TMol CUDA extra instead of CPU packages in a separate environment. Set TMOL_DEVICE=cuda:0 before launching. Capabilities reports the configured device. Verify actual placement from the completed smoke result. CUDA has not been validated here.
+在另一个终端进入同一目录，沿用相同凭据。先测试 MCP，再启动网页。
 
-This service has no authentication. Keep it on loopback. For a private remote host use `ssh -N -L 8788:127.0.0.1:8788 user@host` from the workstation. Do not expose either the provider or the development proxy to other users. Only submit structures authorized for that host. In a shared deployment the host must first provide authentication, authorization, quotas and project isolation.
+```sh
+. .venv/bin/activate
+export TMOL_TOKEN_FILE="$HOME/.config/molstudio/provider.token"
+export NO_PROXY=localhost,127.0.0.1
+python services/tmol/smoke.py
+npm ci
+TMOL_DEV_PROXY=1 npm run dev
+```
 
-## Browser
-
-From the repository root in another terminal run `npm ci` then `TMOL_DEV_PROXY=1 npm run dev`. Open http://127.0.0.1:5173 and load services/tmol/gly.pdb. Run these commands one at a time or use the left rail.
+打开 http://127.0.0.1:5173 ，载入 services/tmol/gly.pdb。通过左栏 TMol 保存 http://127.0.0.1:5173/compute ，或逐行执行以下命令。
 
 ```text
 tmol backend http://127.0.0.1:5173/compute
@@ -27,7 +40,9 @@ tmol score
 tmol color
 ```
 
-For production serve the app on the same origin as the embedding page and route /compute/v1/* to the provider's /v1/* through the host. Do not open arbitrary cross-origin access. The SDK is TypeScript source for a bundler, not a published package. Use a sized container and a separate host page. The URL must point to MolStudio, never the host page itself.
+## 嵌入和 Agent
+
+SDK 是源码接口。受信任的宿主页和 MolStudio 必须同源，容器需要明确尺寸，url 指向工作台页面。开发代理仅限本机。生产环境由宿主认证并通过服务端代理转发 /compute/v1/*，详见部署手册。
 
 ```ts
 import { createMolStudio } from './src/sdk'
@@ -41,35 +56,33 @@ await studio.loadPdb(pdbText)
 const unsubscribe = studio.subscribe(() => console.log(studio.view().selection))
 const outcome = await studio.score(studio.view().objects[0].id, id => console.log(id))
 if (outcome.status === 'ok') await studio.execute('tmol color')
-// On host teardown
+// 宿主卸载时
 unsubscribe()
 studio.dispose()
 ```
 
-Use tmol: false for a viewer without the TMol tool. The panel and SDK score method run the long wait outside the editor transaction. CLI and radial commands retain PR #11 synchronous command semantics. One interactive job per frame. Host and iframe are mutually trusted. Dispose removes the frame, not server jobs.
+tmol: false 禁用工具。每个 iframe 同时执行一个交互任务。面板与 SDK 在编辑事务外等待，CLI 和轮盘沿用 PR #11 的同步命令语义。卸载组件不取消服务器任务。
 
-## Agent
+宿主注册 MCP stdio，command 使用环境的 Python 绝对路径，args 包含 agent.py 的绝对路径。仅运行客户端可单独安装 mcp 和 httpx，版本见 requirements.txt。示例配置按宿主实际格式调整。
 
-Configure an MCP stdio server in the harness with command set to the absolute path of the environment's Python, args containing the absolute path to services/tmol/agent.py and optional TMOL_URL (default http://127.0.0.1:8788). Pass HTTP_PROXY / HTTPS_PROXY if required by the host. Set NO_PROXY for loopback. No shell or arbitrary file access tools are exposed.
-
-1. Call tmol_capabilities. Send tmol_score the original PDB string, optional seed and a unique request_id for retries.
-2. Poll tmol_job_get with job_id and wait_s between 0 and 10. Use tmol_job_cancel to stop. Success includes total_score, terms, residues, top absolute pairs, device, versions, seed and input_sha256.
-3. Load the identical PDB text in the browser. Pass the completed job_id to studio.attachScore(jobId) or run `tmol attach JOB_ID, object_name`. Use `tmol color` on that object. A changed input is rejected. The host must forward the ID. There is no shared project event broker yet.
-
-## Live regression
-
-With server and Vite running, activate the Python environment and execute from the repository root.
-
-```sh
-python services/tmol/smoke.py > score-job.json
-npx playwright install chromium
-node tests/live-score.mjs score-job.json
+```json
+{
+  "mcpServers": {
+    "molstudio-score": {
+      "command": "/opt/molstudio/.venv/bin/python",
+      "args": ["/opt/molstudio/services/tmol/agent.py"],
+      "env": {
+        "TMOL_URL": "http://127.0.0.1:8788",
+        "TMOL_TOKEN_FILE": "/home/researcher/.config/molstudio/provider.token",
+        "NO_PROXY": "localhost,127.0.0.1"
+      }
+    }
+  }
+}
 ```
 
-Alternatively set CHROMIUM_PATH to a compatible browser. The Python script starts a real MCP client and subprocess, verifies conflict handling, invalid input, and the sum of the decomposition. The browser checks two instances, disabled mode, a fresh job, importing the MCP job, colouring, mismatch rejection and disposal. On Linux CPU with TMol 1.1.0, torch 2.15.0+cpu and seed 1 the fixture scored approximately 7.46028. This synthetic three-residue regression is not scientific validation across protein classes.
+调用 tmol_capabilities 检查 ready，tmol_score 提交原始 PDB、seed 与用于重试的 request_id。tmol_job_get 使用 job_id 和 wait_s 轮询，tmol_job_cancel 取消。宿主转交完成的 ID 给 studio.attachScore(jobId)，或执行 tmol attach JOB_ID, object_name，再执行 tmol color。相同任务必须使用完全一致的输入文本。共享任务 ID 仍由宿主完成，尚无工作区事件同步。
 
-## Limits
+## 科学边界
 
-Only tmol.score is advertised. Input must be an untransformed single-model ASCII protein PDB, at most 1 MB, 10,000 atoms and 1,024 residues. Resolve alternate locations, missing backbone atoms and non-standard components first. Preflight checks syntax and identity, not chemical plausibility. TMol may construct missing atoms and optimizes hydrogen placement. Scores are beta2016 model outputs, not experimental free energies.
-
-One isolated subprocess per job, one running, eight total in flight, 600-second execution timeout. At most 128 in-memory job records including active jobs. Restart loses results and idempotency keys. Persist the result in the host if needed. No native mmCIF, edit operations, persistent projects, GPU scheduling, or specific harness UI adapter in this release.
+目前仅开放 tmol.score。接受未叠合变换、单模型、标准蛋白 ASCII PDB，最多 1 MB、10,000 个原子、1,024 个残基。预检拒绝替代构象、缺失主链、非标准组分和歧义标识。预检不保证化学合理性。TMol 可能补原子并优化氢位置。结果含加权分项、逐残基分解和按绝对值排序的前 20 个残基对。评分不代表实验自由能。尚不提供原生 mmCIF、编辑操作或项目级 ACL。

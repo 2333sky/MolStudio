@@ -1,0 +1,151 @@
+"""One serialized subprocess per configured device. Only the API owns SQLite."""
+import asyncio
+import json
+import logging
+import os
+import re
+import sys
+from importlib.metadata import version
+from pathlib import Path
+
+from engine import digest
+
+ROOT = Path(__file__).resolve().parent
+LOG = logging.getLogger("uvicorn.error")
+
+
+def number(key, default, minimum=1):
+    value = int(os.getenv(key, str(default)))
+    if value < minimum:
+        raise ValueError(f"{key} must be >= {minimum}")
+    return value
+
+
+def devices():
+    raw = os.getenv("TMOL_DEVICES", os.getenv("TMOL_DEVICE", "cpu"))
+    names = [x.strip() for x in raw.split(",")]
+    names = ["cuda:0" if d == "cuda" else d for d in names]
+    if names == ["cpu"]:
+        return names
+    if len(set(names)) != len(names) or not all(
+        re.fullmatch("cuda:(0|[1-9][0-9]*)", d) for d in names
+    ):
+        raise ValueError("Select cpu or a list of unique CUDA indices, e.g. cuda:0,cuda:1")
+    return names
+
+
+class Worker:
+    def __init__(self, device, queue):
+        self.device = device
+        self.queue = queue
+        self.timeout = number("TMOL_TIMEOUT_S", 600)
+        self.lifetime = number("TMOL_CACHE_S", 3600, 0)
+        self.recycle = number("TMOL_RECYCLE", 100)
+        self.proc = self.active = self.info = self.current = None
+        self.wake = asyncio.Event()
+        self.count = 0
+
+    async def start(self):
+        env = dict(os.environ, TMOL_DEVICE=self.device)
+        for name in ("TMOL_TOKEN", "TMOL_TOKEN_FILE", "CREDENTIALS_DIRECTORY"):
+            env.pop(name, None)
+        self.proc = await asyncio.create_subprocess_exec(
+            sys.executable, str(ROOT / "worker.py"), env=env, limit=4_000_000,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        line = await asyncio.wait_for(self.proc.stdout.readline(), 180)
+        if not line:
+            raise RuntimeError(f"Worker unavailable on {self.device}. Check torch/TMol and driver.")
+        info = json.loads(line)
+        if info["device"] != self.device:
+            raise RuntimeError("Incorrect worker device")
+        signature = {k: v for k, v in info.items() if k != "pid"}
+        signature.update(torch=version("torch"), tmol=version("tmol"),
+                         engine=digest((ROOT / "engine.py").read_text()),
+                         worker=digest((ROOT / "worker.py").read_text()),
+                         namespace=os.getenv("TMOL_CACHE_NAMESPACE", "default"))
+        self.signature = digest(json.dumps(signature, sort_keys=True))
+        self.info = info
+        self.count = 0
+
+    async def stop(self):
+        self.info = None
+        if self.proc:
+            if self.proc.returncode is None:
+                try:
+                    self.proc.kill()
+                except ProcessLookupError:
+                    pass
+            await self.proc.wait()
+            self.proc = None
+
+    async def exchange(self, payload):
+        self.proc.stdin.write(payload.encode() + b"\n")
+        await self.proc.stdin.drain()
+        reply = await self.proc.stdout.readline()
+        if not reply:
+            raise RuntimeError("Worker exited")
+        return json.loads(reply)
+
+    async def execute(self, row):
+        jid = row["id"]
+        key = digest(self.signature + row["fingerprint"])
+        try:
+            result = self.queue.cached(key, self.lifetime)
+            hit = result is not None
+            if not hit:
+                reply = await asyncio.wait_for(self.exchange(row["payload"]), self.timeout)
+                if "error" in reply:
+                    self.queue.finish(jid, "failed", error=reply["error"])
+                    await self.stop()
+                    return
+                result = reply["result"]
+                self.count += 1
+            payload = json.loads(row["payload"])
+            if result["input_sha256"] != digest(payload["pdb"]) or result["seed"] != payload["seed"] or (
+                result["device"] != self.device
+            ):
+                raise ValueError("Incompatible result")
+            self.queue.finish(jid, "succeeded", result, cache_key=key, hit=hit)
+            if self.count >= self.recycle:
+                await self.stop()
+        except asyncio.CancelledError:
+            await self.stop()
+            raise
+        except Exception as exc:
+            LOG.warning("Worker %s failed job %s (%s)", self.device, jid, type(exc).__name__)
+            message = "Worker timeout" if isinstance(exc, TimeoutError) else "Worker failed"
+            self.queue.finish(jid, "failed", error=message)
+            await self.stop()
+
+    async def serve(self):
+        try:
+            while True:
+                if not self.proc or self.proc.returncode is not None:
+                    try:
+                        await self.start()
+                    except Exception:
+                        LOG.exception("Restart failed on %s", self.device)
+                        await self.stop()
+                        await asyncio.sleep(5)
+                        continue
+                self.wake.clear()
+                row = self.queue.claim(self.device)
+                if not row:
+                    try:
+                        await asyncio.wait_for(self.wake.wait(), 10)
+                    except TimeoutError:
+                        with self.queue.db:
+                            self.queue.trim()
+                    continue
+                self.current = row["id"]
+                self.active = asyncio.create_task(self.execute(row))
+                try:
+                    await self.active
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
+                    await self.stop()
+                finally:
+                    self.current = self.active = None
+        finally:
+            await self.stop()

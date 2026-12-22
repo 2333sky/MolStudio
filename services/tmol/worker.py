@@ -1,0 +1,54 @@
+"""Persistent isolated native runtime. stdout is reserved for framed JSON."""
+import json
+import os
+import sys
+from time import monotonic
+
+# Native dependencies may write diagnostics directly to file descriptor 1.
+wire = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+
+
+def send(message):
+    print(json.dumps(message, allow_nan=False), file=wire, flush=True)
+
+
+def main():
+    import torch
+    import tmol
+    from engine import DEVICE, score
+
+    device = torch.device(DEVICE)
+    info = {"device": DEVICE, "pid": os.getpid(), "cuda_runtime": torch.version.cuda}
+    if device.type == "cuda":
+        if not torch.cuda.is_available() or not tmol.has_cuda():
+            raise RuntimeError("CUDA unavailable in torch or TMol")
+        torch.cuda.set_device(device)
+        info["gpu"] = torch.cuda.get_device_name(device)
+        info["compute_capability"] = torch.cuda.get_device_capability(device)
+    torch.empty(1, device=device)
+    send(info)
+    for line in sys.stdin:
+        request = json.loads(line)
+        started = monotonic()
+        try:
+            if device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(device)
+            result = score(**request)
+            if result["device"] != DEVICE:
+                raise RuntimeError("Unexpected tensor device")
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+                result["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+            result["compute_ms"] = round((monotonic() - started) * 1000, 2)
+            send({"result": result})
+        except torch.cuda.OutOfMemoryError:
+            send({"error": "CUDA out of memory"})
+            return
+        except Exception as exc:
+            send({"error": f"TMol execution failed ({type(exc).__name__})"})
+            return
+
+
+if __name__ == "__main__":
+    main()

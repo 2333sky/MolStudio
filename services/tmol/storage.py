@@ -1,0 +1,108 @@
+"""SQLite owned by one ASGI process. No transactions span an await."""
+import fcntl
+import json
+import sqlite3
+from pathlib import Path
+from time import time
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from engine import digest
+
+
+class Queue:
+    def __init__(self, directory, ttl, capacity):
+        root = Path(directory).expanduser()
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.lock = (root / "owner.lock").open("a")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.lock.close()
+            raise RuntimeError("TMOL_DATA_DIR already has a queue owner") from None
+        self.ttl = ttl
+        self.capacity = capacity
+        self.db = sqlite3.connect(root / "jobs.sqlite3")
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=FULL;
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY, idem TEXT UNIQUE, fingerprint TEXT NOT NULL,
+                state TEXT NOT NULL, payload TEXT, created REAL, finished REAL,
+                attempts INTEGER DEFAULT 0, result TEXT, error TEXT, device TEXT,
+                cache_key TEXT, hit INTEGER DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS by_state ON jobs(state, created);
+            CREATE INDEX IF NOT EXISTS reusable ON jobs(cache_key, finished);
+        """)
+        with self.db:
+            self.db.execute("UPDATE jobs SET state='queued',device=NULL WHERE state='running'")
+            self.db.execute("""UPDATE jobs SET state='failed', error='Interrupted repeatedly',
+                finished=?, payload=NULL WHERE state='queued' AND attempts>=3""", (time(),))
+            self.trim()
+
+    def close(self):
+        self.db.close()
+        self.lock.close()
+
+    def trim(self):
+        self.db.execute("DELETE FROM jobs WHERE finished < ?", (time() - self.ttl,))
+        self.db.execute("""DELETE FROM jobs WHERE id IN (
+            SELECT id FROM jobs WHERE finished IS NOT NULL ORDER BY finished DESC LIMIT -1 OFFSET 128)""")
+
+    def submit(self, payload, key):
+        fingerprint = digest(payload)
+        with self.db:
+            self.trim()
+            if key:
+                prior = self.db.execute("SELECT id,fingerprint FROM jobs WHERE idem=?", (key,)).fetchone()
+                if prior:
+                    if prior["fingerprint"] != fingerprint:
+                        raise HTTPException(409, "Key reused with different input")
+                    return prior["id"]
+            count = self.db.execute("SELECT count(*) FROM jobs WHERE finished IS NULL").fetchone()[0]
+            if count >= self.capacity:
+                raise HTTPException(429, "Queue full")
+            jid = uuid4().hex
+            self.db.execute("""INSERT INTO jobs(id,idem,fingerprint,state,payload,created)
+                VALUES(?,?,?,'queued',?,?)""", (jid, key or None, fingerprint, payload, time()))
+            return jid
+
+    def claim(self, device):
+        with self.db:
+            row = self.db.execute("""SELECT id,payload,fingerprint FROM jobs
+                WHERE state='queued' ORDER BY created,rowid LIMIT 1""").fetchone()
+            if row:
+                self.db.execute("""UPDATE jobs SET state='running',attempts=attempts+1,
+                    device=? WHERE id=?""", (device, row["id"]))
+            return row
+
+    def cached(self, key, lifetime):
+        if lifetime:
+            row = self.db.execute("""SELECT result FROM jobs WHERE cache_key=?
+                AND state='succeeded' AND hit=0 AND finished>? ORDER BY finished DESC LIMIT 1""",
+                                  (key, time() - min(lifetime, self.ttl))).fetchone()
+            if row:
+                return json.loads(row["result"])
+
+    def finish(self, jid, state, result=None, error=None, cache_key=None, hit=False):
+        with self.db:
+            changed = self.db.execute("""UPDATE jobs SET state=?,result=?,error=?,finished=?,
+                payload=NULL,cache_key=?,hit=? WHERE id=? AND finished IS NULL""",
+                (state, json.dumps(result, allow_nan=False) if result else None,
+                 error, time(), cache_key, hit, jid)).rowcount
+            self.trim()
+            return changed
+
+    def get(self, jid):
+        row = self.db.execute("""SELECT id AS job_id,state,created,finished,attempts,
+            result,error,device,hit FROM jobs WHERE id=?""", (jid,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Unknown or expired job")
+        data = dict(row)
+        data["cache_hit"] = bool(data.pop("hit"))
+        if data["result"]:
+            data["result"] = json.loads(data["result"])
+        return data

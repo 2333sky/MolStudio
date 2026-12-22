@@ -1,14 +1,17 @@
 """stdio adapter. The host supplies the trusted provider URL."""
-import os
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+from credentials import endpoint, token
+
 mcp = FastMCP("MolStudio Score")
-base = os.environ.get("TMOL_URL", "http://127.0.0.1:8788").rstrip("/")
+
+base = endpoint()
 
 
 def request(method, path, **kwargs):
+    kwargs.setdefault("headers", {})["Authorization"] = "Bearer " + token()
     response = httpx.request(method, base + "/v1/" + path, timeout=20, **kwargs)
     response.raise_for_status()
     return response.json()
