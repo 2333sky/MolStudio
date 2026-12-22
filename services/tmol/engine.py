@@ -12,6 +12,7 @@ import hashlib
 import io
 import math
 import os
+import re
 from contextlib import contextmanager
 from importlib.metadata import version
 
@@ -60,6 +61,11 @@ BACKBONE = frozenset(("N", "CA", "C", "O"))
 MISSING = ("", ".", "?")
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
+# The artifact must carry the coordinates the engine computed. A file format
+# rounds them, so the comparison allows for the coarsest one this engine
+# writes (PDB keeps three decimals) and nothing more.
+WRITEBACK_TOLERANCE = 2e-3
+
 
 class Rejected(ValueError):
     """Deterministic input or result-integrity failure.
@@ -80,10 +86,11 @@ def digest(data):
 # --------------------------------------------------------------------------
 
 
-def _entry(chain, resi, resn, ins_code, auth_chain, auth_seq, label_chain, label_seq):
+def _entry(chain, resi, resn, ins_code, auth_chain, auth_seq, label_chain, label_seq, authority):
     return dict(chain=chain, resi=resi, resn=resn, ins_code=ins_code,
                 auth_chain=auth_chain, auth_seq=auth_seq,
-                label_chain=label_chain, label_seq=label_seq, atoms={})
+                label_chain=label_chain, label_seq=label_seq,
+                authority=authority, atoms={})
 
 
 def _finish(entries, atoms, max_atoms):
@@ -135,7 +142,7 @@ def _parse_pdb(text, max_atoms):
             raise Rejected("Repeated residue identifier")
         previous = key
         if key not in residues:
-            residues[key] = _entry(chain, key[1], resn, ins, chain, seq, None, None)
+            residues[key] = _entry(chain, key[1], resn, ins, chain, seq, None, None, "auth")
         entry = residues[key]
         if entry["resn"] != resn or atom in entry["atoms"]:
             raise Rejected("Ambiguous residue or atom")
@@ -143,79 +150,123 @@ def _parse_pdb(text, max_atoms):
     return _finish(list(residues.values()), atoms, max_atoms)
 
 
-def _cif_tokens(line):
-    tokens = []
-    index, length = 0, len(line)
-    while index < length:
-        char = line[index]
-        if char in " \t":
+# A CIF 1.1 token stream: a comment runs to the end of its line, a quoted
+# string ends at the first matching quote that is followed by whitespace or the
+# end of the line, and anything else is a bare token. The scanner is anchored
+# per line because a `;` text field is only one when it starts a line.
+_CIF_TOKEN = re.compile(
+    r"(?P<comment>\#[^\n]*)"
+    r"|'(?P<single>(?:[^']|'(?![ \t]|$))*)'"
+    r'|"(?P<double>(?:[^"]|"(?![ \t]|$))*)"'
+    r"|(?P<bare>\S+)"
+)
+_CIF_KEYWORDS = ("loop_", "stop_", "global_")
+
+
+def _cif_stream(text):
+    """Tokens of a CIF stream as `(kind, value)` pairs, in file order.
+
+    Kinds are `tag`, `keyword` (`loop_`, `data_*`, `save_*`, `stop_`,
+    `global_`), `value` and `text` (a `;`-delimited multi-line field). Layout
+    is not part of the stream: a record may span lines and one line may carry
+    several records, so a caller reads records and never lines.
+    """
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if line.startswith(";"):
+            body = [line[1:]]
+            while index < len(lines) and not lines[index].startswith(";"):
+                body.append(lines[index])
+                index += 1
+            if index == len(lines):
+                raise Rejected("Unterminated multi-line value")
             index += 1
+            yield "text", "\n".join(body)
             continue
-        if char in "'\"":
-            end = index + 1
-            while end < length and not (line[end] == char and (end + 1 == length or line[end + 1] in " \t")):
-                end += 1
-            tokens.append(line[index + 1:end])
-            index = end + 1
+        for match in _CIF_TOKEN.finditer(line):
+            group = match.lastgroup
+            if group == "comment":
+                continue
+            if group in ("single", "double"):
+                yield "value", match.group(group)
+                continue
+            raw = match.group("bare")
+            if raw[0] in "'\"":
+                raise Rejected("Unterminated quoted value")
+            lowered = raw.lower()
+            if lowered.startswith("_"):
+                yield "tag", lowered
+            elif lowered in _CIF_KEYWORDS or lowered.startswith(("data_", "save_")):
+                yield "keyword", lowered
+            else:
+                yield "value", raw
+
+
+def _cif_loops(text):
+    """Every loop of a CIF stream as `(tags, values)`, in file order.
+
+    `values` keeps the token kind, so a caller can tell a multi-line text field
+    from an ordinary value. A loop ends at the next tag, keyword or the end of
+    the stream, never at a blank or commented line.
+    """
+    tokens = list(_cif_stream(text))
+    index = 0
+    while index < len(tokens):
+        kind, value = tokens[index]
+        index += 1
+        if kind == "tag" and value.startswith("_atom_site."):
+            raise Rejected("Only a looped _atom_site is supported")
+        if not (kind == "keyword" and value == "loop_"):
             continue
-        end = index
-        while end < length and line[end] not in " \t":
-            end += 1
-        tokens.append(line[index:end])
-        index = end
-    return tokens
+        tags = []
+        while index < len(tokens) and tokens[index][0] == "tag":
+            tags.append(tokens[index][1])
+            index += 1
+        if not tags:
+            raise Rejected("A loop_ without tags")
+        values = []
+        while index < len(tokens) and tokens[index][0] in ("value", "text"):
+            values.append(tokens[index])
+            index += 1
+        yield tags, values
 
 
 def _cif_atom_site(text):
-    """Tags and rows of the `_atom_site` loop of a single-block mmCIF."""
-    lines = text.splitlines()
+    """Tags and rows of the `_atom_site` loop of an mmCIF stream."""
     tags = rows = None
-    index = 0
-    while index < len(lines):
-        if lines[index].strip() != "loop_":
-            index += 1
+    for loop_tags, values in _cif_loops(text):
+        if not loop_tags[0].startswith("_atom_site."):
             continue
-        cursor = index + 1
-        loop_tags = []
-        while cursor < len(lines) and lines[cursor].strip().startswith("_"):
-            loop_tags.append(lines[cursor].strip().split()[0])
-            cursor += 1
-        loop_rows = []
-        while cursor < len(lines):
-            stripped = lines[cursor].strip()
-            if not stripped or stripped.startswith("#"):
-                if loop_rows:
-                    break
-                cursor += 1
-                continue
-            if stripped == "loop_" or stripped.startswith("_") or stripped.startswith("data_"):
-                break
-            if stripped.startswith(";"):
-                raise Rejected("Multi-line values are not supported in _atom_site")
-            loop_rows.append(_cif_tokens(lines[cursor]))
-            cursor += 1
-        if loop_tags and loop_tags[0].startswith("_atom_site."):
-            if tags is not None:
-                raise Rejected("More than one _atom_site loop")
-            tags, rows = loop_tags, loop_rows
-        index = cursor
+        if tags is not None:
+            raise Rejected("More than one _atom_site loop")
+        tags = loop_tags
+        # A `;` field inside `_atom_site` is not read as a coordinate, so the
+        # engine refuses the file instead of keeping the rows it did understand.
+        if any(kind == "text" for kind, _ in values):
+            raise Rejected("Multi-line values are not supported in _atom_site")
+        if len(values) % len(tags):
+            raise Rejected("Malformed _atom_site row")
+        rows = [[value for _, value in values[start:start + len(tags)]]
+                for start in range(0, len(values), len(tags))]
     if tags is None or not rows:
         raise Rejected("No _atom_site records found")
-    if any(len(row) != len(tags) for row in rows):
-        raise Rejected("Malformed _atom_site row")
     return tags, rows
 
 
 def _parse_cif(text, max_atoms):
     tags, rows = _cif_atom_site(text)
+    # CIF tags are case-insensitive; the stream yields them lower-cased.
     column = {tag.split(".", 1)[1]: position for position, tag in enumerate(tags)}
     for name in ("Cartn_x", "Cartn_y", "Cartn_z"):
-        if name not in column:
+        if name.lower() not in column:
             raise Rejected(f"Missing _atom_site.{name}")
 
     def value(row, *names):
         for name in names:
-            position = column.get(name)
+            position = column.get(name.lower())
             if position is not None and row[position].strip() not in MISSING:
                 return row[position].strip()
         return None
@@ -261,28 +312,39 @@ def _parse_cif(text, max_atoms):
         except (TypeError, ValueError):
             raise Rejected(f"Malformed {what}") from None
 
+    # The numbering this file is read with is decided here, over every record,
+    # and stored on every residue: a later reader must not re-guess it from one
+    # residue, and a structure whose author numbering is only partly present
+    # falls back to label numbering as a whole.
     author = all(r["auth_chain"] and r["auth_seq"] for r in records)
     label = all(r["label_chain"] and r["label_seq"] for r in records)
     if not (author or label):
         raise Rejected("Every residue needs author or label chain and sequence identifiers")
+    authority = "auth" if author else "label"
     residues = {}
     previous = None
     for record in records:
-        if author:
-            chain, seq = record["auth_chain"], integer(record["auth_seq"], "author residue number")
+        auth_seq = integer(record["auth_seq"], "author residue number") if record["auth_seq"] else None
+        label_seq = integer(record["label_seq"], "label residue number") if record["label_seq"] else None
+        if authority == "auth":
+            chain, seq = record["auth_chain"], auth_seq
         else:
-            chain, seq = record["label_chain"], integer(record["label_seq"], "label residue number")
+            chain, seq = record["label_chain"], label_seq
         key = (chain, f"{seq}{record['ins']}")
         if key not in residues:
-            residues[key] = _entry(
-                chain, key[1], record["resn"], record["ins"],
-                record["auth_chain"], integer(record["auth_seq"], "author residue number") if record["auth_seq"] else None,
-                record["label_chain"], integer(record["label_seq"], "label residue number") if record["label_seq"] else None,
-            )
+            residues[key] = _entry(chain, key[1], record["resn"], record["ins"],
+                                   record["auth_chain"], auth_seq,
+                                   record["label_chain"], label_seq, authority)
         elif previous != key:
             raise Rejected("Repeated residue identifier")
         previous = key
         entry = residues[key]
+        # Every atom of one residue must name the same residue: two atoms that
+        # agree on the key but disagree on any other identifier would be two
+        # residues the engine silently merged.
+        if (entry["auth_chain"], entry["auth_seq"], entry["label_chain"], entry["label_seq"]) != (
+                record["auth_chain"], auth_seq, record["label_chain"], label_seq):
+            raise Rejected(f"Atoms of residue {chain}:{key[1]} carry different identifiers")
         if entry["resn"] != record["resn"] or record["atom"] in entry["atoms"]:
             raise Rejected("Ambiguous residue or atom")
         entry["atoms"][record["atom"]] = record["xyz"]
@@ -306,7 +368,13 @@ def _identity(entry):
 
 
 def _authority(entries):
-    return "auth" if entries[0]["auth_chain"] is not None else "label"
+    """The numbering the parser chose for this structure, never re-guessed.
+
+    Reading it off one residue would call a file author-numbered when only
+    that residue carries author identifiers, and the label-to-PDB writeback
+    gate would then trust the wrong numbering.
+    """
+    return entries[0]["authority"]
 
 
 def inspect(text, fmt="pdb"):
@@ -455,6 +523,19 @@ def _blocks(pose):
              str(int(info.residue_labels[0][block])) + str(info.residue_insertion_codes[0][block] or "").strip(),
              pose.block_type(0, block).name3)
             for block in range(pose.max_n_blocks)]
+
+
+def _pose_atoms(pose):
+    """Atom names and coordinates of every block, in block order."""
+    offsets = pose.block_coord_offset64[0].tolist()
+    counts = pose.n_ats_per_block[0].tolist()
+    atoms = []
+    for block in range(pose.max_n_blocks):
+        names = [atom.name for atom in pose.block_type(0, block).atoms]
+        start = offsets[block]
+        coords = pose.coords[0, start:start + counts[block]].double().tolist()
+        atoms.append(dict(names=names, coords=[tuple(xyz) for xyz in coords]))
+    return atoms
 
 
 def _verify_identity(refs, blocks):
@@ -707,8 +788,49 @@ def _relax(pose, function, blocks, num_repeats, max_iterations, trace):
                           num_repeats=num_repeats)
 
 
-def _writeback(text, fmt, refs, design, authority):
-    """Judge whether the artifact may replace the caller's structure."""
+def _atom_postcondition(entries, prepared, final, movable):
+    """Why the artifact's atoms are not the ones the engine built, or None.
+
+    `final` is the pose the operation produced and `prepared` the pose it
+    started from. The artifact must carry exactly the atoms of `final`, at the
+    coordinates of `final`, and every residue outside `movable` must still sit
+    where `prepared` had it.
+    """
+    if len(entries) != len(final):
+        return "Residue count changed in the artifact"
+    for position, (entry, block) in enumerate(zip(entries, final, strict=True)):
+        atoms = entry["atoms"]
+        name = f"{entry['chain']}:{entry['resi']}"
+        names = block["names"]
+        if set(atoms) != set(names):
+            missing = sorted(set(names) - set(atoms))
+            unexpected = sorted(set(atoms) - set(names))
+            return (f"Residue {name} does not carry the atoms the engine built "
+                    f"(missing {missing or 'none'}, unexpected {unexpected or 'none'})")
+        for atom, xyz in zip(names, block["coords"], strict=True):
+            found = atoms[atom]
+            if not all(math.isfinite(value) for value in found):
+                return f"Residue {name} atom {atom} is not a finite coordinate"
+            if max(abs(a - b) for a, b in zip(found, xyz)) > WRITEBACK_TOLERANCE:
+                return f"Residue {name} atom {atom} is not where the engine left it"
+        if prepared is not None and position not in movable:
+            before = prepared[position]
+            if before["names"] != names:
+                return f"Residue {name} changed its atoms, but the operation did not touch it"
+            for atom, xyz in zip(before["names"], before["coords"], strict=True):
+                if max(abs(a - b) for a, b in zip(atoms[atom], xyz)) > WRITEBACK_TOLERANCE:
+                    return f"Residue {name} atom {atom} moved, but the operation did not touch it"
+    return None
+
+
+def _writeback(text, fmt, refs, design, authority, prepared=None, final=None, movable=None):
+    """Judge whether the artifact may replace the caller's structure.
+
+    Residue count, identifiers and names are necessary but not sufficient: an
+    artifact with the right residues can still carry the wrong atoms. When the
+    caller passes the poses it computed from, every atom of the artifact is
+    checked against them as well.
+    """
     if authority == "label" and fmt == "pdb":
         return dict(safe=False, reason="PDB cannot carry label numbering",
                     identity=authority, notes=[], residues=[])
@@ -732,6 +854,10 @@ def _writeback(text, fmt, refs, design, authority):
             return dict(safe=False, reason=(
                 f"Residue {before['chain']}:{before['resi']} is {after['resn']} in the artifact, "
                 f"expected {expected}"), identity=authority, notes=[], residues=out)
+    if final is not None:
+        reason = _atom_postcondition(entries, prepared, final, movable or set())
+        if reason:
+            return dict(safe=False, reason=reason, identity=authority, notes=[], residues=out)
     notes = []
     if authority == "auth" and any(ref["label_seq"] is not None for ref in refs):
         notes.append("Label numbering in the artifact is regenerated by the engine; "
@@ -755,12 +881,20 @@ def _single(request, text, fmt, operation):
     authority = _authority(entries)
     index = _index(refs)
     pose = _build_pose(text, fmt, seed)
+    # Residue identity is what every per-residue number and every write-back is
+    # addressed by, so a pose that does not match the file is refused before
+    # any work: mapping a score onto a reordered residue would be wrong and
+    # would look right.
     verified, reason = _verify_identity(refs, _blocks(pose))
+    if not verified:
+        raise Rejected(f"The engine built a different structure: {reason}")
 
     design = {}
     result_refs = refs
     trace = _Trace()
+    prepared = final = None
     if operation in EDIT_OPERATIONS:
+        prepared = _pose_atoms(pose)
         function = tmol.beta2016_score_function(device=pose.device)
         if operation == "tmol.repack":
             blocks = _movable(request, refs, index, default_all=True)
@@ -790,15 +924,16 @@ def _single(request, text, fmt, operation):
         result_refs = [dict(ref, resn=design.get(position, ref["resn"]))
                        for position, ref in enumerate(refs)]
         engine_ok, engine_reason = _verify_identity(result_refs, _blocks(pose))
-        verified = verified and engine_ok
-        reason = reason or engine_reason
+        if not engine_ok:
+            raise Rejected(f"The engine changed the residue identity: {engine_reason}")
+        final = _pose_atoms(pose)
 
     scored = _score(pose, result_refs)
     result = dict(
         operation=operation, input_sha256=digest(text), input_format=fmt, seed=seed,
         device=str(pose.coords.device), tmol=version("tmol"), torch=str(torch.__version__),
         parse_ms=parse_ms,
-        identity=dict(authority=authority, verified=verified, reason=reason),
+        identity=dict(authority=authority, verified=True, reason=None),
         **scored,
     )
     scores = [row["score"] for row in scored["residues"]]
@@ -811,10 +946,8 @@ def _single(request, text, fmt, operation):
             "relax" if operation == "tmol.relax" else "minimize", trace)
     if operation in EDIT_OPERATIONS:
         artifact = tmol.file_from_pose_stack(pose, file_format=output_format)
-        writeback = _writeback(artifact, output_format, refs, design, authority)
-        if not verified:
-            writeback = dict(writeback, safe=False, reason=reason)
-        result["writeback"] = writeback
+        result["writeback"] = _writeback(artifact, output_format, refs, design, authority,
+                                        prepared=prepared, final=final, movable=set(blocks))
         result["artifacts"] = [dict(name=f"final.{output_format}", text=artifact)]
     return result
 
