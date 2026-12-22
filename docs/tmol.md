@@ -99,7 +99,8 @@ client.execute(task, { signal, onProgress, onJobId, idempotencyKey, waitSeconds,
 
 - `fetch` 可注入（构造函数或 `setTmolFetch()`），测试完全不联网。
 - `execute()` = inspect → submit → 长轮询；只有 `succeeded` 才 resolve，其余抛错。
-- 错误类型：`TmolHttpError`（含状态码）、`TmolBlockedError`（预检拒绝，带 blockers）、`TmolJobError`、`TmolCancelledError`、`TmolIntegrityError`（构件摘要不符）。
+- 错误类型：`TmolHttpError`（含状态码）、`TmolBlockedError`（预检拒绝，带 blockers）、`TmolJobError`、`TmolCancelledError`（后端已确认取消）、`TmolCancelUnconfirmedError`（**后端没有确认取消**，任务可能仍在运行）、`TmolIntegrityError`（构件摘要不符）。
+- 取消不是尽力而为：`/cancel` 返回非 2xx（且不是 404/409「任务已结束」）时抛 `TmolCancelUnconfirmedError`，调用方因此**不会**把任务说成已停止。
 - 摘要用 WebCrypto：`sha256Hex()`（`src/tmol/sha256.ts`）。上下文缺少 `crypto.subtle` 时直接报错，绝不回退到弱哈希。
 
 ### 任务形状（与 MolBridge 脚本表面一致）
@@ -125,7 +126,14 @@ client.execute(task, { signal, onProgress, onJobId, idempotencyKey, waitSeconds,
 | `POST /v1/jobs/{id}/cancel` | — | — |
 | `GET /v1/jobs/{id}/artifacts/{name}` | — | 构件字节 |
 
-`result` 读取：`total_score`、`score_function`、`terms[{name,value,weight}]`、`residues[{chain,resi,resn,score}]`、`pairs[{a,b,score}]`、`artifacts[{name,sha256,size}]`。
+`result` 读取：`total_score`、`score_function`、`terms[{name,value,weight}]`、`residues[{chain,resi,resn,score}]`、`pairs[{a,b,score}]`、`artifacts[{name,sha256,size}]`。`resi` / `chain` 接受字符串或数字（数字按十进制文本读取），缺失时才丢弃该残基。
+
+**协议限制（客户端无法修补）**：该协议的任务体只发送 `pdb` 文本，结果只回传构件及其 `sha256`——**没有经过认证的输入摘要，也没有操作回显**（见 `src/tmol/types.ts` 的任务/结果形状与 `src/tmol/client.ts` 的 `parseResult`）。因此客户端能证明的只有两件事：
+
+1. 下载到的字节与后端上报的 SHA-256 一致；
+2. 返回的结构能映射回输入（残基数量、顺序与 `chain|resi` 一致，且每个请求的替换都已建成）。
+
+它**无法证明**后端确实是在客户端发送的那份结构、那个操作上计算的。客户端不会为此发明协议字段；要取得这一保证，必须由后端/协议提供。
 
 ## 5. 修订历史与校验
 
@@ -133,6 +141,8 @@ client.execute(task, { signal, onProgress, onJobId, idempotencyKey, waitSeconds,
 - 每次**编辑**任务在构件校验通过后追加一条修订（`v2 Repack` …），并替换场景中的对象（保留对象 id、表示、颜色、标签）。
 - **只读**任务（score）不追加修订，也不改动坐标。
 - `undo` / `redo` / `show` 切换前会重新计算所存文本的 SHA-256 并与记录的摘要比对；不一致则报错且**不改动场景**。
+- `undo` / `redo` / `show` 还要求**当前显示的对象仍等于历史当前修订的文本**。对象在工具之外被改动过（重新载入、`h_add`、其他命令改写 `sourceText`）时拒绝切换，因为切换会静默丢掉那次改动；重跑任务即可开始新的历史。
+- 替换对象源时，按 `chain:resi:name` 重映射该对象的表示掩码、原子颜色、`rep_color` 与标签（原子键含残基名，突变后残基名变化会让这些状态全部失效），无法映射到新结构的键被丢弃。
 - 每个对象最多保留 12 条修订（`TMOL_HISTORY_LIMIT`），旧的从头部丢弃，修订号保持稳定。
 
 ## 6. 分数着色（不改 Mol* 适配层）
@@ -161,6 +171,7 @@ TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单�
 - 带 Superpose 拟合的对象**拒绝**编辑类任务与修订切换（请先 Restore coordinates）。
 - 构件必须是 PDB/mmCIF；`tmol.score` 之类不返回构件时不会改动场景。
 - 工具历史是工具自己的（面板里的 undo/redo），与全局 `undo`/`redo` 相互独立。
+- **任务运行期间场景被改动**：命令事务的 `ctx.state` 是提交前克隆的私有工作副本，看不到并发提交（另一个命令、PyMOL 点击、载入）。会话因此维护提交纪元（commit epoch，每次写入 `domain` 都自增）：任务结束后命令层先用 `ctx.isStale()` 快速失败（“the scene changed while the job ran; nothing was changed”，不下载构件、不写回），会话层的 `flush()` 也会拒绝写入被超越的工作副本——宁可丢掉该批次的部分改动，也不覆盖已提交的状态。
 
 ## 9. 测试
 

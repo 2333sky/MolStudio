@@ -10,6 +10,7 @@ export * from './types';
 export {
   TmolClient,
   TmolBlockedError,
+  TmolCancelUnconfirmedError,
   TmolCancelledError,
   TmolError,
   TmolHttpError,

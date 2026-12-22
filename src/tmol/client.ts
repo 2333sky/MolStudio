@@ -85,6 +85,24 @@ export class TmolCancelledError extends TmolError {
   }
 }
 
+/**
+ * The caller stopped waiting for a job, but the backend did not confirm the
+ * cancellation. The job may still be running, so callers must never report it
+ * as stopped on the strength of a failed `/cancel` request.
+ */
+export class TmolCancelUnconfirmedError extends TmolError {
+  readonly jobId: string;
+  readonly reason: string;
+  constructor(jobId: string, reason: string) {
+    super(
+      `The TMol job was abandoned here, but the backend did not confirm the cancellation (${reason}); it may still be running.`,
+    );
+    this.name = 'TmolCancelUnconfirmedError';
+    this.jobId = jobId;
+    this.reason = reason;
+  }
+}
+
 /** Downloaded bytes did not hash to the digest the backend reported. */
 export class TmolIntegrityError extends TmolError {
   readonly expected: string;
@@ -155,6 +173,20 @@ function pickString(source: Record<string, unknown>, keys: string[]): string | n
   return null;
 }
 
+/**
+ * Identifier fields (residue numbers, chain ids) arrive as JSON numbers from
+ * backends that model them as integers, so a number is read as its decimal
+ * text instead of being dropped.
+ */
+function pickIdentifier(source: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
 function pickNumber(source: Record<string, unknown>, keys: string[]): number | null {
   for (const key of keys) {
     const value = source[key];
@@ -190,8 +222,8 @@ function errorMessageFrom(body: unknown, fallback: string): string {
 
 function parseResidueRef(value: unknown): { chain: string; resi: string; resn: string } | null {
   const record = asRecord(value);
-  const resi = pickString(record, ['resi', 'res_seq', 'resSeq', 'resid', 'residue_number', 'seq']);
-  const chain = pickString(record, ['chain', 'chain_id', 'chainId', 'asym', 'auth_asym_id']) ?? '';
+  const resi = pickIdentifier(record, ['resi', 'res_seq', 'resSeq', 'resid', 'residue_number', 'seq']);
+  const chain = pickIdentifier(record, ['chain', 'chain_id', 'chainId', 'asym', 'auth_asym_id']) ?? '';
   const resn = pickString(record, ['resn', 'resname', 'res_name', 'residue_name']) ?? '';
   if (resi === null) return null;
   return { chain, resi, resn: resn.toUpperCase() };
@@ -436,6 +468,23 @@ export class TmolClient {
   }
 
   /**
+   * Cancels a job this client stopped waiting for. Resolves only when the
+   * backend confirmed (or reports the job already gone); otherwise throws
+   * `TmolCancelUnconfirmedError`, because the job may still be running and
+   * saying otherwise would be a guess.
+   */
+  private async cancelOrReport(jobId: string): Promise<void> {
+    try {
+      await this.cancel(jobId);
+    } catch (error) {
+      throw new TmolCancelUnconfirmedError(
+        jobId,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  /**
    * Downloads one artifact and verifies it against the digest the backend
    * reported. Throws `TmolIntegrityError` instead of returning unverifiable
    * bytes, so callers can never display an unverified structure.
@@ -496,12 +545,12 @@ export class TmolClient {
     } catch (error) {
       if (!signal?.aborted) throw error;
       const recovered = await post().catch(() => null);
-      if (recovered) await this.cancel(recovered).catch(() => undefined);
+      if (recovered) await this.cancelOrReport(recovered);
       throw new TmolCancelledError();
     }
     onJobId?.(jobId);
     if (signal?.aborted) {
-      await this.cancel(jobId).catch(() => undefined);
+      await this.cancelOrReport(jobId);
       throw new TmolCancelledError();
     }
     return jobId;
@@ -539,7 +588,7 @@ export class TmolClient {
         }
         if (signal?.aborted) throw new TmolCancelledError();
         if (Date.now() - startedAt > maxPollMs) {
-          await this.cancel(jobId).catch(() => undefined);
+          await this.cancelOrReport(jobId);
           throw new TmolJobError(
             `The TMol job did not finish within ${Math.round(maxPollMs / 1000)} s and was cancelled.`,
             'failed',
@@ -549,7 +598,7 @@ export class TmolClient {
     } catch (error) {
       // A poll that was aborted throws before the caller can cancel anything,
       // so every way out of a cancelled call stops the remote job here.
-      if (signal?.aborted) await this.cancel(jobId).catch(() => undefined);
+      if (signal?.aborted) await this.cancelOrReport(jobId);
       throw error;
     }
   }

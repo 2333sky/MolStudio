@@ -240,11 +240,22 @@ interface ContextTarget {
 interface CommandTx {
   markChanged: () => void;
   isChanged: () => boolean;
+  /** True once another commit landed while this batch was awaiting. */
+  isStale: () => boolean;
   setActiveResult: (id: string | null) => void;
   setCameraSnapshot: (snapshot: unknown) => void;
   /** In atomic batches, irreversible viewer/UI effects are queued until commit. */
   deferEffect: (effect: () => Promise<void>) => boolean;
 }
+
+/**
+ * A batch whose working copy was cloned before another commit landed can only
+ * write back a state the user no longer has: it would resurrect whatever the
+ * newer commit removed and file a second undo entry on the same pre-state.
+ * The batch is dropped instead.
+ */
+const STALE_BATCH_MESSAGE =
+  'Another change landed while this command was running, so its changes were discarded. Run it again.';
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -350,6 +361,11 @@ async function defaultViewerAdapterFactory(): Promise<ViewerPort> {
 export class StudioSession implements StudioApi {
   private readonly createViewer: ViewerAdapterFactory;
   private domain: DomainState = emptyDomain();
+  /**
+   * Bumped by every assignment to `domain`. A command batch records the epoch
+   * it started from, so it can tell that a concurrent commit overtook it.
+   */
+  private commitEpoch = 0;
   private viewerReady = false;
   private busy: { label: string; progress?: number } | null = null;
   private consoleLog: ConsoleEntry[] = [];
@@ -682,6 +698,16 @@ export class StudioSession implements StudioApi {
     return out;
   }
 
+  /**
+   * The single place where the committed domain is replaced. Every caller goes
+   * through here so the commit epoch always moves with the state, and a batch
+   * that is still awaiting can see that it has been overtaken.
+   */
+  private commitDomain(next: DomainState): void {
+    this.domain = next;
+    this.commitEpoch += 1;
+  }
+
   private runDomainMutation(
     fn: (work: DomainState) => boolean,
     undoable = true,
@@ -695,7 +721,7 @@ export class StudioSession implements StudioApi {
       if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
       this.redoStack = [];
     }
-    this.domain = work;
+    this.commitDomain(work);
     this.dirty = true;
     this.pruneMeasureTransients();
     if (this.activeResultId !== null && !this.domain.results.some((r) => r.id === this.activeResultId)) {
@@ -732,6 +758,10 @@ export class StudioSession implements StudioApi {
     const outcomes: CommandOutcomeView[] = [];
     let before = cloneDomain(this.domain);
     let work = cloneDomain(this.domain);
+    /** Commit epoch this batch was cloned from; the batch is stale once it moves. */
+    let batchEpoch = this.commitEpoch;
+    let stale = false;
+    let staleLine: { line: string; lineNumber?: number; column?: number } | null = null;
     let changed = false;
     let activeResultOverride: string | null | undefined;
     const deferredScript: { line: string; echo: boolean }[] = [];
@@ -755,10 +785,19 @@ export class StudioSession implements StudioApi {
 
     const flush = (): void => {
       if (!changed) return;
+      if (this.commitEpoch !== batchEpoch) {
+        // Another commit landed while this batch was awaiting. `before` and
+        // `work` were cloned from a state that no longer exists, so committing
+        // them would undo that change and leave a second undo entry on the
+        // same pre-state. Losing this batch's partial work is the safe choice.
+        stale = true;
+        return;
+      }
       this.undoStack.push({ domain: before, activeResultId: this.activeResultId });
       if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
       this.redoStack = [];
-      this.domain = work;
+      this.commitDomain(work);
+      batchEpoch = this.commitEpoch;
       this.dirty = true;
       this.pruneMeasureTransients();
       if (activeResultOverride !== undefined) {
@@ -827,6 +866,14 @@ export class StudioSession implements StudioApi {
         break;
       }
       if (isHistory) flush();
+      if (this.commitEpoch !== batchEpoch) {
+        // Another commit landed between two lines of this batch (or the flush
+        // above refused an overtaken working copy). `work` no longer describes
+        // the scene, so stop instead of running the rest against it.
+        stale = true;
+        staleLine = item;
+        break;
+      }
 
       const lineBefore = cloneDomain(work);
       const tx: CommandTx = {
@@ -834,6 +881,7 @@ export class StudioSession implements StudioApi {
           changed = true;
         },
         isChanged: () => changed,
+        isStale: () => this.commitEpoch !== batchEpoch,
         setActiveResult: (id) => {
           if (!isHistory) activeResultOverride = id;
         },
@@ -863,6 +911,14 @@ export class StudioSession implements StudioApi {
         break;
       }
 
+      if (!isHistory && this.commitEpoch !== batchEpoch) {
+        // Something else committed while this line was awaiting (a long job, a
+        // viewer click, a load). `work` no longer describes the scene, so stop
+        // here instead of running the rest of the batch against it.
+        stale = true;
+        staleLine = item;
+        break;
+      }
       const result: CommandRunResult = run ?? { status: 'ok', message: '' };
       const outcome: CommandOutcomeView = {
         id: this.nextOutcomeId(),
@@ -893,6 +949,9 @@ export class StudioSession implements StudioApi {
         work = cloneDomain(this.domain);
         changed = false;
         activeResultOverride = undefined;
+        // `undo`/`redo` commit through the session themselves: that is this
+        // batch's own work, so the fresh clone is not overtaken.
+        batchEpoch = this.commitEpoch;
         continue;
       }
 
@@ -924,21 +983,35 @@ export class StudioSession implements StudioApi {
       }
     } else {
       flush();
-      if (activeResultOverride !== undefined) {
-        const next = activeResultOverride;
-        activeResultOverride = undefined;
-        this.activeResultId =
-          next !== null && this.domain.results.some((r) => r.id === next) ? next : null;
-      }
-      if (!failed) {
-        for (const entry of deferredScript) this.appendScript(entry.line, entry.echo);
+      if (stale) {
+        // flush() refused the overtaken working copy, so nothing this batch
+        // did reached the scene; say so instead of reporting its lines as
+        // applied.
+        const staleOutcome = this.failCommand(
+          staleLine?.line ?? '',
+          'exact',
+          STALE_BATCH_MESSAGE,
+        );
+        if (staleLine?.lineNumber !== undefined) staleOutcome.line = staleLine.lineNumber;
+        if (staleLine?.column !== undefined) staleOutcome.column = staleLine.column;
+        outcomes.push(staleOutcome);
+      } else {
+        if (activeResultOverride !== undefined) {
+          const next = activeResultOverride;
+          activeResultOverride = undefined;
+          this.activeResultId =
+            next !== null && this.domain.results.some((r) => r.id === next) ? next : null;
+        }
+        if (!failed) {
+          for (const entry of deferredScript) this.appendScript(entry.line, entry.echo);
+        }
       }
     }
 
     this.publish();
     if (this.viewer) {
       this.scheduleViewerSync();
-      if (!(failed && atomic) && deferredCamera.length > 0 && this.viewerReady) {
+      if (!stale && !(failed && atomic) && deferredCamera.length > 0 && this.viewerReady) {
         try {
           await this.requestViewerSync(this.domain);
           this.viewer.setCameraSnapshot(deferredCamera[deferredCamera.length - 1]);
@@ -947,7 +1020,7 @@ export class StudioSession implements StudioApi {
         }
       }
     }
-    if (!(failed && atomic) && deferredEffects.length > 0) {
+    if (!stale && !(failed && atomic) && deferredEffects.length > 0) {
       // Irreversible effects (focus/reset camera, PNG download, file picker)
       // only run once the atomic batch has committed; a failed batch drops
       // them entirely.
@@ -975,6 +1048,7 @@ export class StudioSession implements StudioApi {
       source,
       markChanged: () => tx.markChanged(),
       isChanged: () => tx.isChanged(),
+      isStale: () => tx.isStale(),
       resolveSelection: (expr) =>
         this.pruneSelection(evaluateSelectionText(expr, createSelectionEvalContext(state)), state),
       selectionText: (sel) => selectionToExpression(sel, state.objects),
@@ -1310,7 +1384,7 @@ export class StudioSession implements StudioApi {
     const entry = this.undoStack.pop();
     if (!entry) return false;
     this.redoStack.push({ domain: this.domain, activeResultId: this.activeResultId });
-    this.domain = entry.domain;
+    this.commitDomain(entry.domain);
     this.activeResultId =
       entry.activeResultId !== null && this.domain.results.some((r) => r.id === entry.activeResultId)
         ? entry.activeResultId
@@ -1324,7 +1398,7 @@ export class StudioSession implements StudioApi {
     const entry = this.redoStack.pop();
     if (!entry) return false;
     this.undoStack.push({ domain: this.domain, activeResultId: this.activeResultId });
-    this.domain = entry.domain;
+    this.commitDomain(entry.domain);
     this.activeResultId =
       entry.activeResultId !== null && this.domain.results.some((r) => r.id === entry.activeResultId)
         ? entry.activeResultId
@@ -1917,7 +1991,7 @@ export class StudioSession implements StudioApi {
       this.pendingPyMol = null;
       if (this.undoStack[this.undoStack.length - 1] === pending.undoEntry) {
         this.undoStack.pop();
-        this.domain = pending.before;
+        this.commitDomain(pending.before);
         this.activeResultId = pending.beforeActiveResultId;
         this.dirty = pending.beforeDirty;
         this.redoStack = pending.beforeRedo;
@@ -1949,7 +2023,7 @@ export class StudioSession implements StudioApi {
     this.undoStack.push(undoEntry);
     if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
     this.redoStack = [];
-    this.domain = work;
+    this.commitDomain(work);
     this.dirty = true;
     if (this.activeResultId !== null && !this.domain.results.some((r) => r.id === this.activeResultId)) {
       this.activeResultId = null;
@@ -2250,7 +2324,7 @@ export class StudioSession implements StudioApi {
       this.undoStack.push({ domain: before, activeResultId: this.activeResultId });
       if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
       this.redoStack = [];
-      this.domain = work;
+      this.commitDomain(work);
       this.dirty = true;
       const message = `Loaded ${describeLoaded(parsed.object, parsed.object.name)}`;
       this.log('output', message);
@@ -2386,7 +2460,7 @@ export class StudioSession implements StudioApi {
         const rewriteError = superposeRewriteError(obj, obj.superpose.transform);
         if (rewriteError) throw new Error(rewriteError);
       }
-      this.domain = built.state;
+      this.commitDomain(built.state);
       this.activeResultId =
         built.activeResultId !== null && built.state.results.some((r) => r.id === built.activeResultId)
           ? built.activeResultId
@@ -2494,7 +2568,7 @@ export class StudioSession implements StudioApi {
 
   async newProject(): Promise<void> {
     this.commitPendingPyMolClick();
-    this.domain = emptyDomain();
+    this.commitDomain(emptyDomain());
     this.undoStack = [];
     this.redoStack = [];
     this.activeResultId = null;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   TmolBlockedError,
+  TmolCancelUnconfirmedError,
   TmolCancelledError,
   TmolClient,
   TmolHttpError,
@@ -221,6 +222,64 @@ describe('TmolClient', () => {
     const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
     await expect(client.execute(TASK, { signal: controller.signal })).rejects.toBeInstanceOf(TmolCancelledError);
     expect(calls.some(call => call.url.endsWith('/job-1/cancel'))).toBe(true);
+  });
+
+  it('does not claim the job stopped when the cancel endpoint fails', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, calls } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-1' });
+      if (call.url.endsWith('/cancel')) return jsonResponse({ detail: 'worker is busy' }, 500);
+      return jsonResponse(statusBody('running', { progress: 0.4 }));
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+
+    const failure = client.execute(TASK, {
+      signal: controller.signal,
+      onJobId: () => controller.abort(),
+    });
+    await expect(failure).rejects.toBeInstanceOf(TmolCancelUnconfirmedError);
+    await expect(failure).rejects.not.toBeInstanceOf(TmolCancelledError);
+    await expect(failure).rejects.toThrow(/may still be running/);
+    expect(calls.some((call) => call.url.endsWith('/v1/jobs/job-1/cancel'))).toBe(true);
+  });
+
+  it('reads numeric residue numbers and chain ids', async () => {
+    const { fetchImpl } = fakeFetch((call) => {
+      if (call.url.endsWith('/v1/inspect')) return jsonResponse({ ok: true });
+      if (call.url.endsWith('/v1/jobs')) return jsonResponse({ job_id: 'job-1' });
+      return jsonResponse(
+        statusBody('succeeded', {
+          result: {
+            total_score: -3,
+            score_function: 'beta2016',
+            terms: [],
+            residues: [{ chain: 'A', resi: 25, resn: 'ALA', score: -1.5 }],
+            pairs: [
+              {
+                a: { chain: 'A', resi: 25, resn: 'ALA' },
+                b: { chain: 1, resi: 26, resn: 'ASP' },
+                score: 0.5,
+              },
+            ],
+            artifacts: [],
+          },
+        }),
+      );
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    const outcome = await client.execute(TASK);
+
+    expect(outcome.status.result?.residues).toEqual([
+      { chain: 'A', resi: '25', resn: 'ALA', score: -1.5 },
+    ]);
+    expect(outcome.status.result?.pairs).toEqual([
+      {
+        a: { chain: 'A', resi: '25', resn: 'ALA' },
+        b: { chain: '1', resi: '26', resn: 'ASP' },
+        score: 0.5,
+      },
+    ]);
   });
 
   it('keeps polling a running job and reports progress', async () => {
