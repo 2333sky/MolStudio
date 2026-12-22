@@ -1,17 +1,12 @@
-/**
- * Bootstrap for the rail extensions that ship with MolStudio.
- *
- * `src/app/railExtensions.ts` registers nothing at import time, so the app
- * calls this once from `main.tsx`. Each tool keeps its own registration
- * function; adding a built-in tool means one more call here.
- */
+import { registerTmolRailExtension, TMOL_EXTENSION_ID } from '@/tmol/register';
+import { ExtensionHost, tmolEnabled } from './extensionHost';
 
-import { registerTmolRailExtension } from '@/tmol/register';
-
-let registered = false;
+const host = new ExtensionHost();
 
 export function registerBuiltinRailExtensions(): void {
-  if (registered) return;
-  registered = true;
-  registerTmolRailExtension();
+  if (tmolEnabled) host.enable({ id: TMOL_EXTENSION_ID, activate: registerTmolRailExtension });
+}
+
+export function disposeBuiltinExtensions(): void {
+  host.dispose();
 }

@@ -132,7 +132,7 @@ export function setTmolFetch(fetchImpl: TmolFetch | null): void {
 }
 
 export function getTmolFetch(): TmolFetch | null {
-  return defaultFetch ?? (typeof globalThis.fetch === 'function' ? (globalThis.fetch as unknown as TmolFetch) : null);
+  return defaultFetch ?? (typeof globalThis.fetch === 'function' ? (globalThis.fetch.bind(globalThis) as unknown as TmolFetch) : null);
 }
 
 function joinUrl(baseUrl: string, path: string): string {
@@ -238,6 +238,7 @@ function parseResult(value: unknown): TmolJobResult {
   }
 
   return {
+    ...(typeof record.input_sha256 === 'string' ? { inputSha256: record.input_sha256 } : {}),
     totalScore: pickNumber(record, ['total_score', 'total', 'score', 'energy']),
     scoreFunction: pickString(record, ['score_function', 'scorefunction', 'sf', 'function']) ?? 'beta2016',
     terms,
@@ -303,6 +304,7 @@ export function parseInspect(body: unknown): TmolInspectReport {
 export function parseCapabilities(body: unknown): TmolCapabilities {
   const record = asRecord(body);
   return {
+    ...(typeof record.protocol === 'string' ? { protocol: record.protocol } : {}),
     version: pickString(record, ['version', 'api_version', 'molbridge_version']) ?? 'unknown',
     operations: pickStringArray(record, ['operations', 'ops', 'supported_operations']),
     platform: pickString(record, ['platform', 'os', 'system']) ?? 'unknown',
@@ -497,7 +499,13 @@ export class TmolClient {
     const maxPollMs = options.maxPollMs ?? DEFAULT_MAX_POLL_MS;
     const startedAt = Date.now();
     for (;;) {
-      const status = await this.status(jobId, waitSeconds, signal);
+      let status: TmolJobStatus;
+      try {
+        status = await this.status(jobId, waitSeconds, signal);
+      } catch (error) {
+        if (signal?.aborted) await this.cancel(jobId).catch(() => undefined);
+        throw error;
+      }
       options.onProgress?.(status);
       if (status.state === 'succeeded') {
         if (!status.result) {

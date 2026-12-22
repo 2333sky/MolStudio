@@ -10,6 +10,8 @@
  * reported. A failed check leaves the scene exactly as it was.
  */
 
+import { tmolEnabled } from '../../app/extensionHost';
+import { ACTION_OPERATION } from '../../tmol/params';
 import { addKeys, type AtomSelection } from '../../domain/atoms';
 import {
   addResult,
@@ -54,7 +56,7 @@ import {
 } from '../../tmol/types';
 
 export const TMOL_USAGE =
-  'tmol <score|repack|minimize|mutate|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]';
+  'tmol <score|repack|minimize|mutate|attach|inspect|capabilities|backend|cancel|undo|redo|show|revisions|color> [object[, key=value ...]]';
 
 const NO_BACKEND =
   'tmol: no backend configured. Open the TMol panel or run "tmol backend <url>".';
@@ -321,6 +323,7 @@ async function runAction(
   ctx: CommandContext,
   action: TmolActionId,
   rest: string[],
+  attachedId?: string,
 ): Promise<CommandRunResult> {
   const command = `tmol ${action}`;
   // With nothing configured the tool says so before anything else, so a
@@ -341,6 +344,13 @@ async function runAction(
     );
   }
 
+  const caps = useTmolStore.getState().capabilities;
+  if (caps?.operations.length && !caps.operations.includes(ACTION_OPERATION[action])) {
+    throw new Error('Unsupported provider operation: ' + action);
+  }
+  if (action === 'score' && (obj.format !== 'pdb' || obj.superpose)) {
+    throw new Error('Score requires an untransformed PDB input for exact identity mapping.');
+  }
   const history = await ensureHistory(obj);
   const task = buildTmolTask({
     action,
@@ -351,6 +361,7 @@ async function runAction(
   });
 
   const store = useTmolStore.getState();
+  if (store.job && store.job.jobId !== attachedId) throw new Error('Another TMol job is active');
   const controller = new AbortController();
   registerTmolJobCancel(() => controller.abort());
   store.setJob({
@@ -364,7 +375,13 @@ async function runAction(
 
   let outcome;
   try {
-    outcome = await makeClient().execute(task, {
+    if (attachedId) {
+      const status = await makeClient().status(attachedId, 0);
+      if (status.jobId !== attachedId || status.state !== 'succeeded' || !status.result?.inputSha256) {
+        throw new Error('Expected a completed Score job with an input digest');
+      }
+      outcome = { jobId: attachedId, status };
+    } else outcome = await makeClient().execute(task, {
       signal: controller.signal,
       idempotencyKey: params.idempotencyKey ?? undefined,
       onJobId: (jobId) => {
@@ -388,12 +405,16 @@ async function runAction(
         });
       },
     });
+    const hash = outcome.status.result?.inputSha256;
+    if (caps?.protocol === 'molstudio.score/1' && !hash) throw new Error('Missing Score input digest');
+    if (hash && hash !== await sha256Hex(obj.sourceText)) throw new Error('Score input mismatch');
   } catch (error) {
     useTmolStore.getState().setJob(null);
     if (error instanceof TmolIntegrityError) throw error;
     throw new Error(`${command}: ${errorText(error)}`);
   } finally {
     registerTmolJobCancel(null);
+    store.setJob(null);
   }
 
   const result = outcome.status.result;
@@ -684,10 +705,18 @@ function runColor(ctx: CommandContext, rest: string[]): CommandRunResult {
 }
 
 export const tmolHandler: CommandHandler = async (ctx, args) => {
+  if (!tmolEnabled) throw new Error('TMol extension disabled');
   if (args.length === 0) throw new Error(`Usage: ${TMOL_USAGE}`);
-  const verb = argText(args[0]).toLowerCase();
-  const rest = args.slice(1);
+  // The PyMOL parser splits on commas, leaving "score object" in field zero.
+  const [, head, first] = /^(\S+)(?:\s+(.+))?$/.exec(args[0].trim()) ?? [];
+  const verb = argText(head ?? '').toLowerCase();
+  const rest = first ? [first, ...args.slice(1)] : args.slice(1);
   switch (verb) {
+    case 'attach': {
+      const id = argText(rest[0] ?? '');
+      if (!/^[a-f0-9]{32}$/.test(id)) throw new Error('Expected tmol attach <job_id>');
+      return runAction(ctx, 'score', rest.slice(1), id);
+    }
     case 'score':
     case 'repack':
     case 'minimize':

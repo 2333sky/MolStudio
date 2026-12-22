@@ -19,13 +19,14 @@ import {
 import type { RailPanelProps } from '@/app/railExtensions';
 import { classNames } from '@/app/format';
 import { runCommandFromUi } from '@/app/commands';
+import { scoreInBackground } from '@/tmol/background';
 import { quoteWord } from '@/commands/lexer';
 import { ToolPanel } from '@/components/panels/ToolPanel';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import type { ToolId } from '@/domain/types';
 import { tmolCommandLine } from '@/tmol/command';
 import { cancelActiveTmolJob } from '@/tmol/jobs';
-import { ACTION_LABEL, parseResidueRef } from '@/tmol/params';
+import { ACTION_OPERATION, ACTION_LABEL, parseResidueRef } from '@/tmol/params';
 import { canRedo, canUndo } from '@/tmol/revisions';
 import { useTmolStore } from '@/tmol/store';
 import { TMOL_ACTIONS, type TmolActionId } from '@/tmol/types';
@@ -69,6 +70,10 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   const [mutationTo, setMutationTo] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (backendUrl && capabilityState === 'idle') void checkCapabilities();
+  }, [backendUrl, capabilityState, checkCapabilities]);
 
   useEffect(() => setUrlDraft(backendUrl), [backendUrl]);
 
@@ -355,8 +360,17 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             type="button"
             className="ms-btn ms-btn--sm"
             data-tmol-action={action}
-            disabled={!canRun || (action === 'mutate' && !mutationReady)}
+            disabled={!canRun || Boolean(capabilities?.operations.length && !capabilities.operations.includes(ACTION_OPERATION[action])) || (action === 'mutate' && !mutationReady)}
             onClick={() => {
+              if (object && action === 'score' && capabilities?.protocol === 'molstudio.score/1') {
+                setMessage(null);
+                setError(null);
+                void scoreInBackground(object.id).then(outcome => {
+                  if (outcome.status === 'error') setError(outcome.message);
+                  else setMessage(outcome.message);
+                }).catch(error => setError(String(error)));
+                return;
+              }
               const line = actionLine(action);
               if (line) void run(line);
             }}
@@ -371,6 +385,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
           <LoaderCircle size={14} className="ms-spin-icon" />
           <span>
             {ACTION_LABEL[job.action]} · {job.state}
+            {job.jobId && <code title={job.jobId}> · {job.jobId.slice(0, 8)}</code>}
             {job.progress !== null ? ` · ${Math.round(job.progress * 100)}%` : ''}
           </span>
           <button
@@ -471,7 +486,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
       </div>
 
       {!configured ? (
-        <p className="ms-hint">Point the tool at a MolBridge backend to enable these actions.</p>
+        <p className="ms-hint">Point the tool at a TMol provider to enable these actions.</p>
       ) : null}
       <button
         type="button"

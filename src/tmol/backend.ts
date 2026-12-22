@@ -6,6 +6,8 @@
  * until a URL exists, and an empty URL means "not configured" everywhere.
  */
 
+import { embedded } from '../app/extensionHost';
+
 const STORAGE_KEY = 'molstudio.tmol.backendUrl';
 
 /** Build-time default (`VITE_TMOL_BACKEND_URL`), used when nothing is stored. */
@@ -31,6 +33,7 @@ export function normalizeBackendUrl(raw: string): string | null {
 }
 
 export function readStoredBackendUrl(): string {
+  if (embedded) return '';
   const fallback = normalizeBackendUrl(envDefault()) ?? '';
   if (typeof localStorage === 'undefined') return fallback;
   try {
@@ -45,7 +48,7 @@ export function readStoredBackendUrl(): string {
 /** Persists a URL; `null` or an unusable value clears the preference. */
 export function writeStoredBackendUrl(url: string | null): string {
   const normalized = url === null ? null : normalizeBackendUrl(url);
-  if (typeof localStorage !== 'undefined') {
+  if (!embedded && typeof localStorage !== 'undefined') {
     try {
       if (normalized) localStorage.setItem(STORAGE_KEY, normalized);
       else localStorage.removeItem(STORAGE_KEY);

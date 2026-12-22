@@ -7,6 +7,7 @@
  * so it must work outside React (`useTmolStore.getState()`).
  */
 
+import { embedded } from '../app/extensionHost';
 import { create } from 'zustand';
 import { TmolClient } from './client';
 import { readStoredBackendUrl, writeStoredBackendUrl } from './backend';
@@ -40,7 +41,7 @@ interface PersistedSettings {
 
 function readPersisted(): PersistedSettings {
   const fallback: PersistedSettings = { settings: { seed: DEFAULT_TMOL_SEED }, outputFormat: 'pdb' };
-  if (typeof localStorage === 'undefined') return fallback;
+  if (embedded || typeof localStorage === 'undefined') return fallback;
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return fallback;
@@ -54,6 +55,7 @@ function readPersisted(): PersistedSettings {
 }
 
 function writePersisted(value: PersistedSettings): void {
+  if (embedded) return;
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(value));
@@ -214,8 +216,10 @@ export const useTmolStore = create<TmolState>((set, get) => ({
     set({ capabilityState: 'checking', capabilityError: null });
     try {
       const capabilities = await new TmolClient({ baseUrl: backendUrl }).capabilities();
+      if (get().backendUrl !== backendUrl) return;
       set({ capabilities, capabilityState: 'ready', capabilityError: null });
     } catch (error) {
+      if (get().backendUrl !== backendUrl) return;
       set({
         capabilities: null,
         capabilityState: 'error',

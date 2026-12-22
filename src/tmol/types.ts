@@ -74,6 +74,7 @@ export interface TmolTask {
 }
 
 export interface TmolCapabilities {
+  protocol?: string;
   version: string;
   operations: string[];
   platform: string;
@@ -123,6 +124,7 @@ export interface TmolArtifact {
 }
 
 export interface TmolJobResult {
+  inputSha256?: string;
   /** Total energy in the reported score function (beta2016), when present. */
   totalScore: number | null;
   scoreFunction: string;

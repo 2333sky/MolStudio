@@ -1,4 +1,9 @@
 import { createRoot } from 'react-dom/client';
+import { embedded } from './app/extensionHost';
+import { disposeBuiltinExtensions } from './app/builtinRailExtensions';
+import { session } from './stores/studioStore';
+import { scoreInBackground } from './tmol/background';
+import type { StudioBridge } from './sdk';
 import { App } from '@/app/App';
 import { installEscapeStack } from '@/app/escapeStack';
 import { registerBuiltinRailExtensions } from '@/app/builtinRailExtensions';
@@ -22,7 +27,27 @@ function bootstrap() {
   // Rail tools that ship with the app (TMol) register explicitly; the registry
   // itself has no import-time side effects.
   registerBuiltinRailExtensions();
-  createRoot(container).render(<App />);
+  const root = createRoot(container);
+  root.render(<App />);
+  if (embedded) {
+    const bridge: StudioBridge = {
+      execute: line => session.executeCommand(line),
+      loadPdb: text => session.loadFile(new File([text], 'input.pdb')),
+      score: scoreInBackground,
+      attachScore(jobId) {
+        if (!/^[a-f0-9]{32}$/.test(jobId)) throw new Error('Invalid job ID');
+        return session.executeCommand('tmol attach ' + jobId);
+      },
+      view: () => session.getView(),
+      subscribe: listener => session.subscribe(listener),
+      dispose() {
+        root.unmount();
+        disposeBuiltinExtensions();
+        delete window.molstudioBridge;
+      },
+    };
+    window.molstudioBridge = bridge;
+  }
 }
 
 bootstrap();

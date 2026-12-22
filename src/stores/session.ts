@@ -408,6 +408,12 @@ export class StudioSession implements StudioApi {
   // View subscription
   // ---------------------------------------------------------------------------
 
+  pdbSnapshot(objectId: string) {
+    const obj = this.domain.objects.find(candidate => candidate.id === objectId);
+    if (!obj || obj.superpose || obj.format !== 'pdb') throw new Error('Expected an untransformed PDB object');
+    return { text: obj.sourceText, name: obj.name, revision: obj.revision };
+  }
+
   getView(): StudioViewState {
     return deriveView({
       domain: this.domain,

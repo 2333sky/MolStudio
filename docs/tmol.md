@@ -1,5 +1,8 @@
 # TMol 工具（左工具轨扩展）
 
+> 独立 Score 服务、嵌入 SDK 与 MCP 实测步骤见 [Score v1](../services/tmol/README.md)。下文记录 PR #11 的兼容客户端，编辑操作需要另行支持。
+
+
 > 代码：`src/tmol/**`、`src/components/tmol/**`、`src/commands/handlers/tmol.ts`
 > 测试：`src/tests/unit/tmol-*.test.ts(x)`
 
