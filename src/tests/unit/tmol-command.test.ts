@@ -714,12 +714,18 @@ describe('tmol results per revision', () => {
     expect(outcome?.message).toContain('Comparing v2 with v1');
     const table = state.results.at(-1);
     expect(table?.title).toBe('TMol compare v2 vs v1');
-    expect(table?.columns.map((column) => column.label)).toEqual(['Residue', 'v2', 'v1', 'Δ']);
+    expect(table?.columns.map((column) => column.label)).toEqual(['Residue', 'Change', 'v2', 'v1', 'Δ']);
     expect(table?.rows.map((row) => row.values)).toEqual([
-      { residue: 'ALA A:1', base: -1, other: -2, delta: -1 },
-      { residue: 'ASP A:2', base: 4, other: 4, delta: 0 },
+      { residue: 'ALA A:1', change: 'conformation', base: -1, other: -2, delta: -1 },
+      { residue: 'ASP A:2', change: 'conformation', base: 4, other: 4, delta: 0 },
     ]);
-    expect(useTmolStore.getState().compare).toEqual({ objectId: 'obj', revision: 1, range: null });
+    expect(useTmolStore.getState().compare).toEqual({
+      objectId: 'obj', revision: 1, range: null, mode: 'exploratory',
+    });
+    // Every comparison states what its unit is not.
+    expect(table?.warnings).toContain(
+      'REU is the score unit of the energy function the provider reports; it is not an experimental ΔG and not a binding affinity.',
+    );
   });
 
   it('honours a fixed Δ scale given on the command line', async () => {
@@ -727,7 +733,60 @@ describe('tmol results per revision', () => {
 
     await run(ctx, ['compare', '1ubq', 'revision=1', 'range=10']);
 
-    expect(useTmolStore.getState().compare).toEqual({ objectId: 'obj', revision: 1, range: 10 });
+    expect(useTmolStore.getState().compare).toEqual({
+      objectId: 'obj', revision: 1, range: 10, mode: 'exploratory',
+    });
+  });
+
+  it('refuses a controlled comparison whose residue correspondence is unverified', async () => {
+    const { ctx } = await twoScores();
+
+    // The fixture results carry no verified identity, so an exploratory
+    // comparison is kept and a controlled one is refused.
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1', 'mode=controlled'])).rejects.toThrow(
+      /did not verify which residues it computed/,
+    );
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1', 'mode=strict'])).rejects.toThrow(
+      /mode must be exploratory or controlled/,
+    );
+  });
+
+  it('marks a renamed residue as a sequence change, not a conformational one', async () => {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      results: [
+        { ...SCORE_RESULT, operation: 'tmol.score' },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.repack',
+          artifacts: [{ name: 'final.pdb', sha256: digest }],
+          writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+        },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.score',
+          residues: [
+            { chain: 'A', resi: '1', resn: 'VAL', score: -1 },
+            { chain: 'A', resi: '2', resn: 'ASP', score: 4 },
+          ],
+        },
+      ],
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['score', '1ubq']);
+    await run(ctx, ['repack', '1ubq']);
+    await run(ctx, ['score', '1ubq']);
+
+    await run(ctx, ['compare', '1ubq', 'revision=1']);
+
+    const table = state.results.at(-1);
+    expect(table?.rows.map((row) => row.values.change)).toEqual(['sequence VAL → ALA', 'conformation']);
+    expect(table?.warnings).toContain(
+      'The two results are not the same sequence: 1 residue changed name, 0 only in the second, 0 only in the first. ' +
+        'A Δ across those rows mixes a sequence change with a conformational one.',
+    );
   });
 
   it('refuses two sides that did not use the same method', async () => {

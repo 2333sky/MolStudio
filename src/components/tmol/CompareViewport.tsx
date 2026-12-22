@@ -50,7 +50,10 @@ export function CompareViewport() {
     const other = results[resultKey(compare.objectId, compare.revision)] ?? null;
     if (!history || !shown || !pinned || !base?.result || !other?.result) return { kind: 'idle' };
 
-    const comparison = compareResults(base.result, other.result, { range: compare.range });
+    const comparison = compareResults(base.result, other.result, {
+      range: compare.range,
+      mode: compare.mode,
+    });
     if (!comparison.comparable) return { kind: 'blocked', reasons: comparison.reasons };
 
     const colors = new Map<string, string>();

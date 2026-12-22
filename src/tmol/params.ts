@@ -7,6 +7,7 @@
 
 import type {
   TmolActionId,
+  TmolComparisonMode,
   TmolInputFormat,
   TmolJobState,
   TmolOperation,
@@ -331,6 +332,8 @@ export interface TmolParamValues {
   range: number | null;
   /** Revision number to display (`tmol show`); null means "not given". */
   revision: number | null;
+  /** How strictly `tmol compare` may compare two results. */
+  mode: TmolComparisonMode;
   idempotencyKey: string | null;
   raw: Record<string, string>;
 }
@@ -355,6 +358,7 @@ const SETTING_ALIASES: Record<string, string> = {
   substitutions: 'mutations',
   range: 'range',
   revision: 'revision',
+  mode: 'mode',
   idempotency: 'idempotency',
   idempotency_key: 'idempotency',
 };
@@ -369,7 +373,7 @@ const APPLICABLE: Record<string, readonly string[]> = {
   mutate: ['seed', 'mutations', 'shell_angstrom', 'residues', 'repack_all', 'format', 'idempotency'],
   color: ['range'],
   show: ['revision'],
-  compare: ['revision', 'range'],
+  compare: ['revision', 'range', 'mode'],
 };
 
 function parseNumber(raw: string, key: string, command: string): number {
@@ -410,6 +414,7 @@ export function readTmolParams(
   let repackAll = false;
   let range: number | null = null;
   let revision: number | null = null;
+  let mode: TmolComparisonMode = 'exploratory';
   let idempotencyKey: string | null = null;
 
   for (const [key, value] of options) {
@@ -495,6 +500,14 @@ export function readTmolParams(
         revision = value2;
         break;
       }
+      case 'mode': {
+        const text = value.trim().toLowerCase();
+        if (text !== 'exploratory' && text !== 'controlled') {
+          throw new Error(`${command}: mode must be exploratory or controlled (got '${value}').`);
+        }
+        mode = text;
+        break;
+      }
       case 'idempotency':
         idempotencyKey = value.trim() || null;
         break;
@@ -521,6 +534,7 @@ export function readTmolParams(
     repackAll,
     range,
     revision,
+    mode,
     idempotencyKey,
     raw,
   };

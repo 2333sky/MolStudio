@@ -420,6 +420,13 @@ export interface TmolScoreSnapshot {
   result?: TmolJobResult;
 }
 
+/**
+ * How strictly two results may be compared. `exploratory` keeps a pair whose
+ * two sides differ in device, seed, version, verified correspondence or
+ * numbering authority and shows every difference; `controlled` refuses it.
+ */
+export type TmolComparisonMode = 'exploratory' | 'controlled';
+
 /** What the second viewport compares against the revision on display. */
 export interface TmolCompareRequest {
   objectId: string;
@@ -427,6 +434,8 @@ export interface TmolCompareRequest {
   revision: number;
   /** Fixed symmetric colour scale; null derives one scale from the deltas. */
   range: number | null;
+  /** Exploratory (the default) or controlled comparison. */
+  mode?: TmolComparisonMode;
 }
 
 export interface TmolJobProgress {

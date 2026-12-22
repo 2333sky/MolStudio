@@ -13,7 +13,7 @@
 
 import { tmolEnabled } from '../../app/extensionHost';
 import { ACTION_OPERATION } from '../../tmol/params';
-import { compareResults, formatBytes, planBatches } from '../../tmol/analysis';
+import { compareResults, formatBytes, planBatches, type TmolComparisonRow } from '../../tmol/analysis';
 import { addKeys, type AtomSelection } from '../../domain/atoms';
 import {
   addResult,
@@ -981,8 +981,13 @@ async function runJobs(rest: string[]): Promise<CommandRunResult> {
  *
  * Both sides must carry a result for the same score function and the same
  * operation; a comparison that would mix methods is refused instead of being
- * shown on a scale that means nothing. The Δ scale is fixed for the table, the
- * panel and the second viewport, so one colour means one magnitude everywhere.
+ * shown on a scale that means nothing. `mode=controlled` refuses more: the
+ * devices, seeds, versions, verified residue correspondence and numbering
+ * authority must match too, while the default exploratory mode keeps the pair
+ * and reports those differences. Rows tell a sequence change apart from a
+ * conformational one, and the result always states that REU is not a free
+ * energy. The Δ scale is fixed for the table, the panel and the second
+ * viewport, so one colour means one magnitude everywhere.
  */
 async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandRunResult> {
   const command = 'tmol compare';
@@ -1011,7 +1016,7 @@ async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandR
   if (!right) {
     throw new Error(`${command}: no result for v${params.revision}; run a job on that revision first.`);
   }
-  const comparison = compareResults(left, right, { range: params.range });
+  const comparison = compareResults(left, right, { range: params.range, mode: params.mode });
   if (!comparison.comparable) {
     throw new Error(`${command}: not a like-for-like comparison. ${comparison.reasons.join(' ')}`);
   }
@@ -1019,31 +1024,41 @@ async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandR
   const byResidue = residueMembers(obj);
   const columns: ResultColumn[] = [
     { key: 'residue', label: 'Residue' },
+    { key: 'change', label: 'Change' },
     { key: 'base', label: `v${base.index}`, align: 'right' },
     { key: 'other', label: `v${params.revision}`, align: 'right' },
     { key: 'delta', label: 'Δ', align: 'right' },
   ];
+  // A Δ over a renamed residue mixes a sequence change with a conformational
+  // one, so every row says which it is.
+  const changeOf = (row: TmolComparisonRow) =>
+    row.kind === 'conformation' ? 'conformation'
+      : row.kind === 'sequence' ? `sequence ${row.resnA} → ${row.resnB}`
+        : row.kind;
+  const warnings = [...comparison.notes, comparison.caveat];
   const table = makeResult(ctx.state, {
     tool: 'tmol',
     title: `TMol compare v${base.index} vs v${params.revision}`,
-    subtitle: `${comparison.method.scoreFunction} · ${comparison.method.operation ?? 'operation unknown'} · Δ scale ±${comparison.range.toFixed(2)} · ${obj.name}`,
+    subtitle: `${comparison.method.scoreFunction} · ${comparison.method.operation ?? 'operation unknown'} · ${comparison.mode} · Δ scale ±${comparison.range.toFixed(2)} · ${obj.name}`,
     columns,
     rows: comparison.rows.map((row) => ({
       values: {
         residue: row.label,
+        change: changeOf(row),
         base: row.a === null ? '—' : round(row.a, 3),
         other: row.b === null ? '—' : round(row.b, 3),
         delta: row.delta === null ? '—' : round(row.delta, 3),
       },
       members: selectionFor(obj, byResidue.get(residueColorKey(row.chain, row.resi)) ?? []),
     })),
-    warnings: comparison.notes,
+    warnings,
     canExportCsv: true,
     canSaveSelection: true,
     canShowSticks: true,
     parameters: {
       action: 'compare',
       operation: comparison.method.operation,
+      mode: comparison.mode,
       base_revision: base.index,
       revision: params.revision,
       range: comparison.range,
@@ -1061,12 +1076,13 @@ async function runCompare(ctx: CommandContext, rest: string[]): Promise<CommandR
     objectId: obj.id,
     revision: params.revision,
     range: params.range,
+    mode: params.mode,
   });
 
   return {
     status: 'ok',
-    message: `Comparing v${base.index} with v${params.revision} of '${obj.name}': ${comparison.method.scoreFunction} total ${formatScore(comparison.totalA)} → ${formatScore(comparison.totalB)} (Δ ${formatScore(comparison.totalDelta)}), ${comparison.rows.length} residue${comparison.rows.length === 1 ? '' : 's'}, Δ scale ±${comparison.range.toFixed(2)}.`,
-    warnings: comparison.notes.length > 0 ? comparison.notes : undefined,
+    message: `Comparing v${base.index} with v${params.revision} of '${obj.name}' (${comparison.mode}): ${comparison.method.scoreFunction} total ${formatScore(comparison.totalA)} → ${formatScore(comparison.totalB)} (Δ ${formatScore(comparison.totalDelta)}), ${comparison.rows.length} residue${comparison.rows.length === 1 ? '' : 's'}, Δ scale ±${comparison.range.toFixed(2)}.`,
+    warnings,
   };
 }
 
