@@ -226,11 +226,12 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                              sha)
             await mcp.call("workspace_select", project=mine, sha=sha, revision=0, keys=["A:1:GLY:CA"])
 
-            job = await mcp.call("workspace_score", project=mine, sha=sha, request_id=request_id)
+            job = await mcp.call("workspace_score", project=mine, sha=sha,
+                                 request_id=request_id, revision=1)
             jid = job["job_id"]
             # A retry with the same request_id is the same job, not a second one.
             self.assertEqual((await mcp.call("workspace_score", project=mine, sha=sha,
-                                             request_id=request_id))["job_id"], jid)
+                                             request_id=request_id, revision=1))["job_id"], jid)
 
             for _ in range(240):
                 row = await mcp.call("workspace_result", project=mine, sha=sha, job_id=jid)

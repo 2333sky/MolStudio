@@ -51,7 +51,7 @@ class AgentContractTest(unittest.TestCase):
             agent.workspace_add("lab", "gly.pdb", "PDB")
             agent.workspace_read("lab", SHA)
             agent.workspace_select("lab", SHA, 2, ["A:1:GLY:CA"])
-            agent.workspace_score("lab", SHA, "request-1", seed=5)
+            agent.workspace_score("lab", SHA, "request-1", 2, seed=5)
             agent.workspace_result("lab", SHA, JID)
             agent.tmol_batch("tmol.score", ["PDB", "PDB2"], seed=2, request_id="batch-1")
             agent.tmol_batch("tmol.score", ["PDB"])
@@ -78,7 +78,7 @@ class AgentContractTest(unittest.TestCase):
         self.assertEqual(calls[9], ("PUT", f"projects/lab/structures/{SHA}/selection", dict(
             json=dict(revision=2, keys=["A:1:GLY:CA"], origin="agent"))))
         self.assertEqual(calls[10], ("POST", f"projects/lab/structures/{SHA}/score", dict(
-            json=dict(request_id="request-1", seed=5, origin="agent"))))
+            json=dict(request_id="request-1", seed=5, origin="agent", revision=2))))
         self.assertEqual(calls[11], ("GET", f"projects/lab/structures/{SHA}/jobs/{JID}", {}))
         self.assertEqual(calls[12], ("POST", "jobs", dict(
             json=dict(operation="tmol.batch", batch_operation="tmol.score",
