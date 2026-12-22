@@ -55,6 +55,28 @@ export function useTmolWheel(menu: ContextMenuState): TmolWheelProps | null {
   const revision = target ? currentRevision(revisions[target.objectId]) : null;
   const runnable = backendUrl !== '' && target !== null && job === null;
 
+  /**
+   * What picking a wedge would do, in the words the command layer would use.
+   * A preview never promises a job the tool cannot run right now.
+   */
+  const detail = (id: TmolWheelActionId): string => {
+    if (backendUrl === '') return 'No TMol backend configured';
+    if (job !== null) return 'A TMol job is already running';
+    if (!target) return 'No residue under the pointer';
+    const operation = ACTION_OPERATION[id];
+    if (ops?.length && !ops.includes(operation)) return `The backend does not offer ${operation}`;
+    // Mutate does not submit anything: the panel collects the target residue.
+    if (id === 'mutate') {
+      return `Choose the new residue for ${target.resn} ${target.chain}:${target.resi} in the TMol panel`;
+    }
+    return tmolCommandLine({
+      action: id,
+      objectName: target.objectName,
+      settings,
+      outputFormat: outputFormat || null,
+    });
+  };
+
   const onPick = (id: TmolWheelActionId) => {
     studioApi.closeContextMenu();
     if (!target) return;
@@ -76,17 +98,17 @@ export function useTmolWheel(menu: ContextMenuState): TmolWheelProps | null {
         action: id,
         objectName: target.objectName,
         settings,
-        outputFormat,
+        outputFormat: outputFormat || null,
       }),
       'gui',
     );
   };
 
   const actions: TmolWheelAction[] = [
-    { id: 'score', label: 'Score', icon: Activity, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.score)) },
-    { id: 'repack', label: 'Repack', icon: RefreshCw, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.repack)) },
-    { id: 'minimize', label: 'Minimize', icon: Minimize2, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.minimize)) },
-    { id: 'mutate', label: 'Mutate', icon: Replace, disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.mutate)) },
+    { id: 'score', label: 'Score', icon: Activity, detail: detail('score'), disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.score)) },
+    { id: 'repack', label: 'Repack', icon: RefreshCw, detail: detail('repack'), disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.repack)) },
+    { id: 'minimize', label: 'Minimize', icon: Minimize2, detail: detail('minimize'), disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.minimize)) },
+    { id: 'mutate', label: 'Mutate', icon: Replace, detail: detail('mutate'), disabled: !runnable || Boolean(ops?.length && !ops.includes(ACTION_OPERATION.mutate)) },
   ];
 
   if (!enabled || !anchor) return null;

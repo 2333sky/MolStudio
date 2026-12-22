@@ -112,7 +112,7 @@ async def upload(request: Request, project: Project, data: Upload):
     if not data.pdb.isascii():
         raise HTTPException(422, "Expected ASCII PDB")
     try:
-        await asyncio.to_thread(inspect, data.pdb)
+        await asyncio.to_thread(inspect, data.pdb, "pdb")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     sha = digest(data.pdb)
@@ -162,22 +162,37 @@ async def select(request: Request, project: Project, sha: StructureId, data: Sel
 
 @router.post("/{project}/structures/{sha}/score", status_code=202)
 async def submit(request: Request, project: Project, sha: StructureId, data: Run):
+    """Score the whole shared structure and record the selection it was asked for.
+
+    The idempotency key is (project, structure, request_id), so a retry of a
+    submission whose answer was lost returns the original job. That job's
+    provenance — origin, selection and revision — is the snapshot captured when
+    it was first submitted, and a retry never re-attributes it: reusing the
+    request id after the shared selection or the origin changed is a retry of
+    the original captured snapshot, not a new score of the current one. Only the
+    payload is fingerprinted, so a changed seed under a reused key is refused
+    with 409 instead of silently returning the earlier job.
+    """
     q = request.app.state.queue
     row = structure(q.db, project, sha)
-    payload = json.dumps({"pdb": row["pdb"], "seed": data.seed}, separators=(",", ":"))
+    payload = json.dumps({"operation": "tmol.score", "structure": row["pdb"], "input_format": "pdb",
+                          "seed": data.seed, "output_format": "pdb"},
+                         sort_keys=True, separators=(",", ":"))
     key = "\0project:" + digest(json.dumps([project, sha, data.request_id]))
 
     def capture(db):
-        # Read inside the enqueue transaction, after the idempotency lookup:
-        # a retry answers with the original job, a revision the client did not
-        # flush is refused, and only a matching revision is captured.
+        # Read inside the queue's transaction, after the idempotency lookup: a
+        # retry answers with the original job, a revision the client did not
+        # flush is refused, and only a matching revision is captured — so the
+        # recorded revision is the one this job is created against, never one
+        # that landed around it.
         current = structure(db, project, sha)
         if data.revision != current["revision"]:
             raise StaleRevision(current["revision"])
         return (project, sha, data.origin, current["selection"], current["revision"])
 
     try:
-        jid = q.submit(payload, key, capture)
+        jid = q.submit(payload, key, capture, operation="tmol.score")
     except StaleRevision as stale:
         return JSONResponse({"detail": "stale_revision", "revision": stale.revision}, status_code=409)
     for worker in request.app.state.workers:

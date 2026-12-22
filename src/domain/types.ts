@@ -85,6 +85,8 @@ export interface SequenceResidueView {
   /** One-letter code ('X' for non-standard residues). */
   code: string;
   selected: boolean;
+  /** Hovered by a linked table or chart; never part of the selection. */
+  hovered?: boolean;
   polymer: boolean;
 }
 
@@ -484,6 +486,8 @@ export interface StudioApi {
   deleteResult(resultId: string): Promise<void>;
   setActiveResult(resultId: string): void;
   highlightResultRow(resultId: string, rowId: string | null): void;
+  /** Hover-highlight whole residues by chain and number; null clears it. */
+  highlightResidues(residues: readonly { objectId: string; chain: string; resi: string }[] | null): void;
   focusResultRow(resultId: string, rowId: string): Promise<void>;
   addResultRowToSelection(resultId: string, rowId: string): Promise<void>;
   saveResultSelection(resultId: string): Promise<void>;

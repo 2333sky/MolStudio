@@ -93,7 +93,7 @@ export async function openWorkspace(options: {
     // reports the revision the snapshot above was read at.
     const binding: Binding = { project, sha, origin, provider, flush: async () => initial.revision };
     studio.bindWorkspace(binding);
-    const loaded = await studio.loadPdb(initial.pdb);
+    const loaded = await studio.loadPdb(initial.pdb, initial.name);
     if (loaded.status !== 'ok') throw new Error(loaded.message);
     delete initial.pdb;
     return synchronize(studio, path, initial, origin, binding, options.onState, options.onError, options.onConflict);

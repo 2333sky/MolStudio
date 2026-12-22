@@ -372,7 +372,7 @@ describe('shared workspace synchronisation', () => {
     bindWorkspace(bridge.bindWorkspace.mock.calls[0][0] as Binding);
     const client = new TmolClient({ baseUrl: 'http://127.0.0.1:5173/compute' });
     const jobId = await client.submit(
-      { operation: 'tmol.score', pdb, seed: 3, output_format: 'pdb' },
+      { operation: 'tmol.score', structure: pdb, input_format: 'pdb', seed: 3, output_format: 'pdb' },
       'request-1',
     );
     expect(jobId).toBe('b'.repeat(32));

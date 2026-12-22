@@ -34,6 +34,34 @@ def devices():
     return names
 
 
+def artifacts_of(result):
+    """Replace artifact texts with digests; return the rows the API must store.
+
+    A cached result already carries digests, so its rows reference content the
+    store holds instead of carrying the bytes again.
+    """
+    rows = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for artifact in node.get("artifacts") or []:
+                if "text" in artifact:
+                    data = artifact.pop("text").encode()
+                    artifact["sha256"] = digest(data)
+                    artifact["size"] = len(data)
+                    rows.append((artifact["name"], artifact["sha256"], data))
+                else:
+                    rows.append((artifact["name"], artifact["sha256"], None))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(result)
+    return rows
+
+
 class Worker:
     def __init__(self, device, queue):
         self.device = device
@@ -60,7 +88,9 @@ class Worker:
         info = json.loads(line)
         if info["device"] != self.device:
             raise RuntimeError("Incorrect worker device")
-        signature = {k: v for k, v in info.items() if k != "pid"}
+        # The warm-up timing changes on every start; it must not change the
+        # signature, or a restart would invalidate every cached result.
+        signature = {k: v for k, v in info.items() if k not in ("pid", "warmup")}
         signature.update(torch=version("torch"), tmol=version("tmol"),
                          engine=digest((ROOT / "engine.py").read_text()),
                          worker=digest((ROOT / "worker.py").read_text()),
@@ -98,16 +128,26 @@ class Worker:
                 reply = await asyncio.wait_for(self.exchange(row["payload"]), self.timeout)
                 if "error" in reply:
                     self.queue.finish(jid, "failed", error=reply["error"])
-                    await self.stop()
+                    # Only a runtime fault recycles the process; a rejected
+                    # structure leaves the warm native runtime in place.
+                    if reply.get("fatal", True):
+                        await self.stop()
                     return
                 result = reply["result"]
+                # Only a real computation counts towards TMOL_RECYCLE: a cache
+                # hit runs nothing natively and leaves no native state to
+                # reclaim, so a worker that only answers hits is deliberately
+                # never recycled (docs/tmol-deploy.md: 缓存命中不计数). `count`
+                # is also what `/v1/capabilities` reports as `processed`, so a
+                # restarted worker that served one hit still reports 0.
                 self.count += 1
             payload = json.loads(row["payload"])
-            if result["input_sha256"] != digest(payload["pdb"]) or result["seed"] != payload["seed"] or (
+            if result["request_sha256"] != digest(row["payload"]) or result["seed"] != payload["seed"] or (
                 result["device"] != self.device
             ):
                 raise ValueError("Incompatible result")
-            self.queue.finish(jid, "succeeded", result, cache_key=key, hit=hit)
+            self.queue.finish(jid, "succeeded", result, cache_key=key, hit=hit,
+                              artifacts=artifacts_of(result))
             if self.count >= self.recycle:
                 await self.stop()
         except asyncio.CancelledError:

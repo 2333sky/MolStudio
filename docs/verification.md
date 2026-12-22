@@ -856,3 +856,315 @@ BUILD_EXIT:0
 - gh-pages 提交 `c6cb399`：`/pr5/` 子路径部署功能构建（`vite build --base=/MolStudio/pr5/`），根路径同步刷新为同一代码；`/pr4/` 历史预览保留。
 - 线上冒烟（curl）：`/MolStudio/`、`/MolStudio/pr5/` 及两者入口 JS/CSS 资产均 HTTP 200。
 - 证据边界：浏览器内验证均在 CI 沙箱真实 Chromium + SwiftShader 完成；线上站点仅做 HTTP 冒烟，未做线上浏览器交互回归。
+
+## PR #12（`feat/embedded-tmol-score`）阶段 1–3 验证记录
+
+> 基线为 PR #11 的 `b3061e3`；本节记录叠加在其上的 5 个提交（`cd019b4` → `6c84199`）以及随后在 `qoder/general-session-ca443b` 上的修复。范围是架构路线图的阶段 1（Score）、阶段 3（Provider）与阶段 5 的 Workspace/pi-science 提前部分。
+
+### 环境
+
+- Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu；Node 22.23.2 / npm 10.9.8
+- 服务：`TMOL_DEVICES=cpu`，单 Uvicorn 进程，临时 `TMOL_DATA_DIR`
+
+### 实测
+
+| 项目 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 11 tests，3 项真实计算用例在未设 `TMOL_LIVE` 时跳过 |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 11 tests OK，23.9 s |
+| `npm test` | 52 files / 490 tests passed |
+| `npm run build`（`tsc --noEmit && vite build`） | exit 0 |
+| 三残基 `gly.pdb`、seed 1 | beta2016 总分 7.46028，与阶段 1 记录的 7.460280659448472 一致 |
+| 冷/热原生计算 | 首次约 9.6 s（含原生初始化），同进程第二次约 65 ms |
+
+### 本轮修复（阶段 1–3 复查发现）
+
+1. **拒绝输入不再重启 Worker**：`engine.Rejected` 区分确定性输入/一致性失败与运行期故障；`worker.py` 对前者返回 `fatal: false` 并保留进程，`pool.py` 只在 `fatal` 时回收。原先任何输入级错误都会杀掉常驻进程并丢失错误详情（只留异常类名）。新增 `test_worker.py` 用真实 Worker 断言：被拒任务后 PID 不变、错误含原因、且不计入回收计数。
+2. **长轮询窗口契约不一致**：浏览器客户端把 `wait_s` 钳到 30 s，服务端 `le=10` 会让 >10 s 的等待返回 422；服务端放宽到 `le=30` 并加断言。
+3. **共享结构名丢失**：`openWorkspace` 传给 iframe 的文件名恒为 `input.pdb`，与项目登记名不一致；`StudioBridge.loadPdb(text, name?)` 现在透传服务端名称，新增 `workspace-sdk.test.ts` 覆盖。
+4. **未声明的构建依赖**：`integrations/pi-science/install.py` 调用 `node_modules/.bin/esbuild`，但 `esbuild` 不在 `package.json` 中（依赖 vite 的传递提升）；已显式声明 `esbuild@0.25.12` 并在缺失时给出明确报错。
+5. **仓库卫生与文档漂移**：根 `.gitignore` 补 `.venv/`（部署手册要求在仓库根建虚拟环境）；`README.md`、`docs/support-matrix.md`、`docs/tmol.md` 仍描述「MolBridge 兼容后端」，已改为原生 `services/tmol` 服务。
+
+### 未验证
+
+- 真实 CUDA、systemd unit、开机自启、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）
+- pi-science 完整宿主会话与真实模型推理；DeepSeek Harness 联调
+- 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行
+
+## PR #12 阶段 4（结构与计算）验证记录
+
+> 分支 `qoder/general-session-ca443b`（源分支 `feat/embedded-tmol-score` @ `6c84199`）。范围是架构路线图的阶段 4：原生 mmCIF、auth/label/插入码映射、batch、group、gradients、edit、minimize、relax，以及参数契约与回写判定。阶段 1–3 的复查修复见上一节。
+
+### 环境
+
+- Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu，beta2016，seed 1；Node 22.23.2 / npm 10.9.8
+- 服务：`TMOL_DEVICES=cpu`，单 Uvicorn 进程，临时 `TMOL_DATA_DIR`
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 24 tests，OK，8 项真实计算用例跳过 |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest -v)` | 24 tests，OK，48.650 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 52 files / 498 tests passed |
+| `npm run build`（`tsc --noEmit && vite build`） | exit 0，3183 modules |
+
+原生冷/热计算（同一 Worker 进程）：7269.93 ms / 62.76 ms。
+
+### 固定参考结果
+
+`services/tmol/fixtures/reference.json` 记录 19 个 case（环境、身份权威、总分、回写判定），由 `test_compute.py` 在 `TMOL_LIVE=1` 时逐项比对。节选：
+
+| case | 总分 | 回写 |
+| --- | --- | --- |
+| `gly.score` | 7.46028 | — |
+| `gly.gradients` | 总范数 35.808563，逐残基 [18.188341, 23.815582, 19.602442] | — |
+| `gly.repack_all` | 7.101283 | safe |
+| `gly.minimize` | 2.01957 | safe |
+| `gly.relax` | 2.076 | safe |
+| `frag.score` | 32.054111 | — |
+| `frag.repack_subset` | 31.062557 | safe |
+| `frag.minimize_all` | −3.22974 | safe |
+| `cif.score`（label 权威） | 156.366275 | — |
+| `cif.edit_cif` | 90.082902 | safe |
+| `cif.edit_pdb` | 90.082902 | 拒绝：`PDB cannot carry label numbering` |
+
+### 本轮改动
+
+1. **协议升级为 `molstudio.compute/1`**（破坏性）：`services/tmol/server.py`、`agent.py`、浏览器客户端与命令层同步；命令层在提交前校验后端声明的协议，不符即拒绝。
+2. **原生结构解析**：`engine.py` 解析 PDB 与 mmCIF，保留 auth/label 两套编号与插入码；权威编号优先 auth、缺失回退 label。
+3. **七个操作**：score / gradients / repack / minimize / relax / edit / batch；参数契约按 operation 判定，不适用的参数直接拒绝。
+4. **回写判定**：构件重新解析后逐残基比对编号与残基名；label 权威 + PDB 输出、身份未通过校验或残基数变化都拒绝；浏览器在 `writeback` 缺失或不安全时不改动场景。
+5. **构件格式跟随输入**：命令未显式给 `format=` 时不降级 mmCIF。
+6. **选择器语义变更（有意）**：残基选择器改为严格精确匹配；只有插入码不同的残基会被点名（`Unknown residue B:102; B:102A carries an insertion code`），不再宽松猜测。
+7. **结果表 provenance**：三张表的 `provenance.parameters.operation` 记录实际运行的 operation（此前固定写成 `tmol.score`，导出时会把 repack/relax 误记为 score）。
+
+### 未验证
+
+- 真实 CUDA 设备、systemd unit、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）。
+- 新增操作在真实浏览器 + 真实后端上的端到端运行：本轮前端验证为类型检查、单元测试与构建，未重跑 Playwright。
+- `tmol.batch` 仅在引擎层验证（含逐输入报告与全部被拒时整单失败），未通过 HTTP/MCP 走通。
+- 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行。
+
+## PR #12 阶段 5（协同）验证记录
+
+> 同一分支 `qoder/general-session-ca443b`。范围是架构路线图的阶段 5：Workspace、MCP Streamable HTTP、Pi-Science 与 DeepSeek 实机联调。本轮**没有**执行 Pi-Science / DeepSeek 实机联调（环境内无 pi-science 检出与 DeepSeek Harness），已验证的是服务、MCP 网关契约与 MolStudio 侧浏览器链路。
+
+### 环境
+
+- 同阶段 4：Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu，beta2016，seed 1；Node 22.23.2 / npm 10.9.8
+- 浏览器链路：系统 Chromium（`CHROMIUM_PATH=/usr/bin/chromium`），provider 8788 + `TMOL_DEV_PROXY=1` 的 Vite 5173
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 28 tests，OK，12 项跳过，2.841 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 28 tests，OK，56.522 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 53 files / 501 tests passed |
+| `npm run build` | exit 0 |
+| `python services/tmol/smoke.py`（对已运行的 8788 服务） | exit 0；`total 7.4602799441927345`、`device cpu`、`cache_hit true`（沿用上一轮缓存的 compute_ms 7472.82） |
+| `CHROMIUM_PATH=/usr/bin/chromium node tests/live-score.mjs /tmp/score-job.json` | exit 0；attached/direct 均 `beta2016 total 7.46, 3 residues scored.`；color 13 atoms（range ±2.98）；results 6；disabled `TMol extension disabled`；mismatch `tmol score: Score input mismatch: the job ran on a different structure`；frames 0 |
+
+### 真实 MCP Streamable HTTP 网关（`services/tmol/test_mcp_http.py`）
+
+网关（`mcp_http:app`）与 API（`server:app`）是两个独立子进程，客户端是 MCP SDK 的 Streamable HTTP 传输，四个用例全部通过：
+
+| 用例 | 结果 |
+| --- | --- |
+| 无凭据 | 网关 `/mcp` 与 API `/v1/capabilities` 均 401 |
+| 工具与协议 | 工具集恰为 10 个；`protocol = molstudio.compute/1`；`ready`；含 `tmol.score` |
+| 用户选区与旧版本冲突 | REST `origin="viewer"` 写入后 Agent 读到同一选区与 revision 1；持 revision 0 的 `workspace_select` 报 409 且选区未被合并；按 revision 1 写入返回 `{"revision": 2, "selection": ["A:2:GLY:CA"]}` |
+| Agent 任务与跨项目 | `input_sha256 == sha`、`selection == ["A:1:GLY:CA"]`、`origin == "agent"`、`total_score ≈ 7.460280659448472`、同 `request_id` 幂等；另一项目 `workspace_read` 无任务无选区，`workspace_result` 404 |
+
+### 本轮改动
+
+1. **`services/tmol/smoke.py` 修复**：阶段 4 协议升级后该脚本已失效（仍传 `pdb=`、用旧冲突/inspect 请求体）。改为 `structure` + `input_format`，并新增 `protocol == "molstudio.compute/1"` 断言。
+2. **摘要不符文案**：`src/commands/handlers/tmol.ts` 由 `The job ran on a different structure` 改为 `Score input mismatch: the job ran on a different structure`，恢复 `tests/live-score.mjs` 的 `/mismatch/i` 断言。
+3. **新增 `services/tmol/test_mcp_http.py`**：真实网关 + 真实 API + 真实 MCP 传输的契约测试（`TMOL_LIVE=1` 门禁）。
+4. **新增 `src/tests/unit/workspace-sync.test.ts`**：共享视图同步循环的三个用例（按读取 revision 写入、409 恢复服务端选区且不重发、Agent 完成的任务只 attach 一次）。桥接 mock 保留“最后一次应用的选区”，否则读取会返回过期键，测试会误判为重复写回。
+
+### 未验证
+
+- Pi-Science 检出内的联调（`integrations/pi-science/live.mjs` 未运行）、DeepSeek Harness 联调、真实 LLM 推理与宿主会话审批。
+- 真实 CUDA 设备、systemd unit、多卡与跨机 SSH 转发（阶段 3 的 GPU 验收仍未完成）。
+- `tmol.batch` 仍只在引擎层验证，未通过 HTTP/MCP 走通。
+- 仓库无 CI（无 `.github/workflows`），以上结果均为本地执行。
+
+## PR #12 阶段 6（交互与分析）验证记录
+
+> 同一分支 `qoder/general-session-ca443b`。范围是架构路线图的阶段 6：径向菜单参数预览、版本树、双视口、能量图、稀疏对矩阵、梯度、收敛、导出。验收门槛是「表格、序列、结构、图表联动，比较时固定色标与方法，导出含来源」。
+
+### 环境
+
+同阶段 4/5：Linux x86-64，4 vCPU，无 GPU；Python 3.12.16，TMol 1.1.0，PyTorch 2.15.0+cpu，beta2016，seed 1。本轮**没有**运行 Playwright。
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 30 tests，OK，14 项跳过，25.763 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 30 tests，OK，120.460 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 60 files / 592 tests passed |
+| `npm run build` | exit 0（3192 modules；`dist/assets/analysis.worker-*.js` 4.01 kB） |
+
+### 真实 MCP Streamable HTTP 网关新增用例
+
+`test_batch_reports_every_input_and_pages_the_history`（`TMOL_LIVE=1` 门禁，真实网关 + 真实 API + MCP SDK 传输）：
+
+| 断言 | 结果 |
+| --- | --- |
+| `tmol_batch` 同一结构提交三次 | `succeeded=3`、`failed=0`、`duplicates=2`；`results` 的 index 为 `[0,1,2]`；三个 `total_score` 都约等于固定参考 7.46028；`inputs_sha256` 三项相同 |
+| `tmol_jobs(limit=1, offset=0)` | 返回刚提交的任务（最新在前），`operation == "tmol.batch"`；摘要**不含** `result` 与 `payload` |
+| `tmol_jobs(limit=1, offset=total)` | `jobs == []` |
+| `tmol_jobs(state="succeeded")` | 全部条目 `state == "succeeded"` |
+
+工具集由阶段 5 的 10 个变为 12 个（新增 `tmol_batch`、`tmol_jobs`），`test_agent.py` 与 `test_mcp_http.py` 都按精确集合断言。
+
+### 本轮改动
+
+1. **服务端数据**：`engine._pair_matrix()`（阈值 0.05、最多 2048 对、严格上三角；`sum_intra + sum_pairs` 等于总分）、`_recorded()` 只读包装 `LBFGS_Armijo.step` 得到 `convergence`（不换优化器类，轨迹不变）、`parse_ms` 与 `peak_rss_bytes`。
+2. **任务历史**：`GET /v1/jobs`（`Queue.page()`，摘要不含 payload/result）+ 旧库 `operation` 列迁移；MCP `tmol_batch` / `tmol_jobs`。
+3. **命令层**：`tmol compare <object>, revision=<n>[, range=<v>]`（方法不同即拒绝、固定 Δ 色标、推比较结果表）、`tmol jobs` 写入 `jobPage`；每个 action 的快照补 `revisionIndex` 与 `result`——修复了「真实 job 跑完后分析区一直显示 No TMol result yet.」的缺陷。
+4. **面板**：分析区（能量图、梯度图、稀疏对、收敛、分项表、逐残基表、CSV/JSON 导出）、比较控件与比较表、版本树、Provider job history（状态过滤 + 分页）、径向菜单参数预览。
+5. **第二视口**：`CompareViewport` + `src/tmol/compareViewport.ts`，独立 `ViewerPort`（`COMPARE_OBJECT_ID = 'tmol-compare'`）、同一套 Δ 色标、`Match camera`；主场景不被写入。
+6. **联动**：`studioApi.highlightResidues()` 作为唯一 hover 入口，序列视图状态新增 `hovered`；结构与序列不会各说各话。
+7. **新增/扩展测试**：`tmol-analysis.test.ts`、`tmol-analysis.dom.test.tsx`、`tmol-analysis-worker.test.ts`、`tmol-text-pool.test.ts`、`tmol-compare-viewport.test.ts`、`tmol-compare-viewport.dom.test.tsx`、`tmol-batch-command.test.ts`；扩展 `tmol-command`、`tmol-panel.dom`、`tmol-wheel.dom`、`tmol-client`、`tmol-revisions`、`session`。
+
+### 未验证
+
+- **Playwright 未运行**：分析区、比较表、第二视口与联动只在 jsdom（假 viewer / 假 fetch）下验证，真实 Chromium + Mol* 的渲染与交互本轮没有看。
+- 真实 CUDA、Pi-Science / DeepSeek 实机联调仍未完成；仓库无 CI。
+
+## PR #12 阶段 7（性能与发布）验证记录
+
+> 同一分支。范围是架构路线图的阶段 7：结构去重、预热、按规模批处理、分页、Web Worker、压力测试。验收门槛是「按设备及规模报告冷暖启动、排队、解析、计算、传输、峰值内存、吞吐与数值偏差」。
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `(cd services/tmol && python -m unittest)` | 30 tests，OK，14 项跳过，25.763 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 30 tests，OK，120.460 s |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 60 files / 592 tests passed |
+| `npm run build` | exit 0；`analysis.worker` 作为独立 chunk 产出 |
+| `(cd services/tmol && python stress.py --out /tmp/stress-fixtures-2.json)` | exit 0；冷启动 8859.1 ms，预热 7716.79 ms（ok=true）；gly.pdb 与 frag.pdb 两行 |
+| `(cd services/tmol && python stress.py --structure /data/workspace/molstudio/tests/fixtures/selection/1ubq.pdb --structure /data/workspace/molstudio/tests/e2e/fixtures/1hsg.pdb --structure /data/workspace/molstudio/tests/fixtures/selection/4hhb.pdb --protein-only --concurrency 4 --out /tmp/stress-scales-2.json)` | exit 0；冷启动 9354.3 ms，预热 8046.16 ms（ok=true）；三行，并输出 `no byte-identical recorded reference for: 1ubq.pdb (protein only), 1hsg.pdb (protein only), 4hhb.pdb (protein only)` |
+
+### 规模报告（device cpu，并发 4，seed 1，tmol 1.1.0 / torch 2.15.0+cpu）
+
+冷启动＝进程启动到 `/v1/capabilities` 返回 `ready`（含预热）；首次 wall 含提交、排队与长轮询；缓存 wall 为同载荷第二次提交（`cache_hit=true`，只反映传输与缓存读取）；`Δ twin` 为只改 `output_format` 的独立重算与首次结果之差；`Δ reference` 只对字节完全相同的输入与 `fixtures/reference.json` 比对。
+
+| 输入 | 原子/残基 | parse ms | 首次 compute ms | 首次 wall ms | 缓存 wall ms | 编辑 compute ms | 构件 B / 下载 ms | 排队 wall ms | 吞吐 /s | 结果 B | 峰值 RSS MiB | Δ reference | Δ twin |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gly.pdb | 13 / 3 | 0.07 | 222.45 | 406.8 | 4.7 | 582.83 | 2267 / 1.3 | 209.3 / 211.0 / 413.5 / 415.0 | 9.638 | 3260 | 2041.8 | 5.581e-08 | 0.0 |
+| frag.pdb | 102 / 12 | 0.24 | 110.44 | 205.1 | 4.8 | 237.72 | 19115 / 1.4 | 212.5 / 214.6 / 417.3 / 419.4 | 9.536 | 10087 | 2069.7 | 4.416e-08 | 0.0 |
+| 1ubq.pdb（仅蛋白） | 602 / 76 | 1.19 | 582.81 | 611.1 | 9.2 | 544.58 | 111860 / 2.4 | 219.8 / 426.6 / 632.2 / 838.3 | 4.772 | 29999 | 2052.7 | — | 0.0 |
+| 1hsg.pdb（仅蛋白） | 1514 / 198 | 3.02 | 259.06 | 417.4 | 18.9 | 482.45 | 285119 / 2.0 | 434.9 / 658.5 / 867.7 / 1086.2 | 3.683 | 71476 | 2086.6 | — | 0.0 |
+| 4hhb.pdb（仅蛋白） | 4384 / 574 | 7.94 | 790.63 | 835.3 | 39.0 | 901.18 | 802385 / 2.8 | 705.6 / 1323.5 / 1978.1 / 2597.0 | 1.540 | 157985 | 2184.1 | — | 0.0 |
+
+- 总分：gly 7.4602799441927345、frag 32.054111044155434、1ubq 194.81933200359344、1hsg 213.3254359960556、4hhb 19476.80344247818。
+- 五个规模全部 `artifact_verified=true`、`writeback_safe=true`；batch（两份相同输入）`duplicates=1`、`succeeded=2`。
+- 三个大结构没有字节完全相同的固定参考，因此 `Δ reference` 为 `—`，不是 0。
+
+### 本轮改动
+
+1. **结构去重**：`src/tmol/textPool.ts` 按内容 intern 修订文本，上限 32 条、LRU 淘汰；被淘汰的修订仍持有自己的引用。
+2. **预热**：`engine.warmup()` 在 Worker 宣布 ready 之前跑三甘氨酸 pose（build → score → pack），如实上报 `workers[].warmup{ok, error, ms}`；预热耗时排除在缓存签名之外（`pool.py`），避免重启让缓存全部失效。
+3. **按规模批处理**：`planBatches()`（`max_batch`、`max_atoms`、`atoms=` 预算，语义为累加不超过）+ 服务端 batch 内相同输入只算一次并报 `duplicates`。
+4. **分页**：分析表 25/页、图 400 柱、对矩阵 200 格（截断写明）、任务历史由后端分页。
+5. **Web Worker**：`src/tmol/analysis.worker.ts` + `analysisClient.ts`；worker 与主线程共用 `runAnalysisRequest`，无 worker 或 worker 出错时回退主线程，`requestAnalysis()` 永不 reject。
+6. **压力测试**：`services/tmol/stress.py`（自拉 provider、真实 Worker；参考值只与字节相同的输入比对）。
+
+### 未验证
+
+- 真实 CUDA 设备上的数值、吞吐与显存；多 Worker、多卡、并发 > 4、以及接近 10000 原子上限的规模均未测。
+- 真实浏览器端到端未重跑；worker 路径在 Node 下走的是主线程回退（`typeof Worker === 'undefined'`），只由假 worker 单测与构建产物覆盖。
+- 仓库无 CI，以上均为本地执行。
+
+## PR #11 / #12 / #13 评审修复验证记录
+
+> 分支 `qoder/general-session-ca443b`（PR #13 的 head）。范围是三条 PR 的全部评审意见：PR #11 的架构意见（MolBridge 只作源码参考、文件级迁移计划、自带 Python 后端、按设备档位验收）与它的 2 个 P1 + 1 个 P2，PR #12 的 409 冲突与幂等溯源，以及 PR #13 的四个 P1、探索性 / 受控比较和三条验收门禁。当时 PR #11 / #12 的 head 不是授权推送目标，修复都落在这条分支上。该记录仅反映当时的整合测试，不再是当前合并策略；见下方分支重整记录。
+
+### 被测代码
+
+- 评审 head：`bb42a1f`。
+- 修复提交（按时间）：`3b0ebd7`、`3a8049a`、`d06c0c7`、`d274461`、`09bc070`、`3d83b4b`、`0d5400a`、`bfc141d`。
+- 本记录与新增的 `tests/e2e/tmol-provider.spec.ts`、`src/tests/unit/doc-screenshots.test.ts` 白名单条目一起入库；这三处不改 `src/` 与 `services/tmol` 的运行代码。
+
+### 环境
+
+Linux x86-64、无 GPU；Python 3.12 venv、TMol 1.1.0、PyTorch 2.15.0+cpu、uvicorn、httpx；Node v22.23.2；headless Chromium `/usr/bin/chromium`（SwiftShader 软件 WebGL）。
+
+### 实际执行的命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `npx tsc --noEmit` | 通过 |
+| `npx vitest run` | 60 files / 615 tests passed |
+| `npm run build` | exit 0 |
+| `(cd services/tmol && python -m unittest discover -p "test_*.py")` | 69 tests，OK（32 项跳过），32.210 s |
+| `(cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)` | 63 tests，OK（2 项跳过），227.144 s |
+| `E2E_TMOL=1 E2E_TMOL_PYTHON=<venv>/bin/python E2E_CHROMIUM_PATH=/usr/bin/chromium npx playwright test tests/e2e/tmol-provider.spec.ts` | 5 passed，41.1 s |
+| `E2E_CHROMIUM_PATH=/usr/bin/chromium npx playwright test tests/e2e/pymol-parity-tmol.spec.ts` | 3 passed，14.8 s（既有套件未回归） |
+
+live 一栏的 63 是「收集到 69 个，其中 6 个被两个类级跳过吞掉」：`CudaAcceptance`（5 个）与 `MultiWorkerAcceptance`（1 个）在 `setUpClass` 里因本机没有 CUDA 设备抛 `SkipTest`，unittest 只记 2 条跳过、不逐个计入。因此 live 全程没有逐用例跳过——`test_acceptance` 的 CPU 档 5 个用例（设备与数值、中断后重跑且已完成任务不变、超时失败并由替代 worker 服务下一个任务、取消排队与运行中的任务、满 16 输入的 batch 与第 17 个被拒）和「无 CUDA 时 `cuda:0` 部署必须启动失败」都实跑通过。
+
+### 门禁一：独立生成的上游 TMol 参考
+
+- `services/tmol/upstream_reference.py` **不 import `engine`**：只用上游 `tmol` / `torch` API 重建 pose、自行聚合残基对矩阵，残基身份取自 `pose.pdb_info`，并拒绝写入分项或逐残基加不出总分的参考。`fixtures/upstream_reference.json` 记录 gly、frag、label_only、1crn 四个输入的 sha256、总分、加权分项、逐残基能量与残基身份（TMol 1.1.0 / PyTorch 2.15.0+cpu / cpu / seed 1 / beta2016）。
+- 实测：frag 上游总分 32.054115，引擎上报 32.054111（差约 4e-6）；frag.pdb 的 sha256 `ec9ec066536cd8ced56e9523b1d5dfa15004f3b048cc3852f77e01282b2bed72` 与 fixture 一致。
+- 覆盖范围只有计分分解。packer / minimizer 轨迹没有独立复现；编辑类结果靠「构件复算」覆盖——用上游 TMol 重新给引擎写出的构件计分（PDB 构件只保留三位小数坐标，容差 0.05 REU；mmCIF 构件 0.005 REU）。
+- 记录的 TMol / PyTorch 构建或设备与本机不一致时，live 用例跳过，不把跳过算作证据。
+
+### 门禁二：真实浏览器端到端
+
+`tests/e2e/tmol-provider.spec.ts`（`E2E_TMOL=1` 门控，默认跳过）自启 provider（临时数据目录、令牌、固定 8788 端口）与 Vite 开发服务器（`/compute` 代理注入令牌），通过面板与命令栏驱动真实 Chromium，不打桩。5 个用例全部通过：
+
+1. 面板经开发代理连到真实 provider：状态行显示 operations 与 `cpu`，`tmol inspect` 报 12 个残基。
+2. 一次 score 任务填满 analysis 视图，总分对上上游参考（32.054115）；视图由 analysis worker 构建（页面 `worker` 事件里出现 `analysis.worker`）；再跑 gradients 后，provider 任务历史里有 `tmol.score` 与 `tmol.gradients` 两行。
+3. 编辑回写成 v2（带 SHA-256 已验证标记并成为活动修订），undo 回到 v1、redo 回到 v2；每一步都用场景结构文本的 SHA-256 与显示的总分核对（v1 = 上游参考，v2 = `fixtures/reference.json` 的 `frag.minimize_subset` 27.830147）。
+4. 两个已计分修订的比较打开第二视口（`v1 vs v2`、canvas、比较表、单位说明），缺省探索性，再切到 `mode=controlled`。
+5. provider 无法证明的回写（label 编号权威 + PDB 构件，`PDB cannot carry label numbering`）被拒后报错，原子数、残基数与结构摘要都不变，修订列表不新增 v2。
+
+套件调试中确认的两点（已写进套件）：共享 `runCommand` 用 Escape 收起补全弹窗，而 Escape 同时关闭工具面板，所以每条命令后重新打开面板再读面板断言；`tmol inspect` 不是任务，provider 历史为空，任务历史断言因此放在跑过 score / gradients 的用例里。
+
+### 门禁三：CUDA 数值一致 / 多 worker / 超时 / 取消重启 / 大批量
+
+- CPU 档已实测通过（见上表与 live 说明）：设备与数值对照上游参考、中断任务重启后重跑且已完成任务不变、超时失败并由替代 worker 服务下一个任务、取消排队与运行中的任务、满 16 输入的 batch 与第 17 个被拒。
+- **CUDA 与多 worker 未验证**：本机无 CUDA 设备，两档在 `setUpClass` 跳过。CPU 结果不充当 CUDA 证据；CUDA 档还要求 worker 上报 cuda 设备、`peak_allocated_bytes` 为正、能量落在文档记录的跨设备漂移内，多 worker 档需要两张可见卡（配置拒绝重复或混合设备）。
+- 大批量：batch 上限 16 的整批用例已过；未测接近 10,000 原子 / 1,024 残基上限的规模，本轮也没有重跑 `stress.py`。
+
+### 评审意见逐条落点
+
+| 意见 | 落点 |
+| --- | --- |
+| PR #11 #0：MolBridge 只能作源码参考 + 文件级迁移计划 | `docs/molbridge-migration.md`（上游 `d2deaf5557c7d0166770f454f2a963de8a1e4ced`，80 个文件逐条 copy / adapt / exclude；字节相同的只有 `services/tmol/LICENSE.MolBridge` 与 `services/tmol/gly.pdb`） |
+| PR #11 #0：自带 Python 后端与任务生命周期、CPU 默认 GPU 可选、统一 revision / 结果 / 溯源 / Undo-Redo、真实 TMol 集成测试 | 既有实现 + `test_acceptance.py`、`test_upstream_reference.py`、`tests/e2e/tmol-provider.spec.ts` |
+| PR #11 #1 P1：结果绑定到精确输入 revision | `3a8049a`（任务结束后核对活对象的 id、revision 与「今天会发送的结构文本」摘要） |
+| PR #11 #1 P1：拒绝错配的编辑结果 | `3a8049a`（构件必须带调用方的残基与顺序，每个请求的替换都必须是被构建出来的残基，否则场景原样保留） |
+| PR #11 #1 P2：取消必须停掉远端任务 | `3a8049a`（预检与提交响应 abort；应答丢失的提交用同一幂等键找回并取消；长轮询的每条退出路径都先取消远端任务） |
+| PR #12 P1：409 冲突分支无条件应用 GET 快照 | `d06c0c7`（跨 await 统计本地编辑代数；`keepLocal()` / `takeShared()` / `CONFLICT`） |
+| PR #12 P2：workspace 幂等与溯源 | `d274461`（提交前共享待定选区、冲突未解不提交；服务端在队列事务内记录 provenance；同 request id 改 provenance 返回原快照，改 payload 409） |
+| PR #12 部署门禁：CPU vs CUDA | `0d5400a`（按设备档位验收；CUDA / 多 worker 缺设备即跳过） |
+| PR #13 P1：引擎残基身份不符 fail closed | `3b0ebd7` |
+| PR #13 P1：mmCIF loop 按 token stream 解析 | `3b0ebd7` |
+| PR #13 P1：编号权威一致验证 | `3b0ebd7`（逐记录判定并存在每个残基上；同一残基的原子必须一致；auth 只部分存在时整体回退 label） |
+| PR #13 P1：加强操作相关的回写后置条件 | `3b0ebd7`（构件必须带引擎构建的原子与坐标；未被操作触及的残基仍在预处理 pose 的位置，容差 `2e-3`） |
+| PR #13 P2：区分探索性与受控比较 | `09bc070`（`mode=exploratory\|controlled`、`REU_CAVEAT`、行级变化类型） |
+
+### 未验证
+
+- 真实 CUDA 设备上的数值一致性、多 worker、多卡与显存。
+- Pi-Science / DeepSeek 宿主实机联调。
+- 接近 10,000 原子 / 1,024 残基上限的规模；本轮未重跑 `stress.py`。
+- 浏览器端到端只在 CPU provider + headless Chromium（SwiftShader）下跑过；远程 provider 与带 GPU 的浏览器未测。
+- 仓库无 CI，以上均为本地执行。
+
+## 评审修复分支重整（2026-12-22）
+
+保留 #11 → #12 → #13 的原始评审边界，不合并 PR。旧整合 head `537050b` 保留为备份；#11 迁移计划、旧协议取消、活对象校验和构件残基匹配检查前移，#12 共享选区冲突和事务内溯源前移。完整 `molstudio.compute/1`、batch、原生写回判定和依赖这些功能的验收仍属于 #13。重整后的最后一层另外在构件下载及解析后再次核对活对象，并拒绝已取消的成功轮询结果。历史测试数据仍属于旧 head，不作为重整后的全量验证。当前仅进行了 TS/Python 语法检查及三个阶段各四项独立 mock 客户端取消路径验证；没有运行仓库级 tsc/Vitest、真实 provider、Playwright 或 CUDA。#11 的历史外部协议不能证明服务端输入摘要及操作，原生架构验收未在 #11 单独完成；#12 的完整 CUDA/batch 验收仍依赖 #13。合并前必须重新运行阶段对应的测试。

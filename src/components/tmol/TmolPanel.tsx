@@ -1,11 +1,11 @@
 /**
  * TMol rail tool.
  *
- * The panel is deliberately thin: it configures the backend, exposes the four
- * MolBridge actions with their typed settings, shows job progress with a
- * cancel, and drives the verified revision history. Every action runs through
- * the command layer, so results land in the existing results panel and each
- * job is one undo step.
+ * The panel is deliberately thin: it configures the backend, exposes the TMol
+ * actions with their typed settings, shows job progress with a cancel, and
+ * drives the verified revision history. Every action runs through the command
+ * layer, so results land in the existing results panel and each job is one
+ * undo step.
  */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
@@ -26,10 +26,12 @@ import { studioApi, useStudio } from '@/stores/studioStore';
 import type { ToolId } from '@/domain/types';
 import { tmolCommandLine } from '@/tmol/command';
 import { cancelActiveTmolJob } from '@/tmol/jobs';
-import { ACTION_OPERATION, ACTION_LABEL, parseResidueRef } from '@/tmol/params';
-import { canRedo, canUndo } from '@/tmol/revisions';
-import { useTmolStore } from '@/tmol/store';
-import { TMOL_ACTIONS, type TmolActionId } from '@/tmol/types';
+import { ACTION_OPERATION, ACTION_LABEL, TMOL_JOB_STATES, parseResidueRef } from '@/tmol/params';
+import { formatBytes } from '@/tmol/analysis';
+import { canRedo, canUndo, currentRevision, revisionTree, type TmolRevisionNode } from '@/tmol/revisions';
+import { resultKey, useTmolStore } from '@/tmol/store';
+import { TMOL_ACTIONS, TMOL_PROTOCOL, type TmolActionId } from '@/tmol/types';
+import TmolAnalysis from '@/components/tmol/TmolAnalysis';
 import './TmolPanel.css';
 
 const RESIDUE_CHOICES = [
@@ -37,11 +39,33 @@ const RESIDUE_CHOICES = [
   'LEU', 'LYS', 'MET', 'PHE', 'PRO', 'SER', 'THR', 'TRP', 'TYR', 'VAL',
 ];
 
+/** Jobs listed per page of the provider's history. */
+const JOB_PAGE_SIZE = 10;
+
 function numeric(value: string): number | undefined {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Depth-first order of the revision tree, so a branch reads under its parent. */
+function flattenTree(nodes: TmolRevisionNode[]): TmolRevisionNode[] {
+  const out: TmolRevisionNode[] = [];
+  const walk = (list: TmolRevisionNode[]) => {
+    for (const node of list) {
+      out.push(node);
+      walk(node.children);
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
+function milliseconds(value: number | null | undefined): string {
+  return value === null || value === undefined || !Number.isFinite(value)
+    ? '—'
+    : `${Math.round(value)} ms`;
 }
 
 export default function TmolPanel({ extension }: RailPanelProps) {
@@ -55,6 +79,8 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   const job = useTmolStore((state) => state.job);
   const revisions = useTmolStore((state) => state.revisions);
   const scores = useTmolStore((state) => state.scores);
+  const results = useTmolStore((state) => state.results);
+  const jobPage = useTmolStore((state) => state.jobPage);
   const settings = useTmolStore((state) => state.settings);
   const outputFormat = useTmolStore((state) => state.outputFormat);
   const mutationDraft = useTmolStore((state) => state.mutationDraft);
@@ -68,6 +94,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   const [objectId, setObjectId] = useState('');
   const [mutationResidue, setMutationResidue] = useState('');
   const [mutationTo, setMutationTo] = useState('');
+  const [jobState, setJobState] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -97,6 +124,15 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   );
   const history = object ? revisions[object.id] : undefined;
   const hasScores = object ? Boolean(scores[object.id]) : false;
+  const tree = useMemo(() => flattenTree(revisionTree(history)), [history]);
+  // What the panel reports and analyses is the revision on display, so an undo
+  // never leaves the numbers of another revision next to the structure.
+  const shownRevision = currentRevision(history)?.index ?? null;
+  const lastResult = object
+    ? (shownRevision !== null
+        ? results[resultKey(object.id, shownRevision)]?.result
+        : scores[object.id]?.result)
+    : undefined;
   const configured = backendUrl !== '';
   const canRun = configured && Boolean(object) && job === null;
   const mutationRef = parseResidueRef(mutationResidue);
@@ -117,12 +153,18 @@ export default function TmolPanel({ extension }: RailPanelProps) {
       action,
       objectName: object.name,
       settings,
-      outputFormat,
+      outputFormat: outputFormat || null,
       substitutions:
         action === 'mutate' && mutationRef
           ? [{ chain: mutationRef.chain, resi: mutationRef.resi, to: mutationTo }]
           : undefined,
     });
+  };
+
+  /** One page of the provider's own job history, through the command layer. */
+  const loadJobs = (offset: number, state: string = jobState) => {
+    const filter = state ? `, state=${state}` : '';
+    return run(`tmol jobs, limit=${JOB_PAGE_SIZE}, offset=${offset}${filter}`);
   };
 
   const onSaveBackend = (event: FormEvent) => {
@@ -157,6 +199,29 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   };
 
   const status = statusLine();
+
+  /** What the resident worker did before it announced itself, as reported. */
+  const engineLine = (): { tone: 'ok' | 'danger' | 'muted'; text: string } | null => {
+    const worker = capabilities?.workers?.[0];
+    if (!worker) return null;
+    if (!worker.warmup) {
+      return { tone: 'muted', text: `${worker.device} · warm-up not reported` };
+    }
+    if (!worker.warmup.ok) {
+      return {
+        tone: 'danger',
+        text: `${worker.device} · warm-up failed: ${worker.warmup.error ?? 'unknown reason'}`,
+      };
+    }
+    const processed =
+      worker.processed !== null ? ` · ${worker.processed} job${worker.processed === 1 ? '' : 's'}` : '';
+    return {
+      tone: 'ok',
+      text: `${worker.device} · warm-up ${milliseconds(worker.warmup.ms)}${processed}`,
+    };
+  };
+
+  const engine = engineLine();
 
   return (
     <ToolPanel toolId={extension.id as ToolId} title={extension.label} icon={extension.icon}>
@@ -202,6 +267,20 @@ export default function TmolPanel({ extension }: RailPanelProps) {
           {status.tone === 'danger' ? <CircleAlert size={14} /> : null}
           <span>{status.text}</span>
         </p>
+        {engine ? (
+          <p className="ms-tmol__meta" data-tone={engine.tone} data-testid="tmol-engine">
+            {engine.tone === 'danger' ? <CircleAlert size={14} /> : null}
+            <span>{engine.text}</span>
+          </p>
+        ) : null}
+        {lastResult ? (
+          <p className="ms-tmol__meta" data-tone="muted" data-testid="tmol-last-job">
+            <span>
+              last job · parse {milliseconds(lastResult.parseMs)} · compute{' '}
+              {milliseconds(lastResult.computeMs)} · peak {formatBytes(lastResult.peakRssBytes)}
+            </span>
+          </p>
+        ) : null}
       </form>
 
       <hr className="ms-tmol__divider" />
@@ -271,14 +350,14 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             onChange={(event) => setSettings({ shell_angstrom: numeric(event.target.value) })}
           />
         </label>
-        <label className="ms-field" htmlFor="tmol-chi">
-          <span className="ms-field__label">Chi iterations</span>
+        <label className="ms-field" htmlFor="tmol-repeats">
+          <span className="ms-field__label">Relax repeats</span>
           <input
-            id="tmol-chi"
+            id="tmol-repeats"
             className="ms-input ms-input--sm"
             inputMode="numeric"
-            value={settings.chi_iterations ?? ''}
-            onChange={(event) => setSettings({ chi_iterations: numeric(event.target.value) })}
+            value={settings.num_repeats ?? ''}
+            onChange={(event) => setSettings({ num_repeats: numeric(event.target.value) })}
           />
         </label>
         <label className="ms-field" htmlFor="tmol-iterations">
@@ -315,8 +394,11 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             id="tmol-format"
             className="ms-select"
             value={outputFormat}
-            onChange={(event) => setOutputFormat(event.target.value === 'cif' ? 'cif' : 'pdb')}
+            onChange={(event) =>
+              setOutputFormat(event.target.value === 'cif' || event.target.value === 'pdb' ? event.target.value : '')
+            }
           >
+            <option value="">Match input</option>
             <option value="pdb">PDB</option>
             <option value="cif">mmCIF</option>
           </select>
@@ -362,7 +444,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             data-tmol-action={action}
             disabled={!canRun || Boolean(capabilities?.operations.length && !capabilities.operations.includes(ACTION_OPERATION[action])) || (action === 'mutate' && !mutationReady)}
             onClick={() => {
-              if (object && action === 'score' && capabilities?.protocol === 'molstudio.score/1') {
+              if (object && action === 'score' && capabilities?.protocol === TMOL_PROTOCOL) {
                 setMessage(null);
                 setError(null);
                 void scoreInBackground(object.id).then(outcome => {
@@ -412,20 +494,30 @@ export default function TmolPanel({ extension }: RailPanelProps) {
       <div className="ms-tmol__section">
         <span className="ms-field__label">Revisions</span>
         {history ? (
-          <div className="ms-tmol__revisions">
-            {history.entries.map((entry, index) => (
+          <div className="ms-tmol__revisions" data-testid="tmol-revisions">
+            {tree.map((node) => (
               <button
-                key={entry.index}
+                key={node.revision.index}
                 type="button"
-                className={classNames('ms-tmol__rev', index === history.index && 'is-active')}
-                title={`v${entry.index} · ${entry.label}`}
+                className={classNames('ms-tmol__rev', node.position === history.index && 'is-active')}
+                data-tmol-revision={node.revision.index}
+                data-depth={node.depth}
+                style={{ paddingLeft: `calc(var(--ms-space-2) + ${node.depth} * var(--ms-space-3))` }}
+                title={`v${node.revision.index} · ${node.revision.label}${
+                  node.revision.parent !== null ? ` · computed from v${node.revision.parent}` : ''
+                }`}
                 onClick={() =>
-                  object && void run(`tmol show, ${quoteWord(object.name)}, revision=${entry.index}`)
+                  object && void run(`tmol show, ${quoteWord(object.name)}, revision=${node.revision.index}`)
                 }
               >
-                <span className="ms-tmol__rev-id">v{entry.index}</span>
-                <span className="ms-tmol__rev-label">{entry.label}</span>
-                {entry.verified ? <Check size={12} aria-label="SHA-256 verified" /> : null}
+                {node.depth > 0 ? (
+                  <span className="ms-tmol__rev-branch" aria-hidden="true">
+                    └
+                  </span>
+                ) : null}
+                <span className="ms-tmol__rev-id">v{node.revision.index}</span>
+                <span className="ms-tmol__rev-label">{node.revision.label}</span>
+                {node.revision.verified ? <Check size={12} aria-label="SHA-256 verified" /> : null}
               </button>
             ))}
           </div>
@@ -483,6 +575,107 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             <span className="ms-tmol__swatch" data-tone="positive" />
           </span>
         </div>
+      </div>
+
+      {object ? (
+        <>
+          <hr className="ms-tmol__divider" />
+          <TmolAnalysis
+            objectId={object.id}
+            objectName={object.name}
+            revisionIndex={shownRevision}
+          />
+        </>
+      ) : null}
+
+      <hr className="ms-tmol__divider" />
+
+      <div className="ms-tmol__section">
+        <span className="ms-field__label">Provider job history</span>
+        <div className="ms-tmol__row">
+          <select
+            id="tmol-jobs-state"
+            className="ms-select"
+            data-testid="tmol-jobs-state"
+            aria-label="Job state filter"
+            value={jobState}
+            disabled={!configured}
+            onChange={(event) => {
+              const next = event.target.value;
+              setJobState(next);
+              void loadJobs(0, next);
+            }}
+          >
+            <option value="">All states</option>
+            {TMOL_JOB_STATES.map((state) => (
+              <option key={state} value={state}>
+                {state}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="ms-btn ms-btn--sm"
+            disabled={!configured}
+            onClick={() => void loadJobs(jobPage?.offset ?? 0)}
+          >
+            Refresh
+          </button>
+        </div>
+        {jobPage ? (
+          <>
+            <table className="ms-tmol__table" data-testid="tmol-jobs-table">
+              <thead>
+                <tr>
+                  <th scope="col">Job</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Operation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobPage.jobs.map((entry) => (
+                  <tr key={entry.jobId}>
+                    <td>
+                      <code title={entry.jobId}>{entry.jobId.slice(0, 8)}</code>
+                    </td>
+                    <td>
+                      {entry.state}
+                      {entry.cacheHit ? ' · cache hit' : ''}
+                    </td>
+                    <td>{entry.operation ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="ms-tmol__row">
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm"
+                aria-label="Previous job page"
+                disabled={jobPage.offset <= 0}
+                onClick={() => void loadJobs(Math.max(0, jobPage.offset - jobPage.limit))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm"
+                aria-label="Next job page"
+                disabled={jobPage.offset + jobPage.jobs.length >= jobPage.total}
+                onClick={() => void loadJobs(jobPage.offset + jobPage.limit)}
+              >
+                Next
+              </button>
+              <span className="ms-tmol__meta" data-tone="muted">
+                {jobPage.jobs.length === 0
+                  ? `0 of ${jobPage.total}`
+                  : `${jobPage.offset + 1}–${jobPage.offset + jobPage.jobs.length} of ${jobPage.total}`}
+              </span>
+            </div>
+          </>
+        ) : (
+          <p className="ms-hint">Not read yet.</p>
+        )}
       </div>
 
       {!configured ? (

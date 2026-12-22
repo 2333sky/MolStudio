@@ -34,7 +34,7 @@ function bootstrap() {
   if (embedded) {
     const bridge: StudioBridge = {
       execute: line => session.executeCommand(line),
-      loadPdb: text => session.loadFile(new File([text], 'input.pdb')),
+      loadPdb: (text, name) => session.loadFile(new File([text], name?.trim() || 'input.pdb')),
       score: scoreInBackground,
       bindWorkspace,
       selection: (id, keys) => session.workspaceSelection(id, keys),

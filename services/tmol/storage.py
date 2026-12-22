@@ -35,11 +35,23 @@ class Queue:
                 id TEXT PRIMARY KEY, idem TEXT UNIQUE, fingerprint TEXT NOT NULL,
                 state TEXT NOT NULL, payload TEXT, created REAL, finished REAL,
                 attempts INTEGER DEFAULT 0, result TEXT, error TEXT, device TEXT,
-                cache_key TEXT, hit INTEGER DEFAULT 0
+                cache_key TEXT, hit INTEGER DEFAULT 0, operation TEXT
             );
             CREATE INDEX IF NOT EXISTS by_state ON jobs(state, created);
             CREATE INDEX IF NOT EXISTS reusable ON jobs(cache_key, finished);
+            CREATE TABLE IF NOT EXISTS artifacts (
+                sha TEXT PRIMARY KEY, size INTEGER NOT NULL, data BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS job_artifacts (
+                job TEXT NOT NULL, name TEXT NOT NULL, sha TEXT NOT NULL,
+                PRIMARY KEY(job, name)
+            );
         """)
+        # A queue written before the history page existed has no operation
+        # column; a finished job has dropped its payload, so it cannot be
+        # recovered afterwards.
+        if "operation" not in {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN operation TEXT")
         initialize(self.db)
         with self.db:
             self.db.execute("UPDATE jobs SET state='queued',device=NULL WHERE state='running'")
@@ -69,8 +81,10 @@ class Queue:
         self.db.execute("DELETE FROM jobs WHERE finished < ? AND id NOT IN (SELECT job FROM project_jobs)", (time() - self.ttl,))
         self.db.execute("""DELETE FROM jobs WHERE id IN (
             SELECT id FROM jobs WHERE finished IS NOT NULL AND id NOT IN (SELECT job FROM project_jobs) ORDER BY finished DESC LIMIT -1 OFFSET 128)""")
+        self.db.execute("DELETE FROM job_artifacts WHERE job NOT IN (SELECT id FROM jobs)")
+        self.db.execute("DELETE FROM artifacts WHERE sha NOT IN (SELECT sha FROM job_artifacts)")
 
-    def submit(self, payload, key, project_job=None):
+    def submit(self, payload, key, project_job=None, operation=None):
         """Enqueue a job, or answer a retry of a key this queue already accepted.
 
         ``key`` is the caller's idempotency token. A retry that carries it back
@@ -106,8 +120,8 @@ class Queue:
             if count >= self.capacity:
                 raise HTTPException(429, "Queue full")
             jid = uuid4().hex
-            self.db.execute("""INSERT INTO jobs(id,idem,fingerprint,state,payload,created)
-                VALUES(?,?,?,'queued',?,?)""", (jid, key or None, fingerprint, payload, time()))
+            self.db.execute("""INSERT INTO jobs(id,idem,fingerprint,state,payload,created,operation)
+                VALUES(?,?,?,'queued',?,?,?)""", (jid, key or None, fingerprint, payload, time(), operation))
             if provenance:
                 self.db.execute("INSERT INTO project_jobs VALUES(?,?,?,?,?,?)", (jid, *provenance))
             return jid
@@ -129,14 +143,30 @@ class Queue:
             if row:
                 return json.loads(row["result"])
 
-    def finish(self, jid, state, result=None, error=None, cache_key=None, hit=False):
+    def finish(self, jid, state, result=None, error=None, cache_key=None, hit=False, artifacts=()):
         with self.db:
             changed = self.db.execute("""UPDATE jobs SET state=?,result=?,error=?,finished=?,
                 payload=NULL,cache_key=?,hit=? WHERE id=? AND finished IS NULL""",
                 (state, json.dumps(result, allow_nan=False) if result else None,
                  error, time(), cache_key, hit, jid)).rowcount
+            if changed:
+                for name, sha, data in artifacts:
+                    if data is not None:
+                        self.db.execute("INSERT OR IGNORE INTO artifacts(sha,size,data) VALUES(?,?,?)",
+                                        (sha, len(data), data))
+                    if not self.db.execute("SELECT 1 FROM artifacts WHERE sha=?", (sha,)).fetchone():
+                        raise ValueError(f"Artifact content for {name} is gone")
+                    self.db.execute("INSERT OR REPLACE INTO job_artifacts(job,name,sha) VALUES(?,?,?)",
+                                    (jid, name, sha))
             self.trim()
             return changed
+
+    def artifact(self, jid, name):
+        row = self.db.execute("""SELECT a.sha AS sha, a.data AS data FROM job_artifacts j
+            JOIN artifacts a ON a.sha = j.sha WHERE j.job=? AND j.name=?""", (jid, name)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Unknown or expired artifact")
+        return row["sha"], row["data"]
 
     def get(self, jid):
         row = self.db.execute("""SELECT id AS job_id,state,created,finished,attempts,
@@ -148,3 +178,17 @@ class Queue:
         if data["result"]:
             data["result"] = json.loads(data["result"])
         return data
+
+    def page(self, limit, offset, state=None):
+        """One page of job summaries, newest first; payloads and results stay out."""
+        clause, args = ("WHERE state=?", (state,)) if state else ("", ())
+        total = self.db.execute(f"SELECT count(*) FROM jobs {clause}", args).fetchone()[0]
+        rows = self.db.execute(f"""SELECT id AS job_id,state,operation,created,finished,
+            attempts,error,device,hit FROM jobs {clause}
+            ORDER BY created DESC,rowid DESC LIMIT ? OFFSET ?""", (*args, limit, offset)).fetchall()
+        jobs = []
+        for row in rows:
+            data = dict(row)
+            data["cache_hit"] = bool(data.pop("hit"))
+            jobs.append(data)
+        return total, jobs

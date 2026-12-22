@@ -79,6 +79,8 @@ export interface DeriveInput {
   canRedo: boolean;
   activeResultId: string | null;
   dirty: boolean;
+  /** Atoms a linked table or chart is hovering; highlight only, never selection. */
+  hover?: AtomSelection | null;
 }
 
 function toStudioObject(o: DomainObject): StudioObject {
@@ -396,6 +398,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
   const sequences: ChainSequenceView[] = [];
   for (const obj of domain.objects) {
     const sel = domain.currentSelection.get(obj.id);
+    const hovered = input.hover?.get(obj.id);
     const residueMaps = new Map<string, Map<string, SequenceResidueView>>();
     for (const chain of obj.chains) residueMaps.set(chain, new Map());
     for (const atom of obj.atoms) {
@@ -417,6 +420,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
         residues.set(atom.residueKey, entry);
       }
       if (sel?.has(atom.key)) entry.selected = true;
+      if (hovered?.has(atom.key)) entry.hovered = true;
     }
     for (const chain of obj.chains) {
       let atomCount = 0;

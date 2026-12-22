@@ -52,6 +52,7 @@ const MUTATED = [
 ].join('\n');
 
 const SCORE_RESULT = {
+  operation: 'tmol.score',
   total_score: -12.5,
   score_function: 'beta2016',
   terms: [{ name: 'fa_atr', value: -30.2, weight: 1 }],
@@ -159,25 +160,39 @@ function json(body: unknown, status = 200): TmolResponseLike {
 interface BackendOptions {
   inspect?: unknown;
   result?: unknown;
+  /** Result of the n-th submitted job, in order; falls back to `result`. */
+  results?: unknown[];
   state?: string;
   artifactText?: string;
   artifactName?: string;
   /** Digest the job result advertises (defaults to the real one). */
   artifactDigest?: string;
+  /** Protocol the provider claims; the default is the one MolStudio speaks. */
+  protocol?: string;
+  /** Runs while the job is being polled, i.e. while the command is awaiting. */
+  onPoll?: () => void;
   /** HTTP status the cancel endpoint answers with (defaults to 200). */
   cancelStatus?: number;
 }
 
 function makeBackend(options: BackendOptions = {}) {
   const calls: { url: string; method: string; body: unknown }[] = [];
+  let submitted: { structure?: string } | null = null;
+  let submissions = 0;
   const fetchImpl: TmolFetch = async (url, init) => {
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(init.body) : null;
     calls.push({ url, method, body });
     if (url.endsWith('/v1/inspect')) {
-      return json(options.inspect ?? { ok: true, atom_count: 4, residue_count: 2, chains: ['A'] });
+      return json(
+        options.inspect ?? { ok: true, atom_count: 4, residue_count: 2, chains: ['A'], identity: 'auth' },
+      );
     }
-    if (url.endsWith('/v1/jobs')) return json({ job_id: 'job-1' });
+    if (url.endsWith('/v1/jobs')) {
+      submitted = body as { structure?: string };
+      submissions += 1;
+      return json({ job_id: 'job-1' });
+    }
     if (url.endsWith('/cancel')) return json({ ok: true }, options.cancelStatus ?? 200);
     if (url.includes('/artifacts/')) {
       return {
@@ -187,10 +202,33 @@ function makeBackend(options: BackendOptions = {}) {
       };
     }
     if (url.includes('/v1/jobs/job-1')) {
-      return json({ job_id: 'job-1', state: options.state ?? 'succeeded', result: options.result });
+      options.onPoll?.();
+      // The provider digests what it received; a test may override it.
+      const reported = options.results ? options.results[submissions - 1] : options.result;
+      const result = reported
+        ? { input_sha256: await sha256Hex(submitted?.structure ?? ''), ...(reported as object) }
+        : reported;
+      return json({ job_id: 'job-1', state: options.state ?? 'succeeded', result });
     }
     if (url.endsWith('/v1/capabilities')) {
-      return json({ version: '0.4.2', operations: ['tmol.score'], platform: 'linux', tmol_device: 'cpu' });
+      return json({
+        protocol: options.protocol ?? 'molstudio.compute/1',
+        version: '1.1.0',
+        operations: [
+          'tmol.score',
+          'tmol.gradients',
+          'tmol.repack',
+          'tmol.minimize',
+          'tmol.relax',
+          'tmol.edit',
+        ],
+        tmol_device: 'cpu',
+        ready: true,
+        formats: ['pdb', 'cif'],
+        max_residues: 1024,
+        max_atoms: 10000,
+        max_batch: 16,
+      });
     }
     throw new Error(`unexpected request ${method} ${url}`);
   };
@@ -222,7 +260,7 @@ describe('tmol command spec', () => {
     expect(tmolCommandSpec.name).toBe('tmol');
     expect(tmolCommandSpec.compatibility).toBe('extension');
     expect(tmolCommandSpec.phase).toBe('extension');
-    expect(tmolCommandSpec.usage).toContain('tmol <score|repack|minimize|mutate');
+    expect(tmolCommandSpec.usage).toContain('tmol <score|gradients|repack|minimize|relax|mutate');
   });
 });
 
@@ -238,7 +276,7 @@ describe('tmol without a backend', () => {
   it('reports the missing backend for every job verb', async () => {
     const state = makeState();
     const { ctx } = makeCtx(state);
-    for (const verb of ['repack', 'minimize', 'mutate', 'inspect', 'capabilities']) {
+    for (const verb of ['gradients', 'repack', 'minimize', 'relax', 'mutate', 'inspect', 'capabilities']) {
       await expect(run(ctx, [verb, '1ubq'])).rejects.toThrow(/no backend configured/);
     }
   });
@@ -275,7 +313,36 @@ describe('tmol score', () => {
     expect(revisions.index).toBe(0);
 
     const submitted = backend.calls.find((call) => call.url.endsWith('/v1/jobs'));
-    expect(submitted?.body).toMatchObject({ operation: 'tmol.score', seed: 7, output_format: 'pdb' });
+    expect(submitted?.body).toMatchObject({
+      operation: 'tmol.score',
+      seed: 7,
+      structure: SOURCE,
+      input_format: 'pdb',
+      output_format: 'pdb',
+    });
+  });
+
+  it('runs gradients with its own operation', async () => {
+    const backend = await useBackend({ result: { ...SCORE_RESULT, operation: 'tmol.gradients' } });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['gradients', '1ubq']);
+    const submitted = backend.calls.filter((call) => call.url.endsWith('/v1/jobs')).at(-1);
+    expect(submitted?.body).toMatchObject({ operation: 'tmol.gradients' });
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    // The pushed tables carry the operation that ran, not a hard-coded score.
+    expect(state.results.map((result) => result.provenance.parameters)).toEqual(
+      state.results.map(() => ({ action: 'gradients', operation: 'tmol.gradients' })),
+    );
+  });
+
+  it('refuses a provider that speaks another protocol', async () => {
+    await useBackend({ result: SCORE_RESULT, protocol: 'molstudio.score/1' });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['score', '1ubq'])).rejects.toThrow(/Unsupported provider protocol/);
+    expect(state.results).toHaveLength(0);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
   });
 
   it('stores the scores that the colour verb reads', async () => {
@@ -290,24 +357,14 @@ describe('tmol score', () => {
 });
 
 describe('tmol edits', () => {
-  it('refuses a stale score after the object is replaced while polling', async () => {
-    const state = makeState();
-    const { ctx } = makeCtx(state);
-    const backend = await useBackend({ result: SCORE_RESULT });
-    setTmolFetch(async (url, init) => {
-      if (url.includes('/v1/jobs/job-1')) state.objects[0] = makeObject(EDITED);
-      return backend.fetchImpl(url, init);
-    });
-    await expect(run(ctx, ['score', '1ubq'])).rejects.toThrow(/edited while the job ran/);
-    expect(state.objects[0].sourceText).toBe(EDITED);
-  });
-
-  async function repack(overrides: BackendOptions = {}) {
-    const digest = overrides.artifactDigest ?? (await sha256Hex(EDITED));
+  async function repack(overrides: BackendOptions = {}, operation = 'tmol.repack') {
+    const digest = overrides.artifactDigest ?? (await sha256Hex(overrides.artifactText ?? EDITED));
     const backend = await useBackend({
       result: {
         ...SCORE_RESULT,
+        operation,
         artifacts: [{ name: overrides.artifactName ?? 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
       },
       artifactText: EDITED,
       ...overrides,
@@ -318,16 +375,55 @@ describe('tmol edits', () => {
   }
 
   it('replaces the object only after the artifact verifies', async () => {
-    const { state, ctx } = await repack();
-    const outcome = await run(ctx, ['repack', '1ubq', 'shell=8']);
+    const { backend, state, ctx } = await repack();
+    const outcome = await run(ctx, ['repack', '1ubq', 'residues=[A:1]']);
 
     expect(outcome?.status).toBe('ok');
+    const submitted = backend.calls.filter((call) => call.url.endsWith('/v1/jobs')).at(-1);
+    expect(submitted?.body).toMatchObject({
+      operation: 'tmol.repack',
+      repack: [{ chain: 'A', resi: '1' }],
+    });
     expect(state.objects[0].sourceText).toBe(EDITED);
     expect(state.objects[0].revision).toBe(2);
     const revisions = useTmolStore.getState().revisions.obj;
     expect(revisions.entries.map((entry) => entry.label)).toEqual(['Input', 'Repack']);
     expect(revisions.entries[1].verified).toBe(true);
     expect(revisions.index).toBe(1);
+  });
+
+  it('runs relax with its own operation and repeats', async () => {
+    const { backend, state, ctx } = await repack({}, 'tmol.relax');
+    const outcome = await run(ctx, ['relax', '1ubq', 'repeats=3']);
+    expect(outcome?.status).toBe('ok');
+    expect(state.objects[0].sourceText).toBe(EDITED);
+    const submitted = backend.calls.filter((call) => call.url.endsWith('/v1/jobs')).at(-1);
+    expect(submitted?.body).toMatchObject({ operation: 'tmol.relax', num_repeats: 3 });
+  });
+
+  it('leaves the scene untouched when the provider refuses the writeback', async () => {
+    const digest = await sha256Hex(EDITED);
+    const backend = await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.repack',
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: {
+          safe: false,
+          reason: 'PDB cannot carry label numbering',
+          identity: 'label',
+          notes: [],
+        },
+      },
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/refused to write the result back/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(state.objects[0].revision).toBe(1);
+    expect(useTmolStore.getState().revisions.obj.entries).toHaveLength(1);
+    expect(backend.calls.some((call) => call.url.includes('/artifacts/'))).toBe(false);
   });
 
   it('leaves the scene untouched when the artifact digest does not match', async () => {
@@ -386,7 +482,12 @@ describe('tmol edits', () => {
     const { ctx, setStale } = makeCtx(state);
     const digest = await sha256Hex(EDITED);
     const backend = await useBackend({
-      result: { ...SCORE_RESULT, artifacts: [{ name: 'final.pdb', sha256: digest }] },
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.repack',
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
       artifactText: EDITED,
     });
     // A concurrent batch commits while the job polls; the transaction's private
@@ -415,6 +516,8 @@ describe('tmol edits', () => {
     expect(useTmolStore.getState().job).toBeNull();
     expect(cancelActiveTmolJob()).toBe(false);
 
+    // The next action answers with its own result, not the failed edit's.
+    await useBackend({ result: SCORE_RESULT });
     const next = await run(ctx, ['score', '1ubq']);
     expect(next?.status).toBe('ok');
     expect(useTmolStore.getState().job).toBeNull();
@@ -423,7 +526,12 @@ describe('tmol edits', () => {
   it('carries masks, colours, rep colours and labels onto a mutated residue', async () => {
     const digest = await sha256Hex(MUTATED);
     await useBackend({
-      result: { ...SCORE_RESULT, artifacts: [{ name: 'final.pdb', sha256: digest }] },
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.edit',
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
       artifactText: MUTATED,
     });
     const state = makeState();
@@ -477,6 +585,153 @@ describe('tmol edits', () => {
     await expect(run(ctx, ['mutate', '1ubq'])).rejects.toThrow(/at least one substitution/);
     const outcome = await run(ctx, ['undo', '1ubq']);
     expect(outcome?.status).toBe('noop');
+  });
+});
+
+describe('a result is bound to the structure it was computed from', () => {
+  const OTHER = EDITED.replace('12.104', '14.104');
+
+  async function editJob(onPoll: () => void, overrides: BackendOptions = {}) {
+    const text = overrides.artifactText ?? EDITED;
+    return useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.repack',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(text) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: EDITED,
+      onPoll,
+      ...overrides,
+    });
+  }
+
+  it('refuses to apply an edit onto an object that was deleted meanwhile', async () => {
+    const state = makeState();
+    await editJob(() => {
+      state.objects.length = 0;
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/was deleted while the job ran/);
+    expect(state.objects).toHaveLength(0);
+    expect(state.results).toHaveLength(0);
+    expect(useTmolStore.getState().revisions.obj.entries).toHaveLength(1);
+  });
+
+  it('refuses to apply an edit onto an object that was reloaded meanwhile', async () => {
+    const state = makeState();
+    const reloaded = makeObject(OTHER, 'obj', '1ubq');
+    reloaded.revision = 2;
+    await editJob(() => {
+      state.objects[0] = reloaded;
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/changed while the job ran/);
+    expect(state.objects[0].sourceText).toBe(OTHER);
+    expect(state.objects[0].revision).toBe(2);
+    expect(state.results).toHaveLength(0);
+  });
+
+  it('refuses to apply an edit onto an object that was edited meanwhile', async () => {
+    const state = makeState();
+    await editJob(() => {
+      state.objects[0].sourceText = OTHER;
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/was edited while the job ran/);
+    expect(state.objects[0].sourceText).toBe(OTHER);
+    expect(state.objects[0].revision).toBe(1);
+    expect(state.results).toHaveLength(0);
+  });
+
+  it('refuses a writeback if the object changes during artifact download', async () => {
+    const state = makeState();
+    const backend = await editJob(() => {});
+    const { ctx } = makeCtx(state);
+    setTmolFetch(async (url, init) => {
+      if (url.includes('/artifacts/')) state.objects[0].sourceText = OTHER;
+      return backend.fetchImpl(url, init);
+    });
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/was edited while the job ran/);
+    expect(state.objects[0].sourceText).toBe(OTHER);
+    expect(state.results).toHaveLength(0);
+  });
+
+  it('refuses to file a score against an object that changed meanwhile', async () => {
+    const state = makeState();
+    await useBackend({
+      result: SCORE_RESULT,
+      onPoll: () => {
+        state.objects[0].sourceText = OTHER;
+      },
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['score', '1ubq'])).rejects.toThrow(/was edited while the job ran/);
+    expect(state.results).toHaveLength(0);
+    expect(useTmolStore.getState().scores.obj).toBeUndefined();
+  });
+
+  it('refuses a result that reports another operation', async () => {
+    const state = makeState();
+    const backend = await editJob(() => {}, {
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.score',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(EDITED) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/reported operation 'tmol.score'/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(backend.calls.some((call) => call.url.includes('/artifacts/'))).toBe(false);
+  });
+
+  it('refuses an artifact whose residues are not the caller’s residues', async () => {
+    const state = makeState();
+    const text = EDITED.replace(/ASP A   2/g, 'ASP B   2');
+    await editJob(() => {}, { artifactText: text });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['repack', '1ubq'])).rejects.toThrow(/does not map onto/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(state.objects[0].revision).toBe(1);
+    expect(useTmolStore.getState().revisions.obj.entries).toHaveLength(1);
+  });
+
+  it('refuses a mutation that did not build the requested residue', async () => {
+    const state = makeState();
+    await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.edit',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(EDITED) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: EDITED,
+    });
+    const { ctx } = makeCtx(state);
+    await expect(run(ctx, ['mutate', '1ubq', 'mutations=[A:1:VAL]'])).rejects.toThrow(/expected VAL/);
+    expect(state.objects[0].sourceText).toBe(SOURCE);
+    expect(state.objects[0].revision).toBe(1);
+  });
+
+  it('applies a mutation that built the requested residue', async () => {
+    const state = makeState();
+    const text = EDITED.replace(/ALA A   1/g, 'VAL A   1');
+    await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.edit',
+        artifacts: [{ name: 'final.pdb', sha256: await sha256Hex(text) }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: text,
+    });
+    const { ctx } = makeCtx(state);
+    const outcome = await run(ctx, ['mutate', '1ubq', 'mutations=[A:1:VAL]']);
+    expect(outcome?.status).toBe('ok');
+    expect(state.objects[0].sourceText).toBe(text);
+    expect(state.objects[0].revision).toBe(2);
   });
 });
 
@@ -539,7 +794,7 @@ describe('tmol inspect, capabilities and backend', () => {
     const state = makeState();
     const { ctx } = makeCtx(state);
     const outcome = await run(ctx, ['capabilities']);
-    expect(outcome?.message).toMatch(/0\.4\.2/);
+    expect(outcome?.message).toMatch(/1\.1\.0/);
     expect(useTmolStore.getState().capabilities?.tmol_device).toBe('cpu');
 
     const cleared = await run(ctx, ['backend', 'off']);
@@ -551,8 +806,312 @@ describe('tmol inspect, capabilities and backend', () => {
     await useBackend({ result: SCORE_RESULT });
     const state = makeState();
     const { ctx } = makeCtx(state);
-    await expect(run(ctx, ['relax', '1ubq'])).rejects.toThrow(/unknown verb/);
+    await expect(run(ctx, ['nope', '1ubq'])).rejects.toThrow(/unknown verb/);
     await expect(run(ctx, ['score', '1ubq', 'nope=1'])).rejects.toThrow(/unknown option/);
     await expect(run(ctx, ['score', 'nope'])).rejects.toThrow(/no object named/);
+  });
+});
+
+describe('tmol results per revision', () => {
+  /**
+   * v1 is scored, a repack makes v2 and v2 is scored again, so both revisions
+   * carry a result of the same method and v2 is the one on display.
+   */
+  async function twoScores() {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      results: [
+        { ...SCORE_RESULT, operation: 'tmol.score' },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.repack',
+          artifacts: [{ name: 'final.pdb', sha256: digest }],
+          writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+        },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.score',
+          residues: [
+            { chain: 'A', resi: '1', resn: 'ALA', score: -1 },
+            { chain: 'A', resi: '2', resn: 'ASP', score: 4 },
+          ],
+        },
+      ],
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['score', '1ubq']);
+    await run(ctx, ['repack', '1ubq']);
+    await run(ctx, ['score', '1ubq']);
+    return { state, ctx };
+  }
+
+  it('files every result under the revision it was computed for', async () => {
+    await twoScores();
+
+    const results = useTmolStore.getState().results;
+    expect(Object.keys(results).sort()).toEqual(['obj#1', 'obj#2']);
+    expect(results['obj#1'].revisionIndex).toBe(1);
+    expect(results['obj#1'].result?.operation).toBe('tmol.score');
+    expect(results['obj#2'].revisionIndex).toBe(2);
+    // The snapshot the panel reads keeps the whole payload, not just the scores.
+    expect(useTmolStore.getState().scores.obj?.result?.residues).toHaveLength(2);
+  });
+
+  it('compares the revision on display with another one on one fixed scale', async () => {
+    const { state, ctx } = await twoScores();
+
+    const outcome = await run(ctx, ['compare', '1ubq', 'revision=1']);
+
+    expect(outcome?.status).toBe('ok');
+    expect(outcome?.message).toContain('Comparing v2 with v1');
+    const table = state.results.at(-1);
+    expect(table?.title).toBe('TMol compare v2 vs v1');
+    expect(table?.columns.map((column) => column.label)).toEqual(['Residue', 'Change', 'v2', 'v1', 'Δ']);
+    expect(table?.rows.map((row) => row.values)).toEqual([
+      { residue: 'ALA A:1', change: 'conformation', base: -1, other: -2, delta: -1 },
+      { residue: 'ASP A:2', change: 'conformation', base: 4, other: 4, delta: 0 },
+    ]);
+    expect(useTmolStore.getState().compare).toEqual({
+      objectId: 'obj', revision: 1, range: null, mode: 'exploratory',
+    });
+    // Every comparison states what its unit is not.
+    expect(table?.warnings).toContain(
+      'REU is the score unit of the energy function the provider reports; it is not an experimental ΔG and not a binding affinity.',
+    );
+  });
+
+  it('honours a fixed Δ scale given on the command line', async () => {
+    const { ctx } = await twoScores();
+
+    await run(ctx, ['compare', '1ubq', 'revision=1', 'range=10']);
+
+    expect(useTmolStore.getState().compare).toEqual({
+      objectId: 'obj', revision: 1, range: 10, mode: 'exploratory',
+    });
+  });
+
+  it('refuses a controlled comparison whose residue correspondence is unverified', async () => {
+    const { ctx } = await twoScores();
+
+    // The fixture results carry no verified identity, so an exploratory
+    // comparison is kept and a controlled one is refused.
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1', 'mode=controlled'])).rejects.toThrow(
+      /did not verify which residues it computed/,
+    );
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1', 'mode=strict'])).rejects.toThrow(
+      /mode must be exploratory or controlled/,
+    );
+  });
+
+  it('marks a renamed residue as a sequence change, not a conformational one', async () => {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      results: [
+        { ...SCORE_RESULT, operation: 'tmol.score' },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.repack',
+          artifacts: [{ name: 'final.pdb', sha256: digest }],
+          writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+        },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.score',
+          residues: [
+            { chain: 'A', resi: '1', resn: 'VAL', score: -1 },
+            { chain: 'A', resi: '2', resn: 'ASP', score: 4 },
+          ],
+        },
+      ],
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['score', '1ubq']);
+    await run(ctx, ['repack', '1ubq']);
+    await run(ctx, ['score', '1ubq']);
+
+    await run(ctx, ['compare', '1ubq', 'revision=1']);
+
+    const table = state.results.at(-1);
+    expect(table?.rows.map((row) => row.values.change)).toEqual(['sequence VAL → ALA', 'conformation']);
+    expect(table?.warnings).toContain(
+      'The two results are not the same sequence: 1 residue changed name, 0 only in the second, 0 only in the first. ' +
+        'A Δ across those rows mixes a sequence change with a conformational one.',
+    );
+  });
+
+  it('refuses two sides that did not use the same method', async () => {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      results: [
+        { ...SCORE_RESULT, operation: 'tmol.score' },
+        {
+          ...SCORE_RESULT,
+          operation: 'tmol.repack',
+          artifacts: [{ name: 'final.pdb', sha256: digest }],
+          writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+        },
+      ],
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    await run(ctx, ['score', '1ubq']);
+    await run(ctx, ['repack', '1ubq']);
+
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1'])).rejects.toThrow(
+      /not a like-for-like comparison/,
+    );
+    expect(useTmolStore.getState().compare).toBeNull();
+    expect(state.results.at(-1)?.title).not.toContain('compare');
+  });
+
+  it('names what is missing instead of guessing', async () => {
+    await useBackend({ result: SCORE_RESULT });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+
+    await expect(run(ctx, ['compare', '1ubq'])).rejects.toThrow(/give revision=<n>/);
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1'])).rejects.toThrow(/no TMol revisions/);
+
+    await run(ctx, ['score', '1ubq']);
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1'])).rejects.toThrow(
+      /is the revision on display/,
+    );
+    await expect(run(ctx, ['compare', '1ubq', 'revision=2'])).rejects.toThrow(/no result for v2/);
+    await expect(run(ctx, ['compare', '1ubq', 'revision=1', 'nope=1'])).rejects.toThrow(
+      /unknown option/,
+    );
+  });
+});
+
+describe('tmol batch', () => {
+  /** A provider that answers one batch job and digests what it was sent. */
+  function batchBackend(mutate?: (digests: string[]) => void): TmolFetch {
+    let task: { inputs: { structure: string }[] } | null = null;
+    return async (url, init) => {
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/v1/capabilities')) {
+        return json({
+          protocol: 'molstudio.compute/1',
+          version: '1.1.0',
+          operations: ['tmol.score', 'tmol.gradients', 'tmol.batch'],
+          tmol_device: 'cpu',
+          ready: true,
+          formats: ['pdb', 'cif'],
+          max_residues: 1024,
+          max_atoms: 10000,
+          max_batch: 16,
+        });
+      }
+      if (url.endsWith('/v1/inspect')) {
+        return json({ ok: true, atom_count: 4, residue_count: 2, chains: ['A'], identity: 'auth' });
+      }
+      if (method === 'POST' && url.endsWith('/v1/jobs')) {
+        task = JSON.parse(init?.body ?? '{}');
+        return json({ job_id: 'job-1' });
+      }
+      if (url.includes('/v1/jobs/job-1')) {
+        const inputs = task?.inputs ?? [];
+        const digests: string[] = [];
+        for (const input of inputs) digests.push(await sha256Hex(input.structure));
+        mutate?.(digests);
+        return json({
+          job_id: 'job-1',
+          state: 'succeeded',
+          result: {
+            operation: 'tmol.batch',
+            batch_operation: 'tmol.score',
+            seed: 1,
+            inputs_sha256: digests,
+            results: inputs.map((_input, index) => ({
+              index,
+              ok: true,
+              error: null,
+              result: SCORE_RESULT,
+            })),
+          },
+        });
+      }
+      throw new Error(`unexpected request ${method} ${url}`);
+    };
+  }
+
+  it('files nothing when a later input of the batch does not verify', async () => {
+    // The provider answers a digest for the second input that never left the app.
+    setTmolFetch(batchBackend((digests) => (digests[1] = 'f'.repeat(64))));
+    useTmolStore.getState().setBackendUrl('http://tmol.test');
+    const state = emptyDomain();
+    state.objects.push(makeObject(SOURCE, 'obj', '1ubq'), makeObject(EDITED, 'obj2', '1hsg'));
+    const { ctx } = makeCtx(state);
+
+    await expect(run(ctx, ['batch', '1ubq', '1hsg'])).rejects.toThrow(/ran on a different structure/);
+
+    // The command errored and added no table, so it must not have filed the
+    // result of the input that did verify either.
+    expect(state.results).toHaveLength(0);
+    expect(useTmolStore.getState().scores).toEqual({});
+    expect(useTmolStore.getState().results).toEqual({});
+    expect(useTmolStore.getState().job).toBeNull();
+  });
+
+  it('files every result once the whole batch verified', async () => {
+    setTmolFetch(batchBackend());
+    useTmolStore.getState().setBackendUrl('http://tmol.test');
+    const state = emptyDomain();
+    state.objects.push(makeObject(SOURCE, 'obj', '1ubq'), makeObject(EDITED, 'obj2', '1hsg'));
+    const { ctx } = makeCtx(state);
+
+    const outcome = await run(ctx, ['batch', '1ubq', '1hsg']);
+
+    expect(outcome?.status).toBe('ok');
+    expect(state.results.at(-1)?.title).toBe('TMol batch score');
+    expect(useTmolStore.getState().scores.obj?.totalScore).toBe(-12.5);
+    expect(useTmolStore.getState().scores.obj2?.totalScore).toBe(-12.5);
+  });
+});
+
+describe('the job guard', () => {
+  it('is held until the command has finished committing', async () => {
+    const digest = await sha256Hex(EDITED);
+    await useBackend({
+      result: {
+        ...SCORE_RESULT,
+        operation: 'tmol.repack',
+        artifacts: [{ name: 'final.pdb', sha256: digest }],
+        writeback: { safe: true, reason: null, identity: 'auth', notes: [] },
+      },
+      artifactText: EDITED,
+    });
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    // The replacement is parsed after the artifact was downloaded, so the
+    // command is still committing when this runs.
+    const parse = ctx.parseStructure;
+    let guardWhileCommitting: unknown = 'unset';
+    let refused = false;
+    ctx.parseStructure = async (params) => {
+      guardWhileCommitting = useTmolStore.getState().job;
+      try {
+        await run(ctx, ['score', '1ubq']);
+      } catch (error) {
+        refused = /Another TMol job is active/.test(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+      return parse(params);
+    };
+
+    const outcome = await run(ctx, ['repack', '1ubq', 'residues=[A:1]']);
+
+    expect(outcome?.status).toBe('ok');
+    expect(guardWhileCommitting).not.toBeNull();
+    expect(guardWhileCommitting).not.toBe('unset');
+    expect(refused).toBe(true);
+    // Released again once the command is done.
+    expect(useTmolStore.getState().job).toBeNull();
   });
 });

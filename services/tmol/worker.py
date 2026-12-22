@@ -14,9 +14,11 @@ def send(message):
 
 
 def main():
+    import resource
+
     import torch
     import tmol
-    from engine import DEVICE, score
+    from engine import DEVICE, Rejected, compute, digest, warmup
 
     device = torch.device(DEVICE)
     info = {"device": DEVICE, "pid": os.getpid(), "cuda_runtime": torch.version.cuda}
@@ -27,26 +29,41 @@ def main():
         info["gpu"] = torch.cuda.get_device_name(device)
         info["compute_capability"] = torch.cuda.get_device_capability(device)
     torch.empty(1, device=device)
+    # Warm before announcing readiness: the first caller job then measures the
+    # engine, not the import and parameter-database cost.
+    info["warmup"] = warmup()
     send(info)
-    for line in sys.stdin:
-        request = json.loads(line)
+    # Binary lines: the reply echoes the digest of the exact bytes received, so
+    # the API can tell that a result belongs to the request it queued.
+    for line in sys.stdin.buffer:
+        payload = line[:-1] if line.endswith(b"\n") else line
+        if not payload.strip():
+            continue
+        request = json.loads(payload)
         started = monotonic()
         try:
             if device.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(device)
-            result = score(**request)
+            result = compute(request)
+            result["request_sha256"] = digest(payload)
             if result["device"] != DEVICE:
                 raise RuntimeError("Unexpected tensor device")
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
                 result["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+            # ru_maxrss is KiB on Linux; it covers the whole worker process.
+            result["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
             result["compute_ms"] = round((monotonic() - started) * 1000, 2)
             send({"result": result})
+        except Rejected as exc:
+            # A refused structure is the caller's answer, not a runtime fault:
+            # report the reason and keep the native runtime warm.
+            send({"error": str(exc), "fatal": False})
         except torch.cuda.OutOfMemoryError:
-            send({"error": "CUDA out of memory"})
+            send({"error": "CUDA out of memory", "fatal": True})
             return
         except Exception as exc:
-            send({"error": f"TMol execution failed ({type(exc).__name__})"})
+            send({"error": f"TMol execution failed ({type(exc).__name__}): {exc}", "fatal": True})
             return
 
 

@@ -1,20 +1,25 @@
-"""Single-tenant Linux Score provider. One ASGI process per data directory."""
+"""Single-tenant Linux compute provider. One ASGI process per data directory."""
 import asyncio
 import hmac
+import json
 import os
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from credentials import token
-from engine import inspect
+from engine import (BATCH_OPERATIONS, MAX_ATOMS, MAX_BATCH, MAX_RESIDUES, OPERATIONS,
+                    inspect, validate)
 from pool import Worker, devices, number
 from storage import Queue
 from workspace import router
+
+PROTOCOL = "molstudio.compute/1"
+MEDIA_TYPES = {"pdb": "chemical/x-pdb", "cif": "chemical/x-cif"}
 
 
 @asynccontextmanager
@@ -62,50 +67,107 @@ async def capabilities():
     workers = app.state.workers
     ready = all(w.info and w.proc.returncode is None and not task.done() and not w.fault
                 for w, task in zip(workers, app.state.loops))
-    return dict(version=version("tmol"), operations=["tmol.score"],
+    return dict(version=version("tmol"), operations=list(OPERATIONS),
                 tmol_device=",".join(w.device for w in workers), ready=ready,
                 workers=[dict(**(w.info or {"device": w.device}), processed=w.count,
                               busy=w.current is not None, fault=w.fault) for w in workers],
-                formats=["pdb"], protocol="molstudio.score/1", max_residues=1024)
+                formats=["pdb", "cif"], protocol=PROTOCOL,
+                max_residues=MAX_RESIDUES, max_atoms=MAX_ATOMS, max_batch=MAX_BATCH)
 
 
 class Structure(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    pdb: str = Field(min_length=1, max_length=1_000_000)
+    structure: str = Field(min_length=1, max_length=1_000_000)
+    input_format: Literal["pdb", "cif"] = "pdb"
 
 
-class Score(Structure):
-    operation: Literal["tmol.score"]
+class ResidueRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chain: str = Field(min_length=1, max_length=4)
+    resi: str = Field(pattern=r"^-?\d+[A-Za-z]?$")
+
+
+class Replacement(ResidueRef):
+    to: str = Field(pattern=r"^[A-Z]{3}$")
+
+
+class Group(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=64)
+    residues: list[ResidueRef] = Field(min_length=1, max_length=MAX_RESIDUES)
+
+
+class BatchInput(Structure):
+    pass
+
+
+class Task(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal[OPERATIONS]
+    structure: str | None = Field(default=None, max_length=1_000_000)
+    input_format: Literal["pdb", "cif"] = "pdb"
     seed: int = Field(default=1, ge=0, le=2147483647)
-    output_format: Literal["pdb", "cif"] = "pdb"  # PR #11 compatibility, no structure output
+    output_format: Literal["pdb", "cif"] = "pdb"
+    replacements: list[Replacement] = Field(default_factory=list, max_length=MAX_RESIDUES)
+    repack: list[ResidueRef] = Field(default_factory=list, max_length=MAX_RESIDUES)
+    repack_all: bool = False
+    shell_angstrom: float | None = Field(default=None, ge=0, le=30)
+    groups: list[Group] = Field(default_factory=list, max_length=64)
+    space: Literal["cartesian", "chi"] = "cartesian"
+    max_iterations: int | None = Field(default=None, ge=1, le=100000)
+    num_repeats: int = Field(default=2, ge=1, le=8)
+    batch_operation: Literal[BATCH_OPERATIONS] | None = None
+    inputs: list[BatchInput] = Field(default_factory=list, max_length=MAX_BATCH)
 
 
 @app.post("/v1/inspect")
 async def preflight(data: Structure):
     try:
-        if not data.pdb.isascii():
+        if data.input_format == "pdb" and not data.structure.isascii():
             raise ValueError("Expected ASCII PDB")
-        atoms, refs = await asyncio.to_thread(inspect, data.pdb)
+        atoms, refs = await asyncio.to_thread(inspect, data.structure, data.input_format)
         return dict(ok=True, atom_count=atoms, residue_count=len(refs),
-                    chains=sorted({r["chain"] for r in refs}))
+                    chains=sorted({ref["chain"] for ref in refs}),
+                    identity=refs[0]["authority"])
     except ValueError as exc:
         return dict(ok=False, blockers=[str(exc)])
 
 
 @app.post("/v1/jobs", status_code=202)
-async def submit(data: Score, idempotency_key: str | None = Header(None, max_length=128)):
-    report = await preflight(data)
-    if not report["ok"]:
-        raise HTTPException(422, report["blockers"])
-    payload = data.model_dump_json(include={"pdb", "seed"})
-    jid = app.state.queue.submit(payload, idempotency_key)
+async def submit(data: Task, idempotency_key: str | None = Header(None, max_length=128)):
+    request = data.model_dump(mode="json", exclude_none=True)
+    try:
+        # `_parse_pdb` reads fixed columns from a str, so one non-ASCII
+        # character before column 54 shifts every field into a different but
+        # valid structure. Every PDB input is checked, not only a single one.
+        if request.get("input_format") == "pdb" and request.get("structure") and not request["structure"].isascii():
+            raise ValueError("Expected ASCII PDB")
+        for item in request.get("inputs") or []:
+            if item.get("input_format", "pdb") == "pdb" and not item["structure"].isascii():
+                raise ValueError("Expected ASCII PDB")
+        validate(request)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    payload = json.dumps(request, sort_keys=True, separators=(",", ":"))
+    jid = app.state.queue.submit(payload, idempotency_key, operation=request["operation"])
     for worker in app.state.workers:
         worker.wake.set()
     return {"job_id": jid}
 
 
+JOB_STATES = Literal["queued", "running", "succeeded", "failed", "cancelled"]
+
+
+@app.get("/v1/jobs")
+async def history(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+                  state: JOB_STATES | None = None):
+    """Newest-first page of job summaries; payloads and results are never paged."""
+    total, jobs = app.state.queue.page(limit, offset, state)
+    return dict(total=total, limit=limit, offset=offset, jobs=jobs)
+
+
 @app.get("/v1/jobs/{jid}")
-async def status(jid: str, wait_s: float = Query(0, ge=0, le=10)):
+async def status(jid: str, wait_s: float = Query(0, ge=0, le=30)):
     loop = asyncio.get_running_loop()
     end = loop.time() + wait_s
     while True:
@@ -114,6 +176,13 @@ async def status(jid: str, wait_s: float = Query(0, ge=0, le=10)):
         if job["finished"] is not None or remaining <= 0:
             return job
         await asyncio.sleep(min(remaining, 0.2))
+
+
+@app.get("/v1/jobs/{jid}/artifacts/{name}")
+async def artifact(jid: str, name: str):
+    sha, data = app.state.queue.artifact(jid, name)
+    return Response(content=data, media_type=MEDIA_TYPES.get(name.rsplit(".", 1)[-1], "application/octet-stream"),
+                    headers={"X-Artifact-SHA256": sha})
 
 
 @app.post("/v1/jobs/{jid}/cancel")

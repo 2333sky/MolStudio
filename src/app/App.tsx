@@ -3,6 +3,7 @@ import { Header } from '@/components/header/Header';
 import { LeftToolRail } from '@/components/left-rail/LeftToolRail';
 import { SequenceBar } from '@/components/sequence/SequenceBar';
 import { Viewport } from '@/components/viewport/Viewport';
+import { CompareViewport } from '@/components/tmol/CompareViewport';
 import { ToolPanelHost } from '@/components/panels/ToolPanelHost';
 import { ObjectPanel } from '@/components/object-panel/ObjectPanel';
 import { CommandBar } from '@/components/command/CommandBar';
@@ -87,6 +88,7 @@ export function App() {
           <SequenceBar />
           <div className="ms-app__stage">
             <Viewport />
+            <CompareViewport />
             <LeftToolRail />
             <ToolPanelHost />
           </div>

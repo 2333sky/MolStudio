@@ -11,6 +11,8 @@ export interface TmolWheelAction {
   label: string; // short sentence-case label, e.g. "Score"
   icon: LucideIcon; // lucide-react icon component
   disabled?: boolean;
+  /** What picking this wedge will submit, shown while it is hovered or focused. */
+  detail?: string;
 }
 
 export interface TmolWheelProps {
@@ -32,6 +34,10 @@ const WHEEL_SIZE = 240;
 const MIN_WHEEL_SIZE = 96;
 /** Keeps the disc (and its hairline ring) off the viewport edge. */
 const VIEWPORT_MARGIN = 8;
+/** Distance between the disc and the parameter preview below or above it. */
+const PREVIEW_GAP = 6;
+/** Room the preview may take; it flips above the disc when there is none below. */
+const PREVIEW_HEIGHT = 56;
 /** Exit transition budget; must match --ms-dur in TmolWheel.css. */
 const EXIT_MS = 160;
 
@@ -89,6 +95,7 @@ export function TmolWheel({
 }: TmolWheelProps): JSX.Element | null {
   const rootRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<WheelPhase>('entering');
+  const [previewId, setPreviewId] = useState<TmolWheelActionId | null>(null);
   const closingRef = useRef(false);
   const closeTimer = useRef<number | null>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -140,6 +147,7 @@ export function TmolWheel({
     clearCloseTimer();
     closingRef.current = false;
     setPhase('entering');
+    setPreviewId(null);
   }, [open, clearCloseTimer]);
 
   useEffect(() => {
@@ -234,8 +242,21 @@ export function TmolWheel({
 
   const { left, top, size } = placeWheel(x, y);
   const style = { left, top, '--ms-tmol-wheel-size': `${size}px` } as CSSProperties;
+  // The preview is a sibling of the disc, never inside a wedge or the centre
+  // button, so it can never change what either of them reads as.
+  const preview = actions.find((action) => action.id === previewId)?.detail ?? null;
+  const viewportHeight = window.innerHeight || size + VIEWPORT_MARGIN * 2;
+  const roomBelow = top + size + PREVIEW_GAP + PREVIEW_HEIGHT <= viewportHeight;
+  const previewStyle: CSSProperties = {
+    left,
+    top: roomBelow
+      ? top + size + PREVIEW_GAP
+      : Math.max(VIEWPORT_MARGIN, top - PREVIEW_GAP - PREVIEW_HEIGHT),
+    width: size,
+  };
 
   return createPortal(
+    <>
     <div
       ref={rootRef}
       className="ms-tmol-wheel"
@@ -259,6 +280,15 @@ export function TmolWheel({
             disabled={action.disabled}
             title={action.disabled ? 'Not available here' : undefined}
             onClick={() => handlePick(action)}
+            onPointerEnter={() => setPreviewId(action.id)}
+            onPointerLeave={() =>
+              setPreviewId((current) => (current === action.id ? null : current))
+            }
+            onFocus={() => {
+              hadFocus.current = true;
+              setPreviewId(action.id);
+            }}
+            onBlur={() => setPreviewId((current) => (current === action.id ? null : current))}
           >
             <span className="ms-tmol-wheel__body">
               <Icon size={16} className="ms-tmol-wheel__icon" aria-hidden="true" />
@@ -277,7 +307,18 @@ export function TmolWheel({
         <span className="ms-tmol-wheel__caption">{caption}</span>
         {subcaption ? <span className="ms-tmol-wheel__subcaption">{subcaption}</span> : null}
       </button>
-    </div>,
+    </div>
+    {preview ? (
+      <p
+        className="ms-tmol-wheel__preview"
+        role="status"
+        data-testid="tmol-wheel-preview"
+        style={previewStyle}
+      >
+        {preview}
+      </p>
+    ) : null}
+    </>,
     document.body,
   );
 }

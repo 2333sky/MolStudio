@@ -49,6 +49,9 @@ if proxy_path.exists() and "export function scoreProxy()" not in proxy_path.read
     raise SystemExit("Unmanaged molstudio-proxy.ts")
 with tempfile.TemporaryDirectory(dir=studio) as tmp:
     output = Path(tmp) / "molstudio"
+    for tool in ("vite", "esbuild"):
+        if not (studio / "node_modules/.bin" / tool).exists():
+            raise SystemExit(f"Run npm ci in MolStudio first: node_modules/.bin/{tool} is missing")
     subprocess.run(["node_modules/.bin/vite", "build", "--base", "/molstudio/",
                     "--outDir", str(output)], cwd=studio, check=True)
     subprocess.run(["node_modules/.bin/esbuild", "src/workspace.ts", "--format=esm", "--bundle",

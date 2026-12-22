@@ -27,18 +27,23 @@ async def main(require_gpu):
 
         caps = await call("tmol_capabilities")
         assert caps["ready"] and "tmol.score" in caps["operations"]
+        assert caps["protocol"] == "molstudio.compute/1", caps["protocol"]
         if require_gpu:
             assert all(w.get("gpu") and w["device"].startswith("cuda:") for w in caps["workers"])
         from uuid import uuid4
-        args = dict(pdb=(root / "gly.pdb").read_text(), request_id=uuid4().hex)
+        structure = (root / "gly.pdb").read_text()
+        args = dict(structure=structure, input_format="pdb", request_id=uuid4().hex)
         job = await call("tmol_score", **args)
         assert await call("tmol_score", **args) == job
         url = endpoint() + "/v1"
         auth = {"Authorization": "Bearer " + token()}
         conflict = httpx.post(url + "/jobs", headers={**auth, "Idempotency-Key": args["request_id"]},
-                              json=dict(operation="tmol.score", pdb=args["pdb"], seed=2))
-        assert conflict.status_code == 409
-        assert not httpx.post(url + "/inspect", headers=auth, json={"pdb": "invalid"}).json()["ok"]
+                              json=dict(operation="tmol.score", structure=structure,
+                                        input_format="pdb", seed=2))
+        assert conflict.status_code == 409, conflict.text
+        refused = httpx.post(url + "/inspect", headers=auth,
+                             json={"structure": "invalid", "input_format": "pdb"})
+        assert not refused.json()["ok"], refused.text
         for _ in range(130):
             status = await call("tmol_job_get", **job, wait_s=5)
             if status["state"] not in ("running", "queued"):

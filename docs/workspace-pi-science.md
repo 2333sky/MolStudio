@@ -101,6 +101,8 @@ npm run build
 (cd "$PI" && pnpm --filter frontend exec vitest run src/components/inspector/MoleculeView.test.tsx src/components/inspector/FilePreviewInspector.test.tsx)
 ```
 
+服务端 `test_mcp_http.py` 不需要 pi-science：它以两个独立子进程启动 API 与 MCP Streamable HTTP 网关，用 MCP SDK 的 Streamable HTTP 传输核对 10 个工具、协议标识、用户选区可读、旧 revision 409 不合并、Agent 任务可见与跨项目隔离。`npm test` 中的 `src/tests/unit/workspace-sync.test.ts` 覆盖共享视图同步循环（按读取 revision 写入、冲突后恢复服务端选区且不重发、Agent 完成的任务只 attach 一次）。
+
 启动 A、B、C。浏览器测试无需模型密钥或完整聊天服务。使用 Playwright 的 Chromium，或设置 CHROMIUM_PATH 指向兼容浏览器。脚本会在 pi-science/frontend 临时创建测试入口，结束后移除。建议使用独立测试检出并关闭其他热更新客户端。
 
 ```sh

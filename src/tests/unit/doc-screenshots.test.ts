@@ -27,8 +27,8 @@ const IMAGE_TOKEN = /[\w.][\w./*-]*(?:\{[^{}]*\})?[\w./*-]*\.(?:webp|png|jpe?g|g
 const NOT_REPO_ASSETS = new Map<string, string>([
   ['01..14-*.png', 'external capture set, copied into docs/screenshots/light-*.webp'],
   ['integrated-capture-2x.png', 'file name the Capture dialog downloads during e2e'],
-  ['docs/studio.png', 'upstream MolBridge file listed as excluded in docs/molbridge-migration.md, never a repo asset'],
   ['mol07-before/after-*.webp', 'prose shorthand for mol07-before-*.webp / mol07-after-*.webp'],
+  ['docs/studio.png', 'upstream MolBridge file listed as excluded in docs/molbridge-migration.md, never a repo asset'],
 ]);
 
 function expandBraces(token: string): string[] {
@@ -81,4 +81,3 @@ describe('documentation screenshot references', () => {
     expect([...NOT_REPO_ASSETS.keys()].filter((token) => !referenced.has(token))).toEqual([]);
   });
 });
-

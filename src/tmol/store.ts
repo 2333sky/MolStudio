@@ -14,7 +14,9 @@ import { readStoredBackendUrl, writeStoredBackendUrl } from './backend';
 import { DEFAULT_TMOL_SEED } from './params';
 import type {
   TmolCapabilities,
+  TmolCompareRequest,
   TmolInspectReport,
+  TmolJobPage,
   TmolJobProgress,
   TmolOutputFormat,
   TmolRevisionHistory,
@@ -23,6 +25,18 @@ import type {
 } from './types';
 
 const SETTINGS_KEY = 'molstudio.tmol.settings';
+
+/** Results kept per object, so two revisions of one object stay comparable. */
+export const TMOL_RESULT_LIMIT = 8;
+
+/** Key of one kept result; the revision number is the suffix after the last `#`. */
+export function resultKey(objectId: string, revision: number): string {
+  return `${objectId}#${revision}`;
+}
+
+function resultRevision(key: string): number {
+  return Number(key.slice(key.lastIndexOf('#') + 1));
+}
 
 export type TmolCapabilityState = 'idle' | 'checking' | 'ready' | 'error';
 
@@ -36,18 +50,19 @@ export interface TmolMutationDraft {
 
 interface PersistedSettings {
   settings: TmolSettings;
-  outputFormat: TmolOutputFormat;
+  /** '' means "follow the input format". */
+  outputFormat: TmolOutputFormat | '';
 }
 
 function readPersisted(): PersistedSettings {
-  const fallback: PersistedSettings = { settings: { seed: DEFAULT_TMOL_SEED }, outputFormat: 'pdb' };
+  const fallback: PersistedSettings = { settings: { seed: DEFAULT_TMOL_SEED }, outputFormat: '' };
   if (embedded || typeof localStorage === 'undefined') return fallback;
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
     const settings: TmolSettings = { ...fallback.settings, ...(parsed.settings ?? {}) };
-    const outputFormat = parsed.outputFormat === 'cif' ? 'cif' : 'pdb';
+    const outputFormat = parsed.outputFormat === 'cif' || parsed.outputFormat === 'pdb' ? parsed.outputFormat : '';
     return { settings, outputFormat };
   } catch {
     return fallback;
@@ -75,10 +90,16 @@ export interface TmolState {
   job: TmolJobProgress | null;
   revisions: Record<string, TmolRevisionHistory>;
   scores: Record<string, TmolScoreSnapshot>;
+  /** Results per object revision (`resultKey`), for comparing two revisions. */
+  results: Record<string, TmolScoreSnapshot>;
+  /** Second viewport request; null means no comparison is shown. */
+  compare: TmolCompareRequest | null;
+  /** Last page of the provider's job history the tool read. */
+  jobPage: TmolJobPage | null;
   /** Atom colours replaced by the last `tmol color` (null = there was none). */
   colorRestore: Record<string, Record<string, string | null>>;
   settings: TmolSettings;
-  outputFormat: TmolOutputFormat;
+  outputFormat: TmolOutputFormat | '';
   /** Residue handed over by the radial wheel for a mutation. */
   mutationDraft: TmolMutationDraft | null;
   error: string | null;
@@ -90,9 +111,12 @@ export interface TmolState {
   setJob(job: TmolJobProgress | null): void;
   setRevisions(objectId: string, history: TmolRevisionHistory | null): void;
   setScores(objectId: string, snapshot: TmolScoreSnapshot | null): void;
+  setResult(objectId: string, revision: number, snapshot: TmolScoreSnapshot | null): void;
+  setCompare(request: TmolCompareRequest | null): void;
+  setJobPage(page: TmolJobPage | null): void;
   setColorRestore(objectId: string, previous: Record<string, string | null> | null): void;
   setSettings(patch: Partial<TmolSettings>): void;
-  setOutputFormat(format: TmolOutputFormat): void;
+  setOutputFormat(format: TmolOutputFormat | ''): void;
   setMutationDraft(draft: TmolMutationDraft | null): void;
   setError(message: string | null): void;
   reset(): void;
@@ -112,6 +136,9 @@ export const useTmolStore = create<TmolState>((set, get) => ({
   job: null,
   revisions: {},
   scores: {},
+  results: {},
+  compare: null,
+  jobPage: null,
   colorRestore: {},
   settings: initial.settings,
   outputFormat: initial.outputFormat,
@@ -165,6 +192,34 @@ export const useTmolStore = create<TmolState>((set, get) => ({
     set({ scores });
   },
 
+  setResult(objectId, revision, snapshot) {
+    const results = { ...get().results };
+    const key = resultKey(objectId, revision);
+    if (!snapshot) {
+      delete results[key];
+      set({ results });
+      return;
+    }
+    results[key] = snapshot;
+    // The oldest revisions go first, so memory stays bounded whatever the user
+    // does; a dropped result simply stops being comparable.
+    const own = Object.keys(results)
+      .filter((candidate) => candidate.slice(0, candidate.lastIndexOf('#')) === objectId)
+      .sort((left, right) => resultRevision(left) - resultRevision(right));
+    for (const stale of own.slice(0, Math.max(0, own.length - TMOL_RESULT_LIMIT))) {
+      delete results[stale];
+    }
+    set({ results });
+  },
+
+  setCompare(compare) {
+    set({ compare });
+  },
+
+  setJobPage(jobPage) {
+    set({ jobPage });
+  },
+
   setColorRestore(objectId, previous) {
     const colorRestore = { ...get().colorRestore };
     if (previous) colorRestore[objectId] = previous;
@@ -201,6 +256,9 @@ export const useTmolStore = create<TmolState>((set, get) => ({
       job: null,
       revisions: {},
       scores: {},
+      results: {},
+      compare: null,
+      jobPage: null,
       colorRestore: {},
       mutationDraft: null,
       error: null,
@@ -242,6 +300,9 @@ export function resetTmolStore(): void {
     job: null,
     revisions: {},
     scores: {},
+    results: {},
+    compare: null,
+    jobPage: null,
     colorRestore: {},
     mutationDraft: null,
     error: null,

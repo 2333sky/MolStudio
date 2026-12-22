@@ -1,0 +1,837 @@
+{
+  "cases": {
+    "1crn": {
+      "file": "fixtures/1crn.cif",
+      "input_format": "cif",
+      "per_residue": [
+        {
+          "chain": "A",
+          "resi": "1",
+          "resn": "THR",
+          "score": -1.733871
+        },
+        {
+          "chain": "A",
+          "resi": "2",
+          "resn": "THR",
+          "score": -0.530418
+        },
+        {
+          "chain": "A",
+          "resi": "3",
+          "resn": "CYS",
+          "score": -1.265301
+        },
+        {
+          "chain": "A",
+          "resi": "4",
+          "resn": "CYS",
+          "score": 0.752551
+        },
+        {
+          "chain": "A",
+          "resi": "5",
+          "resn": "PRO",
+          "score": -2.468811
+        },
+        {
+          "chain": "A",
+          "resi": "6",
+          "resn": "SER",
+          "score": -2.868156
+        },
+        {
+          "chain": "A",
+          "resi": "7",
+          "resn": "ILE",
+          "score": 2.481177
+        },
+        {
+          "chain": "A",
+          "resi": "8",
+          "resn": "VAL",
+          "score": 3.646643
+        },
+        {
+          "chain": "A",
+          "resi": "9",
+          "resn": "ALA",
+          "score": -1.445338
+        },
+        {
+          "chain": "A",
+          "resi": "10",
+          "resn": "ARG",
+          "score": -3.683059
+        },
+        {
+          "chain": "A",
+          "resi": "11",
+          "resn": "SER",
+          "score": -1.427373
+        },
+        {
+          "chain": "A",
+          "resi": "12",
+          "resn": "ASN",
+          "score": -1.651144
+        },
+        {
+          "chain": "A",
+          "resi": "13",
+          "resn": "PHE",
+          "score": -2.60642
+        },
+        {
+          "chain": "A",
+          "resi": "14",
+          "resn": "ASN",
+          "score": 0.232812
+        },
+        {
+          "chain": "A",
+          "resi": "15",
+          "resn": "VAL",
+          "score": 0.703269
+        },
+        {
+          "chain": "A",
+          "resi": "16",
+          "resn": "CYS",
+          "score": 1.359979
+        },
+        {
+          "chain": "A",
+          "resi": "17",
+          "resn": "ARG",
+          "score": -1.205865
+        },
+        {
+          "chain": "A",
+          "resi": "18",
+          "resn": "LEU",
+          "score": 6.595356
+        },
+        {
+          "chain": "A",
+          "resi": "19",
+          "resn": "PRO",
+          "score": 7.989003
+        },
+        {
+          "chain": "A",
+          "resi": "20",
+          "resn": "GLY",
+          "score": 0.130074
+        },
+        {
+          "chain": "A",
+          "resi": "21",
+          "resn": "THR",
+          "score": 3.196469
+        },
+        {
+          "chain": "A",
+          "resi": "22",
+          "resn": "PRO",
+          "score": -3.070877
+        },
+        {
+          "chain": "A",
+          "resi": "23",
+          "resn": "GLU",
+          "score": -1.983776
+        },
+        {
+          "chain": "A",
+          "resi": "24",
+          "resn": "ALA",
+          "score": 0.621812
+        },
+        {
+          "chain": "A",
+          "resi": "25",
+          "resn": "ILE",
+          "score": 5.827658
+        },
+        {
+          "chain": "A",
+          "resi": "26",
+          "resn": "CYS",
+          "score": -1.419286
+        },
+        {
+          "chain": "A",
+          "resi": "27",
+          "resn": "ALA",
+          "score": 0.102154
+        },
+        {
+          "chain": "A",
+          "resi": "28",
+          "resn": "THR",
+          "score": 2.535797
+        },
+        {
+          "chain": "A",
+          "resi": "29",
+          "resn": "TYR",
+          "score": 3.085542
+        },
+        {
+          "chain": "A",
+          "resi": "30",
+          "resn": "THR",
+          "score": -0.63337
+        },
+        {
+          "chain": "A",
+          "resi": "31",
+          "resn": "GLY",
+          "score": -0.820582
+        },
+        {
+          "chain": "A",
+          "resi": "32",
+          "resn": "CYS",
+          "score": -1.12402
+        },
+        {
+          "chain": "A",
+          "resi": "33",
+          "resn": "ILE",
+          "score": -3.30351
+        },
+        {
+          "chain": "A",
+          "resi": "34",
+          "resn": "ILE",
+          "score": -0.758339
+        },
+        {
+          "chain": "A",
+          "resi": "35",
+          "resn": "ILE",
+          "score": -0.279935
+        },
+        {
+          "chain": "A",
+          "resi": "36",
+          "resn": "PRO",
+          "score": 16.117973
+        },
+        {
+          "chain": "A",
+          "resi": "37",
+          "resn": "GLY",
+          "score": 1.863125
+        },
+        {
+          "chain": "A",
+          "resi": "38",
+          "resn": "ALA",
+          "score": 2.370842
+        },
+        {
+          "chain": "A",
+          "resi": "39",
+          "resn": "THR",
+          "score": 3.595117
+        },
+        {
+          "chain": "A",
+          "resi": "40",
+          "resn": "CYS",
+          "score": 4.298814
+        },
+        {
+          "chain": "A",
+          "resi": "41",
+          "resn": "PRO",
+          "score": -3.289883
+        },
+        {
+          "chain": "A",
+          "resi": "42",
+          "resn": "GLY",
+          "score": 1.851511
+        },
+        {
+          "chain": "A",
+          "resi": "43",
+          "resn": "ASP",
+          "score": 0.043152
+        },
+        {
+          "chain": "A",
+          "resi": "44",
+          "resn": "TYR",
+          "score": -1.447193
+        },
+        {
+          "chain": "A",
+          "resi": "45",
+          "resn": "ALA",
+          "score": 3.138156
+        },
+        {
+          "chain": "A",
+          "resi": "46",
+          "resn": "ASN",
+          "score": -2.357457
+        }
+      ],
+      "residues": 46,
+      "sha256": "23787562c427d7c1abe5420e86d5f1d0a6c7007dec1e8ce85645a6d69c32e8ba",
+      "terms": [
+        {
+          "name": "fa_ljatr",
+          "value": -229.291656
+        },
+        {
+          "name": "fa_ljrep",
+          "value": 27.16008
+        },
+        {
+          "name": "fa_lk",
+          "value": 176.819855
+        },
+        {
+          "name": "fa_elec",
+          "value": -73.847992
+        },
+        {
+          "name": "hbond",
+          "value": -36.079636
+        },
+        {
+          "name": "cart_lengths",
+          "value": 12.718435
+        },
+        {
+          "name": "cart_angles",
+          "value": 42.473629
+        },
+        {
+          "name": "cart_torsions",
+          "value": 3.77795
+        },
+        {
+          "name": "cart_impropers",
+          "value": 4.575575
+        },
+        {
+          "name": "cart_hxltorsions",
+          "value": 17.848843
+        },
+        {
+          "name": "disulfide",
+          "value": -3.923689
+        },
+        {
+          "name": "rama",
+          "value": 11.397151
+        },
+        {
+          "name": "omega",
+          "value": 2.907285
+        },
+        {
+          "name": "dunbrack_rot",
+          "value": 17.649498
+        },
+        {
+          "name": "dunbrack_rotdev",
+          "value": 37.755688
+        },
+        {
+          "name": "dunbrack_semirot",
+          "value": 20.836409
+        },
+        {
+          "name": "lk_ball_iso",
+          "value": -92.320297
+        },
+        {
+          "name": "lk_ball",
+          "value": 88.683121
+        },
+        {
+          "name": "lk_bridge",
+          "value": -0.127011
+        },
+        {
+          "name": "lk_bridge_uncpl",
+          "value": -0.884254
+        },
+        {
+          "name": "ref",
+          "value": 3.036027
+        },
+        {
+          "name": "gen_torsions",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion_well",
+          "value": 0.0
+        },
+        {
+          "name": "metal_coordination",
+          "value": 0.0
+        }
+      ],
+      "total_score": 31.164997
+    },
+    "frag": {
+      "file": "fixtures/frag.pdb",
+      "input_format": "pdb",
+      "per_residue": [
+        {
+          "chain": "A",
+          "resi": "1",
+          "resn": "PRO",
+          "score": -1.3721
+        },
+        {
+          "chain": "A",
+          "resi": "2",
+          "resn": "GLN",
+          "score": 2.552745
+        },
+        {
+          "chain": "A",
+          "resi": "3",
+          "resn": "ILE",
+          "score": 0.377763
+        },
+        {
+          "chain": "A",
+          "resi": "4",
+          "resn": "THR",
+          "score": 0.990539
+        },
+        {
+          "chain": "A",
+          "resi": "5",
+          "resn": "LEU",
+          "score": 2.260352
+        },
+        {
+          "chain": "A",
+          "resi": "6",
+          "resn": "TRP",
+          "score": 6.703012
+        },
+        {
+          "chain": "A",
+          "resi": "7",
+          "resn": "GLN",
+          "score": 4.856493
+        },
+        {
+          "chain": "A",
+          "resi": "8",
+          "resn": "ARG",
+          "score": 6.217372
+        },
+        {
+          "chain": "A",
+          "resi": "9",
+          "resn": "PRO",
+          "score": 1.174685
+        },
+        {
+          "chain": "A",
+          "resi": "10",
+          "resn": "LEU",
+          "score": 3.940937
+        },
+        {
+          "chain": "A",
+          "resi": "11",
+          "resn": "VAL",
+          "score": 0.604798
+        },
+        {
+          "chain": "A",
+          "resi": "12",
+          "resn": "THR",
+          "score": 3.747516
+        }
+      ],
+      "residues": 12,
+      "sha256": "ec9ec066536cd8ced56e9523b1d5dfa15004f3b048cc3852f77e01282b2bed72",
+      "terms": [
+        {
+          "name": "fa_ljatr",
+          "value": -27.400784
+        },
+        {
+          "name": "fa_ljrep",
+          "value": 3.353321
+        },
+        {
+          "name": "fa_lk",
+          "value": 17.216961
+        },
+        {
+          "name": "fa_elec",
+          "value": -1.396855
+        },
+        {
+          "name": "hbond",
+          "value": -1.171114
+        },
+        {
+          "name": "cart_lengths",
+          "value": 1.48459
+        },
+        {
+          "name": "cart_angles",
+          "value": 7.062672
+        },
+        {
+          "name": "cart_torsions",
+          "value": 1.129326
+        },
+        {
+          "name": "cart_impropers",
+          "value": 2.856484
+        },
+        {
+          "name": "cart_hxltorsions",
+          "value": 4.595923
+        },
+        {
+          "name": "disulfide",
+          "value": 0.0
+        },
+        {
+          "name": "rama",
+          "value": 2.578443
+        },
+        {
+          "name": "omega",
+          "value": 5.837067
+        },
+        {
+          "name": "dunbrack_rot",
+          "value": 6.361244
+        },
+        {
+          "name": "dunbrack_rotdev",
+          "value": 14.553854
+        },
+        {
+          "name": "dunbrack_semirot",
+          "value": 9.081932
+        },
+        {
+          "name": "lk_ball_iso",
+          "value": -9.200684
+        },
+        {
+          "name": "lk_ball",
+          "value": 4.024066
+        },
+        {
+          "name": "lk_bridge",
+          "value": -0.003037
+        },
+        {
+          "name": "lk_bridge_uncpl",
+          "value": -0.014833
+        },
+        {
+          "name": "ref",
+          "value": -8.894468
+        },
+        {
+          "name": "gen_torsions",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion_well",
+          "value": 0.0
+        },
+        {
+          "name": "metal_coordination",
+          "value": 0.0
+        }
+      ],
+      "total_score": 32.054115
+    },
+    "gly": {
+      "file": "gly.pdb",
+      "input_format": "pdb",
+      "per_residue": [
+        {
+          "chain": "A",
+          "resi": "1",
+          "resn": "GLY",
+          "score": 2.956141
+        },
+        {
+          "chain": "A",
+          "resi": "2",
+          "resn": "GLY",
+          "score": 2.982377
+        },
+        {
+          "chain": "A",
+          "resi": "3",
+          "resn": "GLY",
+          "score": 1.521762
+        }
+      ],
+      "residues": 3,
+      "sha256": "aaa9df190c7b86450587c1514a57b71e1151c3dea7e11704ead6db7932c3f83f",
+      "terms": [
+        {
+          "name": "fa_ljatr",
+          "value": -0.700425
+        },
+        {
+          "name": "fa_ljrep",
+          "value": 2.17942
+        },
+        {
+          "name": "fa_lk",
+          "value": 0.508463
+        },
+        {
+          "name": "fa_elec",
+          "value": 0.168956
+        },
+        {
+          "name": "hbond",
+          "value": 0.0
+        },
+        {
+          "name": "cart_lengths",
+          "value": 0.192389
+        },
+        {
+          "name": "cart_angles",
+          "value": 1.313881
+        },
+        {
+          "name": "cart_torsions",
+          "value": 0.0
+        },
+        {
+          "name": "cart_impropers",
+          "value": 0.000113
+        },
+        {
+          "name": "cart_hxltorsions",
+          "value": 0.0
+        },
+        {
+          "name": "disulfide",
+          "value": 0.0
+        },
+        {
+          "name": "rama",
+          "value": 0.343804
+        },
+        {
+          "name": "omega",
+          "value": 0.083165
+        },
+        {
+          "name": "dunbrack_rot",
+          "value": 0.0
+        },
+        {
+          "name": "dunbrack_rotdev",
+          "value": 0.0
+        },
+        {
+          "name": "dunbrack_semirot",
+          "value": 0.0
+        },
+        {
+          "name": "lk_ball_iso",
+          "value": -0.261886
+        },
+        {
+          "name": "lk_ball",
+          "value": 0.0
+        },
+        {
+          "name": "lk_bridge",
+          "value": -0.0
+        },
+        {
+          "name": "lk_bridge_uncpl",
+          "value": -0.0
+        },
+        {
+          "name": "ref",
+          "value": 3.6324
+        },
+        {
+          "name": "gen_torsions",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion_well",
+          "value": 0.0
+        },
+        {
+          "name": "metal_coordination",
+          "value": 0.0
+        }
+      ],
+      "total_score": 7.46028
+    },
+    "label_only": {
+      "file": "fixtures/label_only.cif",
+      "input_format": "cif",
+      "per_residue": [
+        {
+          "chain": "A",
+          "resi": "1",
+          "resn": "GLY",
+          "score": 4.253067
+        },
+        {
+          "chain": "A",
+          "resi": "2",
+          "resn": "ALA",
+          "score": 152.113193
+        }
+      ],
+      "residues": 2,
+      "sha256": "4f7ddf559422472e02d78073fa9f270a7a727248b784a11042b299e8ecd723ac",
+      "terms": [
+        {
+          "name": "fa_ljatr",
+          "value": -0.536121
+        },
+        {
+          "name": "fa_ljrep",
+          "value": 5.36432
+        },
+        {
+          "name": "fa_lk",
+          "value": 0.439445
+        },
+        {
+          "name": "fa_elec",
+          "value": -2.129797
+        },
+        {
+          "name": "hbond",
+          "value": 0.0
+        },
+        {
+          "name": "cart_lengths",
+          "value": 2.34389
+        },
+        {
+          "name": "cart_angles",
+          "value": 68.959602
+        },
+        {
+          "name": "cart_torsions",
+          "value": 0.087955
+        },
+        {
+          "name": "cart_impropers",
+          "value": 78.423889
+        },
+        {
+          "name": "cart_hxltorsions",
+          "value": 0.0
+        },
+        {
+          "name": "disulfide",
+          "value": 0.0
+        },
+        {
+          "name": "rama",
+          "value": 0.0
+        },
+        {
+          "name": "omega",
+          "value": 0.004045
+        },
+        {
+          "name": "dunbrack_rot",
+          "value": 0.0
+        },
+        {
+          "name": "dunbrack_rotdev",
+          "value": 0.0
+        },
+        {
+          "name": "dunbrack_semirot",
+          "value": 0.0
+        },
+        {
+          "name": "lk_ball_iso",
+          "value": -0.234245
+        },
+        {
+          "name": "lk_ball",
+          "value": 0.093892
+        },
+        {
+          "name": "lk_bridge",
+          "value": -0.0
+        },
+        {
+          "name": "lk_bridge_uncpl",
+          "value": -0.0
+        },
+        {
+          "name": "ref",
+          "value": 3.5494
+        },
+        {
+          "name": "gen_torsions",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion",
+          "value": 0.0
+        },
+        {
+          "name": "na_torsion_well",
+          "value": 0.0
+        },
+        {
+          "name": "metal_coordination",
+          "value": 0.0
+        }
+      ],
+      "total_score": 156.366272
+    }
+  },
+  "environment": {
+    "device": "cpu",
+    "generated_by": "services/tmol/upstream_reference.py",
+    "optimize_hydrogens": true,
+    "packer_seed": 1,
+    "score_function": "beta2016",
+    "seed": 1,
+    "tmol": "1.1.0",
+    "torch": "2.15.0+cpu"
+  },
+  "note": "Recorded from upstream TMol by upstream_reference.py, which does not import the engine. Regenerate when a fixture, TMol or PyTorch changes."
+}

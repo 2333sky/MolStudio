@@ -281,6 +281,13 @@
   color: var(--ms-accent-strong);
 }
 
+/* A linked table or chart is hovering this residue; it is not selected. */
+.ms-seq__residue.is-hovered {
+  outline: 1px solid var(--ms-accent-strong);
+  outline-offset: -1px;
+  color: var(--ms-text-1);
+}
+
 @media (max-width: 900px) {
   .ms-seq__title {
     display: none;
