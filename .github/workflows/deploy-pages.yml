@@ -1,0 +1,101 @@
+name: Deploy Demo (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      subdir:
+        description: 'Optional preview subdirectory (e.g. pr16). Leave empty to deploy to site root.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and publish to gh-pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Compute Pages base path
+        id: paths
+        env:
+          RAW_SUBDIR: ${{ inputs.subdir }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          SUBDIR="${RAW_SUBDIR#/}"
+          SUBDIR="${SUBDIR%/}"
+          if [ -n "$SUBDIR" ] && ! [[ "$SUBDIR" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid subdir '$SUBDIR': expected a single path segment ([A-Za-z0-9._-]+)." >&2
+            exit 1
+          fi
+          if [ -n "$SUBDIR" ]; then
+            BASE_PATH="/${REPO_NAME}/${SUBDIR}/"
+          else
+            BASE_PATH="/${REPO_NAME}/"
+          fi
+          echo "subdir=${SUBDIR}" >> "$GITHUB_OUTPUT"
+          echo "base_path=${BASE_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Build production bundle
+        run: npx vite build --base="${{ steps.paths.outputs.base_path }}"
+
+      - name: Publish to gh-pages
+        env:
+          SUBDIR: ${{ steps.paths.outputs.subdir }}
+          BASE_PATH: ${{ steps.paths.outputs.base_path }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          WT="$(mktemp -d)"
+          if git fetch origin gh-pages --depth=1; then
+            git worktree add -B gh-pages "$WT" FETCH_HEAD
+          else
+            git worktree add --orphan -b gh-pages "$WT"
+          fi
+
+          touch "$WT/.nojekyll"
+          if [ -n "$SUBDIR" ]; then
+            rm -rf "$WT/$SUBDIR"
+            mkdir -p "$WT/$SUBDIR"
+            cp -R dist/. "$WT/$SUBDIR/"
+            git -C "$WT" add .nojekyll "$SUBDIR"
+            MSG="deploy: ${SUBDIR} from ${SOURCE_SHA:0:7}"
+          else
+            # Update site root while preserving existing PR preview subdirectories.
+            rm -rf "$WT/assets" "$WT/index.html"
+            cp -R dist/. "$WT/"
+            git -C "$WT" add .nojekyll index.html assets
+            MSG="deploy: main (${SOURCE_SHA:0:7})"
+          fi
+
+          if git -C "$WT" diff --cached --quiet; then
+            echo "No changes to publish."
+          else
+            git -C "$WT" commit -m "$MSG"
+            git -C "$WT" push origin gh-pages
+          fi
+          git worktree remove --force "$WT"
+
+          URL="https://${{ github.repository_owner }}.github.io${BASE_PATH}"
+          echo "Deployed demo to ${URL}" >> "$GITHUB_STEP_SUMMARY"
