@@ -204,3 +204,8 @@ CI 状态以实际 workflow 运行记录为准；如需强制禁止红灯合并�
 | esbuild | 0.25.12 | MIT |
 
 传递依赖的版本锁定在 `package-lock.json`，许可见各包自身声明。`services/tmol` 中源自 MolBridge 的部分保留其 MIT 声明（`services/tmol/LICENSE.MolBridge`）。发布静态站点或二进制时请随分发保留相应许可文本。
+
+
+### GitHub Pages previews
+
+The production demo is https://2333sky.github.io/MolStudio/. After enabling **Settings → Pages → Source → GitHub Actions**, the Pages reconciliation workflow publishes the latest successful main push CI revision and eligible open same-repository PR previews at `/MolStudio/pr<number>/`. Preview builds use the PR head associated with successful CI; CI itself may test GitHub's synthetic merge commit. Fork PRs are excluded. A PR with a new, not-yet-approved head is omitted until CI succeeds. Closed and merged PR previews are removed on reconciliation. The workflow rebuilds the complete site and runs periodically as a recovery mechanism. Preview pages share the production origin; only trusted same-repository contributors should receive previews. Existing historical preview directories are not retained.
