@@ -1,4 +1,5 @@
 import { AtomSelection, addKeys, residueKeyOf } from '../domain/atoms';
+import { buildSpatialGrid, type SpatialGrid } from '../domain/spatialGrid';
 import type { DomainObject } from '../domain/state';
 
 export interface PocketOptions {
@@ -55,21 +56,30 @@ interface PointAtom {
   z: number;
 }
 
-/** Squared distance to the nearest point, plus that point (first one on a tie). */
-function nearestPoint(atom: PointAtom, points: PointAtom[]): { d2: number; point: PointAtom | null } {
+/**
+ * Nearest reference point within `cutoff` Å using Mol*'s `GridLookup3D`,
+ * preserving deterministic first-in-array tie-breaking.
+ */
+function nearestPointWithin(
+  atom: { x: number; y: number; z: number },
+  points: PointAtom[],
+  grid: SpatialGrid,
+  cutoff: number,
+): { d2: number; point: PointAtom | null } {
+  const limitSq = cutoff * cutoff + 1e-9;
+  const res = grid.find(atom.x, atom.y, atom.z, Math.sqrt(limitSq));
   let best = Infinity;
-  let bestPoint: PointAtom | null = null;
-  for (const p of points) {
-    const dx = atom.x - p.x;
-    const dy = atom.y - p.y;
-    const dz = atom.z - p.z;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 < best) {
+  let bestIdx = -1;
+  for (let k = 0; k < res.count; k++) {
+    const idx = res.indices[k]!;
+    const d2 = res.squaredDistances[k]!;
+    if (d2 > limitSq) continue;
+    if (d2 < best || (d2 === best && (bestIdx < 0 || idx < bestIdx))) {
       best = d2;
-      bestPoint = p;
+      bestIdx = idx;
     }
   }
-  return { d2: best, point: bestPoint };
+  return { d2: best, point: bestIdx >= 0 ? points[bestIdx]! : null };
 }
 
 /**
@@ -126,6 +136,7 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
       : candidateObjects.filter((o) => (reference.get(o.id)?.size ?? 0) > 0);
   const hasPolymer = searchedObjects.some((o) => o.atoms.some((a) => a.isPolymer));
   const allRefPoints = refPointAtoms.map(toPoint);
+  const allRefGrid = scope === 'all-objects' ? buildSpatialGrid(allRefPoints, Math.max(cutoff, 1)) : null;
   const refPointsByObject = new Map<string, PointAtom[]>();
   for (const ref of refPointAtoms) {
     const list = refPointsByObject.get(ref.obj.id);
@@ -146,12 +157,17 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     // atom of another object is a different atom and stays eligible.
     const refKeysForObj = reference.get(obj.id);
     const refPoints = scope === 'all-objects' ? allRefPoints : (refPointsByObject.get(obj.id) ?? []);
+    if (refPoints.length === 0) continue;
+    const refGrid =
+      scope === 'all-objects'
+        ? allRefGrid!
+        : buildSpatialGrid(refPoints, Math.max(cutoff, 1));
     for (const atom of obj.atoms) {
       if (refKeysForObj?.has(atom.key)) continue;
       if (hasPolymer && !atom.isPolymer) continue;
       if (options.heavyOnly && atom.isHydrogen) continue;
-      const { d2, point } = nearestPoint(atom, refPoints);
-      if (point && d2 <= cutoff * cutoff + 1e-9) {
+      const { d2, point } = nearestPointWithin(atom, refPoints, refGrid, cutoff);
+      if (point) {
         matched.push({ obj, atom, distance: Math.sqrt(d2), refObjectId: point.objectId, refKey: point.key });
       }
     }

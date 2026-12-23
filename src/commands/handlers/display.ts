@@ -1230,7 +1230,8 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
           return { ...atom, x: p[0], y: p[1], z: p[2] };
         })
       : obj.atoms;
-    const placements = computeHydrogens(frameAtoms, obj.bonds, filter);
+    const valenceHints = (await ctx.computeValenceHints?.(obj.id)) ?? undefined;
+    const placements = computeHydrogens(frameAtoms, obj.bonds, filter, valenceHints);
     if (placements.length === 0) continue;
     const appended = addHydrogensToSource(obj.format, obj.sourceText, placements);
     const parsed = await ctx.parseStructure({

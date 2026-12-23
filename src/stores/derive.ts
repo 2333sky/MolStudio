@@ -534,14 +534,26 @@ function overlaySegments(domain: DomainState, overlayId: string): ViewerOverlayS
     for (const row of result.rows) {
       let ligand: { objectId: string; key: string } | undefined;
       let protein: { objectId: string; key: string } | undefined;
-      for (const [objId, keys] of row.members) {
-        const obj = findObject(domain, objId);
-        if (!obj) continue;
-        for (const key of keys) {
-          const atom = obj.byKey.get(key);
-          if (!atom) continue;
-          if (atom.isOrganic && !ligand) ligand = { objectId: objId, key };
-          else if (atom.isPolymer && !protein) protein = { objectId: objId, key };
+      const ligandEnd = row.identity?.ends.find((end) => end.role === 'ligand');
+      const partnerEnd = row.identity?.ends.find((end) => end.role === 'partner');
+      if (ligandEnd && partnerEnd) {
+        const ligandObj = findObject(domain, ligandEnd.objectId);
+        const partnerObj = findObject(domain, partnerEnd.objectId);
+        if (ligandObj?.byKey.has(ligandEnd.key) && partnerObj?.byKey.has(partnerEnd.key)) {
+          ligand = { objectId: ligandEnd.objectId, key: ligandEnd.key };
+          protein = { objectId: partnerEnd.objectId, key: partnerEnd.key };
+        }
+      }
+      if (!ligand || !protein) {
+        for (const [objId, keys] of row.members) {
+          const obj = findObject(domain, objId);
+          if (!obj) continue;
+          for (const key of keys) {
+            const atom = obj.byKey.get(key);
+            if (!atom) continue;
+            if (atom.isOrganic && !ligand) ligand = { objectId: objId, key };
+            else if (atom.isPolymer && !protein) protein = { objectId: objId, key };
+          }
         }
       }
       if (ligand && protein) {
@@ -636,6 +648,7 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     ...(o.ligand ? { ligand: o.ligand } : {}),
     ...(o.cutoff !== undefined ? { cutoff: o.cutoff } : {}),
     ...(o.showLabels !== undefined ? { showLabels: o.showLabels } : {}),
+    ...(o.engine ? { engine: o.engine } : {}),
   }));
 
   // Mol* draws the interaction contacts itself, so the legend cannot read the

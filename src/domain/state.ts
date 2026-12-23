@@ -257,6 +257,8 @@ export interface OverlayInternal {
   cutoff?: number;
   /** Whether per-contact distance labels are drawn in the 3D scene. */
   showLabels?: boolean;
+  /** Which interactions engine produced this overlay (interactions only). */
+  engine?: 'native' | 'geometric';
 }
 
 export interface DomainCounters {
@@ -742,6 +744,7 @@ export function makeOverlay(
     ligand?: AtomSelection;
     cutoff?: number;
     showLabels?: boolean;
+    engine?: 'native' | 'geometric';
   },
 ): OverlayInternal {
   state.counters.overlay += 1;
@@ -756,6 +759,7 @@ export function makeOverlay(
     ...(input.ligand ? { ligand: input.ligand } : {}),
     ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
     ...(input.showLabels !== undefined ? { showLabels: input.showLabels } : {}),
+    ...(input.engine ? { engine: input.engine } : {}),
   };
   state.overlays = [...state.overlays, overlay];
   return overlay;

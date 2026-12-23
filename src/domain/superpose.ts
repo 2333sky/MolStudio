@@ -1,3 +1,4 @@
+import { SubstitutionMatrices } from 'molstar/lib/mol-model/sequence/alignment/substitution-matrix.js';
 import type { AtomRecord } from './atoms';
 import type { DomainObject } from './state';
 import {
@@ -43,6 +44,30 @@ export interface SuperposeMatchResult {
 
 const BACKBONE = ['N', 'CA', 'C', 'O'];
 
+const THREE_TO_ONE: Readonly<Record<string, string>> = {
+  ALA: 'A', ARG: 'R', ASN: 'N', ASP: 'D', CYS: 'C',
+  GLN: 'Q', GLU: 'E', GLY: 'G', HIS: 'H', ILE: 'I',
+  LEU: 'L', LYS: 'K', MET: 'M', PHE: 'F', PRO: 'P',
+  SER: 'S', THR: 'T', TRP: 'W', TYR: 'Y', VAL: 'V',
+  // Common protonation/modified protein variants mapped to canonical 1-letter codes.
+  MSE: 'M', HSD: 'H', HSE: 'H', HSP: 'H', HID: 'H', HIE: 'H', HIP: 'H',
+  CYX: 'C', ASH: 'D', GLH: 'E', SEC: 'U', PYL: 'O',
+};
+
+const BLOSUM62 = SubstitutionMatrices.blosum62;
+const GAP_OPEN = -11;
+const GAP_EXTEND = -1;
+
+function residuePairScore(resnA: string, resnB: string): number {
+  const cA = THREE_TO_ONE[resnA];
+  const cB = THREE_TO_ONE[resnB];
+  if (cA && cB) {
+    const score = BLOSUM62[cA]?.[cB];
+    if (score !== undefined) return score;
+  }
+  return resnA === resnB ? 5 : -3;
+}
+
 interface ResidueGroup {
   chain: string;
   resi: string;
@@ -77,83 +102,122 @@ function groupPolymerResidues(obj: DomainObject): Map<string, ResidueGroup[]> {
 }
 
 interface Alignment {
+  score: number;
   matches: number;
-  /** Explicit aligned residue-index pairs (a[i], b[j]); gap-free indexing is not assumed. */
+  /** Explicit aligned residue-index pairs (a[i], b[j]) with positive homology score. */
   residuePairs: { a: number; b: number }[];
 }
 
 /**
- * Semi-global Needleman-Wunsch on residue names: match=2, mismatch=-1, gap=-2,
- * with free leading/trailing gaps so a fragment aligns to the matching substring
- * of a longer chain. A strictly global alignment with uniform gap cost can
- * scatter a short fragment across repeated residue names (e.g. a 10-residue
- * ubiquitin fragment matched to VAL26/LYS48/GLY76) while keeping the same
- * number of matches, which produces a meaningless rigid fit.
+ * Semi-global Gotoh affine-gap alignment using Mol*'s `BLOSUM62` substitution
+ * matrix (gap open = -11, gap extend = -1, free leading/trailing gaps).
+ *
+ * Free terminal gaps ensure a short fragment aligns contiguously inside a
+ * longer chain without scattering across repeated residues, while BLOSUM62
+ * retains conservative homologous substitutions (e.g. LEU↔ILE, ASP↔GLU, PHE↔TYR)
+ * instead of discarding every non-identical residue.
  */
 function alignResidueNames(a: string[], b: string[]): Alignment {
   const m = a.length;
   const n = b.length;
-  const score: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
-  const trace: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
-  for (let i = 1; i <= m; i++) trace[i][0] = 1;
-  for (let j = 1; j <= n; j++) trace[0][j] = 2;
+  const NEG_INF = -1e9;
+  const M: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  const U: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(NEG_INF));
+  const L: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(NEG_INF));
+  // 0 = from M(i-1,j-1), 1 = from U(i-1,j-1), 2 = from L(i-1,j-1) for M;
+  // for U/L: 0 = opened from M, 1 = extended.
+  const traceM: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  const traceU: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  const traceL: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
-      const diag = score[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 2 : -1);
-      const up = score[i - 1][j] - 2;
-      const left = score[i][j - 1] - 2;
-      // Deterministic tie-break: diagonal > up > left.
-      if (diag >= up && diag >= left) {
-        score[i][j] = diag;
-        trace[i][j] = 0;
-      } else if (up >= left) {
-        score[i][j] = up;
-        trace[i][j] = 1;
+      const openU = M[i - 1][j] + GAP_OPEN;
+      const extU = U[i - 1][j] + GAP_EXTEND;
+      if (openU >= extU) {
+        U[i][j] = openU;
+        traceU[i][j] = 0;
       } else {
-        score[i][j] = left;
-        trace[i][j] = 2;
+        U[i][j] = extU;
+        traceU[i][j] = 1;
+      }
+
+      const openL = M[i][j - 1] + GAP_OPEN;
+      const extL = L[i][j - 1] + GAP_EXTEND;
+      if (openL >= extL) {
+        L[i][j] = openL;
+        traceL[i][j] = 0;
+      } else {
+        L[i][j] = extL;
+        traceL[i][j] = 1;
+      }
+
+      const sub = residuePairScore(a[i - 1]!, b[j - 1]!);
+      const fromM = M[i - 1][j - 1];
+      const fromU = U[i - 1][j - 1];
+      const fromL = L[i - 1][j - 1];
+      if (fromM >= fromU && fromM >= fromL) {
+        M[i][j] = fromM + sub;
+        traceM[i][j] = 0;
+      } else if (fromU >= fromL) {
+        M[i][j] = fromU + sub;
+        traceM[i][j] = 1;
+      } else {
+        M[i][j] = fromL + sub;
+        traceM[i][j] = 2;
       }
     }
   }
-  // The alignment ends at the end of either sequence; trailing gaps are free.
+
+  // Free trailing gaps: pick the best score along the bottom row or right column.
   let bestI = m;
   let bestJ = 0;
-  let bestScore = score[m][0];
-  for (let j = 1; j <= n; j++) {
-    if (score[m][j] > bestScore) {
-      bestScore = score[m][j];
-      bestI = m;
-      bestJ = j;
+  let bestMat: 0 | 1 | 2 = 0;
+  let bestScore = M[m][0];
+  const consider = (i: number, j: number) => {
+    const vals: [number, 0 | 1 | 2][] = [
+      [M[i][j], 0],
+      [U[i][j], 1],
+      [L[i][j], 2],
+    ];
+    for (const [val, mat] of vals) {
+      if (val > bestScore) {
+        bestScore = val;
+        bestI = i;
+        bestJ = j;
+        bestMat = mat;
+      }
     }
-  }
-  for (let i = 1; i < m; i++) {
-    if (score[i][n] > bestScore) {
-      bestScore = score[i][n];
-      bestI = i;
-      bestJ = n;
-    }
-  }
+  };
+  for (let j = 1; j <= n; j++) consider(m, j);
+  for (let i = 1; i < m; i++) consider(i, n);
+
   let i = bestI;
   let j = bestJ;
+  let mat: number = bestMat;
   let matches = 0;
   const residuePairs: { a: number; b: number }[] = [];
   while (i > 0 && j > 0) {
-    const dir = trace[i][j];
-    if (dir === 0) {
+    if (mat === 0) {
+      const prevMat = traceM[i][j];
       i--;
       j--;
-      if (a[i] === b[j]) {
+      const sub = residuePairScore(a[i]!, b[j]!);
+      if (a[i] === b[j] || sub > 0) {
         matches++;
         residuePairs.push({ a: i, b: j });
       }
-    } else if (dir === 1) {
+      mat = prevMat;
+    } else if (mat === 1) {
+      mat = traceU[i][j] === 0 ? 0 : 1;
       i--;
     } else {
+      mat = traceL[i][j] === 0 ? 0 : 2;
       j--;
     }
   }
   residuePairs.reverse();
-  return { matches, residuePairs };
+  return { score: bestScore, matches, residuePairs };
 }
 
 function fitNames(mode: FitAtomMode): string[] {
@@ -162,8 +226,9 @@ function fitNames(mode: FitAtomMode): string[] {
 
 /**
  * Resolve sequence-aligned atom pairs for two objects. Picks the chain pair
- * with the most residue-name matches (tie: highest score, then chain order);
- * within aligned residues, pairs backbone atoms (N, CA, C, O) or CA only.
+ * with the highest BLOSUM62 alignment score (tie: aligned residues, pair count,
+ * then chain order); within positively scored aligned residues, pairs backbone
+ * atoms (N, CA, C, O) or CA only.
  */
 export function matchSequencePairs(
   mobile: DomainObject,
@@ -178,7 +243,8 @@ export function matchSequencePairs(
     alignedResidues: number;
     rejected: number;
     chainPair: [string, string];
-    key: string;
+    score: number;
+    matches: number;
   } | null = null;
   let tied: [string, string][] = [];
 
@@ -188,14 +254,14 @@ export function matchSequencePairs(
         mResidues.map((r) => r.resn),
         rResidues.map((r) => r.resn),
       );
-      if (alignment.matches === 0) continue;
+      if (alignment.matches === 0 || alignment.score <= 0) continue;
       const pairs: DomainAtomPair[] = [];
       let alignedResidues = 0;
       let rejected = 0;
       for (const residuePair of alignment.residuePairs) {
         const mr = mResidues[residuePair.a];
         const rr = rResidues[residuePair.b];
-        if (!mr || !rr || mr.resn !== rr.resn) continue;
+        if (!mr || !rr) continue;
         alignedResidues++;
         for (const atomName of names) {
           const ma = mr.byName.get(atomName);
@@ -205,17 +271,26 @@ export function matchSequencePairs(
         }
       }
       if (pairs.length < 3) continue;
-      const key = `${String(alignment.matches).padStart(6, '0')}:${String(alignedResidues).padStart(6, '0')}`;
-      if (
-        !best ||
-        key > best.key ||
-        (key === best.key && pairs.length > best.pairs.length)
-      ) {
-        best = { pairs, alignedResidues, rejected, chainPair: [mChain, rChain], key };
+      const cmp = !best
+        ? 1
+        : alignment.score !== best.score
+          ? alignment.score - best.score
+          : alignment.matches !== best.matches
+            ? alignment.matches - best.matches
+            : pairs.length - best.pairs.length;
+      if (cmp > 0) {
+        best = {
+          pairs,
+          alignedResidues,
+          rejected,
+          chainPair: [mChain, rChain],
+          score: alignment.score,
+          matches: alignment.matches,
+        };
         tied = [];
       } else if (
-        key === best.key &&
-        pairs.length === best.pairs.length &&
+        cmp === 0 &&
+        best &&
         (mChain !== best.chainPair[0] || rChain !== best.chainPair[1])
       ) {
         // Identical score: the first chain pair still wins deterministically,

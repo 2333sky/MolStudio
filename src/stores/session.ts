@@ -26,7 +26,7 @@ import {
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
 import { APP_VERSION, MULTI_MODEL_WARNING, REP_COLOR_SETTINGS } from '../domain/constants';
-import { detectMmcifModelCount } from '../domain/mmcif';
+import { detectMmcifModelCountAsync } from '../domain/mmcif';
 import {
   mergePdbAnnotations,
   parsePdbStructureFallback,
@@ -1199,6 +1199,13 @@ export class StudioSession implements StudioApi {
         if (!v || !this.viewerReady || !v.describeInteractionThresholds) return null;
         return v.describeInteractionThresholds(cutoff);
       },
+      computeValenceHints: async (objectId) => {
+        const v = this.viewer;
+        if (!v || !this.viewerReady || !v.computeValenceHints) return null;
+        await this.requestViewerSync(state);
+        if (this.viewer !== v || !this.viewerReady || !v.computeValenceHints) return null;
+        return v.computeValenceHints(objectId);
+      },
       getCameraSnapshot: () => {
         if (!this.viewer || !this.viewerReady) return null;
         try {
@@ -1302,7 +1309,7 @@ export class StudioSession implements StudioApi {
     const hasLigand = table.atoms.some((atom) => atom.isOrganic);
     const hasPlddt = /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000));
     const warnings: string[] = [];
-    if (detectMmcifModelCount(params.sourceText) > 1) warnings.push(MULTI_MODEL_WARNING);
+    if ((await detectMmcifModelCountAsync(params.sourceText)) > 1) warnings.push(MULTI_MODEL_WARNING);
     return createDomainObject({
       id: params.objectId,
       name: params.name,

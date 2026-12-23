@@ -69,12 +69,20 @@ export interface RawAtom {
 export interface RawBond {
   a: number;
   b: number;
+  /** Formal bond order from Mol* (1, 2, 3, ...), when available. */
+  order?: number;
+  /** True when Mol* flagged this bond as aromatic (`BondType.Flag.Aromatic`). */
+  aromatic?: boolean;
 }
 
 /** Runtime-only covalent bond between two finalized atom keys of one object. */
 export interface AtomBond {
   a: string;
   b: string;
+  /** Formal bond order from Mol* (1, 2, 3, ...), when available. */
+  order?: number;
+  /** True when Mol* flagged this bond as aromatic (`BondType.Flag.Aromatic`). */
+  aromatic?: boolean;
 }
 
 export interface AtomTable {
@@ -204,7 +212,13 @@ export function finalizeAtoms(
     const id = `${a}\u0000${z}`;
     if (bondSeen.has(id)) continue;
     bondSeen.add(id);
-    bonds.push({ a, b: z });
+    const rb = b as RawBond;
+    bonds.push({
+      a,
+      b: z,
+      ...(typeof rb.order === 'number' && rb.order > 0 ? { order: rb.order } : {}),
+      ...(rb.aromatic ? { aromatic: true } : {}),
+    });
   }
   bonds.sort((x, y) => (x.a < y.a ? -1 : x.a > y.a ? 1 : x.b < y.b ? -1 : x.b > y.b ? 1 : 0));
   return { atoms, byKey, chains, residueCount: residueSet.size, bonds };

@@ -82,6 +82,10 @@ export interface CommandContext {
   describeInteractionThresholds?(
     cutoff: number,
   ): import('../engine/types').ViewerInteractionThreshold[] | null;
+  /** Per-atom chemical valence hints from Mol*'s ValenceModelProvider (null without a viewer). */
+  computeValenceHints?(
+    objectId: string,
+  ): Promise<Map<string, import('../tools/hydrogens').AtomValenceHint> | null>;
   /** Current Mol* camera snapshot (null when no viewer is mounted). */
   getCameraSnapshot(): unknown | null;
   /** Restore a Mol* camera snapshot (no-op without a viewer). */

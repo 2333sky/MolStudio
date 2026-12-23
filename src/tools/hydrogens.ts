@@ -235,26 +235,42 @@ function hydrogenNames(parent: AtomRecord, k: number, terminal: boolean, used: S
   return out;
 }
 
+/** Per-atom chemical valence metadata produced by Mol*'s `ValenceModelProvider`. */
+export interface AtomValenceHint {
+  /** Number of implicit hydrogens to add (`ValenceModel.implicitH`). */
+  implicitH: number;
+  /** Formal charge assigned by Mol*'s valence model (`ValenceModel.charge`). */
+  charge: number;
+  /** Ideal hybridization geometry mapped from Mol*'s `AtomGeometry`. */
+  idealGeometry?: 'linear' | 'trigonal' | 'tetrahedral';
+}
+
 /**
  * Compute hydrogen placements for an object's atoms (coordinates may already
  * be transformed into any frame; placements come back in the same frame).
+ *
+ * Uses Mol*'s formal bond orders and aromaticity flags when present on `bonds`
+ * (falling back to distance-estimated bond orders otherwise). When
+ * `valenceHints` from Mol*'s `ValenceModelProvider` are supplied, non-polymer
+ * ligands reuse Mol*'s chemical `implicitH` and `idealGeometry` directly.
  * When `filter` is given only those heavy atoms are protonated.
  */
 export function computeHydrogens(
   atoms: ReadonlyArray<AtomRecord>,
   bonds: ReadonlyArray<AtomBond>,
   filter?: ReadonlySet<string>,
+  valenceHints?: ReadonlyMap<string, AtomValenceHint>,
 ): HydrogenPlacement[] {
   const byKey = new Map(atoms.map((a) => [a.key, a]));
-  const neighbors = new Map<string, AtomRecord[]>();
+  const neighbors = new Map<string, { atom: AtomRecord; order?: number; aromatic?: boolean }[]>();
   for (const bond of bonds) {
     const a = byKey.get(bond.a);
     const b = byKey.get(bond.b);
     if (!a || !b) continue;
     if (!neighbors.has(a.key)) neighbors.set(a.key, []);
     if (!neighbors.has(b.key)) neighbors.set(b.key, []);
-    neighbors.get(a.key)!.push(b);
-    neighbors.get(b.key)!.push(a);
+    neighbors.get(a.key)!.push({ atom: b, order: bond.order, aromatic: bond.aromatic });
+    neighbors.get(b.key)!.push({ atom: a, order: bond.order, aromatic: bond.aromatic });
   }
   const residueNames = new Map<string, Set<string>>();
   for (const a of atoms) {
@@ -269,12 +285,17 @@ export function computeHydrogens(
     const elem = atom.elem.toUpperCase();
     if (!(elem in VALENCE)) continue; // metals / P / halogens: skip
     const all = neighbors.get(atom.key) ?? [];
-    const heavy = all.filter(isHeavy);
+    const heavyEntries = all.filter((entry) => isHeavy(entry.atom));
+    const heavy = heavyEntries.map((entry) => entry.atom);
     const existingH = all.length - heavy.length;
-    const orders = heavy.map((n) => bondOrder(atom, n));
+    const orders = heavyEntries.map((entry) =>
+      entry.aromatic ? 1.5 : entry.order !== undefined && entry.order > 0 ? entry.order : bondOrder(atom, entry.atom),
+    );
 
+    const hint = valenceHints?.get(atom.key);
     let k = 0;
     let terminal = false;
+    let usedValenceHint = false;
     const template = atom.isPolymer ? AA_TEMPLATE[atom.resn] : undefined;
     if (template && atom.name in template) {
       let valence = VALENCE[elem];
@@ -290,16 +311,22 @@ export function computeHydrogens(
       k = Math.min(target, Math.max(0, valence - heavy.length));
     } else if (atom.isSolvent && SOLVENT_RESN.has(atom.resn) && elem === 'O') {
       k = Math.max(0, 2 - heavy.length);
+    } else if (!atom.isPolymer && hint && hint.implicitH >= 0) {
+      // Mol*'s ValenceModel already accounts for existing explicit H and formal charge.
+      k = Math.max(0, Math.min(4, hint.implicitH));
+      usedValenceHint = true;
     } else if (!atom.isPolymer) {
       const orderSum = orders.reduce((s, o) => s + o, 0);
       k = Math.max(0, VALENCE[elem] - Math.round(orderSum));
     } else {
       continue; // non-standard polymer atom without a template
     }
-    k = Math.max(0, Math.min(4, k - existingH));
+    if (!usedValenceHint) {
+      k = Math.max(0, Math.min(4, k - existingH));
+    }
     if (k === 0) continue;
 
-    const geometry = geometryOf(orders, heavy.length + k);
+    const geometry = (usedValenceHint && hint?.idealGeometry) || geometryOf(orders, heavy.length + k);
     const waterAngle = atom.isSolvent && heavy.length === 0;
     const dirs = hydrogenDirections(heavy.map((n) => unit(sub(pos(n), pos(atom)))), k, geometry, waterAngle);
     const length = H_LENGTH[elem];

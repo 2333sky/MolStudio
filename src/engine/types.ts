@@ -83,6 +83,8 @@ export interface ViewerProjectionOverlay {
   ligand?: Map<string, Set<string>>;
   cutoff?: number;
   showLabels?: boolean;
+  /** Which engine produced this interactions overlay; defaults to native for legacy overlays. */
+  engine?: 'native' | 'geometric';
 }
 
 export interface ViewerProjection {
@@ -253,6 +255,13 @@ export interface ViewerPort {
    * has no native interaction stack.
    */
   describeInteractionThresholds?(cutoff: number): ViewerInteractionThreshold[];
+  /**
+   * Per-atom chemical valence hints (`implicitH`, `charge`, `idealGeometry`)
+   * computed by Mol*'s `ValenceModelProvider` for one loaded object.
+   */
+  computeValenceHints?(
+    objectId: string,
+  ): Promise<Map<string, import('../tools/hydrogens').AtomValenceHint> | null>;
 
   pickAtomAt(cssX: number, cssY: number): ViewerAtomHit | undefined;
   findAtom(request: ViewerFindAtomRequest): ViewerFoundAtom | undefined;
