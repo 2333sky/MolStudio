@@ -25,7 +25,13 @@ import {
   type AtomSelection,
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
-import { APP_VERSION, MULTI_MODEL_WARNING, REP_COLOR_SETTINGS } from '../domain/constants';
+import {
+  APP_VERSION,
+  DEFAULT_FOCUS_INTERACTION_TYPES,
+  MULTI_MODEL_WARNING,
+  REP_COLOR_SETTINGS,
+  normalizeFocusInteractionTypes,
+} from '../domain/constants';
 import { detectMmcifModelCountAsync } from '../domain/mmcif';
 import {
   mergePdbAnnotations,
@@ -201,6 +207,7 @@ const DEFAULT_PROFILE: InteractionProfile = {
   // Opt-in: the CA magnet snap + sidechain X-ray peek replace the atom the user
   // actually points at, so a measurement pick is never the clicked atom.
   enableXRayMeasurePeek: false,
+  focusInteractionTypes: [...DEFAULT_FOCUS_INTERACTION_TYPES],
 };
 
 interface UndoEntry {
@@ -273,24 +280,34 @@ function isDrawerTab(value: unknown): value is DrawerTab {
 }
 
 function sanitizeProfile(raw: unknown): InteractionProfile {
-  const profile: InteractionProfile = { ...DEFAULT_PROFILE };
+  const profile: InteractionProfile = {
+    ...DEFAULT_PROFILE,
+    focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes],
+  };
   if (!raw || typeof raw !== 'object') return profile;
   const rec = raw as Record<string, unknown>;
   if (rec.mousePreset === 'modern' || rec.mousePreset === 'pymol') profile.mousePreset = rec.mousePreset;
   if (typeof rec.autoExpandDrawerOnCliUse === 'boolean') profile.autoExpandDrawerOnCliUse = rec.autoExpandDrawerOnCliUse;
   if (typeof rec.showGhostCommandEcho === 'boolean') profile.showGhostCommandEcho = rec.showGhostCommandEcho;
   if (typeof rec.enableXRayMeasurePeek === 'boolean') profile.enableXRayMeasurePeek = rec.enableXRayMeasurePeek;
+  if (Array.isArray(rec.focusInteractionTypes)) {
+    profile.focusInteractionTypes = normalizeFocusInteractionTypes(rec.focusInteractionTypes);
+  }
   return profile;
 }
 
 function loadStoredProfile(): InteractionProfile {
   try {
-    if (typeof localStorage === 'undefined') return { ...DEFAULT_PROFILE };
+    if (typeof localStorage === 'undefined') {
+      return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
+    }
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_PROFILE };
+    if (!raw) {
+      return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
+    }
     return sanitizeProfile(JSON.parse(raw));
   } catch {
-    return { ...DEFAULT_PROFILE };
+    return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
   }
 }
 
@@ -1637,6 +1654,7 @@ export class StudioSession implements StudioApi {
     if (!v) return;
     try {
       v.setMousePreset(this.profile.mousePreset);
+      v.setFocusInteractionTypes?.(this.profile.focusInteractionTypes);
       v.setPointerIntent(this.pointerIntent());
     } catch (error) {
       this.reportViewerError(errorMessage(error));
@@ -3089,8 +3107,12 @@ export class StudioSession implements StudioApi {
   }
 
   setProfile(patch: Partial<InteractionProfile>): void {
-    const next: InteractionProfile = { ...this.profile };
+    const next: InteractionProfile = {
+      ...this.profile,
+      focusInteractionTypes: [...this.profile.focusInteractionTypes],
+    };
     let presetChanged = false;
+    let focusTypesChanged = false;
     if (patch.mousePreset === 'modern' || patch.mousePreset === 'pymol') {
       if (next.mousePreset !== patch.mousePreset) {
         this.commitPendingPyMolClick();
@@ -3107,11 +3129,28 @@ export class StudioSession implements StudioApi {
     if (typeof patch.enableXRayMeasurePeek === 'boolean') {
       next.enableXRayMeasurePeek = patch.enableXRayMeasurePeek;
     }
+    if (Array.isArray(patch.focusInteractionTypes)) {
+      const normalized = normalizeFocusInteractionTypes(patch.focusInteractionTypes);
+      if (
+        normalized.length !== next.focusInteractionTypes.length ||
+        normalized.some((t, i) => t !== next.focusInteractionTypes[i])
+      ) {
+        focusTypesChanged = true;
+      }
+      next.focusInteractionTypes = normalized;
+    }
     this.profile = next;
     persistProfile(next);
     if (presetChanged && this.viewer) {
       try {
         this.viewer.setMousePreset(next.mousePreset);
+      } catch (error) {
+        this.reportViewerError(errorMessage(error));
+      }
+    }
+    if (focusTypesChanged && this.viewer) {
+      try {
+        this.viewer.setFocusInteractionTypes?.(next.focusInteractionTypes);
       } catch (error) {
         this.reportViewerError(errorMessage(error));
       }

@@ -1,4 +1,9 @@
-import { APP_VERSION, clampStickRadius } from '../domain/constants';
+import {
+  APP_VERSION,
+  DEFAULT_FOCUS_INTERACTION_TYPES,
+  clampStickRadius,
+  normalizeFocusInteractionTypes,
+} from '../domain/constants';
 import { normalizeBackgroundSetting } from '../domain/lighting';
 import { DEFAULT_CLIPPING, normalizeClipping } from '../domain/clipping';
 import {
@@ -641,6 +646,9 @@ export function parseProjectJson(text: string): ProjectFile {
     autoExpandDrawerOnCliUse: profileRaw.autoExpandDrawerOnCliUse !== false,
     showGhostCommandEcho: profileRaw.showGhostCommandEcho !== false,
     enableXRayMeasurePeek: profileRaw.enableXRayMeasurePeek !== false,
+    focusInteractionTypes: Array.isArray(profileRaw.focusInteractionTypes)
+      ? normalizeFocusInteractionTypes(profileRaw.focusInteractionTypes)
+      : [...DEFAULT_FOCUS_INTERACTION_TYPES],
   };
   const selections: ProjectSelectionData[] = requireArray(raw, 'selections', 'project').map((entry, idx) => {
     const where = `project.selections[${idx}]`;

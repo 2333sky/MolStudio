@@ -1,4 +1,4 @@
-import type { LightingPreset, RepKind } from './types';
+import type { FocusInteractionType, LightingPreset, RepKind } from './types';
 
 export interface ColorSwatch {
   name: string;
@@ -297,6 +297,64 @@ export const MOUSE_PRESET_LABEL: Record<'modern' | 'pymol', string> = {
   modern: 'Modern',
   pymol: 'PyMOL Classic',
 };
+
+/** Ordered Mol* non-covalent interaction providers available for click-to-focus. */
+export const FOCUS_INTERACTION_TYPES: readonly FocusInteractionType[] = [
+  'hydrogen-bonds',
+  'hydrophobic',
+  'halogen-bonds',
+  'ionic',
+  'metal-coordination',
+  'cation-pi',
+  'pi-stacking',
+  'weak-hydrogen-bonds',
+];
+
+/** Mol* 5.0 built-in defaults (`ContactProviderParams`). */
+export const DEFAULT_FOCUS_INTERACTION_TYPES: readonly FocusInteractionType[] = [
+  'hydrogen-bonds',
+  'halogen-bonds',
+  'metal-coordination',
+  'cation-pi',
+  'pi-stacking',
+];
+
+const FOCUS_INTERACTION_TYPE_SET: ReadonlySet<string> = new Set(FOCUS_INTERACTION_TYPES);
+
+/** Maps each Mol* provider key to its `interactionTypeLabel()` display name. */
+export const FOCUS_INTERACTION_LABEL: Record<FocusInteractionType, string> = {
+  'hydrogen-bonds': 'Hydrogen Bond',
+  hydrophobic: 'Hydrophobic Contact',
+  'halogen-bonds': 'Halogen Bond',
+  ionic: 'Ionic Interaction',
+  'metal-coordination': 'Metal Coordination',
+  'cation-pi': 'Cation-Pi Interaction',
+  'pi-stacking': 'Pi Stacking',
+  'weak-hydrogen-bonds': 'Weak Hydrogen Bond',
+};
+
+/** Short chemical/cutoff hint shown in the focus interactions selector. */
+export const FOCUS_INTERACTION_DETAIL: Record<FocusInteractionType, string> = {
+  'hydrogen-bonds': 'D–H···A (≤ 3.5 Å)',
+  hydrophobic: 'Non-polar C/F (≤ 4.0 Å)',
+  'halogen-bonds': 'C–X···O/N/S (≤ 4.0 Å)',
+  ionic: 'Salt bridges (≤ 5.0 Å)',
+  'metal-coordination': 'Metal–ligand (≤ 3.0 Å)',
+  'cation-pi': 'Cation–aromatic (≤ 6.0 Å)',
+  'pi-stacking': 'Aromatic rings (≤ 5.5 Å)',
+  'weak-hydrogen-bonds': 'C–H···O/N (≤ 3.5 Å)',
+};
+
+/** Deduplicates and orders focus interaction keys in canonical UI order. */
+export function normalizeFocusInteractionTypes(input: readonly unknown[]): FocusInteractionType[] {
+  const present = new Set<string>();
+  for (const item of input) {
+    if (typeof item === 'string' && FOCUS_INTERACTION_TYPE_SET.has(item)) {
+      present.add(item);
+    }
+  }
+  return FOCUS_INTERACTION_TYPES.filter((key) => present.has(key));
+}
 
 export const APP_VERSION = '0.1.0';
 

@@ -7,11 +7,19 @@ import {
   Magnet,
   Maximize2,
   Mouse,
+  Waypoints,
   X,
 } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
-import { MOUSE_PRESET_LABEL } from '@/domain/constants';
-import type { MeasurementKind, MousePreset } from '@/domain/types';
+import {
+  DEFAULT_FOCUS_INTERACTION_TYPES,
+  FOCUS_INTERACTION_DETAIL,
+  FOCUS_INTERACTION_LABEL,
+  FOCUS_INTERACTION_TYPES,
+  MOUSE_PRESET_LABEL,
+} from '@/domain/constants';
+import type { FocusInteractionType, MeasurementKind, MousePreset } from '@/domain/types';
+import { INTERACTION_TYPE_SHORT, interactionColor } from '@/app/interactionColors';
 import { useUiStore } from '@/app/uiStore';
 import { classNames, formatPercent, HEX_COLOR_RE, normalizeBackground } from '@/app/format';
 import { safeCall } from '@/app/actions';
@@ -79,6 +87,7 @@ export function Viewport() {
 
   const [mountError, setMountError] = useState<string | null>(null);
   const [mouseAnchor, setMouseAnchor] = useState<HTMLElement | null>(null);
+  const [focusNciAnchor, setFocusNciAnchor] = useState<HTMLElement | null>(null);
   const [fetchPending, setFetchPending] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const mouseCloseRef = useRef<(() => void) | null>(null);
@@ -305,33 +314,152 @@ export function Viewport() {
 
       <InteractionLegend />
 
-      <div className="ms-viewport__controls" role="group" aria-label="View controls">
-        <button
-          type="button"
-          className={classNames('ms-vp-btn', mouseAnchor && 'is-open')}
-          aria-haspopup="menu"
-          aria-expanded={Boolean(mouseAnchor)}
-          aria-label={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
-          title={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
-          data-testid="mouse-preset"
-          onClick={(event) => {
-            const button = event.currentTarget;
-            setMouseAnchor((anchor) => (anchor ? null : button));
-          }}
-        >
-          <Mouse size={16} />
-        </button>
-        <button
-          type="button"
-          className="ms-vp-btn"
-          disabled={objects.length === 0}
-          title={objects.length === 0 ? 'No structure to fit' : 'Fit all in view'}
-          aria-label="Fit all in view"
-          onClick={handleFit}
-        >
-          <Maximize2 size={16} />
-        </button>
-      </div>
+      {(() => {
+        const enabledFocusTypes: readonly FocusInteractionType[] =
+          profile.focusInteractionTypes ?? DEFAULT_FOCUS_INTERACTION_TYPES;
+        const enabledSet = new Set<FocusInteractionType>(enabledFocusTypes);
+        const allEnabled = enabledSet.size === FOCUS_INTERACTION_TYPES.length;
+        const noneEnabled = enabledSet.size === 0;
+        const isDefault =
+          enabledSet.size === DEFAULT_FOCUS_INTERACTION_TYPES.length &&
+          DEFAULT_FOCUS_INTERACTION_TYPES.every((key) => enabledSet.has(key));
+        const toggleFocusType = (key: FocusInteractionType) => {
+          const next = enabledSet.has(key)
+            ? FOCUS_INTERACTION_TYPES.filter((item) => item !== key && enabledSet.has(item))
+            : FOCUS_INTERACTION_TYPES.filter((item) => item === key || enabledSet.has(item));
+          studioApi.setProfile({ focusInteractionTypes: next });
+        };
+
+        return (
+          <>
+            <div className="ms-viewport__controls" role="group" aria-label="View controls">
+              <button
+                type="button"
+                className={classNames('ms-vp-btn', focusNciAnchor && 'is-open')}
+                aria-haspopup="menu"
+                aria-expanded={Boolean(focusNciAnchor)}
+                aria-label={`Focus interactions (${enabledSet.size}/${FOCUS_INTERACTION_TYPES.length})`}
+                title={`Focus interactions (${enabledSet.size}/${FOCUS_INTERACTION_TYPES.length})`}
+                data-testid="focus-interactions"
+                onClick={(event) => {
+                  const button = event.currentTarget;
+                  setMouseAnchor(null);
+                  setFocusNciAnchor((anchor) => (anchor ? null : button));
+                }}
+              >
+                <Waypoints size={16} />
+              </button>
+              <button
+                type="button"
+                className={classNames('ms-vp-btn', mouseAnchor && 'is-open')}
+                aria-haspopup="menu"
+                aria-expanded={Boolean(mouseAnchor)}
+                aria-label={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
+                title={`Mouse preset: ${MOUSE_PRESET_LABEL[profile.mousePreset]}`}
+                data-testid="mouse-preset"
+                onClick={(event) => {
+                  const button = event.currentTarget;
+                  setFocusNciAnchor(null);
+                  setMouseAnchor((anchor) => (anchor ? null : button));
+                }}
+              >
+                <Mouse size={16} />
+              </button>
+              <button
+                type="button"
+                className="ms-vp-btn"
+                disabled={objects.length === 0}
+                title={objects.length === 0 ? 'No structure to fit' : 'Fit all in view'}
+                aria-label="Fit all in view"
+                onClick={handleFit}
+              >
+                <Maximize2 size={16} />
+              </button>
+            </div>
+
+            {focusNciAnchor ? (
+              <Popover
+                anchor={focusNciAnchor}
+                onClose={() => setFocusNciAnchor(null)}
+                placement="top-end"
+                role="menu"
+                ariaLabel="Focus interactions"
+                width={276}
+                className="ms-popover--flush"
+              >
+                <div className="ms-nci-menu__header">
+                  <div className="ms-menu__heading">Focus interactions</div>
+                  <div className="ms-nci-menu__actions">
+                    <button
+                      type="button"
+                      className="ms-nci-menu__action"
+                      disabled={allEnabled}
+                      onClick={() =>
+                        studioApi.setProfile({ focusInteractionTypes: [...FOCUS_INTERACTION_TYPES] })
+                      }
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      className="ms-nci-menu__action"
+                      disabled={isDefault}
+                      onClick={() =>
+                        studioApi.setProfile({
+                          focusInteractionTypes: [...DEFAULT_FOCUS_INTERACTION_TYPES],
+                        })
+                      }
+                    >
+                      Default
+                    </button>
+                    <button
+                      type="button"
+                      className="ms-nci-menu__action"
+                      disabled={noneEnabled}
+                      onClick={() => studioApi.setProfile({ focusInteractionTypes: [] })}
+                    >
+                      None
+                    </button>
+                  </div>
+                </div>
+                <div className="ms-menu">
+                  {FOCUS_INTERACTION_TYPES.map((key) => {
+                    const active = enabledSet.has(key);
+                    const fullLabel = FOCUS_INTERACTION_LABEL[key];
+                    const shortLabel = INTERACTION_TYPE_SHORT[fullLabel] ?? fullLabel;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={active}
+                        data-focus-interaction={key}
+                        className={classNames('ms-menu__item ms-nci-menu__item', active && 'is-active')}
+                        onClick={() => toggleFocusType(key)}
+                      >
+                        <span
+                          className="ms-nci-menu__swatch"
+                          style={{ backgroundColor: interactionColor(fullLabel) }}
+                          aria-hidden="true"
+                        />
+                        <span className="ms-menu__text">
+                          <span className="ms-menu__label">{shortLabel}</span>
+                          <span className="ms-menu__detail">{FOCUS_INTERACTION_DETAIL[key]}</span>
+                        </span>
+                        {active ? (
+                          <span className="ms-menu__check">
+                            <Check size={16} />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Popover>
+            ) : null}
+          </>
+        );
+      })()}
 
       {mouseAnchor ? (
         <Popover

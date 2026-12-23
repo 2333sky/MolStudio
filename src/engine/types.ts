@@ -4,7 +4,7 @@
  * without WebGL or a browser.
  */
 import type { AtomRecord } from '../domain/atoms';
-import type { MousePreset, RepKind } from '../domain/types';
+import type { FocusInteractionType, MousePreset, RepKind } from '../domain/types';
 
 export interface ViewerAtomRef {
   objectId: string;
@@ -230,6 +230,12 @@ export interface ViewerPort {
   orientSelection?(selection: Map<string, Set<string>>): void;
   /** Select the active mouse preset ('modern' | 'pymol'). */
   setMousePreset(preset: MousePreset): void;
+  /**
+   * Choose which Mol* non-covalent interaction providers run for native
+   * click-to-focus visuals and distance labels.
+   * Optional: headless fakes may omit it.
+   */
+  setFocusInteractionTypes?(types: readonly FocusInteractionType[]): void;
   /** 'tool' temporarily disables native click-to-focus while Pick/Measure is active. */
   setPointerIntent(intent: ViewerPointerIntent): void;
   capturePng(options?: ViewerCaptureOptions): Promise<void>;

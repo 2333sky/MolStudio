@@ -29,7 +29,7 @@ import {
   changeCameraRotation,
   layingTransform,
 } from 'molstar/lib/mol-plugin-state/manager/focus-camera/orient-axes.js';
-import { computeInteractions } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
+import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
 import { InteractionsProvider } from 'molstar/lib/mol-model-props/computed/interactions.js';
 import { Task } from 'molstar/lib/mol-task/index.js';
 import { InteractionFlag, interactionTypeLabel } from 'molstar/lib/mol-model-props/computed/interactions/common.js';
@@ -39,8 +39,17 @@ import 'molstar/build/viewer/molstar.css';
 import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
 import { normalizeBackgroundSetting } from '../domain/lighting';
 import { DEFAULT_CLIPPING, clipCommandLine, normalizeClipping } from '../domain/clipping';
-import type { CameraProjectionMode, ClippingSettings } from '../domain/types';
-import type { MousePreset, RepKind } from '../domain/types';
+import {
+  DEFAULT_FOCUS_INTERACTION_TYPES,
+  normalizeFocusInteractionTypes,
+} from '../domain/constants';
+import type {
+  CameraProjectionMode,
+  ClippingSettings,
+  FocusInteractionType,
+  MousePreset,
+  RepKind,
+} from '../domain/types';
 import type { AtomValenceHint } from '../tools/hydrogens';
 import type {
   ViewerAtomHit,
@@ -133,11 +142,39 @@ function isSurfaceLike(kind: RepKind): boolean {
 const FOCUS_REPR_TAGS = ['structure-focus-target-repr', 'structure-focus-surr-repr'] as const;
 const FOCUS_REPR_TAG_SET: Set<string> = new Set(FOCUS_REPR_TAGS);
 
+/** Tag of Mol*'s native focus non-covalent interaction representation cell. */
+const FOCUS_NCI_REPR_TAG = 'structure-focus-surr-nci-repr';
+
 /** Tag of the overpaint layer MolStudio keeps under each native focus cell. */
 const FOCUS_OVERPAINT_TAG = 'ms-focus-overpaint';
 
 /** A middle press that travels further than this is a pan, not a click. */
 const MIDDLE_CLICK_MAX_MOVE_PX = 4;
+
+/**
+ * Builds the `InteractionsProvider` `providers` map for click-to-focus: every
+ * enabled provider keeps Mol*'s own default geometry thresholds, and disabled
+ * providers are explicitly switched off.
+ */
+export function buildFocusInteractionProviders(
+  enabled: readonly FocusInteractionType[],
+): Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }> {
+  const enabledSet = new Set<string>(enabled);
+  const providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }> = {};
+  for (const key of Object.keys(ContactProviderParams)) {
+    if (!enabledSet.has(key)) {
+      providers[key] = { name: 'off', params: {} };
+      continue;
+    }
+    const paramDef = (ContactProviderParams as Record<string, any>)[key];
+    const onParams = paramDef.map('on').defaultValue as Record<string, unknown>;
+    providers[key] = {
+      name: 'on',
+      params: { ...onParams },
+    };
+  }
+  return providers;
+}
 
 /**
  * Provider params Mol* itself uses when the focus representation computes its
@@ -424,6 +461,7 @@ export class MolstarAdapter implements ViewerPort {
   private interactionSubs: { unsubscribe(): void }[] = [];
   private navigation: ViewportNavigationHandle | undefined;
   private mousePreset: MousePreset = 'modern';
+  private focusInteractionTypes: FocusInteractionType[] = [...DEFAULT_FOCUS_INTERACTION_TYPES];
   private pointerIntent: ViewerPointerIntent = 'navigate';
   private behaviorQueue: Promise<void> = Promise.resolve();
   private lastPointerUpAt = 0;
@@ -1055,6 +1093,69 @@ export class MolstarAdapter implements ViewerPort {
     this.syncFocusBehavior();
   }
 
+  /**
+   * Selects which Mol* non-covalent interaction providers run for click-to-focus.
+   * Updates every loaded root structure's `InteractionsProvider` props (which
+   * `[Focus] Surroundings` inherits on attach), refreshes any live focus NCI
+   * representation cell, and rebuilds focus distance labels + legend.
+   */
+  setFocusInteractionTypes(types: readonly FocusInteractionType[]): void {
+    this.focusInteractionTypes = normalizeFocusInteractionTypes(types);
+    const providers = buildFocusInteractionProviders(this.focusInteractionTypes);
+    for (const record of this.records.values()) {
+      this.applyFocusProvidersToStructure(record.structure, providers);
+    }
+    this.refreshFocusInteractionVisuals();
+    if (this.lastFocusEntry) {
+      this.focusLabelSignature = '';
+      this.handleFocusEntry(this.lastFocusEntry);
+    }
+  }
+
+  private applyFocusProvidersToStructure(
+    structure: Structure,
+    providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }>,
+  ): void {
+    try {
+      InteractionsProvider.set(structure, { providers } as any);
+    } catch {
+      // Minimal/fake structures in headless tests may lack Mol* property storage.
+    }
+  }
+
+  private refreshFocusInteractionVisuals(): void {
+    this.behaviorQueue = this.behaviorQueue
+      .then(async () => {
+        const plugin = this.plugin;
+        if (!plugin) return;
+        const state = plugin.state?.data;
+        if (!state || typeof state.select !== 'function' || typeof state.build !== 'function') return;
+        const nciCells = state.select(
+          StateSelection.Generators.root.subtree().withTag(FOCUS_NCI_REPR_TAG),
+        );
+        if (!nciCells || nciCells.length === 0) return;
+        const b = state.build();
+        let updated = false;
+        for (const cell of nciCells) {
+          const oldParams = cell.transform?.params as Record<string, any> | undefined;
+          if (!oldParams || !oldParams.type) continue;
+          // Passing a fresh shallow `type` object bypasses Mol*'s shallowEqual
+          // check on transform params so StructureRepresentation3D.update runs,
+          // re-attaches InteractionsProvider from the updated root props, and
+          // redraws the cylinders in-place.
+          b.to(cell.transform.ref).update({
+            ...oldParams,
+            type: { ...oldParams.type },
+          });
+          updated = true;
+        }
+        if (updated) await b.commit();
+      })
+      .catch((err) => {
+        this.reportError(`Failed to update focus interactions: ${errMessage(err)}`);
+      });
+  }
+
   setPointerIntent(intent: ViewerPointerIntent): void {
     this.pointerIntent = intent;
     this.syncFocusBehavior();
@@ -1303,6 +1404,10 @@ export class MolstarAdapter implements ViewerPort {
         keyByElement,
         unitRanges,
       });
+      this.applyFocusProvidersToStructure(
+        structure,
+        buildFocusInteractionProviders(this.focusInteractionTypes),
+      );
       return { rawAtoms, bonds };
     } catch (err) {
       // Best-effort cleanup of partially created nodes (children first).
@@ -3816,14 +3921,34 @@ export class MolstarAdapter implements ViewerPort {
     }
 
     const staleRefs: string[] = [];
+    const removedObjIds = new Set<string>();
     for (const [id, node] of this.interactionNodes) {
       const spec = specs.get(id);
       if (!spec || spec.signature !== node.signature) {
         staleRefs.push(...node.refs);
         this.interactionNodes.delete(id);
+        const sep = id.indexOf(':');
+        if (sep >= 0) removedObjIds.add(id.slice(sep + 1));
       }
     }
     if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
+    if (removedObjIds.size > 0) {
+      const activeObjIds = new Set<string>();
+      for (const id of specs.keys()) {
+        const sep = id.indexOf(':');
+        if (sep >= 0) activeObjIds.add(id.slice(sep + 1));
+      }
+      let restoredAny = false;
+      const focusProviders = buildFocusInteractionProviders(this.focusInteractionTypes);
+      for (const objId of removedObjIds) {
+        if (activeObjIds.has(objId)) continue;
+        const record = this.records.get(objId);
+        if (!record) continue;
+        this.applyFocusProvidersToStructure(record.structure, focusProviders);
+        restoredAny = true;
+      }
+      if (restoredAny) this.refreshFocusInteractionVisuals();
+    }
 
     const toBuild = [...specs.entries()].filter(([id]) => !this.interactionNodes.has(id));
     for (const [id, spec] of toBuild) {
