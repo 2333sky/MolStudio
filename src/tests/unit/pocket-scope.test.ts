@@ -73,6 +73,21 @@ function resultOf(session: StudioSession, tool: string): AnalysisResultInternal 
   return result;
 }
 
+/**
+ * Distance recomputed from the two atom ends a row records, so the reported
+ * `distance_A` can be audited as one atom pair instead of trusted.
+ */
+function pairDistance(session: StudioSession, row: AnalysisResultInternal['rows'][number]): number {
+  const ends = row.identity!.ends;
+  const [from, to] = ends;
+  if (!from || !to) throw new Error('row records fewer than two atom ends');
+  const objects = domainOf(session).objects;
+  const a = objects.find((obj) => obj.id === from.objectId)?.byKey.get(from.key);
+  const b = objects.find((obj) => obj.id === to.objectId)?.byKey.get(to.key);
+  if (!a || !b) throw new Error('recorded atom end is not in the loaded objects');
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
 async function threeObjects(): Promise<StudioSession> {
   const session = new StudioSession();
   await session.openPdbText(OBJECT_A, 'a');
@@ -104,7 +119,19 @@ describe('pocket scope, identity and inputs (A2)', () => {
     const alaRow = result.rows[0]!;
     expect([...alaRow.members.get('a')!]).toEqual(['A:1:ALA:CB']);
     expect(alaRow.values).toEqual({ residue: 'ALA 1', chain: 'A', distance: 1, atoms: 1, object: 'a' });
+    // Both ends of the reported distance are recorded, so it can be audited.
     expect(alaRow.identity?.ends).toEqual([
+      {
+        role: 'reference',
+        objectId: 'a',
+        objectName: 'a',
+        key: 'A:1:ALA:CA',
+        chain: 'A',
+        resi: '1',
+        resn: 'ALA',
+        name: 'CA',
+        altloc: '',
+      },
       {
         role: 'environment',
         objectId: 'a',
@@ -118,6 +145,10 @@ describe('pocket scope, identity and inputs (A2)', () => {
       },
     ]);
     expect(alaRow.identity?.machine).toEqual({ distance_A: 1, member_atoms: 1 });
+    // … and recomputing the pair from the loaded coordinates reproduces it.
+    for (const row of result.rows) {
+      expect(pairDistance(session, row)).toBeCloseTo(row.identity!.machine.distance_A as number, 6);
+    }
 
     // A narrower default must say so, with the way back to the old behaviour.
     expect(result.warnings.join(' ')).toMatch(/Older MolStudio versions searched all 3 loaded objects/);
@@ -135,15 +166,35 @@ describe('pocket scope, identity and inputs (A2)', () => {
     const bRow = wide.rows.find((row) => row.values.object === 'b');
     expect(bRow).toBeDefined();
     expect(bRow!.values).toEqual({ residue: 'ALA 1', chain: 'A', distance: 3, atoms: 1, object: 'b' });
-    expect(bRow!.identity?.ends[0]).toMatchObject({
-      role: 'environment',
-      objectId: 'b',
-      key: 'A:1:ALA:CA',
-      resn: 'ALA',
-      name: 'CA',
-    });
+    // The cross-object pair is recorded as such: reference atom of a, environment
+    // atom of b.
+    expect(bRow!.identity?.ends).toEqual([
+      {
+        role: 'reference',
+        objectId: 'a',
+        objectName: 'a',
+        key: 'A:1:ALA:CA',
+        chain: 'A',
+        resi: '1',
+        resn: 'ALA',
+        name: 'CA',
+        altloc: '',
+      },
+      {
+        role: 'environment',
+        objectId: 'b',
+        objectName: 'b',
+        key: 'A:1:ALA:CA',
+        chain: 'A',
+        resi: '1',
+        resn: 'ALA',
+        name: 'CA',
+        altloc: '',
+      },
+    ]);
     // Machine value is the unrounded distance behind the rounded cell.
     expect(bRow!.identity?.machine.distance_A).toBe(3);
+    expect(pairDistance(session, bRow!)).toBeCloseTo(3, 6);
   });
 
   it('records an object that produced no row as an input, so moving it invalidates the result', async () => {

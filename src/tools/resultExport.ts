@@ -1,20 +1,36 @@
 /**
- * Reproducible result export: the display table plus machine columns that let a
- * colleague re-run the same calculation on the same inputs.
+ * Audit export of one analysis result: the display table plus machine columns
+ * and a manifest that record what was computed, from which inputs, with which
+ * parameters and thresholds.
  *
- * Layout: leading `# key: value` manifest lines (engine, versions, cutoffs,
- * thresholds, inputs, exclusions, warnings), then one CSV header row and one
- * row per result row. Display columns keep their rounded values; the appended
- * machine columns carry the unrounded numbers and the structured identity of
- * both atom ends (objectId + atom key, never the renamable object name).
+ * This is an audit trail, not a replay package: source coordinates and commands
+ * are not written, so the file cannot recompute the result by itself. What it
+ * does give is everything needed to check a result: the resolved input
+ * selections, the computation-time snapshot of every input object (name,
+ * source hash, atom count, revision, structure signature) next to the current
+ * state of that object, both atom ends of every row, the unrounded values, and
+ * the reason an optional cell is empty.
  *
- * Source coordinates, tokens and local paths are never written.
+ * Layout: leading `# key: value` manifest lines, then one CSV header row and
+ * one row per result row. Display columns keep their rounded values; the
+ * appended machine columns carry the unrounded numbers and the structured
+ * identity of both atom ends (objectId + atom key, never the renamable object
+ * name).
+ *
+ * Tokens and local paths are never written.
  */
-import type { AnalysisResultInternal, DomainObject, ResultRowAtomEnd } from '../domain/state';
+import {
+  structureSignature,
+  type AnalysisResultInternal,
+  type DomainObject,
+  type ResultRowAtomEnd,
+  type ResultRowInternal,
+} from '../domain/state';
 
-export const REPRODUCIBLE_EXPORT_FORMAT = 'molstudio-reproducible-export/1';
+export const AUDIT_EXPORT_FORMAT = 'molstudio-audit-export/1';
 
-const END_ROLES: ResultRowAtomEnd['role'][] = ['ligand', 'partner', 'environment'];
+/** "From" end first (ligand / reference), then the partner it was measured to. */
+const END_ROLES: ResultRowAtomEnd['role'][] = ['ligand', 'partner', 'reference', 'environment'];
 const END_FIELDS: { column: string; pick: (end: ResultRowAtomEnd) => string }[] = [
   { column: 'object_id', pick: (end) => end.objectId },
   { column: 'object_name', pick: (end) => end.objectName },
@@ -26,14 +42,14 @@ const END_FIELDS: { column: string; pick: (end: ResultRowAtomEnd) => string }[] 
   { column: 'atom_key', pick: (end) => end.key },
 ];
 
-export interface ReproducibleExportInput {
+export interface AuditExportInput {
   result: AnalysisResultInternal;
-  /** Objects the result was computed from; used for input hashes and revisions. */
+  /** Objects currently loaded; used for the `current_*` / status columns. */
   objects: readonly DomainObject[];
   appVersion: string;
 }
 
-export interface ReproducibleExportFile {
+export interface AuditExportFile {
   filename: string;
   csv: string;
 }
@@ -77,22 +93,58 @@ function parameterNumber(
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+function parameterText(
+  parameters: Record<string, string | number | boolean | null>,
+  key: string,
+): string | undefined {
+  const value = parameters[key];
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/** `recorded` unless the loaded identity was flagged as not satisfying its tool's shape. */
+function rowIdentityState(row: ResultRowInternal): 'recorded' | 'incomplete' | 'not_recorded' {
+  if (!row.identity) return 'not_recorded';
+  return row.identity.incomplete?.length ? 'incomplete' : 'recorded';
+}
+
 /**
- * The display table plus machine columns for one result.
+ * Whether one input object is still the one the result was computed from. A
+ * missing object, a bumped revision or a changed structure signature all mean
+ * the loaded structure is no longer the computation-time input.
+ */
+function inputStatus(
+  result: AnalysisResultInternal,
+  objectId: string,
+  obj: DomainObject | undefined,
+): 'missing' | 'stale' | 'unchanged' {
+  if (!obj) return 'missing';
+  const expectedRevision = result.provenance.topologyRevisions[objectId];
+  if (expectedRevision !== undefined && expectedRevision !== obj.revision) return 'stale';
+  const expectedSignature = result.provenance.structureSignatures?.[objectId];
+  if (expectedSignature !== undefined && expectedSignature !== structureSignature(obj)) return 'stale';
+  return 'unchanged';
+}
+
+/**
+ * The display table plus machine columns and manifest for one result.
  *
  * Rows written before row identity was recorded export with empty machine
- * cells and `identity_source=not_recorded`, so an old project is never
- * mistaken for a fully reproducible one.
+ * cells and `identity_source=not_recorded`; an identity that does not satisfy
+ * its tool's shape exports as `incomplete` with the reasons; a result with no
+ * rows exports as `no_rows` — a negative result is a real result.
  */
-export function buildReproducibleCsv(input: ReproducibleExportInput): ReproducibleExportFile {
+export function buildAuditCsv(input: AuditExportInput): AuditExportFile {
   const { result, objects, appVersion } = input;
   const parameters = result.provenance.parameters;
   const engine = typeof parameters.engine === 'string' ? parameters.engine : result.provenance.algorithm;
   const cutoffRequested = parameterNumber(parameters, 'cutoffRequested') ?? parameterNumber(parameters, 'cutoff');
-  const cutoffEffective = parameterNumber(parameters, 'cutoffEffective') ?? parameterNumber(parameters, 'cutoff');
+  const cutoffEffective = parameterNumber(parameters, 'cutoffEffective');
+  const providerCap = parameterNumber(parameters, 'cutoffProviderCap');
   const aggregation = typeof parameters.aggregation === 'string' ? parameters.aggregation : '(not recorded)';
 
-  const roles = END_ROLES.filter((role) => result.rows.some((row) => row.identity?.ends.some((end) => end.role === role)));
+  const roles = END_ROLES.filter((role) =>
+    result.rows.some((row) => row.identity?.ends.some((end) => end.role === role)),
+  );
   const machineKeys: string[] = [];
   for (const row of result.rows) {
     for (const key of Object.keys(row.identity?.machine ?? {})) {
@@ -105,9 +157,28 @@ export function buildReproducibleCsv(input: ReproducibleExportInput): Reproducib
       if (!missingKeys.includes(key)) missingKeys.push(key);
     }
   }
+  const hasIncompleteReasons = result.rows.some((row) => (row.identity?.incomplete?.length ?? 0) > 0);
+
+  const states = result.rows.map(rowIdentityState);
+  const identitySource =
+    result.rows.length === 0
+      ? 'no_rows'
+      : states.every((state) => state === 'recorded')
+        ? 'recorded'
+        : states.every((state) => state === 'not_recorded')
+          ? 'not_recorded'
+          : states.includes('incomplete')
+            ? 'incomplete'
+            : 'partial';
+
+  const inputStates = result.provenance.objectIds.map((objectId) =>
+    inputStatus(result, objectId, objects.find((candidate) => candidate.id === objectId)),
+  );
+  const resultStatus = inputStates.every((state) => state === 'unchanged') ? 'ready' : 'stale';
 
   const manifest: string[] = [
-    `# format: ${REPRODUCIBLE_EXPORT_FORMAT}`,
+    `# format: ${AUDIT_EXPORT_FORMAT}`,
+    '# scope: audit trail of one result (inputs, parameters, thresholds, row identities); not a replay package — source coordinates and commands are not exported',
     manifestLine('app_version', appVersion),
     manifestLine('result_id', result.id),
     manifestLine('tool', result.tool),
@@ -116,25 +187,53 @@ export function buildReproducibleCsv(input: ReproducibleExportInput): Reproducib
     manifestLine('algorithm', result.provenance.algorithm),
     manifestLine('algorithm_version', result.provenance.algorithmVersion),
     manifestLine('units', result.provenance.units.join(' ')),
+    manifestLine('result_status', resultStatus),
     manifestLine('cutoff_requested_A', cutoffRequested),
-    manifestLine('cutoff_effective_A', cutoffEffective),
+    // Only an engine with one effective cutoff gets this line; a per-provider
+    // engine records the cap and its semantics instead.
+    manifestLine('cutoff_effective_A', cutoffEffective ?? (providerCap === undefined ? cutoffRequested : undefined)),
+    manifestLine('cutoff_provider_cap_A', providerCap),
+    manifestLine('cutoff_semantics', parameterText(parameters, 'cutoffSemantics')),
+    manifestLine('distance_semantics', parameterText(parameters, 'distanceSemantics')),
     manifestLine('aggregation', aggregation),
     manifestLine('row_count', result.rows.length),
+    manifestLine('identity_source', identitySource),
     '# parameters:',
   ];
   for (const [key, value] of Object.entries(parameters)) {
     manifest.push(manifestLine(`parameter.${key}`, value));
   }
   manifest.push('# inputs:');
-  for (const objectId of result.provenance.objectIds) {
+  manifest.push('# note: input.* is the computation-time snapshot; current_* describes the loaded object now.');
+  result.provenance.objectIds.forEach((objectId, index) => {
     const obj = objects.find((candidate) => candidate.id === objectId);
-    manifest.push(manifestLine(`input.${objectId}.name`, obj?.name));
-    manifest.push(manifestLine(`input.${objectId}.source_hash`, obj?.sourceHash));
-    manifest.push(manifestLine(`input.${objectId}.revision`, obj?.revision));
+    const snapshot = result.provenance.inputSources?.[objectId];
+    manifest.push(manifestLine(`input.${objectId}.name`, snapshot?.name));
+    manifest.push(manifestLine(`input.${objectId}.source_hash`, snapshot?.sourceHash));
+    manifest.push(manifestLine(`input.${objectId}.atoms`, snapshot?.atomCount));
+    manifest.push(manifestLine(`input.${objectId}.revision`, result.provenance.topologyRevisions[objectId]));
     manifest.push(
       manifestLine(`input.${objectId}.structure_signature`, result.provenance.structureSignatures?.[objectId]),
     );
-    manifest.push(manifestLine(`input.${objectId}.atoms`, obj?.atoms.length));
+    manifest.push(manifestLine(`input.${objectId}.current_revision`, obj?.revision));
+    manifest.push(
+      manifestLine(`input.${objectId}.current_structure_signature`, obj ? structureSignature(obj) : undefined),
+    );
+    manifest.push(manifestLine(`input.${objectId}.status`, inputStates[index]));
+  });
+  manifest.push('# input_selections:');
+  const selections = result.provenance.inputSelections ?? [];
+  if (selections.length === 0) manifest.push('# selection: (not recorded)');
+  for (const selection of selections) {
+    manifest.push(manifestLine(`selection.${selection.role}.expression`, selection.expression));
+    const objectIds = Object.keys(selection.atoms).sort();
+    const total = objectIds.reduce((sum, objectId) => sum + (selection.atoms[objectId]?.length ?? 0), 0);
+    manifest.push(manifestLine(`selection.${selection.role}.atoms`, total));
+    for (const objectId of objectIds) {
+      const keys = selection.atoms[objectId] ?? [];
+      manifest.push(manifestLine(`selection.${selection.role}.object.${objectId}.atoms`, keys.length));
+      manifest.push(manifestLine(`selection.${selection.role}.object.${objectId}.keys`, keys.join(' ')));
+    }
   }
   manifest.push('# exclusions:');
   manifest.push(
@@ -144,10 +243,9 @@ export function buildReproducibleCsv(input: ReproducibleExportInput): Reproducib
   manifest.push('# warnings:');
   if (result.warnings.length === 0) manifest.push('# warning: (none)');
   for (const warning of result.warnings) manifest.push(manifestLine('warning', warning));
-  const identityRecorded = result.rows.length > 0 && result.rows.every((row) => row.identity !== undefined);
-  manifest.push(manifestLine('identity_source', identityRecorded ? 'recorded' : 'not_recorded'));
+  manifest.push('# note: machine columns carry unrounded values; display columns are rounded for reading.');
   manifest.push(
-    '# note: machine columns carry unrounded values; display columns are rounded for reading.',
+    '# note: a stale export is an audit trail of the computation as it was, not a statement about the current structure.',
   );
 
   const displayHeaders = result.columns.map((column) => column.label);
@@ -155,19 +253,21 @@ export function buildReproducibleCsv(input: ReproducibleExportInput): Reproducib
     'result_id',
     'row_id',
     'identity_source',
+    ...(hasIncompleteReasons ? ['identity_incomplete_reasons'] : []),
     ...roles.flatMap((role) => END_FIELDS.map((field) => `${role}_${field.column}`)),
     ...machineKeys,
     ...missingKeys.map((key) => `${key}_missing_reason`),
   ];
   const header = [...displayHeaders, ...machineHeaders].map(csvEscape).join(',');
 
-  const lines = result.rows.map((row) => {
+  const lines = result.rows.map((row, index) => {
     const cells: (string | number | undefined)[] = result.columns.map((column) => row.values[column.key]);
     const ends = row.identity?.ends ?? [];
     cells.push(
       result.id,
       row.id,
-      row.identity ? 'recorded' : 'not_recorded',
+      states[index],
+      ...(hasIncompleteReasons ? [(row.identity?.incomplete ?? []).join('; ')] : []),
       ...roles.flatMap((role) => {
         const end = ends.find((candidate) => candidate.role === role);
         return END_FIELDS.map((field) => (end ? field.pick(end) : ''));
@@ -179,5 +279,5 @@ export function buildReproducibleCsv(input: ReproducibleExportInput): Reproducib
   });
 
   const csv = [...manifest, header, ...lines].join('\r\n');
-  return { filename: `${slug(result.title || 'results')}_${result.id}_reproducible.csv`, csv };
+  return { filename: `${slug(result.title || 'results')}_${result.id}_audit.csv`, csv };
 }

@@ -116,7 +116,7 @@ import {
   targetToExpression as targetToExpressionPure,
 } from '../selection/targets';
 import { compileRecipe, type CompiledRecipe } from '../tools/recipes';
-import { buildReproducibleCsv } from '../tools/resultExport';
+import { buildAuditCsv } from '../tools/resultExport';
 import {
   buildDomainFromProject,
   parseProjectJson,
@@ -3705,12 +3705,13 @@ export class StudioSession implements StudioApi {
 
   /**
    * Display table plus machine columns and a manifest, so the result can be
-   * re-computed from the same inputs by someone else.
+   * audited: inputs, parameters, thresholds, both atom ends of every row.
+   * A result with no rows still exports — a negative result is a real result.
    */
-  exportResultReproducible(resultId: string): void {
+  exportResultAudit(resultId: string): void {
     const result = this.domain.results.find((item) => item.id === resultId);
     if (!result) return;
-    const file = buildReproducibleCsv({
+    const file = buildAuditCsv({
       result,
       objects: this.domain.objects,
       appVersion: APP_VERSION,

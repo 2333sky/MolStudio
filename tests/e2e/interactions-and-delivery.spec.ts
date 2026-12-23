@@ -95,13 +95,27 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
 
   // CSV export downloads a real table file.
   const csvDownloadPromise = page.waitForEvent('download');
-  await resultsPanel.getByRole('button', { name: 'CSV' }).click();
+  await resultsPanel.getByRole('button', { name: 'CSV', exact: true }).click();
   const csvDownload = await csvDownloadPromise;
   expect(csvDownload.suggestedFilename()).toMatch(/\.csv$/);
   const csv = await downloadText(csvDownload);
   expect(csv).toContain('Residue');
   expect(csv).toContain('ASP 25');
   expect(csv).toContain('1hsg');
+
+  // The audit export adds the manifest, both atom ends and the unrounded values.
+  const auditDownloadPromise = page.waitForEvent('download');
+  await resultsPanel.getByTestId('result-export-audit').click();
+  const auditDownload = await auditDownloadPromise;
+  expect(auditDownload.suggestedFilename()).toMatch(/_audit\.csv$/);
+  const audit = await downloadText(auditDownload);
+  expect(audit).toContain('# format: molstudio-audit-export/1');
+  expect(audit).toContain('not a replay package');
+  expect(audit).toContain('# identity_source: recorded');
+  expect(audit).toContain('# selection.reference.expression: ligand');
+  expect(audit).toContain('reference_atom_key');
+  expect(audit).toContain('environment_atom_key');
+  expect(audit).toContain('distance_A');
 
   // Interactions panel runs on the current scope and adds an independent overlay.
   await openPanel(page, 'interactions');
@@ -119,11 +133,15 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   // With a live Mol* viewer the command uses native non-covalent interactions
   // (algorithm molstar-nci), so the heavy-atom heuristic warning must not appear.
   expect(interactionsResult.warnings.join(' ')).not.toMatch(/heavy-atom heuristic/i);
-  expect(interactionsResult.subtitle).toMatch(/contact rows? ≤ 5 Å/);
+  // Each provider classifies with its own threshold, so the subtitle reports the
+  // provider range instead of a single cutoff.
+  expect(interactionsResult.subtitle).toMatch(/contact rows? within provider thresholds/);
+  expect(interactionsResult.warnings.join(' ')).toMatch(/not a universal cutoff/);
+  expect(interactionsResult.warnings.join(' ')).toMatch(/angle_method/);
   expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
   await expect(resultsPanel).toContainText('Ligand interactions');
-  await expect(resultsPanel).toContainText(/contact rows? ≤ 5 Å/);
+  await expect(resultsPanel).toContainText(/within provider thresholds/);
 
   // Overlay visibility is independent from the result table.
   await page.locator('button[aria-label^="Hide 3D overlay for Ligand interactions"]').click();
@@ -456,4 +474,27 @@ test('native contacts are computed per object, never paired or de-duplicated acr
   }
   expect([...perObject.keys()].sort()).toEqual([...objectNames].sort());
   expect([...perObject.values()].sort()).toEqual([single.rows, single.rows]);
+});
+
+test('a zero-hit result still exports an audit file (B1)', async ({ page }) => {
+  await openApp(page);
+  await loadStructure(page);
+  await runCommand(page, 'select ligand, resn MK1');
+  await runCommand(page, 'pocket ligand, 0.1');
+  await expect
+    .poll(async () =>
+      (await getState(page)).results.find((r) => r.title === 'Ligand neighborhood · 0.1 Å'),
+    )
+    .toMatchObject({ status: 'ready', rows: 0 });
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('results-panel').getByTestId('result-export-audit').click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/_audit\.csv$/);
+  const csv = await downloadText(download);
+  expect(csv).toContain('# row_count: 0');
+  // A negative result is a real result, not "identity not recorded".
+  expect(csv).toContain('# identity_source: no_rows');
+  // The resolved selection is still recorded, so the negative result is auditable.
+  expect(csv).toContain('# selection.reference.atoms: 45');
 });

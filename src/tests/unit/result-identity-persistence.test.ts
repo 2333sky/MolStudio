@@ -82,7 +82,19 @@ describe('result row identity persistence', () => {
     expect(interactionRow.identity?.ends.map((end) => end.role)).toEqual(['ligand', 'partner']);
     expect(interactionRow.identity?.machine.distance_A).toBeCloseTo(3.2, 6);
     const pocketRow = restored.results[1]!.rows[0]!;
-    expect(pocketRow.identity?.ends[0]).toMatchObject({ role: 'environment', objectId: 'lig' });
+    // Both ends of the reported distance survive, so the pair stays auditable.
+    expect(pocketRow.identity?.ends.map((end) => end.role)).toEqual(['reference', 'environment']);
+    expect(pocketRow.identity?.ends[0]).toMatchObject({
+      role: 'reference',
+      objectId: 'lig',
+      key: 'L:1:LIG:O1',
+    });
+    expect(pocketRow.identity?.ends[1]).toMatchObject({
+      role: 'environment',
+      objectId: 'lig',
+      key: 'A:1:ASP:OD1',
+    });
+    expect(pocketRow.identity?.incomplete).toBeUndefined();
   });
 
   it('drops a malformed identity instead of refusing to open the project', async () => {
@@ -95,5 +107,60 @@ describe('result row identity persistence', () => {
     // Everything else still loads.
     expect(restored.results[0]!.rows[0]!.values.residue).toBe('ASP 1');
     expect(restored.objects).toHaveLength(1);
+  });
+
+  it('keeps a project written before the reference endpoint existed, flagged as incomplete', async () => {
+    const { restored } = await saveAndReopen((data) => {
+      const row = data.results[1]!.rows[0] as {
+        identity?: { ends: { role: string }[]; machine: Record<string, number> };
+      };
+      const identity = row.identity!;
+      row.identity = {
+        ...identity,
+        ends: identity.ends.filter((end) => end.role === 'environment'),
+      };
+    });
+
+    const identity = restored.results[1]!.rows[0]!.identity!;
+    expect(identity.ends.map((end) => end.role)).toEqual(['environment']);
+    expect(identity.incomplete).toContain('missing endpoint: reference');
+    // What it does record is still there.
+    expect(identity.machine.distance_A).toBeCloseTo(3.2, 6);
+  });
+
+  it('never reports an empty or invalid identity as a complete record', async () => {
+    const { restored } = await saveAndReopen((data) => {
+      const interactionRow = data.results[0]!.rows[0] as { identity?: unknown };
+      // Structurally valid, but nothing an audit could use.
+      interactionRow.identity = { ends: [], machine: {} };
+      const pocketRow = data.results[1]!.rows[0] as { identity?: unknown };
+      pocketRow.identity = {
+        ends: [
+          { role: 'reference', objectId: 'lig', objectName: 'lig', key: 'L:1:LIG:O1', chain: 'L', resi: '1', resn: 'LIG', name: 'O1', altloc: '' },
+          { role: 'reference', objectId: 'lig', objectName: 'lig', key: 'L:1:LIG:O1', chain: 'L', resi: '1', resn: 'LIG', name: 'O1', altloc: '' },
+          { role: 'environment', objectId: 'lig', objectName: 'lig', key: 'A:1:ASP:OD1', chain: 'A', resi: '1', resn: 'ASP', name: 'OD1', altloc: '' },
+        ],
+        machine: { distance_A: -1, member_atoms: 1 },
+      };
+    });
+
+    const interactionIdentity = restored.results[0]!.rows[0]!.identity!;
+    expect(interactionIdentity.incomplete).toEqual(
+      expect.arrayContaining([
+        'missing endpoint: ligand',
+        'missing endpoint: partner',
+        'missing machine value: distance_A',
+      ]),
+    );
+
+    const pocketIdentity = restored.results[1]!.rows[0]!.identity!;
+    expect(pocketIdentity.incomplete).toEqual(
+      expect.arrayContaining([
+        'repeated endpoint role: reference',
+        'machine value distance_A is not a finite non-negative number',
+      ]),
+    );
+    // The unusable distance is dropped rather than exported as a number.
+    expect(pocketIdentity.machine.distance_A).toBeUndefined();
   });
 });

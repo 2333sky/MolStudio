@@ -30,6 +30,12 @@ export interface PocketResidueRow {
   members: string[];
   /** Key of the environment atom that produced `minDistance` (nearest to the reference). */
   nearestKey: string;
+  /**
+   * Reference atom `minDistance` was measured to. Together with `nearestKey`
+   * it makes the reported distance auditable as one atom pair. It lives in
+   * another object than the environment atom only under `all-objects` scope.
+   */
+  nearestReference: { objectId: string; key: string };
 }
 
 export interface PocketAnalysis {
@@ -42,22 +48,28 @@ export interface PocketAnalysis {
 }
 
 interface PointAtom {
+  objectId: string;
   key: string;
   x: number;
   y: number;
   z: number;
 }
 
-function minDistanceSq(atom: PointAtom, points: PointAtom[]): number {
+/** Squared distance to the nearest point, plus that point (first one on a tie). */
+function nearestPoint(atom: PointAtom, points: PointAtom[]): { d2: number; point: PointAtom | null } {
   let best = Infinity;
+  let bestPoint: PointAtom | null = null;
   for (const p of points) {
     const dx = atom.x - p.x;
     const dy = atom.y - p.y;
     const dz = atom.z - p.z;
     const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 < best) best = d2;
+    if (d2 < best) {
+      best = d2;
+      bestPoint = p;
+    }
   }
-  return best;
+  return { d2: best, point: bestPoint };
 }
 
 /**
@@ -99,7 +111,8 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
       refPointAtoms = heavy;
     }
   }
-  const toPoint = ({ atom }: { atom: DomainObject['atoms'][number] }): PointAtom => ({
+  const toPoint = ({ obj, atom }: { obj: DomainObject; atom: DomainObject['atoms'][number] }): PointAtom => ({
+    objectId: obj.id,
     key: atom.key,
     x: atom.x,
     y: atom.y,
@@ -121,7 +134,13 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     else refPointsByObject.set(ref.obj.id, [point]);
   }
 
-  const matched: { obj: DomainObject; atom: DomainObject['atoms'][number]; distance: number }[] = [];
+  const matched: {
+    obj: DomainObject;
+    atom: DomainObject['atoms'][number];
+    distance: number;
+    refObjectId: string;
+    refKey: string;
+  }[] = [];
   for (const obj of searchedObjects) {
     // Reference atoms are only excluded inside their own object: a same-named
     // atom of another object is a different atom and stays eligible.
@@ -131,8 +150,10 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
       if (refKeysForObj?.has(atom.key)) continue;
       if (hasPolymer && !atom.isPolymer) continue;
       if (options.heavyOnly && atom.isHydrogen) continue;
-      const d2 = minDistanceSq(atom, refPoints);
-      if (d2 <= cutoff * cutoff + 1e-9) matched.push({ obj, atom, distance: Math.sqrt(d2) });
+      const { d2, point } = nearestPoint(atom, refPoints);
+      if (point && d2 <= cutoff * cutoff + 1e-9) {
+        matched.push({ obj, atom, distance: Math.sqrt(d2), refObjectId: point.objectId, refKey: point.key });
+      }
     }
   }
   if (!hasPolymer) warnings.push('No polymer atoms found; using all non-reference atoms as the environment.');
@@ -156,11 +177,13 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     residueKey: string;
     minDistance: number;
     nearestKey: string;
+    nearestRefObjectId: string;
+    nearestRefKey: string;
     memberKeys: Set<string>;
   }
   const groups = new Map<string, Group>();
   const fullResidueCache = new Map<string, string[]>();
-  for (const { obj, atom, distance } of matched) {
+  for (const { obj, atom, distance, refObjectId, refKey } of matched) {
     const residueKey = atom.residueKey || residueKeyOf(atom.chain, atom.resi);
     const groupKey = `${obj.id}|${residueKey}`;
     let group = groups.get(groupKey);
@@ -173,6 +196,8 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
         residueKey,
         minDistance: distance,
         nearestKey: atom.key,
+        nearestRefObjectId: refObjectId,
+        nearestRefKey: refKey,
         memberKeys: new Set(),
       };
       groups.set(groupKey, group);
@@ -180,6 +205,8 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     if (distance < group.minDistance) {
       group.minDistance = distance;
       group.nearestKey = atom.key;
+      group.nearestRefObjectId = refObjectId;
+      group.nearestRefKey = refKey;
     }
     if (options.byres) {
       let keys = fullResidueCache.get(groupKey);
@@ -223,6 +250,7 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
       minDistance: group.minDistance,
       members,
       nearestKey: group.nearestKey,
+      nearestReference: { objectId: group.nearestRefObjectId, key: group.nearestRefKey },
     });
   }
   return { rows, pocket, warnings, referenceCount: refAtoms.length, searchedObjectIds };

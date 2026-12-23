@@ -46,8 +46,8 @@
 | `help` | p0 | extension | `help [command]` | MolStudio 帮助文本与兼容等级展示，PyMOL 无同名内置行为 |
 | `undo` | p0 | extension | `undo` | MolStudio 命令历史撤销，不是 PyMOL 构象 undo |
 | `redo` | p0 | extension | `redo` | MolStudio 命令历史重做，不是 PyMOL 构象 redo |
-| `pocket` | extension | extension | `pocket [selection[, cutoff[, scope]]]` | MolStudio 配体邻域扩展（5 Å heavy-atom/byres）；`scope=reference-objects`（默认）只在参考对象内搜索，`scope=all-objects`（或裸 `all_objects`）回到全部对象并提示共享坐标系 |
-| `interactions` | extension | extension | `interactions [selection[, cutoff[, engine]]]` | MolStudio 相互作用扩展：`engine=native` 用 Mol* 原生 NCI 引擎（需视口），`engine=geometric` 用 heavy-atom 几何筛选（无氢原子时警告）；结果标注实际引擎 |
+| `pocket` | extension | extension | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | MolStudio 配体邻域扩展（5 Å heavy-atom/byres）；`scope=reference-objects`（默认）只在参考对象内搜索，`scope=all-objects`（或裸 `all_objects`）回到全部对象并提示共享坐标系；每行记录距离两端的原子（最近参考原子 + 最近环境原子） |
+| `interactions` | extension | extension | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | MolStudio 相互作用扩展：`engine=native` 用 Mol* 原生 NCI 引擎（需视口），`engine=geometric` 用 heavy-atom 几何筛选（无氢原子时警告）；结果标注实际引擎；几何筛选每类都标为 candidate，默认不跨对象配对，`scope=all_objects` 需同时 `engine=geometric` |
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
 | `h_add` | extension | extension | `h_add [selection]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 价键规则）；PyMOL `h_add` 的近似实现，非同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
@@ -158,8 +158,8 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `png` | `png <file>, <width>, <height>, ...` | unsupported | 参数校验 | 多于 1 个参数报 `Usage: png [filename]` |
 | `help` | `help [command]` | extension | 单元测试/E2E | MolStudio 帮助，含兼容标签 |
 | `undo` / `redo` | `undo` / `redo` | extension | 单元测试 | MolStudio 命令历史，与 PyMOL 构象历史不同；Atomic 脚本内显式拒绝（整批回滚），单命令与非原子脚本可用 |
-| `pocket` | `pocket [selection[, cutoff[, scope]]]` | extension | 单元测试/E2E/验证记录 | 重原子邻域几何；默认参考对象内，`all_objects` 回到全部对象；详见 `docs/verification.md` |
-| `interactions` | `interactions [selection][, cutoff][, engine]` | extension | 单元测试/E2E/验证记录 | 两种引擎（`native` / `geometric`）分别标注；几何筛选无氢时警告；原生空数组是零命中结果 |
+| `pocket` | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 重原子邻域几何；默认参考对象内，`all_objects` 回到全部对象；每行记录距离两端原子；详见 `docs/verification.md` |
+| `interactions` | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 两种引擎（`native` / `geometric`）分别标注；几何筛选每类标为 candidate、无氢时警告、默认不跨对象；原生记录请求 cutoff 与各 provider 阈值，空数组是零命中结果 |
 | `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white` |
 | `h_add` | `h_add [selection]` | extension | 单元测试（模板计数/几何/命名、PDB/mmCIF 源追加、undo、noop、选区过滤） | 20 种标准氨基酸 pH 7 模板（LYS/ARG/N 端带正电，ASP/GLU/C 端中性，HIS 质子化在 NE2），水 2 个氢；其余 C/N/O/S 按键长估键级的价键规则，金属跳过；新原子追加进源文本并经正常加载路径重建，表示/颜色/选择保留；已饱和时 noop |
 | `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |

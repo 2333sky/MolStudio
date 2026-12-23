@@ -153,7 +153,7 @@ export interface MeasurementInternal {
  * insertion code ("25A"), and `altloc` is '' when the atom has none.
  */
 export interface ResultRowAtomEnd {
-  role: 'ligand' | 'partner' | 'environment';
+  role: 'ligand' | 'partner' | 'environment' | 'reference';
   objectId: string;
   objectName: string;
   key: string;
@@ -175,6 +175,34 @@ export interface ResultRowIdentity {
   machine: Record<string, number | string>;
   /** Column key → reason the cell is empty (e.g. `angle`). */
   missing?: Record<string, string>;
+  /**
+   * Why this identity does not satisfy the shape its tool requires (a legacy
+   * project, a hand-edited file). The row still exports, labelled `incomplete`,
+   * instead of pretending to be a complete audit record.
+   */
+  incomplete?: string[];
+}
+
+/**
+ * One resolved input selection of an analysis, snapshotted when the result was
+ * computed. Output rows only name the atoms that produced a row, so without
+ * this snapshot a non-contacting input atom could not be recovered and two
+ * different selections on the same structure would look identical.
+ */
+export interface ResultInputSelection {
+  /** What the selection means to the computation. */
+  role: 'reference' | 'ligand';
+  /** Expression the user typed; absent when the current selection was used. */
+  expression?: string;
+  /** Object id → sorted atom keys of the resolved selection. */
+  atoms: Record<string, string[]>;
+}
+
+/** Source metadata of one input object, snapshotted when the result was computed. */
+export interface ResultInputSource {
+  name: string;
+  sourceHash?: string;
+  atomCount: number;
 }
 
 export interface ResultRowInternal {
@@ -194,6 +222,10 @@ export interface ResultProvenance {
   topologyRevisions: Record<string, number>;
   /** 128-bit fingerprint of coordinates + topology at result creation (optional for legacy files). */
   structureSignatures?: Record<string, string>;
+  /** Resolved input selections at computation time (optional for legacy files). */
+  inputSelections?: ResultInputSelection[];
+  /** Source metadata of each input object at computation time (optional for legacy files). */
+  inputSources?: Record<string, ResultInputSource>;
 }
 
 export interface AnalysisResultInternal {
@@ -353,27 +385,10 @@ export function cloneDomain(s: DomainState): DomainState {
         ...row,
         values: { ...row.values },
         members: cloneSelection(row.members),
-        ...(row.identity
-          ? {
-              identity: {
-                ends: row.identity.ends.map((end) => ({ ...end })),
-                machine: { ...row.identity.machine },
-                ...(row.identity.missing ? { missing: { ...row.identity.missing } } : {}),
-              },
-            }
-          : {}),
+        ...(row.identity ? { identity: cloneRowIdentity(row.identity) } : {}),
       })),
       warnings: [...r.warnings],
-      provenance: {
-        ...r.provenance,
-        parameters: { ...r.provenance.parameters },
-        units: [...r.provenance.units],
-        objectIds: [...r.provenance.objectIds],
-        topologyRevisions: { ...r.provenance.topologyRevisions },
-        ...(r.provenance.structureSignatures
-          ? { structureSignatures: { ...r.provenance.structureSignatures } }
-          : {}),
-      },
+      provenance: cloneProvenance(r.provenance),
     })),
     overlays: s.overlays.map((o) => ({
       ...o,
@@ -583,6 +598,50 @@ export function statusOfResult(
   return 'ready';
 }
 
+/** Deep copy of one row identity (undo snapshots and project files must not share it). */
+export function cloneRowIdentity(identity: ResultRowIdentity): ResultRowIdentity {
+  return {
+    ends: identity.ends.map((end) => ({ ...end })),
+    machine: { ...identity.machine },
+    ...(identity.missing ? { missing: { ...identity.missing } } : {}),
+    ...(identity.incomplete ? { incomplete: [...identity.incomplete] } : {}),
+  };
+}
+
+/** Deep copy of a result provenance, including the optional snapshot fields. */
+export function cloneProvenance(provenance: ResultProvenance): ResultProvenance {
+  return {
+    ...provenance,
+    parameters: { ...provenance.parameters },
+    units: [...provenance.units],
+    objectIds: [...provenance.objectIds],
+    topologyRevisions: { ...provenance.topologyRevisions },
+    ...(provenance.structureSignatures
+      ? { structureSignatures: { ...provenance.structureSignatures } }
+      : {}),
+    ...(provenance.inputSelections
+      ? {
+          inputSelections: provenance.inputSelections.map((selection) => ({
+            ...selection,
+            atoms: Object.fromEntries(
+              Object.entries(selection.atoms).map(([objectId, keys]) => [objectId, [...keys]]),
+            ),
+          })),
+        }
+      : {}),
+    ...(provenance.inputSources
+      ? {
+          inputSources: Object.fromEntries(
+            Object.entries(provenance.inputSources).map(([objectId, source]) => [
+              objectId,
+              { ...source },
+            ]),
+          ),
+        }
+      : {}),
+  };
+}
+
 export function makeResult(
   state: DomainState,
   input: {
@@ -603,6 +662,8 @@ export function makeResult(
     idPrefix?: string;
     /** Extra input objects (e.g. reference selection) recorded for staleness detection. */
     inputObjectIds?: string[];
+    /** Resolved input selections, snapshotted so the computation can be audited. */
+    inputSelections?: ResultInputSelection[];
   },
 ): AnalysisResultInternal {
   state.counters.result += 1;
@@ -614,12 +675,18 @@ export function makeResult(
   }
   const topologyRevisions: Record<string, number> = {};
   const structureSignatures: Record<string, string> = {};
+  const inputSources: Record<string, ResultInputSource> = {};
   const sortedIds = [...objectIds].sort();
   for (const oid of sortedIds) {
     const obj = findObject(state, oid);
     if (obj) {
       topologyRevisions[oid] = obj.revision;
       structureSignatures[oid] = structureSignature(obj);
+      inputSources[oid] = {
+        name: obj.name,
+        ...(obj.sourceHash ? { sourceHash: obj.sourceHash } : {}),
+        atomCount: obj.atoms.length,
+      };
     }
   }
   return {
@@ -648,6 +715,8 @@ export function makeResult(
       objectIds: sortedIds,
       topologyRevisions,
       structureSignatures,
+      inputSources,
+      ...(input.inputSelections ? { inputSelections: input.inputSelections } : {}),
     },
   };
 }
