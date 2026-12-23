@@ -81,15 +81,16 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   // The pocket command produces a READY table with the expected reference/pocket counts.
   await runCommand(page, 'pocket ligand, 5');
   await expect
-    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Binding pocket'))
+    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Ligand neighborhood · 5 Å'))
     .toMatchObject({ status: 'ready', rows: 33 });
   state = await getState(page);
-  const pocketResult = state.results.find((r) => r.title === 'Binding pocket')!;
-  expect(pocketResult.subtitle).toContain('45 reference atoms within 5 Å');
+  const pocketResult = state.results.find((r) => r.title === 'Ligand neighborhood · 5 Å')!;
+  expect(pocketResult.subtitle).toContain('45 reference atoms');
+  expect(pocketResult.subtitle).toContain('nearest heavy-atom distance ≤ 5 Å');
   expect(state.overlays.some((o) => o.kind === 'pocket' && o.visible)).toBe(true);
   expect(state.drawer).toMatchObject({ open: true, tab: 'results' });
   const resultsPanel = page.getByTestId('results-panel');
-  await expect(resultsPanel).toContainText('Binding pocket');
+  await expect(resultsPanel).toContainText('Ligand neighborhood · 5 Å');
   await expect(resultsPanel.locator('tbody tr').first()).toContainText(/ASP\s+25\s*B\s*2\.63/);
 
   // CSV export downloads a real table file.
@@ -109,27 +110,28 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   // Native Mol* NCI computation (valence model + contact providers) can take
   // longer than the default expect timeout under software GL.
   await expect
-    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Ligand interactions'), { timeout: 60_000 })
+    .poll(async () => (await getState(page)).results.find((r) => r.title.startsWith('Ligand interactions')), { timeout: 60_000 })
     .toMatchObject({ status: 'ready' });
   state = await getState(page);
-  const interactionsResult = state.results.find((r) => r.title === 'Ligand interactions')!;
+  const interactionsResult = state.results.find((r) => r.title.startsWith('Ligand interactions'))!;
+  expect(interactionsResult.title).toBe('Ligand interactions · Mol* native');
   expect(interactionsResult.rows).toBeGreaterThan(0);
   // With a live Mol* viewer the command uses native non-covalent interactions
   // (algorithm molstar-nci), so the heavy-atom heuristic warning must not appear.
   expect(interactionsResult.warnings.join(' ')).not.toMatch(/heavy-atom heuristic/i);
-  expect(interactionsResult.subtitle).toMatch(/contacts? ≤ 4 Å/);
+  expect(interactionsResult.subtitle).toMatch(/contact rows? ≤ 5 Å/);
   expect(state.selection).toEqual({ atomCount: 236, residueCount: 33 });
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
   await expect(resultsPanel).toContainText('Ligand interactions');
-  await expect(resultsPanel).toContainText(/contacts? ≤ 4 Å/);
+  await expect(resultsPanel).toContainText(/contact rows? ≤ 5 Å/);
 
   // Overlay visibility is independent from the result table.
-  await page.locator('button[aria-label="Hide 3D overlay for Ligand interactions"]').click();
+  await page.locator('button[aria-label^="Hide 3D overlay for Ligand interactions"]').click();
   await expect
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.visible)
     .toBe(false);
-  expect((await getState(page)).results.some((r) => r.title === 'Ligand interactions')).toBe(true);
-  await page.locator('button[aria-label="Show 3D overlay for Ligand interactions"]').click();
+  expect((await getState(page)).results.some((r) => r.title.startsWith('Ligand interactions'))).toBe(true);
+  await page.locator('button[aria-label^="Show 3D overlay for Ligand interactions"]').click();
   await expect
     .poll(async () => (await getState(page)).overlays.find((o) => o.kind === 'interactions')?.visible)
     .toBe(true);
@@ -180,9 +182,9 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
 
   // Deleting a result removes only the table entry; its overlay is independent.
   await resultsPanel.getByRole('tab', { name: /Ligand interactions/ }).click();
-  await resultsPanel.getByRole('button', { name: 'Delete result Ligand interactions' }).click();
+  await resultsPanel.getByRole('button', { name: /Delete result Ligand interactions/ }).click();
   await expect
-    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'))
+    .poll(async () => (await getState(page)).results.some((r) => r.title.startsWith('Ligand interactions')))
     .toBe(false);
   expect((await getState(page)).overlays.some((o) => o.kind === 'interactions')).toBe(true);
 });
@@ -271,7 +273,7 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
     'bg_color white',
   ]);
   let state = await getState(page);
-  expect(state.results.find((r) => r.title === 'Ligand interactions')?.status).toBe('ready');
+  expect(state.results.find((r) => r.title.startsWith('Ligand interactions'))?.status).toBe('ready');
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
 
   // Command palette (T01): Ctrl+K, search and jump to the Lighting panel.
@@ -303,7 +305,7 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   expect(parsed.objects).toHaveLength(1);
   expect(parsed.objects[0]).toMatchObject({ id: '1hsg', format: 'pdb' });
   expect(parsed.selections.map((s: { name: string }) => s.name)).toContain('ligand');
-  expect(parsed.results.some((r: { title: string }) => r.title === 'Ligand interactions')).toBe(true);
+  expect(parsed.results.some((r: { title: string }) => r.title.startsWith('Ligand interactions'))).toBe(true);
   expect(parsed.overlays.length).toBeGreaterThanOrEqual(1);
 
   // New project: dirty confirmation, then empty state.
@@ -345,7 +347,7 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
     atomCount: 45,
     residueCount: 1,
   });
-  expect(state.results.find((r) => r.title === 'Ligand interactions')?.status).toBe('ready');
+  expect(state.results.find((r) => r.title.startsWith('Ligand interactions'))?.status).toBe('ready');
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
   expect(state.outliner.find((row) => row.id === 'obj:1hsg')?.activeReps).toEqual(
     expect.arrayContaining(['cartoon', 'sticks']),
@@ -401,4 +403,57 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   await expect.poll(async () => (await getState(page)).lighting.background).toBe('white');
 
   expect(pageErrors).toEqual([]);
+});
+
+test('native contacts are computed per object, never paired or de-duplicated across objects (A1)', async ({
+  page,
+}) => {
+  // Two full NCI passes over the same structure under software GL.
+  test.setTimeout(300_000);
+  await openApp(page);
+  await loadStructure(page);
+  await runCommand(page, 'select ligand, resn MK1');
+  await runCommand(page, 'interactions ligand, 5');
+  await expect
+    .poll(
+      async () =>
+        (await getState(page)).results.find((r) => r.title.startsWith('Ligand interactions'))?.status,
+      { timeout: 60_000 },
+    )
+    .toBe('ready');
+  const single = (await getState(page)).results.find((r) => r.title.startsWith('Ligand interactions'))!;
+  expect(single.rows).toBeGreaterThan(0);
+
+  // A second copy of the same structure: identical atom keys in a second object.
+  await loadStructure(page);
+  const objectNames = (await getState(page)).objects.map((object) => object.name);
+  expect(objectNames).toHaveLength(2);
+
+  await runCommand(page, 'select ligand, resn MK1');
+  await runCommand(page, 'interactions ligand, 5');
+  await expect
+    .poll(
+      async () =>
+        (await getState(page)).results.filter((r) => r.title.startsWith('Ligand interactions')).length,
+      { timeout: 60_000 },
+    )
+    .toBe(2);
+  const joint = (await getState(page)).results
+    .filter((r) => r.title.startsWith('Ligand interactions'))
+    .at(-1)!;
+  // Each object contributes exactly what it contributes on its own.
+  expect(joint.rows).toBe(single.rows * 2);
+
+  // The Object column accounts for every row, split evenly between the objects.
+  const objectCells = await page
+    .getByTestId('results-panel')
+    .locator('tbody tr td:nth-child(6)')
+    .allInnerTexts();
+  const perObject = new Map<string, number>();
+  for (const cell of objectCells) {
+    const name = cell.trim();
+    perObject.set(name, (perObject.get(name) ?? 0) + 1);
+  }
+  expect([...perObject.keys()].sort()).toEqual([...objectNames].sort());
+  expect([...perObject.values()].sort()).toEqual([single.rows, single.rows]);
 });

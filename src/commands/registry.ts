@@ -324,16 +324,18 @@ export const COMMAND_SPECS: CommandSpec[] = [
   // Extensions beyond classic PyMOL commands.
   {
     name: 'pocket',
-    usage: 'pocket [selection[, cutoff]]',
-    summary: 'Detect binding-pocket residues around the reference selection (default current selection, 5 Å, heavy atoms, byres).',
+    usage: 'pocket [selection[, cutoff[, scope=reference-objects|all-objects]]]',
+    summary:
+      'Ligand neighbourhood: residues around the reference selection (default current selection, 5 Å, heavy atoms, byres). The environment is searched inside the reference object(s); add all_objects to search every loaded object in a shared coordinate frame.',
     compatibility: 'extension',
     phase: 'extension',
     handler: pocketHandler,
   },
   {
     name: 'interactions',
-    usage: 'interactions [selection[, cutoff]]',
-    summary: 'Classify ligand–protein contacts (salt bridge, H-bond, hydrophobic) around the ligand selection.',
+    usage: 'interactions [selection[, cutoff[, engine=native|geometric]]]',
+    summary:
+      'Ligand contacts around the ligand selection. engine=native uses the Mol* native non-covalent interaction providers (needs a mounted viewer); engine=geometric uses the heavy-atom geometric screen (salt bridge, H-bond, hydrophobic).',
     compatibility: 'extension',
     phase: 'extension',
     handler: interactionsHandler,

@@ -24,6 +24,8 @@ import {
   type MeasurementInternal,
   structureSignature,
   type OverlayInternal,
+  type ResultRowAtomEnd,
+  type ResultRowIdentity,
   type ResultRowInternal,
   type NamedSelectionInternal,
 } from '../domain/state';
@@ -145,6 +147,15 @@ function resultToData(result: AnalysisResultInternal): ProjectResultData {
       id: row.id,
       values: { ...row.values },
       members: selectionToEntries(row.members),
+      ...(row.identity
+        ? {
+            identity: {
+              ends: row.identity.ends.map((end) => ({ ...end })),
+              machine: { ...row.identity.machine },
+              ...(row.identity.missing ? { missing: { ...row.identity.missing } } : {}),
+            },
+          }
+        : {}),
     })),
     warnings: [...result.warnings],
     provenance: {
@@ -292,6 +303,53 @@ function requireArray(rec: Record<string, unknown>, key: string, where: string):
   const value = rec[key];
   if (!Array.isArray(value)) fail(`${where}.${key} must be an array`);
   return value;
+}
+
+/**
+ * Row identity is additive provenance: results saved before it existed simply
+ * have none, and a malformed value is dropped instead of blocking the project
+ * from opening (the export then says the source was not recorded).
+ */
+function parseRowIdentity(value: unknown): { identity: ResultRowIdentity } | undefined {
+  if (!isRecord(value) || !Array.isArray(value.ends)) return undefined;
+  const roles = new Set(['ligand', 'partner', 'environment']);
+  const ends: ResultRowAtomEnd[] = [];
+  for (const end of value.ends) {
+    if (!isRecord(end)) return undefined;
+    if (typeof end.role !== 'string' || !roles.has(end.role)) return undefined;
+    const fields = ['objectId', 'objectName', 'key', 'chain', 'resi', 'resn', 'name', 'altloc'] as const;
+    if (fields.some((field) => typeof end[field] !== 'string')) return undefined;
+    ends.push({
+      role: end.role as ResultRowAtomEnd['role'],
+      objectId: end.objectId as string,
+      objectName: end.objectName as string,
+      key: end.key as string,
+      chain: end.chain as string,
+      resi: end.resi as string,
+      resn: end.resn as string,
+      name: end.name as string,
+      altloc: end.altloc as string,
+    });
+  }
+  const machine: Record<string, number | string> = {};
+  if (isRecord(value.machine)) {
+    for (const [k, v] of Object.entries(value.machine)) {
+      if (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) machine[k] = v;
+    }
+  }
+  const missing: Record<string, string> = {};
+  if (isRecord(value.missing)) {
+    for (const [k, v] of Object.entries(value.missing)) {
+      if (typeof v === 'string') missing[k] = v;
+    }
+  }
+  return {
+    identity: {
+      ends,
+      machine,
+      ...(Object.keys(missing).length ? { missing } : {}),
+    },
+  };
 }
 
 function parseSelectionEntries(value: unknown, where: string): SerializedSelection {
@@ -589,6 +647,7 @@ export function parseProjectJson(text: string): ProjectFile {
         id: requireString(r, 'id', `${where}.rows[${ri}]`),
         values,
         members: parseSelectionEntries(r.members, `${where}.rows[${ri}].members`),
+        ...(parseRowIdentity(r.identity) ?? {}),
       };
     });
     const warningsRaw = entry.warnings;
@@ -905,6 +964,15 @@ export function buildDomainFromProject(
         id: row.id,
         values: { ...row.values },
         members: pruneSelection(entriesToSelection(row.members)),
+        ...(row.identity
+          ? {
+              identity: {
+                ends: row.identity.ends.map((end) => ({ ...end })),
+                machine: { ...row.identity.machine },
+                ...(row.identity.missing ? { missing: { ...row.identity.missing } } : {}),
+              },
+            }
+          : {}),
       })),
       warnings: [...r.warnings],
       provenance: {

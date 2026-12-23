@@ -12,6 +12,7 @@
       "group": "object + chain + resi (insertion code included)",
       "sort": "min distance asc, chain, numeric resi, object id",
       "row_values": "residue='RESN RESI', chain, distance rounded 2 decimals, atoms=member count, object name",
+      "scope": "reference-objects (default): the environment of each object is searched against that object's own reference atoms only; no distance is measured across objects",
       "units": "angstrom (A)"
     },
     "interactions": {
@@ -24,7 +25,8 @@
       "hydrophobic": "C x C <= 4.0 A",
       "row_granularity": "one closest pair per category + object + residue (ties keep first in PDB atom order)",
       "sort": "distance asc, category Salt bridge > H-bond > Hydrophobic, chain, numeric resi",
-      "row_values": "interaction, ligandAtom, residue='RESN RESI', chain, proteinAtom, distance rounded 2 decimals",
+      "row_values": "interaction, ligandAtom, residue='RESN RESI', chain, proteinAtom, object (ligand object, or 'ligand -> partner' when they differ), distance rounded 2 decimals",
+      "engine": "geometric screen (the headless fallback; the Mol* native engine is a different computation and is not covered by this oracle)",
       "units": "angstrom (A)",
       "hydrogen_policy": "heavy-atom heuristic; no formal charge or angle assignment; fixture has no hydrogens"
     }
@@ -315,12 +317,14 @@
     "expected_provenance": {
       "toolId": "pocket",
       "algorithm": "pocket-contact",
-      "algorithmVersion": "1.0.0",
+      "algorithmVersion": "2.0.0",
       "parameters": {
         "cutoff": 5.0,
         "heavyOnly": true,
         "byres": true,
-        "referenceAtoms": 45
+        "referenceAtoms": 45,
+        "scope": "reference-objects",
+        "aggregation": "one row per object + residue, nearest reference heavy-atom distance"
       },
       "units": [
         "\u00c5"
@@ -335,6 +339,7 @@
         "residue": "ASP 25",
         "chain": "B",
         "proteinAtom": "OD1",
+        "object": "1hsg",
         "distance": 2.63,
         "distance_raw": 2.626447
       },
@@ -344,6 +349,7 @@
         "residue": "ASP 25",
         "chain": "A",
         "proteinAtom": "OD1",
+        "object": "1hsg",
         "distance": 2.77,
         "distance_raw": 2.772535
       },
@@ -353,6 +359,7 @@
         "residue": "GLY 27",
         "chain": "B",
         "proteinAtom": "O",
+        "object": "1hsg",
         "distance": 3.03,
         "distance_raw": 3.0257
       },
@@ -362,6 +369,7 @@
         "residue": "ASP 29",
         "chain": "B",
         "proteinAtom": "OD2",
+        "object": "1hsg",
         "distance": 3.06,
         "distance_raw": 3.060998
       },
@@ -371,6 +379,7 @@
         "residue": "ASP 29",
         "chain": "B",
         "proteinAtom": "N",
+        "object": "1hsg",
         "distance": 3.23,
         "distance_raw": 3.234654
       },
@@ -380,6 +389,7 @@
         "residue": "VAL 32",
         "chain": "B",
         "proteinAtom": "CG2",
+        "object": "1hsg",
         "distance": 3.32,
         "distance_raw": 3.324939
       },
@@ -389,6 +399,7 @@
         "residue": "ARG 8",
         "chain": "B",
         "proteinAtom": "NH2",
+        "object": "1hsg",
         "distance": 3.46,
         "distance_raw": 3.46126
       },
@@ -398,6 +409,7 @@
         "residue": "ARG 8",
         "chain": "A",
         "proteinAtom": "CZ",
+        "object": "1hsg",
         "distance": 3.52,
         "distance_raw": 3.523296
       },
@@ -407,6 +419,7 @@
         "residue": "VAL 82",
         "chain": "A",
         "proteinAtom": "CG1",
+        "object": "1hsg",
         "distance": 3.63,
         "distance_raw": 3.634973
       },
@@ -416,6 +429,7 @@
         "residue": "ALA 28",
         "chain": "B",
         "proteinAtom": "CB",
+        "object": "1hsg",
         "distance": 3.66,
         "distance_raw": 3.655222
       },
@@ -425,6 +439,7 @@
         "residue": "GLY 48",
         "chain": "A",
         "proteinAtom": "C",
+        "object": "1hsg",
         "distance": 3.67,
         "distance_raw": 3.674787
       },
@@ -434,6 +449,7 @@
         "residue": "GLY 27",
         "chain": "A",
         "proteinAtom": "C",
+        "object": "1hsg",
         "distance": 3.68,
         "distance_raw": 3.68207
       },
@@ -443,6 +459,7 @@
         "residue": "PRO 81",
         "chain": "B",
         "proteinAtom": "CG",
+        "object": "1hsg",
         "distance": 3.69,
         "distance_raw": 3.686316
       },
@@ -452,6 +469,7 @@
         "residue": "ILE 84",
         "chain": "B",
         "proteinAtom": "CD1",
+        "object": "1hsg",
         "distance": 3.71,
         "distance_raw": 3.711161
       },
@@ -461,6 +479,7 @@
         "residue": "ILE 47",
         "chain": "A",
         "proteinAtom": "CD1",
+        "object": "1hsg",
         "distance": 3.73,
         "distance_raw": 3.728984
       },
@@ -470,6 +489,7 @@
         "residue": "VAL 32",
         "chain": "A",
         "proteinAtom": "CG2",
+        "object": "1hsg",
         "distance": 3.77,
         "distance_raw": 3.765489
       },
@@ -479,6 +499,7 @@
         "residue": "ILE 50",
         "chain": "B",
         "proteinAtom": "CG1",
+        "object": "1hsg",
         "distance": 3.78,
         "distance_raw": 3.776743
       },
@@ -488,6 +509,7 @@
         "residue": "ILE 47",
         "chain": "B",
         "proteinAtom": "CD1",
+        "object": "1hsg",
         "distance": 3.81,
         "distance_raw": 3.806312
       },
@@ -497,6 +519,7 @@
         "residue": "ALA 28",
         "chain": "A",
         "proteinAtom": "CB",
+        "object": "1hsg",
         "distance": 3.81,
         "distance_raw": 3.814587
       },
@@ -506,6 +529,7 @@
         "residue": "LEU 23",
         "chain": "A",
         "proteinAtom": "CD2",
+        "object": "1hsg",
         "distance": 3.85,
         "distance_raw": 3.850919
       },
@@ -515,6 +539,7 @@
         "residue": "VAL 82",
         "chain": "B",
         "proteinAtom": "CG2",
+        "object": "1hsg",
         "distance": 3.91,
         "distance_raw": 3.905261
       },
@@ -524,6 +549,7 @@
         "residue": "PRO 81",
         "chain": "A",
         "proteinAtom": "CG",
+        "object": "1hsg",
         "distance": 3.92,
         "distance_raw": 3.91782
       },
@@ -533,6 +559,7 @@
         "residue": "ILE 84",
         "chain": "A",
         "proteinAtom": "CD1",
+        "object": "1hsg",
         "distance": 3.93,
         "distance_raw": 3.927735
       },
@@ -542,6 +569,7 @@
         "residue": "ASP 30",
         "chain": "B",
         "proteinAtom": "CB",
+        "object": "1hsg",
         "distance": 3.94,
         "distance_raw": 3.939703
       },
@@ -551,6 +579,7 @@
         "residue": "GLY 49",
         "chain": "A",
         "proteinAtom": "CA",
+        "object": "1hsg",
         "distance": 3.96,
         "distance_raw": 3.95599
       },
@@ -560,6 +589,7 @@
         "residue": "GLY 49",
         "chain": "B",
         "proteinAtom": "CA",
+        "object": "1hsg",
         "distance": 3.96,
         "distance_raw": 3.960239
       }
@@ -578,9 +608,12 @@
     "expected_provenance": {
       "toolId": "interactions",
       "algorithm": "contacts-heuristic",
-      "algorithmVersion": "1.0.0",
+      "algorithmVersion": "2.0.0",
       "parameters": {
-        "cutoff": 4.0,
+        "engine": "geometric-screen",
+        "cutoffRequested": 5.0,
+        "cutoffEffective": 4.0,
+        "aggregation": "one row per category + object + environment residue, closest pair",
         "saltBridge": 4.0,
         "hbond": 3.5,
         "hydrophobic": 4.0

@@ -212,6 +212,7 @@ def analyze_interactions(atoms, ligand, cutoff, object_name):
             "residue": f"{e['protein']['resn']} {e['protein']['resi']}",
             "chain": e["protein"]["chain"],
             "proteinAtom": e["protein"]["name"],
+            "object": object_name,
             "distance": round(e["distance"], 2),
             "distance_raw": round(e["distance"], 6),
         })
@@ -249,6 +250,7 @@ def main():
                 "group": "object + chain + resi (insertion code included)",
                 "sort": "min distance asc, chain, numeric resi, object id",
                 "row_values": "residue='RESN RESI', chain, distance rounded 2 decimals, atoms=member count, object name",
+                "scope": "reference-objects (default): the environment of each object is searched against that object's own reference atoms only; no distance is measured across objects",
                 "units": "angstrom (A)",
             },
             "interactions": {
@@ -261,7 +263,8 @@ def main():
                 "hydrophobic": "C x C <= 4.0 A",
                 "row_granularity": "one closest pair per category + object + residue (ties keep first in PDB atom order)",
                 "sort": "distance asc, category Salt bridge > H-bond > Hydrophobic, chain, numeric resi",
-                "row_values": "interaction, ligandAtom, residue='RESN RESI', chain, proteinAtom, distance rounded 2 decimals",
+                "row_values": "interaction, ligandAtom, residue='RESN RESI', chain, proteinAtom, object (ligand object, or 'ligand -> partner' when they differ), distance rounded 2 decimals",
+                "engine": "geometric screen (the headless fallback; the Mol* native engine is a different computation and is not covered by this oracle)",
                 "units": "angstrom (A)",
                 "hydrogen_policy": "heavy-atom heuristic; no formal charge or angle assignment; fixture has no hydrogens",
             },
@@ -287,12 +290,14 @@ def main():
             "expected_provenance": {
                 "toolId": "pocket",
                 "algorithm": "pocket-contact",
-                "algorithmVersion": "1.0.0",
+                "algorithmVersion": "2.0.0",
                 "parameters": {
                     "cutoff": args.pocket_cutoff,
                     "heavyOnly": True,
                     "byres": True,
                     "referenceAtoms": ref_heavy,
+                    "scope": "reference-objects",
+                    "aggregation": "one row per object + residue, nearest reference heavy-atom distance",
                 },
                 "units": ["Å"],
             },
@@ -309,9 +314,12 @@ def main():
             "expected_provenance": {
                 "toolId": "interactions",
                 "algorithm": "contacts-heuristic",
-                "algorithmVersion": "1.0.0",
+                "algorithmVersion": "2.0.0",
                 "parameters": {
-                    "cutoff": effective,
+                    "engine": "geometric-screen",
+                    "cutoffRequested": args.interaction_cutoff,
+                    "cutoffEffective": effective,
+                    "aggregation": "one row per category + object + environment residue, closest pair",
                     "saltBridge": 4.0,
                     "hbond": 3.5,
                     "hydrophobic": 4.0,

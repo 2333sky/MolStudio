@@ -25,7 +25,7 @@ import {
   type AtomSelection,
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
-import { MULTI_MODEL_WARNING, REP_COLOR_SETTINGS } from '../domain/constants';
+import { APP_VERSION, MULTI_MODEL_WARNING, REP_COLOR_SETTINGS } from '../domain/constants';
 import { detectMmcifModelCount } from '../domain/mmcif';
 import {
   mergePdbAnnotations,
@@ -116,6 +116,7 @@ import {
   targetToExpression as targetToExpressionPure,
 } from '../selection/targets';
 import { compileRecipe, type CompiledRecipe } from '../tools/recipes';
+import { buildReproducibleCsv } from '../tools/resultExport';
 import {
   buildDomainFromProject,
   parseProjectJson,
@@ -1192,6 +1193,11 @@ export class StudioSession implements StudioApi {
         await this.requestViewerSync(state);
         if (this.viewer !== v || !this.viewerReady || !v.computeInteractions) return null;
         return v.computeInteractions(cloneSelection(ligand), cutoff);
+      },
+      describeInteractionThresholds: (cutoff) => {
+        const v = this.viewer;
+        if (!v || !this.viewerReady || !v.describeInteractionThresholds) return null;
+        return v.describeInteractionThresholds(cutoff);
       },
       getCameraSnapshot: () => {
         if (!this.viewer || !this.viewerReady) return null;
@@ -3695,6 +3701,21 @@ export class StudioSession implements StudioApi {
     const csv = [header, ...lines].join('\r\n');
     const filename = `${slugifyName(result.title || 'results')}_${resultId}.csv`;
     downloadBlob(filename, new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  }
+
+  /**
+   * Display table plus machine columns and a manifest, so the result can be
+   * re-computed from the same inputs by someone else.
+   */
+  exportResultReproducible(resultId: string): void {
+    const result = this.domain.results.find((item) => item.id === resultId);
+    if (!result) return;
+    const file = buildReproducibleCsv({
+      result,
+      objects: this.domain.objects,
+      appVersion: APP_VERSION,
+    });
+    downloadBlob(file.filename, new Blob([file.csv], { type: 'text/csv;charset=utf-8' }));
   }
 
   // ---------------------------------------------------------------------------

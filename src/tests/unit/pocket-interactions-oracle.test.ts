@@ -22,6 +22,7 @@ interface InteractionOracleRow {
   residue: string;
   chain: string;
   proteinAtom: string;
+  object: string;
   distance: number;
   distance_raw: number;
 }
@@ -46,6 +47,7 @@ interface PocketInteractionsOracle {
     };
     interactions: {
       effective_cutoff_angstrom: number;
+      requested_cutoff_angstrom: number;
       salt_bridge: string;
       hbond: string;
       hydrophobic: string;
@@ -125,6 +127,7 @@ function interactionValues(row: InteractionOracleRow): Record<string, string | n
     residue: row.residue,
     chain: row.chain,
     proteinAtom: row.proteinAtom,
+    object: row.object,
     distance: row.distance,
     // The headless heuristic fallback has no bond graph for angle derivation.
     angle: '—',
@@ -178,13 +181,15 @@ describe('independent pocket/interactions geometry oracle', () => {
     expect(pocketOutcome.warnings ?? []).toEqual(ORACLE.pocket.warnings);
     expect(interactionsOutcome.warnings ?? []).toEqual(ORACLE.interactions.warnings);
     expect(pocketOutcome.message).toBe(
-      `Binding pocket: ${ORACLE.pocket.row_count} residues, ${ORACLE.pocket.selection_atom_count} atoms within 5 Å.`,
+      `Ligand neighborhood: ${ORACLE.pocket.row_count} residues, ${ORACLE.pocket.selection_atom_count} atoms within ${ORACLE.definition.pocket.cutoff_angstrom} Å.`,
     );
     const countsText = Object.entries(ORACLE.interactions.counts)
       .map(([name, count]) => `${name}: ${count}`)
       .join(', ');
+    // The headless path is the geometric screen, and it says so; the requested
+    // 5 Å is clamped to the published 4 Å maximum and both values are reported.
     expect(interactionsOutcome.message).toBe(
-      `Interactions: ${ORACLE.interactions.row_count} contacts within 4 Å (${countsText}).`,
+      `Interactions (geometric screen): ${ORACLE.interactions.row_count} contact rows ≤ ${ORACLE.definition.interactions.effective_cutoff_angstrom} Å (requested ${ORACLE.definition.interactions.requested_cutoff_angstrom} Å) (${countsText}).`,
     );
 
     const domain = domainOf(session);

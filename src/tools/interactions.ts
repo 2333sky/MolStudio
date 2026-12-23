@@ -8,6 +8,12 @@ export interface InteractionsOptions {
 export interface InteractionRowDraft {
   values: Record<string, string | number>;
   members: AtomSelection;
+  /** Unrounded distance (Å) behind the rounded `values.distance`. */
+  distance: number;
+  /** Ligand-side atom of the closest pair. */
+  ligand: { objectId: string; key: string };
+  /** Environment-side atom of the closest pair. */
+  partner: { objectId: string; key: string };
 }
 
 export interface InteractionsAnalysis {
@@ -60,9 +66,18 @@ function categorize(
 }
 
 /**
- * Heavy-atom interaction heuristic between a ligand selection and polymer environment atoms.
+ * Heavy-atom contact candidates between a ligand selection and polymer
+ * environment atoms.
+ *
  * Categories: salt bridge (charged sidechain N/O ↔ ligand N/O ≤ 4.0 Å), H-bond
- * (N/O ↔ N/O ≤ 3.5 Å), hydrophobic (C ↔ C ≤ 4.0 Å). One row per category+residue, closest pair.
+ * (N/O ↔ N/O ≤ 3.5 Å), hydrophobic (C ↔ C ≤ 4.0 Å). One row per
+ * category + object + environment residue, closest pair. This is a geometric
+ * screen: no formal charges, no donor/acceptor orientation, no hydrogens.
+ *
+ * The environment must contain polymer atoms. Without them the screen cannot
+ * classify anything (every category requires a polymer partner), so it fails
+ * with an explicit "unsupported environment" instead of returning a zero-hit
+ * result that looks like a successful calculation.
  */
 export function analyzeInteractions(
   objects: DomainObject[],
@@ -98,7 +113,11 @@ export function analyzeInteractions(
 
   const ligandHeavy = ligandAtoms.filter(({ atom }) => !atom.isHydrogen);
   const hasPolymer = objects.some((o) => o.atoms.some((a) => a.isPolymer));
-  if (!hasPolymer) warnings.push('No polymer atoms found; using all non-ligand atoms as the environment.');
+  if (!hasPolymer) {
+    throw new Error(
+      'Interactions: unsupported environment — no polymer atoms are loaded. The geometric contact screen classifies contacts against a polymer environment only; load the protein (or use the Mol* native engine with a viewer) and re-run.',
+    );
+  }
 
   interface Best {
     category: string;
@@ -112,7 +131,7 @@ export function analyzeInteractions(
   for (const obj of objects) {
     for (const pAtom of obj.atoms) {
       if (ligand.get(obj.id)?.has(pAtom.key)) continue;
-      if (hasPolymer && !pAtom.isPolymer) continue;
+      if (!pAtom.isPolymer) continue;
       if (pAtom.isHydrogen) continue;
       const pe = pAtom.elem.toUpperCase();
       if (pe !== 'C' && !isPolar(pe)) continue;
@@ -168,6 +187,9 @@ export function analyzeInteractions(
         distance: Math.round(entry.distance * 100) / 100,
       },
       members,
+      distance: entry.distance,
+      ligand: { objectId: entry.ligandObjectId, key: entry.ligand.key },
+      partner: { objectId: entry.proteinObjectId, key: entry.protein.key },
     });
   }
   if (rows.length === 0) {

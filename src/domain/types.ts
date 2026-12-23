@@ -493,6 +493,8 @@ export interface StudioApi {
   saveResultSelection(resultId: string): Promise<void>;
   showResultSticks(resultId: string): Promise<void>;
   exportResultCsv(resultId: string): void;
+  /** Display table plus machine columns and a manifest for re-computation. */
+  exportResultReproducible(resultId: string): void;
 
   // Context menu & toast
   runContextAction(actionId: string): Promise<void>;

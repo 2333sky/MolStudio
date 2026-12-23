@@ -10,14 +10,16 @@ import {
   findObject,
   makeOverlay,
   makeResult,
+  makeRowAtomEnd,
   nextId,
   type DomainObject,
   type MeasurementAtomRef,
+  type ResultRowIdentity,
 } from '../../domain/state';
 import type { MeasurementKind, ResultColumn } from '../../domain/types';
 import { computeMeasurement, formatMeasurementValue } from '../../tools/geometry';
 import { analyzeInteractions } from '../../tools/interactions';
-import { analyzePocket } from '../../tools/pocket';
+import { analyzePocket, type PocketScope } from '../../tools/pocket';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
 import { argText, formatAtomRef, parseFiniteNumber } from '../helpers';
 
@@ -64,10 +66,11 @@ function angleAt(a: AtomRecord, vertex: AtomRecord, b: AtomRecord): number {
 }
 
 /**
- * Donor–H···acceptor angle for a hydrogen/halogen contact. Prefers an explicit
- * bonded hydrogen on either side; otherwise approximates the donor direction
- * with the partner heavy neighbor giving the largest angle. Returns '—' when
- * no geometry is available (or for non-directional contact categories).
+ * Donor–H···acceptor angle (degrees) for a hydrogen/halogen contact. Prefers an
+ * explicit bonded hydrogen on either side; otherwise approximates the donor
+ * direction with the partner heavy neighbor giving the largest angle. Returns
+ * null when no geometry is available (or for non-directional contact
+ * categories); the caller records why the cell is empty.
  */
 function contactAngle(
   category: string,
@@ -76,8 +79,8 @@ function contactAngle(
   ligandObj: DomainObject,
   partnerObj: DomainObject,
   adjacency: Map<string, Map<string, string[]>>,
-): string {
-  if (category !== 'Hydrogen Bond' && category !== 'Halogen Bond') return '—';
+): number | null {
+  if (category !== 'Hydrogen Bond' && category !== 'Halogen Bond') return null;
   const ligAdj = adjacency.get(ligandObj.id);
   const parAdj = adjacency.get(partnerObj.id);
   const bondedH = (
@@ -94,12 +97,12 @@ function contactAngle(
   const parH = bondedH(partnerObj, parAdj, partnerAtom);
   if (parH) {
     const ang = angleAt(partnerAtom, parH, ligandAtom);
-    if (Number.isFinite(ang)) return ang.toFixed(1);
+    if (Number.isFinite(ang)) return ang;
   }
   const ligH = bondedH(ligandObj, ligAdj, ligandAtom);
   if (ligH) {
     const ang = angleAt(ligandAtom, ligH, partnerAtom);
-    if (Number.isFinite(ang)) return ang.toFixed(1);
+    if (Number.isFinite(ang)) return ang;
   }
   let best: number | undefined;
   for (const nk of parAdj?.get(partnerAtom.key) ?? []) {
@@ -108,7 +111,7 @@ function contactAngle(
     const ang = angleAt(n, partnerAtom, ligandAtom);
     if (Number.isFinite(ang) && (best === undefined || ang > best)) best = ang;
   }
-  return best !== undefined ? best.toFixed(1) : '—';
+  return best ?? null;
 }
 
 function requireAtoms(
@@ -415,26 +418,118 @@ export const dihedralHandler: CommandHandler = (ctx, args) => {
   });
 };
 
+interface AnalysisArgs {
+  selectionExpr?: string;
+  cutoff: number;
+  /** Canonical value of the trailing keyword argument, when one was given. */
+  keyword?: string;
+}
+
+/**
+ * Splits `[selection[, cutoff]]` plus one optional trailing keyword argument.
+ * `keywords` maps the accepted keyword spellings (lower case) to their
+ * canonical value; anything else keeps the old "Usage" error.
+ */
+function resolveAnalysisArgs(
+  args: string[],
+  command: string,
+  usage: string,
+  keywords: Record<string, string>,
+): AnalysisArgs {
+  const last = args.length > 0 ? argText(args[args.length - 1]).toLowerCase() : '';
+  // Own property only: `in` would also match `toString`, `constructor`, …
+  const keyword = Object.hasOwn(keywords, last) ? keywords[last] : undefined;
+  const rest = keyword === undefined ? args : args.slice(0, -1);
+  if (rest.length === 0) return { cutoff: 5, keyword };
+  if (rest.length === 1) {
+    const only = argText(rest[0]);
+    if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(only)) {
+      return { cutoff: parseFiniteNumber(rest[0], `${command} cutoff`), selectionExpr: undefined, keyword };
+    }
+    return { selectionExpr: only, cutoff: 5, keyword };
+  }
+  if (rest.length === 2) {
+    const expr = argText(rest[0]);
+    if (!expr) throw new Error(`Usage: ${usage}`);
+    return { selectionExpr: expr, cutoff: parseFiniteNumber(rest[1], `${command} cutoff`), keyword };
+  }
+  throw new Error(`Usage: ${usage}`);
+}
+
 interface PocketArgs {
   selectionExpr?: string;
   cutoff: number;
+  /** Explicit environment scope; undefined means "default". */
+  scope?: PocketScope;
 }
 
+const POCKET_SCOPE_KEYWORDS: Record<string, PocketScope> = {
+  'scope=reference-objects': 'reference-objects',
+  'scope=reference_objects': 'reference-objects',
+  reference_objects: 'reference-objects',
+  'scope=all-objects': 'all-objects',
+  'scope=all_objects': 'all-objects',
+  all_objects: 'all-objects',
+};
+
 function resolvePocketArgs(args: string[], command: string, usage: string): PocketArgs {
-  if (args.length === 0) return { cutoff: 5 };
-  if (args.length === 1) {
-    const only = argText(args[0]);
-    if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(only)) {
-      return { cutoff: parseFiniteNumber(args[0], `${command} cutoff`), selectionExpr: undefined };
-    }
-    return { selectionExpr: only, cutoff: 5 };
+  const parsed = resolveAnalysisArgs(args, command, usage, POCKET_SCOPE_KEYWORDS);
+  return {
+    selectionExpr: parsed.selectionExpr,
+    cutoff: parsed.cutoff,
+    scope: parsed.keyword as PocketScope | undefined,
+  };
+}
+
+/** Which engine computes the contacts; undefined means "native when available". */
+type InteractionsEngine = 'native' | 'geometric';
+
+const INTERACTIONS_ENGINE_KEYWORDS: Record<string, InteractionsEngine> = {
+  'engine=native': 'native',
+  native: 'native',
+  'engine=geometric': 'geometric',
+  geometric: 'geometric',
+};
+
+function resolveInteractionsArgs(
+  args: string[],
+  command: string,
+  usage: string,
+): { selectionExpr?: string; cutoff: number; engine?: InteractionsEngine } {
+  const parsed = resolveAnalysisArgs(args, command, usage, INTERACTIONS_ENGINE_KEYWORDS);
+  return {
+    selectionExpr: parsed.selectionExpr,
+    cutoff: parsed.cutoff,
+    engine: parsed.keyword as InteractionsEngine | undefined,
+  };
+}
+
+/** Display label for the object cell: one name, or "ligand → partner" when they differ. */
+function objectLabel(ligandName: string | undefined, partnerName: string | undefined): string {
+  const ligand = ligandName ?? '—';
+  const partner = partnerName ?? '—';
+  return ligand === partner ? ligand : `${ligand} → ${partner}`;
+}
+
+/** Why a native row carries no donor–H···acceptor angle. */
+function angleMissingReason(category: string): string {
+  return category === 'Hydrogen Bond' || category === 'Halogen Bond'
+    ? 'no bonded hydrogen and no heavy neighbour available for an angle'
+    : 'angle is only derived for hydrogen and halogen bonds';
+}
+
+/** Flattens the native per-provider thresholds into provenance parameters. */
+function thresholdParameters(
+  thresholds: { provider: string; enabled: boolean; distanceMax: number | null }[] | null,
+): Record<string, string | number | boolean> {
+  if (!thresholds) return {};
+  const out: Record<string, string | number | boolean> = {};
+  for (const threshold of thresholds) {
+    out[`threshold.${threshold.provider}`] = threshold.enabled
+      ? threshold.distanceMax ?? 'provider default'
+      : 'off';
   }
-  if (args.length === 2) {
-    const expr = argText(args[0]);
-    if (!expr) throw new Error(`Usage: ${usage}`);
-    return { selectionExpr: expr, cutoff: parseFiniteNumber(args[1], `${command} cutoff`) };
-  }
-  throw new Error(`Usage: ${usage}`);
+  return out;
 }
 
 function currentSelectionOrError(ctx: CommandContext, command: string, hint: string): AtomSelection {
@@ -457,7 +552,7 @@ function currentSelectionOrError(ctx: CommandContext, command: string, hint: str
 
 export const pocketHandler: CommandHandler = (ctx, args) => {
   const state = ctx.state;
-  const usage = 'pocket [selection[, cutoff]]';
+  const usage = 'pocket [selection[, cutoff[, scope]]]';
   const parsed = resolvePocketArgs(args, 'pocket', usage);
   const reference = parsed.selectionExpr
     ? ctx.resolveSelection(parsed.selectionExpr)
@@ -472,12 +567,22 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
     );
   }
   const cutoff = parsed.cutoff;
+  const scope: PocketScope = parsed.scope ?? 'reference-objects';
   const analysis = analyzePocket(state.objects, reference, {
     cutoff,
     heavyOnly: true,
     byres: true,
+    scope,
   });
-  const refObjectIds = [...reference.keys()];
+  const warnings = [...analysis.warnings];
+  const objectsWithAtoms = state.objects.filter((obj) => obj.atoms.length > 0).length;
+  if (parsed.scope === undefined && objectsWithAtoms > analysis.searchedObjectIds.length) {
+    // Older versions searched every loaded object. Say so instead of silently
+    // returning a narrower neighbourhood for a replayed script.
+    warnings.push(
+      `Environment searched in the reference object only. Older MolStudio versions searched all ${objectsWithAtoms} loaded objects; add all_objects to keep that (it assumes a shared coordinate frame).`,
+    );
+  }
   const columns: ResultColumn[] = [
     { key: 'residue', label: 'Residue' },
     { key: 'chain', label: 'Chain' },
@@ -487,6 +592,8 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
   ];
   const rows = analysis.rows.map((row) => {
     const members: AtomSelection = new Map([[row.objectId, new Set(row.members)]]);
+    const obj = findObject(state, row.objectId);
+    const nearest = obj?.byKey.get(row.nearestKey);
     return {
       values: {
         residue: `${row.resn} ${row.resi}`,
@@ -496,32 +603,44 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
         object: row.objectName,
       },
       members,
+      ...(obj && nearest
+        ? {
+            identity: {
+              ends: [makeRowAtomEnd('environment', obj, nearest)],
+              machine: { distance_A: row.minDistance, member_atoms: row.members.length },
+            },
+          }
+        : {}),
     };
   });
   const overlay = makeOverlay(state, {
-    label: `Binding pocket (${cutoff} Å)`,
+    label: `Ligand neighborhood (${cutoff} Å)`,
     kind: 'pocket',
     members: cloneSelection(analysis.pocket),
     color: '#0f766e',
   });
   const result = makeResult(state, {
     tool: 'pocket',
-    title: 'Binding pocket',
-    subtitle: `${selectionSize(reference)} reference atoms within ${cutoff} Å (heavy atoms, byres)`,
+    title: `Ligand neighborhood · ${cutoff} Å`,
+    subtitle: `${selectionSize(reference)} reference atoms · nearest heavy-atom distance ≤ ${cutoff} Å · whole residues (byres) · not a cavity volume or binding strength`,
     columns,
     rows,
-    warnings: analysis.warnings,
+    warnings,
     parameters: {
       cutoff,
       heavyOnly: true,
       byres: true,
       referenceAtoms: selectionSize(reference),
+      scope,
+      aggregation: 'one row per object + residue, nearest reference heavy-atom distance',
     },
     units: ['Å'],
     algorithm: 'pocket-contact',
-    algorithmVersion: '1.0.0',
+    algorithmVersion: '2.0.0',
     overlayId: overlay.id,
-    inputObjectIds: refObjectIds,
+    // Every searched object counts as an input, including objects that
+    // produced no rows: moving one of them invalidates this result.
+    inputObjectIds: [...new Set([...analysis.searchedObjectIds, ...reference.keys()])],
   });
   overlay.resultId = result.id;
   addResult(state, result);
@@ -529,15 +648,15 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
   ctx.markChanged();
   return {
     status: 'ok',
-    message: `Binding pocket: ${rows.length} residue${rows.length === 1 ? '' : 's'}, ${selectionSize(analysis.pocket)} atoms within ${cutoff} Å.`,
-    warnings: analysis.warnings.length ? analysis.warnings : undefined,
+    message: `Ligand neighborhood: ${rows.length} residue${rows.length === 1 ? '' : 's'}, ${selectionSize(analysis.pocket)} atoms within ${cutoff} Å.`,
+    warnings: warnings.length ? warnings : undefined,
   };
 };
 
 export const interactionsHandler: CommandHandler = async (ctx, args) => {
   const state = ctx.state;
-  const usage = 'interactions [selection[, cutoff]]';
-  const parsed = resolvePocketArgs(args, 'interactions', usage);
+  const usage = 'interactions [selection[, cutoff[, engine]]]';
+  const parsed = resolveInteractionsArgs(args, 'interactions', usage);
   const ligand = parsed.selectionExpr
     ? ctx.resolveSelection(parsed.selectionExpr)
     : currentSelectionOrError(
@@ -551,6 +670,7 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     );
   }
   const cutoff = parsed.cutoff;
+  const requestedEngine = parsed.engine;
   const ligandObjectIds = [...ligand.keys()];
   const columns: ResultColumn[] = [
     { key: 'interaction', label: 'Interaction' },
@@ -558,6 +678,7 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     { key: 'residue', label: 'Residue' },
     { key: 'chain', label: 'Chain' },
     { key: 'proteinAtom', label: 'Partner atom' },
+    { key: 'object', label: 'Object' },
     { key: 'distance', label: `Distance (Å)`, align: 'right' },
     { key: 'angle', label: 'Angle (°)', align: 'right' },
   ];
@@ -568,15 +689,27 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
 
   // Native path: Mol*'s computed non-covalent interaction providers (the same
   // stack behind its focus-representation interaction visuals). The domain
-  // heuristic remains as the headless fallback when no viewer is mounted.
-  const native = await ctx.computeInteractions(ligand, cutoff);
-  let rows: { values: Record<string, string | number>; members: AtomSelection }[];
+  // geometric screen remains the headless fallback when no viewer is mounted.
+  // An empty native array is a real zero-hit result and must never fall back.
+  const native = requestedEngine === 'geometric' ? null : await ctx.computeInteractions(ligand, cutoff);
+  if (requestedEngine === 'native' && native === null) {
+    throw new Error(
+      'Interactions: the Mol* native engine was requested but no 3D viewer is mounted. Mount the viewer, or re-run with engine=geometric to use the heavy-atom geometric screen instead.',
+    );
+  }
+  let rows: {
+    values: Record<string, string | number>;
+    members: AtomSelection;
+    identity?: ResultRowIdentity;
+  }[];
   let overlayMembers: AtomSelection;
   let warnings: string[];
   let counts: Record<string, number>;
   let algorithm: string;
   let algorithmVersion: string;
   let parameters: Record<string, string | number | boolean>;
+  let engineLabel: string;
+  let aggregation: string;
   let effectiveCutoff = cutoff;
   if (native) {
     rows = [];
@@ -587,13 +720,14 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
       const partnerObj = findObject(state, contact.partnerObjectId);
       const ligandAtom = ligandObj?.byKey.get(contact.ligandKey);
       const partnerAtom = partnerObj?.byKey.get(contact.partnerKey);
-      if (!ligandAtom || !partnerAtom) continue;
+      if (!ligandObj || !partnerObj || !ligandAtom || !partnerAtom) continue;
       counts[contact.category] = (counts[contact.category] ?? 0) + 1;
       const members: AtomSelection = new Map();
       addKeys(members, contact.ligandObjectId, [contact.ligandKey]);
       addKeys(members, contact.partnerObjectId, [contact.partnerKey]);
       addKeys(overlayMembers, contact.ligandObjectId, [contact.ligandKey]);
       addKeys(overlayMembers, contact.partnerObjectId, [contact.partnerKey]);
+      const angleValue = contactAngle(contact.category, ligandAtom, partnerAtom, ligandObj, partnerObj, adjacency);
       rows.push({
         values: {
           interaction: contact.category,
@@ -601,32 +735,79 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
           residue: `${partnerAtom.resn} ${partnerAtom.resi}`,
           chain: partnerAtom.chain,
           proteinAtom: partnerAtom.name,
+          object: objectLabel(ligandObj.name, partnerObj.name),
           distance: Math.round(contact.distance * 100) / 100,
-          angle: ligandObj && partnerObj
-            ? contactAngle(contact.category, ligandAtom, partnerAtom, ligandObj, partnerObj, adjacency)
-            : '—',
+          angle: angleValue === null ? '—' : angleValue.toFixed(1),
         },
         members,
+        identity: {
+          ends: [
+            makeRowAtomEnd('ligand', ligandObj, ligandAtom),
+            makeRowAtomEnd('partner', partnerObj, partnerAtom),
+          ],
+          machine: {
+            distance_A: contact.distance,
+            ...(angleValue === null ? {} : { angle_deg: angleValue }),
+          },
+          ...(angleValue === null ? { missing: { angle: angleMissingReason(contact.category) } } : {}),
+        },
       });
     }
-    warnings = [];
+    warnings = [
+      'Mol* native contacts: each object is computed on its own and contacts are never paired across objects; one row per interaction type + closest representative atom pair.',
+    ];
     if (rows.length === 0) {
-      warnings.push(`No interactions found within ${cutoff} Å of the ligand.`);
+      warnings.push(`Mol* native providers found no contacts within ${cutoff} Å of the ligand.`);
     }
     algorithm = 'molstar-nci';
     algorithmVersion = '5.0.0';
-    parameters = { cutoff, engine: 'molstar-native' };
+    engineLabel = 'Mol* native';
+    aggregation = 'one row per interaction type + closest representative atom pair, per object';
+    parameters = {
+      engine: 'molstar-native',
+      cutoffRequested: cutoff,
+      cutoffEffective: cutoff,
+      aggregation,
+      filteredContactsExcluded: true,
+      ...thresholdParameters(ctx.describeInteractionThresholds?.(cutoff) ?? null),
+    };
   } else {
     const analysis = analyzeInteractions(state.objects, ligand, { cutoff });
     effectiveCutoff = analysis.cutoff;
-    rows = analysis.rows.map((r) => ({ ...r, values: { ...r.values, angle: '—' } }));
+    rows = analysis.rows.map((r) => {
+      const ligandObj = findObject(state, r.ligand.objectId);
+      const partnerObj = findObject(state, r.partner.objectId);
+      const ligandAtom = ligandObj?.byKey.get(r.ligand.key);
+      const partnerAtom = partnerObj?.byKey.get(r.partner.key);
+      return {
+        values: { ...r.values, object: objectLabel(ligandObj?.name, partnerObj?.name), angle: '—' },
+        members: r.members,
+        ...(ligandObj && partnerObj && ligandAtom && partnerAtom
+          ? {
+              identity: {
+                ends: [
+                  makeRowAtomEnd('ligand', ligandObj, ligandAtom),
+                  makeRowAtomEnd('partner', partnerObj, partnerAtom),
+                ],
+                machine: { distance_A: r.distance },
+                missing: { angle: 'geometric screen derives no donor–H···acceptor angle' },
+              },
+            }
+          : {}),
+      };
+    });
     overlayMembers = analysis.overlay;
     warnings = analysis.warnings;
     counts = analysis.counts;
     algorithm = 'contacts-heuristic';
-    algorithmVersion = '1.0.0';
+    algorithmVersion = '2.0.0';
+    engineLabel = 'geometric screen';
+    aggregation = 'one row per category + object + environment residue, closest pair';
     parameters = {
-      cutoff: analysis.cutoff,
+      engine: 'geometric-screen',
+      cutoffRequested: cutoff,
+      cutoffEffective: analysis.cutoff,
+      aggregation,
       saltBridge: 4.0,
       hbond: 3.5,
       hydrophobic: 4.0,
@@ -647,10 +828,14 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
   const countsText = Object.entries(counts)
     .map(([k, v]) => `${k}: ${v}`)
     .join(', ');
+  const cutoffText =
+    effectiveCutoff === cutoff
+      ? `≤ ${effectiveCutoff} Å`
+      : `≤ ${effectiveCutoff} Å (requested ${cutoff} Å)`;
   const result = makeResult(state, {
     tool: 'interactions',
-    title: 'Ligand interactions',
-    subtitle: `${rows.length} contact${rows.length === 1 ? '' : 's'} ≤ ${effectiveCutoff} Å${countsText ? ` (${countsText})` : ''}`,
+    title: `Ligand interactions · ${engineLabel}`,
+    subtitle: `${rows.length} contact row${rows.length === 1 ? '' : 's'} ${cutoffText}${countsText ? ` (${countsText})` : ''}`,
     columns,
     rows,
     warnings,
@@ -659,7 +844,14 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     algorithm,
     algorithmVersion,
     overlayId: overlay.id,
-    inputObjectIds: ligandObjectIds,
+    // The environment is searched in every loaded object, so every object is an
+    // input of this result even when it contributed no row.
+    inputObjectIds: [
+      ...new Set([
+        ...ligandObjectIds,
+        ...state.objects.filter((obj) => obj.atoms.length > 0).map((obj) => obj.id),
+      ]),
+    ],
   });
   overlay.resultId = result.id;
   addResult(state, result);
@@ -667,7 +859,7 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
   ctx.markChanged();
   return {
     status: 'ok',
-    message: `Interactions: ${rows.length} contact${rows.length === 1 ? '' : 's'} within ${effectiveCutoff} Å${countsText ? ` (${countsText})` : ''}.`,
+    message: `Interactions (${engineLabel}): ${rows.length} contact row${rows.length === 1 ? '' : 's'} ${cutoffText}${countsText ? ` (${countsText})` : ''}.`,
     warnings: warnings.length ? warnings : undefined,
   };
 };

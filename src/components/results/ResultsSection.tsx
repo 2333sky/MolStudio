@@ -182,6 +182,21 @@ export function ResultsSection() {
               <button
                 type="button"
                 className="ms-btn ms-btn--ghost ms-btn--sm"
+                disabled={!active.canExportCsv || active.rows.length === 0}
+                title={
+                  active.canExportCsv
+                    ? 'Download this table plus machine columns (engine, cutoffs, both atom ends, unrounded distances) and a manifest'
+                    : 'Reproducible export is unavailable for this result'
+                }
+                data-testid="result-export-reproducible"
+                onClick={() => studioApi.exportResultReproducible(active.id)}
+              >
+                <Download size={14} />
+                Reproducible CSV
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-btn--ghost ms-btn--sm"
                 disabled={!active.canSaveSelection}
                 title={
                   active.canSaveSelection

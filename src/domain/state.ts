@@ -145,10 +145,43 @@ export interface MeasurementInternal {
   resultId: string;
 }
 
+/**
+ * One atom end of an analysis row, as a structured tuple.
+ *
+ * Atom keys are only unique inside one object, so a row is identified by
+ * `objectId` + `key` (never by the renamable object name). `resi` carries the
+ * insertion code ("25A"), and `altloc` is '' when the atom has none.
+ */
+export interface ResultRowAtomEnd {
+  role: 'ligand' | 'partner' | 'environment';
+  objectId: string;
+  objectName: string;
+  key: string;
+  chain: string;
+  resi: string;
+  resn: string;
+  name: string;
+  altloc: string;
+}
+
+/**
+ * Machine-readable provenance of one row: the atom ends it was computed from,
+ * the unrounded values behind the display columns, and why an optional column
+ * is empty. Absent on results written before this was recorded.
+ */
+export interface ResultRowIdentity {
+  ends: ResultRowAtomEnd[];
+  /** Unrounded values, keyed by machine column name (e.g. `distance`). */
+  machine: Record<string, number | string>;
+  /** Column key → reason the cell is empty (e.g. `angle`). */
+  missing?: Record<string, string>;
+}
+
 export interface ResultRowInternal {
   id: string;
   values: Record<string, string | number>;
   members: AtomSelection;
+  identity?: ResultRowIdentity;
 }
 
 export interface ResultProvenance {
@@ -320,6 +353,15 @@ export function cloneDomain(s: DomainState): DomainState {
         ...row,
         values: { ...row.values },
         members: cloneSelection(row.members),
+        ...(row.identity
+          ? {
+              identity: {
+                ends: row.identity.ends.map((end) => ({ ...end })),
+                machine: { ...row.identity.machine },
+                ...(row.identity.missing ? { missing: { ...row.identity.missing } } : {}),
+              },
+            }
+          : {}),
       })),
       warnings: [...r.warnings],
       provenance: {
@@ -354,6 +396,24 @@ export function findObject(state: DomainState, id: string): DomainObject | undef
   return state.objects.find((o) => o.id === id);
 }
 
+/** Structured identity of one atom end of an analysis row. */
+export function makeRowAtomEnd(
+  role: ResultRowAtomEnd['role'],
+  obj: Pick<DomainObject, 'id' | 'name'>,
+  atom: AtomRecord,
+): ResultRowAtomEnd {
+  return {
+    role,
+    objectId: obj.id,
+    objectName: obj.name,
+    key: atom.key,
+    chain: atom.chain,
+    resi: atom.resi,
+    resn: atom.resn,
+    name: atom.name,
+    altloc: atom.altloc,
+  };
+}
 export function findObjectByName(state: DomainState, name: string): DomainObject | undefined {
   return state.objects.find((o) => o.id === name) ?? state.objects.find((o) => o.name === name)
     ?? state.objects.find((o) => o.name.toLowerCase() === name.toLowerCase());
@@ -530,7 +590,7 @@ export function makeResult(
     title: string;
     subtitle: string;
     columns: ResultColumn[];
-    rows: { values: Record<string, string | number>; members: AtomSelection }[];
+    rows: { values: Record<string, string | number>; members: AtomSelection; identity?: ResultRowIdentity }[];
     warnings?: string[];
     canExportCsv?: boolean;
     canSaveSelection?: boolean;
@@ -572,6 +632,7 @@ export function makeResult(
       id: `r${idx + 1}`,
       values: row.values,
       members: row.members,
+      ...(row.identity ? { identity: row.identity } : {}),
     })),
     overlayId: input.overlayId,
     warnings: input.warnings ?? [],

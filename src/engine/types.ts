@@ -179,8 +179,19 @@ export interface ViewerNativeInteraction {
   ligandKey: string;
   partnerObjectId: string;
   partnerKey: string;
-  /** Closest heavy-atom distance between the two interaction features (Å). */
+  /**
+   * Closest distance (Å) between the representative atoms of the two
+   * interacting features — the pair the table and CSV report — not the
+   * distance between feature centroids.
+   */
   distance: number;
+}
+
+/** One Mol* contact provider and the distance threshold it was run with. */
+export interface ViewerInteractionThreshold {
+  provider: string;
+  enabled: boolean;
+  distanceMax: number | null;
 }
 
 export interface ViewerPort {
@@ -236,6 +247,12 @@ export interface ViewerPort {
     ligand: Map<string, Set<string>>,
     cutoff: number,
   ): Promise<ViewerNativeInteraction[]>;
+  /**
+   * Per-provider thresholds the native computation applies for `cutoff`, so a
+   * result can record what was actually used. Optional: absent when the port
+   * has no native interaction stack.
+   */
+  describeInteractionThresholds?(cutoff: number): ViewerInteractionThreshold[];
 
   pickAtomAt(cssX: number, cssY: number): ViewerAtomHit | undefined;
   findAtom(request: ViewerFindAtomRequest): ViewerFoundAtom | undefined;

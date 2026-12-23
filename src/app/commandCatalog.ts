@@ -433,18 +433,26 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'interactions',
     stage: 'EXT',
-    summary: 'Analyze ligand interactions (MolStudio extension)',
-    syntax: 'interactions [selection[, cutoff]]',
+    summary: 'Analyze ligand contacts (MolStudio extension): Mol* native engine or geometric screen',
+    syntax: 'interactions [selection[, cutoff[, engine=native|geometric]]]',
     example: 'interactions resn MK1, 5',
-    args: ['selection', 'number'],
+    args: ['selection', 'number', 'choice'],
+    choices: [
+      { value: 'engine=native', detail: 'Mol* native non-covalent interaction providers (needs a viewer)' },
+      { value: 'engine=geometric', detail: 'Heavy-atom geometric screen (salt bridge, H-bond, hydrophobic)' },
+    ],
   },
   {
     name: 'pocket',
     stage: 'EXT',
-    summary: 'Compute a binding pocket around a selection (MolStudio extension)',
-    syntax: 'pocket [selection[, cutoff]]',
+    summary: 'Compute the ligand neighbourhood around a selection (MolStudio extension)',
+    syntax: 'pocket [selection[, cutoff[, scope=reference-objects|all-objects]]]',
     example: 'pocket resn MK1, 5',
-    args: ['selection', 'number'],
+    args: ['selection', 'number', 'choice'],
+    choices: [
+      { value: 'scope=reference-objects', detail: 'Default: search the environment inside the reference object(s)' },
+      { value: 'scope=all-objects', detail: 'Search every loaded object in a shared coordinate frame' },
+    ],
   },
   {
     name: 'style',
