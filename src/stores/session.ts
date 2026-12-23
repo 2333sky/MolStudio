@@ -163,11 +163,13 @@ import {
   buildPmlDocument,
   validatePmlImport,
 } from '../scripting/pml';
+import type { HeadlessLoadedStructure } from '../engine/molstarCore';
 import type {
   ViewerAtomHit,
   ViewerCallbacks,
   ViewerContextMenuInfo,
   ViewerInteractionPointer,
+  ViewerInteractionThreshold,
   ViewerPointerInfo,
   ViewerPort,
 } from '../engine/types';
@@ -423,6 +425,12 @@ export class StudioSession implements StudioApi {
   private mounting = false;
   private mountToken = 0;
   private loadedViewerIds = new Set<string>();
+  private headlessStructures = new Map<
+    string,
+    { signature: string; promise: Promise<HeadlessLoadedStructure> }
+  >();
+  private molstarCorePromise: Promise<typeof import('../engine/molstarCore')> | null = null;
+  private headlessThresholds: ((cutoff: number) => ViewerInteractionThreshold[]) | null = null;
   private viewerSyncQueued = false;
   private viewerSyncPromise: Promise<void> | null = null;
   private queuedSyncState: DomainState | null = null;
@@ -1091,7 +1099,7 @@ export class StudioSession implements StudioApi {
       resolveSelection: (expr) =>
         this.pruneSelection(evaluateSelectionText(expr, createSelectionEvalContext(state)), state),
       selectionText: (sel) => selectionToExpression(sel, state.objects),
-      parseStructure: (params) => this.parseStructureFor(params),
+      parseStructure: (params) => this.parseStructureFor(params, params.probe === true),
       focusAtoms: async (sel, options) => {
         const selection = cloneSelection(sel);
         if (
@@ -1206,22 +1214,43 @@ export class StudioSession implements StudioApi {
       hasViewer: () => this.viewerReady && this.viewer !== null && this.viewer.isMounted(),
       computeInteractions: async (ligand, cutoff) => {
         const v = this.viewer;
-        if (!v || !this.viewerReady || !v.computeInteractions) return null;
-        await this.requestViewerSync(state);
-        if (this.viewer !== v || !this.viewerReady || !v.computeInteractions) return null;
-        return v.computeInteractions(cloneSelection(ligand), cutoff);
+        if (v && this.viewerReady && v.isMounted()) {
+          if (!v.computeInteractions) return null;
+          await this.requestViewerSync(state);
+          if (this.viewer !== v || !this.viewerReady || !v.computeInteractions) return null;
+          return v.computeInteractions(cloneSelection(ligand), cutoff);
+        }
+        const loaded = new Map<string, HeadlessLoadedStructure>();
+        for (const objId of ligand.keys()) {
+          const obj = findObject(state, objId);
+          if (!obj || (ligand.get(objId)?.size ?? 0) === 0) continue;
+          const record = await this.headlessStructureFor(state, obj);
+          if (record) loaded.set(objId, record);
+        }
+        if (loaded.size === 0) return null;
+        const core = await this.loadMolstarCore();
+        return core.computeHeadlessInteractions(loaded, cloneSelection(ligand), cutoff);
       },
       describeInteractionThresholds: (cutoff) => {
         const v = this.viewer;
-        if (!v || !this.viewerReady || !v.describeInteractionThresholds) return null;
-        return v.describeInteractionThresholds(cutoff);
+        if (v && this.viewerReady && v.isMounted()) {
+          if (!v.describeInteractionThresholds) return null;
+          return v.describeInteractionThresholds(cutoff);
+        }
+        return this.headlessThresholds ? this.headlessThresholds(cutoff) : null;
       },
       computeValenceHints: async (objectId) => {
         const v = this.viewer;
-        if (!v || !this.viewerReady || !v.computeValenceHints) return null;
-        await this.requestViewerSync(state);
-        if (this.viewer !== v || !this.viewerReady || !v.computeValenceHints) return null;
-        return v.computeValenceHints(objectId);
+        if (v && this.viewerReady && v.isMounted()) {
+          if (!v.computeValenceHints) return null;
+          await this.requestViewerSync(state);
+          if (this.viewer !== v || !this.viewerReady || !v.computeValenceHints) return null;
+          return v.computeValenceHints(objectId);
+        }
+        const obj = findObject(state, objectId);
+        if (!obj) return null;
+        const record = await this.headlessStructureFor(state, obj);
+        return record ? new Map(record.valenceHints) : null;
       },
       getCameraSnapshot: () => {
         if (!this.viewer || !this.viewerReady) return null;
@@ -1282,14 +1311,10 @@ export class StudioSession implements StudioApi {
       if (this.viewer !== v) {
         throw new Error('The 3D viewer was unmounted while loading the structure.');
       }
-      if (!probe) {
-        this.loadedViewerIds.add(params.objectId);
-        this.viewerSignatures.set(params.objectId, 'original');
-      }
       const rawAtoms = mergePdbAnnotations(loaded.rawAtoms, precheck);
       const table = finalizeAtoms(params.objectId, rawAtoms, loaded.bonds ?? []);
       const hasLigand = precheck.hasLigand || table.atoms.some((atom) => atom.isOrganic);
-      return createDomainObject({
+      const created = createDomainObject({
         id: params.objectId,
         name: params.name,
         format: 'pdb',
@@ -1305,6 +1330,12 @@ export class StudioSession implements StudioApi {
           hasPlddt: precheck.hasPlddt,
         },
       });
+      if (!probe) {
+        this.loadedViewerIds.add(params.objectId);
+        this.viewerSignatures.set(params.objectId, this.viewerSignature(created.object));
+        this.headlessStructures.delete(params.objectId);
+      }
+      return created;
     }
     if (!canUseViewer) {
       throw new Error('Loading mmCIF structures requires the 3D viewer to be mounted.');
@@ -1318,16 +1349,12 @@ export class StudioSession implements StudioApi {
     if (this.viewer !== v) {
       throw new Error('The 3D viewer was unmounted while loading the structure.');
     }
-    if (!probe) {
-      this.loadedViewerIds.add(params.objectId);
-      this.viewerSignatures.set(params.objectId, 'original');
-    }
     const table = finalizeAtoms(params.objectId, loaded.rawAtoms, loaded.bonds ?? []);
     const hasLigand = table.atoms.some((atom) => atom.isOrganic);
     const hasPlddt = /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000));
     const warnings: string[] = [];
     if ((await detectMmcifModelCountAsync(params.sourceText)) > 1) warnings.push(MULTI_MODEL_WARNING);
-    return createDomainObject({
+    const created = createDomainObject({
       id: params.objectId,
       name: params.name,
       format: 'mmcif',
@@ -1343,6 +1370,12 @@ export class StudioSession implements StudioApi {
         hasPlddt,
       },
     });
+    if (!probe) {
+      this.loadedViewerIds.add(params.objectId);
+      this.viewerSignatures.set(params.objectId, this.viewerSignature(created.object));
+      this.headlessStructures.delete(params.objectId);
+    }
+    return created;
   }
 
   // ---------------------------------------------------------------------------
@@ -1579,8 +1612,51 @@ export class StudioSession implements StudioApi {
 
   private viewerSignature(obj: DomainObject): string {
     const sp = obj.superpose;
-    if (!sp) return 'original';
-    return `rigid:${sp.transform.rotation.join(',')}:${sp.transform.translation.join(',')}`;
+    const transform = sp
+      ? `rigid:${sp.transform.rotation.join(',')}:${sp.transform.translation.join(',')}`
+      : 'original';
+    return `rev:${obj.revision}|${obj.sourceHash ?? ''}:${structureSignature(obj)}|${transform}`;
+  }
+
+  private loadMolstarCore(): Promise<typeof import('../engine/molstarCore')> {
+    if (!this.molstarCorePromise) {
+      this.molstarCorePromise = import('../engine/molstarCore').then((mod) => {
+        this.headlessThresholds = mod.describeInteractionThresholds;
+        return mod;
+      });
+    }
+    return this.molstarCorePromise;
+  }
+
+  /**
+   * Cached headless Mol* `Structure` for `obj`, keyed by `viewerSignature(obj)`
+   * (revision + sourceHash + structureSignature + superpose transform) so edits,
+   * transforms, and undo/redo never read a stale parsed structure.
+   */
+  private async headlessStructureFor(
+    state: DomainState,
+    obj: DomainObject,
+  ): Promise<HeadlessLoadedStructure | null> {
+    if (obj.format === 'unknown') return null;
+    const liveIds = new Set(state.objects.map((o) => o.id));
+    for (const id of Array.from(this.headlessStructures.keys())) {
+      if (!liveIds.has(id)) this.headlessStructures.delete(id);
+    }
+    const source = this.viewerSourceFor(obj);
+    const cached = this.headlessStructures.get(obj.id);
+    if (cached && cached.signature === source.signature) {
+      return cached.promise;
+    }
+    const promise = this.loadMolstarCore()
+      .then((core) => core.loadHeadlessStructure(obj.id, source.format, source.sourceText))
+      .catch((err) => {
+        if (this.headlessStructures.get(obj.id)?.promise === promise) {
+          this.headlessStructures.delete(obj.id);
+        }
+        throw err;
+      });
+    this.headlessStructures.set(obj.id, { signature: source.signature, promise });
+    return promise;
   }
 
   /** Source text and format actually loaded into Mol* (transformed after Superpose). */
@@ -3002,6 +3078,7 @@ export class StudioSession implements StudioApi {
     // the bookkeeping so a superposed object reloads via viewerSourceFor.
     this.loadedViewerIds.delete(objectId);
     this.viewerSignatures.delete(objectId);
+    this.headlessStructures.delete(objectId);
     this.runDomainMutation((work) => {
       const idx = work.objects.findIndex((o) => o.id === objectId);
       if (idx < 0) return false;
@@ -3015,6 +3092,14 @@ export class StudioSession implements StudioApi {
       if (masks) for (const kind of REP_KINDS) pruneKeys(masks[kind] ?? new Set<string>());
       const colors = work.colors.get(objectId);
       if (colors) for (const key of Array.from(colors.keys())) if (!alive.has(key)) colors.delete(key);
+      const repColors = work.repColors.get(objectId);
+      if (repColors) {
+        for (const [kind, map] of repColors) {
+          for (const key of Array.from(map.keys())) if (!alive.has(key)) map.delete(key);
+          if (map.size === 0) repColors.delete(kind);
+        }
+        if (repColors.size === 0) work.repColors.delete(objectId);
+      }
       const labels = work.labels.get(objectId);
       if (labels) for (const key of Array.from(labels.keys())) if (!alive.has(key)) labels.delete(key);
       const current = work.currentSelection.get(objectId);

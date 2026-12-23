@@ -187,6 +187,16 @@ export interface ViewerNativeInteraction {
    * distance between feature centroids.
    */
   distance: number;
+  /** Full Mol* chemical feature atom keys on the ligand side (sorted). */
+  ligandFeatureKeys?: string[];
+  /** Full Mol* chemical feature atom keys on the partner side (sorted). */
+  partnerFeatureKeys?: string[];
+  /** Actual input selection atoms that belonged to the ligand feature (sorted). */
+  ligandSelectedKeys?: string[];
+  /** True when the input selection matched only a subset of the ligand feature. */
+  partialFeatureMatch?: boolean;
+  /** True when `ligandKey` (the closest representative atom) was in the input selection. */
+  representativeSelected?: boolean;
 }
 
 /** One Mol* contact provider and the distance threshold it was run with. */

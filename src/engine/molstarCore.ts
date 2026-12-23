@@ -372,10 +372,220 @@ export async function loadHeadlessStructure(
   };
 }
 
+export interface RawInteractionsGraph {
+  unitsFeatures: { get(id: number): { count: number; offsets: ArrayLike<number>; members: ArrayLike<number> } | undefined };
+  unitsContacts: {
+    get(
+      id: number,
+    ):
+      | {
+          a: ArrayLike<number>;
+          b: ArrayLike<number>;
+          edgeProps: { type: ArrayLike<number>; flag: ArrayLike<number> };
+        }
+      | undefined;
+  };
+  contacts: {
+    edges: ReadonlyArray<{
+      unitA: number;
+      unitB: number;
+      indexA: number;
+      indexB: number;
+      props: { type: number; flag: number };
+    }>;
+  };
+}
+
+export interface CollectedFocusInteraction {
+  category: string;
+  aKey: string;
+  bKey: string;
+  distance: number;
+}
+
+/** Domain atom keys behind one Mol* interaction feature inside `unit`. */
+export function extractInteractionFeatureKeys(
+  interactions: Pick<RawInteractionsGraph, 'unitsFeatures'>,
+  atomsByUnit: ReadonlyMap<Unit, readonly string[]>,
+  unit: Unit,
+  feature: number,
+): string[] {
+  const features = interactions.unitsFeatures.get(unit.id);
+  const keys = atomsByUnit.get(unit);
+  if (!features || !keys || feature < 0 || feature >= features.count) return [];
+  const result: string[] = [];
+  for (let i = features.offsets[feature]!; i < features.offsets[feature + 1]!; i++) {
+    const key = keys[features.members[i]!];
+    if (key) result.push(key);
+  }
+  return result;
+}
+
+/** Closest atom pair between two Mol* interaction features (the representative pair). */
+export function findClosestAtomPair(
+  posByKey: ReadonlyMap<string, { x: number; y: number; z: number }>,
+  aKeys: readonly string[],
+  bKeys: readonly string[],
+): { aKey: string; bKey: string; distance: number } | undefined {
+  let best: { aKey: string; bKey: string; distance: number } | undefined;
+  for (const aKey of aKeys) {
+    const a = posByKey.get(aKey);
+    if (!a) continue;
+    for (const bKey of bKeys) {
+      const b = posByKey.get(bKey);
+      if (!b) continue;
+      const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      if (!best || d < best.distance) best = { aKey, bKey, distance: d };
+    }
+  }
+  return best;
+}
+
+function forEachRawContact(
+  units: readonly Unit[],
+  interactions: RawInteractionsGraph,
+  visit: (type: number, flag: number, unitA: Unit, featureA: number, unitB: Unit, featureB: number) => void,
+): void {
+  const unitById = new Map<number, Unit>();
+  for (const unit of units) unitById.set(unit.id, unit);
+  // Intra-unit contacts (each edge appears twice in a/b; callers dedupe).
+  for (const unit of units) {
+    const graph = interactions.unitsContacts.get(unit.id);
+    if (!graph) continue;
+    for (let e = 0; e < graph.a.length; e++) {
+      visit(
+        graph.edgeProps.type[e]!,
+        graph.edgeProps.flag[e]!,
+        unit,
+        graph.a[e]!,
+        unit,
+        graph.b[e]!,
+      );
+    }
+  }
+  // Inter-unit contacts.
+  for (const edge of interactions.contacts.edges) {
+    const unitA = unitById.get(edge.unitA);
+    const unitB = unitById.get(edge.unitB);
+    if (!unitA || !unitB) continue;
+    visit(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
+  }
+}
+
+function sortUniqueKeys(keys: readonly string[]): string[] {
+  return [...new Set(keys)].sort();
+}
+
+function compareNativeInteractions(a: ViewerNativeInteraction, b: ViewerNativeInteraction): number {
+  if (a.distance !== b.distance) return a.distance - b.distance;
+  if (a.category !== b.category) return a.category.localeCompare(b.category);
+  if (a.ligandObjectId !== b.ligandObjectId) return a.ligandObjectId.localeCompare(b.ligandObjectId);
+  if (a.ligandKey !== b.ligandKey) return a.ligandKey.localeCompare(b.ligandKey);
+  if (a.partnerObjectId !== b.partnerObjectId) return a.partnerObjectId.localeCompare(b.partnerObjectId);
+  return a.partnerKey.localeCompare(b.partnerKey);
+}
+
+/**
+ * Shared per-object extractor for Mol* native ligand–environment interactions.
+ *
+ * Preserves Mol*'s complete chemical feature semantics (e.g. full aromatic
+ * ring centroid/normal and closest representative atom pair) while explicitly
+ * tracking which atoms belonged to the caller's selection so partial feature
+ * matches are never silently misrepresented as exact atom selections.
+ */
+export function collectObjectInteractions(
+  objectId: string,
+  units: readonly Unit[],
+  atomsByUnit: ReadonlyMap<Unit, readonly string[]>,
+  posByKey: ReadonlyMap<string, { x: number; y: number; z: number }>,
+  interactions: RawInteractionsGraph,
+  ligandKeys: ReadonlySet<string>,
+): ViewerNativeInteraction[] {
+  const byKey = new Map<string, ViewerNativeInteraction>();
+  forEachRawContact(units, interactions, (type, flag, unitA, featureA, unitB, featureB) => {
+    if (flag & InteractionFlag.Filtered) return;
+    const aKeys = extractInteractionFeatureKeys(interactions, atomsByUnit, unitA, featureA);
+    const bKeys = extractInteractionFeatureKeys(interactions, atomsByUnit, unitB, featureB);
+    const aSelected = aKeys.filter((key) => ligandKeys.has(key));
+    const bSelected = bKeys.filter((key) => ligandKeys.has(key));
+    const aLigand = aSelected.length > 0;
+    const bLigand = bSelected.length > 0;
+    if (aLigand === bLigand) return;
+
+    const ligandFeatureKeys = sortUniqueKeys(aLigand ? aKeys : bKeys);
+    const partnerFeatureKeys = sortUniqueKeys(aLigand ? bKeys : aKeys);
+    const ligandSelectedKeys = sortUniqueKeys(aLigand ? aSelected : bSelected);
+    const pair = findClosestAtomPair(posByKey, ligandFeatureKeys, partnerFeatureKeys);
+    if (!pair) return;
+
+    const category = interactionTypeLabel(type as any);
+    const dedupe = `${category}|${pair.aKey}|${pair.bKey}`;
+    const existing = byKey.get(dedupe);
+    if (existing) {
+      // Merge union of selected keys / feature keys so deduplication is order-independent.
+      const mergedLigand = sortUniqueKeys([...(existing.ligandFeatureKeys ?? []), ...ligandFeatureKeys]);
+      const mergedPartner = sortUniqueKeys([...(existing.partnerFeatureKeys ?? []), ...partnerFeatureKeys]);
+      const mergedSelected = sortUniqueKeys([...(existing.ligandSelectedKeys ?? []), ...ligandSelectedKeys]);
+      existing.ligandFeatureKeys = mergedLigand;
+      existing.partnerFeatureKeys = mergedPartner;
+      existing.ligandSelectedKeys = mergedSelected;
+      existing.partialFeatureMatch = mergedSelected.length < mergedLigand.length;
+      existing.representativeSelected = ligandKeys.has(existing.ligandKey);
+      return;
+    }
+
+    byKey.set(dedupe, {
+      category,
+      ligandObjectId: objectId,
+      ligandKey: pair.aKey,
+      partnerObjectId: objectId,
+      partnerKey: pair.bKey,
+      distance: pair.distance,
+      ligandFeatureKeys,
+      partnerFeatureKeys,
+      ligandSelectedKeys,
+      partialFeatureMatch: ligandSelectedKeys.length < ligandFeatureKeys.length,
+      representativeSelected: ligandKeys.has(pair.aKey),
+    });
+  });
+  return [...byKey.values()].sort(compareNativeInteractions);
+}
+
+/**
+ * Shared extractor for click-to-focus non-covalent interactions touching at
+ * least one atom in `focusedKeys`, with order-independent deduplication.
+ */
+export function collectFocusInteractions(
+  units: readonly Unit[],
+  atomsByUnit: ReadonlyMap<Unit, readonly string[]>,
+  posByKey: ReadonlyMap<string, { x: number; y: number; z: number }>,
+  interactions: RawInteractionsGraph,
+  focusedKeys: ReadonlySet<string>,
+): CollectedFocusInteraction[] {
+  const out: CollectedFocusInteraction[] = [];
+  const seen = new Set<string>();
+  forEachRawContact(units, interactions, (type, flag, unitA, featureA, unitB, featureB) => {
+    if (flag & InteractionFlag.Filtered) return;
+    const aKeys = extractInteractionFeatureKeys(interactions, atomsByUnit, unitA, featureA);
+    const bKeys = extractInteractionFeatureKeys(interactions, atomsByUnit, unitB, featureB);
+    if (!aKeys.some((key) => focusedKeys.has(key)) && !bKeys.some((key) => focusedKeys.has(key))) return;
+    const pair = findClosestAtomPair(posByKey, aKeys, bKeys);
+    if (!pair) return;
+    const category = interactionTypeLabel(type as any);
+    const [first, second] = pair.aKey < pair.bKey ? [pair.aKey, pair.bKey] : [pair.bKey, pair.aKey];
+    const dedupe = `${category}|${first}|${second}`;
+    if (seen.has(dedupe)) return;
+    seen.add(dedupe);
+    out.push({ category, aKey: pair.aKey, bKey: pair.bKey, distance: pair.distance });
+  });
+  out.sort((a, b) => a.distance - b.distance);
+  return out;
+}
+
 /**
  * Compute per-object Mol* native non-covalent interactions purely on CPU (no
- * WebGL viewer required), using the exact same per-object de-duplication and
- * closest representative-atom-pair semantics as `MolstarAdapter`.
+ * WebGL viewer required), using the exact same `collectObjectInteractions`
+ * pipeline as `MolstarAdapter`.
  */
 export async function computeHeadlessInteractions(
   loaded: ReadonlyMap<string, HeadlessLoadedStructure>,
@@ -394,93 +604,17 @@ export async function computeHeadlessInteractions(
       record.structure,
       { providers } as any,
     );
-    const seen = new Set<string>();
-    const unitById = new Map<number, Unit>();
-    for (const unit of record.structure.units) unitById.set(unit.id, unit);
-
-    const featureKeys = (unit: Unit, feature: number): string[] => {
-      const features = interactions.unitsFeatures.get(unit.id);
-      const keys = record.atomsByUnit.get(unit);
-      if (!features || !keys || feature < 0 || feature >= features.count) return [];
-      const result: string[] = [];
-      for (let i = features.offsets[feature]!; i < features.offsets[feature + 1]!; i++) {
-        const key = keys[features.members[i]!];
-        if (key) result.push(key);
-      }
-      return result;
-    };
-    const isLigandSide = (keys: string[]): boolean => keys.some((key) => ligandKeys.has(key));
-    const closestPair = (
-      aKeys: string[],
-      bKeys: string[],
-    ): { aKey: string; bKey: string; distance: number } | undefined => {
-      let best: { aKey: string; bKey: string; distance: number } | undefined;
-      for (const aKey of aKeys) {
-        const a = record.posByKey.get(aKey);
-        if (!a) continue;
-        for (const bKey of bKeys) {
-          const b = record.posByKey.get(bKey);
-          if (!b) continue;
-          const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-          if (!best || d < best.distance) best = { aKey, bKey, distance: d };
-        }
-      }
-      return best;
-    };
-
-    const addContact = (
-      type: number,
-      flag: number,
-      unitA: Unit,
-      featureA: number,
-      unitB: Unit,
-      featureB: number,
-    ): void => {
-      if (flag & InteractionFlag.Filtered) return;
-      const aKeys = featureKeys(unitA, featureA);
-      const bKeys = featureKeys(unitB, featureB);
-      const aLigand = isLigandSide(aKeys);
-      const bLigand = isLigandSide(bKeys);
-      if (aLigand === bLigand) return;
-      const ligandSide = aLigand ? aKeys : bKeys;
-      const partnerSide = aLigand ? bKeys : aKeys;
-      const pair = closestPair(ligandSide, partnerSide);
-      if (!pair) return;
-      const category = interactionTypeLabel(type as any);
-      const dedupe = `${category}|${pair.aKey}|${pair.bKey}`;
-      if (seen.has(dedupe)) return;
-      seen.add(dedupe);
-      out.push({
-        category,
-        ligandObjectId: objId,
-        ligandKey: pair.aKey,
-        partnerObjectId: objId,
-        partnerKey: pair.bKey,
-        distance: pair.distance,
-      });
-    };
-
-    for (const unit of record.structure.units) {
-      const graph = interactions.unitsContacts.get(unit.id);
-      if (!graph) continue;
-      for (let e = 0; e < graph.a.length; e++) {
-        addContact(
-          graph.edgeProps.type[e]!,
-          graph.edgeProps.flag[e]!,
-          unit,
-          graph.a[e]!,
-          unit,
-          graph.b[e]!,
-        );
-      }
-    }
-    for (const edge of interactions.contacts.edges) {
-      const unitA = unitById.get(edge.unitA);
-      const unitB = unitById.get(edge.unitB);
-      if (!unitA || !unitB) continue;
-      addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
-    }
+    out.push(
+      ...collectObjectInteractions(
+        objId,
+        record.structure.units,
+        record.atomsByUnit,
+        record.posByKey,
+        interactions as unknown as RawInteractionsGraph,
+        ligandKeys,
+      ),
+    );
   }
-  out.sort((a, b) => a.distance - b.distance);
+  out.sort(compareNativeInteractions);
   return out;
 }

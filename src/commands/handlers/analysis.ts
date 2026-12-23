@@ -809,6 +809,8 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     rows = [];
     overlayMembers = new Map();
     counts = {};
+    let partialFeatureRows = 0;
+    let repOutsideSelectionRows = 0;
     for (const contact of native) {
       const ligandObj = findObject(state, contact.ligandObjectId);
       const partnerObj = findObject(state, contact.partnerObjectId);
@@ -822,6 +824,12 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
       addKeys(overlayMembers, contact.ligandObjectId, [contact.ligandKey]);
       addKeys(overlayMembers, contact.partnerObjectId, [contact.partnerKey]);
       const angle = contactAngle(contact.category, ligandAtom, partnerAtom, ligandObj, partnerObj, adjacency);
+      const hasFeatureInfo =
+        contact.ligandFeatureKeys !== undefined && contact.ligandSelectedKeys !== undefined;
+      const isPartial = contact.partialFeatureMatch === true;
+      const repSelected = contact.representativeSelected ?? true;
+      if (isPartial) partialFeatureRows += 1;
+      if (hasFeatureInfo && !repSelected) repOutsideSelectionRows += 1;
       rows.push({
         values: {
           interaction: contact.category,
@@ -842,6 +850,17 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
           machine: {
             distance_A: contact.distance,
             ...(angle === null ? {} : { angle_deg: angle.value, angle_method: angle.method }),
+            ...(hasFeatureInfo
+              ? {
+                  ligand_feature_match: isPartial ? 'partial' : 'full',
+                  representative_in_selection: repSelected ? 'true' : 'false',
+                  ligand_selected_keys: contact.ligandSelectedKeys!.join(' '),
+                  ligand_feature_keys: contact.ligandFeatureKeys!.join(' '),
+                  ...(contact.partnerFeatureKeys
+                    ? { partner_feature_keys: contact.partnerFeatureKeys.join(' ') }
+                    : {}),
+                }
+              : {}),
           },
           ...(angle === null ? { missing: { angle: angleMissingReason(contact.category) } } : {}),
         },
@@ -852,6 +871,11 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
       `The requested ${cutoff} Å is the cap handed to every provider; each provider classifies with its own threshold (see the threshold.* parameters), so it is not a universal cutoff.`,
       'Angles are explicit D–H···A angles when a bonded hydrogen exists, otherwise heavy-atom surrogates (see angle_method).',
     ];
+    if (partialFeatureRows > 0) {
+      warnings.push(
+        `${partialFeatureRows} contact row${partialFeatureRows === 1 ? '' : 's'} matched a partial multi-atom Mol* feature (${repOutsideSelectionRows} with representative atom outside the input selection); complete feature semantics are preserved and recorded in ligand_selected_keys / ligand_feature_keys.`,
+      );
+    }
     if (rows.length === 0) {
       warnings.push(`Mol* native providers found no contacts within ${cutoff} Å of the ligand.`);
     }
@@ -934,7 +958,7 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     algorithm = 'contacts-heuristic';
     algorithmVersion = '2.0.0';
     engineLabel = 'geometric screen';
-    aggregation = 'one row per category + object + environment residue, closest pair';
+    aggregation = 'one row per category + ligand object + ligand residue + environment object + environment residue, closest pair';
     parameters = {
       engine: 'geometric-screen',
       cutoffRequested: cutoff,

@@ -341,7 +341,8 @@ describe('interactions overlay native plumbing', () => {
     const overlay = domain.overlays.find((o) => o.kind === 'interactions');
     expect(overlay).toBeTruthy();
     expect(overlay!.ligand).toBeTruthy();
-    expect(overlay!.cutoff).toBe(4); // effective hbond-limited cutoff
+    expect(overlay!.engine).toBe('native');
+    expect(overlay!.cutoff).toBe(5); // requested cap passed to Mol* native providers
     // Distances are drawn as soon as the overlay appears.
     expect(overlay!.showLabels).toBe(true);
 

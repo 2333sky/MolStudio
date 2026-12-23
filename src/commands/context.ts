@@ -10,6 +10,8 @@ export interface ParsedStructureParams {
   sourceUrl?: string;
   sourceHash?: string;
   revision?: number;
+  /** When true, validate/parse under a transient viewer id without modifying the live object. */
+  probe?: boolean;
 }
 
 export interface CommandRunResult {

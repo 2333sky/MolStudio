@@ -112,14 +112,11 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     }
   }
   if (refAtoms.length === 0) throw new Error('Pocket: reference selection is empty.');
-  let refPointAtoms = refAtoms;
-  if (options.heavyOnly) {
-    const heavy = refAtoms.filter((a) => !a.atom.isHydrogen);
-    if (heavy.length === 0) {
-      warnings.push('Reference selection contains no heavy atoms; using all reference atoms as reference.');
-    } else {
-      refPointAtoms = heavy;
-    }
+  const refAtomsByObject = new Map<string, { obj: DomainObject; atom: DomainObject['atoms'][number] }[]>();
+  for (const ref of refAtoms) {
+    const list = refAtomsByObject.get(ref.obj.id);
+    if (list) list.push(ref);
+    else refAtomsByObject.set(ref.obj.id, [ref]);
   }
   const toPoint = ({ obj, atom }: { obj: DomainObject; atom: DomainObject['atoms'][number] }): PointAtom => ({
     objectId: obj.id,
@@ -134,15 +131,23 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     scope === 'all-objects'
       ? candidateObjects
       : candidateObjects.filter((o) => (reference.get(o.id)?.size ?? 0) > 0);
-  const hasPolymer = searchedObjects.some((o) => o.atoms.some((a) => a.isPolymer));
-  const allRefPoints = refPointAtoms.map(toPoint);
-  const allRefGrid = scope === 'all-objects' ? buildSpatialGrid(allRefPoints, Math.max(cutoff, 1)) : null;
-  const refPointsByObject = new Map<string, PointAtom[]>();
-  for (const ref of refPointAtoms) {
-    const list = refPointsByObject.get(ref.obj.id);
-    const point = toPoint(ref);
-    if (list) list.push(point);
-    else refPointsByObject.set(ref.obj.id, [point]);
+
+  let allRefPoints: PointAtom[] = [];
+  let allRefGrid: SpatialGrid | null = null;
+  let globalHasPolymer = false;
+  if (scope === 'all-objects') {
+    let refPointAtoms = refAtoms;
+    if (options.heavyOnly) {
+      const heavy = refAtoms.filter((a) => !a.atom.isHydrogen);
+      if (heavy.length === 0) {
+        warnings.push('Reference selection contains no heavy atoms; using all reference atoms as reference.');
+      } else {
+        refPointAtoms = heavy;
+      }
+    }
+    allRefPoints = refPointAtoms.map(toPoint);
+    allRefGrid = buildSpatialGrid(allRefPoints, Math.max(cutoff, 1));
+    globalHasPolymer = searchedObjects.some((o) => o.atoms.some((a) => a.isPolymer));
   }
 
   const matched: {
@@ -156,15 +161,44 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     // Reference atoms are only excluded inside their own object: a same-named
     // atom of another object is a different atom and stays eligible.
     const refKeysForObj = reference.get(obj.id);
-    const refPoints = scope === 'all-objects' ? allRefPoints : (refPointsByObject.get(obj.id) ?? []);
+    let refPoints: PointAtom[];
+    let refGrid: SpatialGrid;
+    let objHasPolymer: boolean;
+    if (scope === 'all-objects') {
+      refPoints = allRefPoints;
+      refGrid = allRefGrid!;
+      objHasPolymer = globalHasPolymer;
+    } else {
+      const objRefAtoms = refAtomsByObject.get(obj.id) ?? [];
+      if (objRefAtoms.length === 0) continue;
+      let objRefPointAtoms = objRefAtoms;
+      if (options.heavyOnly) {
+        const heavy = objRefAtoms.filter((a) => !a.atom.isHydrogen);
+        if (heavy.length === 0) {
+          warnings.push(
+            searchedObjects.length === 1
+              ? 'Reference selection contains no heavy atoms; using all reference atoms as reference.'
+              : `Reference selection in '${obj.name}' contains no heavy atoms; using all reference atoms in '${obj.name}' as reference.`,
+          );
+        } else {
+          objRefPointAtoms = heavy;
+        }
+      }
+      refPoints = objRefPointAtoms.map(toPoint);
+      refGrid = buildSpatialGrid(refPoints, Math.max(cutoff, 1));
+      objHasPolymer = obj.atoms.some((a) => a.isPolymer);
+      if (!objHasPolymer) {
+        warnings.push(
+          searchedObjects.length === 1
+            ? 'No polymer atoms found; using all non-reference atoms as the environment.'
+            : `No polymer atoms found in '${obj.name}'; using all non-reference atoms in '${obj.name}' as the environment.`,
+        );
+      }
+    }
     if (refPoints.length === 0) continue;
-    const refGrid =
-      scope === 'all-objects'
-        ? allRefGrid!
-        : buildSpatialGrid(refPoints, Math.max(cutoff, 1));
     for (const atom of obj.atoms) {
       if (refKeysForObj?.has(atom.key)) continue;
-      if (hasPolymer && !atom.isPolymer) continue;
+      if (objHasPolymer && !atom.isPolymer) continue;
       if (options.heavyOnly && atom.isHydrogen) continue;
       const { d2, point } = nearestPointWithin(atom, refPoints, refGrid, cutoff);
       if (point) {
@@ -172,7 +206,9 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
       }
     }
   }
-  if (!hasPolymer) warnings.push('No polymer atoms found; using all non-reference atoms as the environment.');
+  if (scope === 'all-objects' && !globalHasPolymer) {
+    warnings.push('No polymer atoms found; using all non-reference atoms as the environment.');
+  }
   if (scope === 'all-objects' && searchedObjects.length > 1) {
     warnings.push(
       `Environment searched across ${searchedObjects.length} objects in a shared coordinate frame; this assumes the structures are superimposed.`,

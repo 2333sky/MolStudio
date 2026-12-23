@@ -193,6 +193,7 @@ async function parseReplacement(
     sourceUrl: obj.sourceUrl,
     sourceHash: hashText(text),
     revision: obj.revision + 1,
+    probe: true,
   });
 }
 
@@ -261,6 +262,28 @@ function remapPerAtomKeys(state: DomainState, before: DomainObject, after: Domai
 
   const labels = state.labels.get(after.id);
   if (labels) state.labels.set(after.id, remapRecord(labels));
+
+  const remapKeySet = (keys: Set<string>): Set<string> => {
+    const next = new Set<string>();
+    for (const key of keys) {
+      const mapped = remap.get(key);
+      if (mapped !== undefined) next.add(mapped);
+    }
+    return next;
+  };
+  const current = state.currentSelection.get(after.id);
+  if (current) {
+    const remapped = remapKeySet(current);
+    if (remapped.size > 0) state.currentSelection.set(after.id, remapped);
+    else state.currentSelection.delete(after.id);
+  }
+  for (const sel of state.selections) {
+    const members = sel.members.get(after.id);
+    if (!members) continue;
+    const remapped = remapKeySet(members);
+    if (remapped.size > 0) sel.members.set(after.id, remapped);
+    else sel.members.delete(after.id);
+  }
 }
 
 function commitReplacement(ctx: CommandContext, obj: DomainObject, parsed: { object: DomainObject }) {

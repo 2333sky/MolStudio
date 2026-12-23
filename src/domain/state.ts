@@ -559,7 +559,10 @@ export function structureSignature(obj: Pick<DomainObject, 'atoms' | 'bonds'>): 
     )
     .sort();
   const bondLines = bonds
-    .map((b) => (b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`))
+    .map((b) => {
+      const pair = b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`;
+      return `${pair}\t${b.order ?? ''}\t${b.aromatic ? 1 : 0}`;
+    })
     .sort();
   const payload = `${atomLines.join('\n')}\n--\n${bondLines.join('\n')}`;
   const signature = SIGNATURE_SEEDS.map((seed) => fnv1a32(payload, seed).toString(16).padStart(8, '0')).join('');

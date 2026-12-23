@@ -32,7 +32,6 @@ import {
 import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
 import { InteractionsProvider } from 'molstar/lib/mol-model-props/computed/interactions.js';
 import { Task } from 'molstar/lib/mol-task/index.js';
-import { InteractionFlag, interactionTypeLabel } from 'molstar/lib/mol-model-props/computed/interactions/common.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
 import 'molstar/build/viewer/molstar.css';
 
@@ -82,10 +81,13 @@ import {
 import {
   attachStructureSecondaryStructure,
   buildInteractionProviders,
+  collectFocusInteractions,
+  collectObjectInteractions,
   computeStructureValenceHints,
   describeInteractionThresholds as describeMolstarInteractionThresholds,
   extractStructureData,
   type ExtractedUnitRange,
+  type RawInteractionsGraph,
 } from './molstarCore';
 import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
 import { interactionColor } from '../app/interactionColors';
@@ -2754,44 +2756,6 @@ export class MolstarAdapter implements ViewerPort {
   // ---------------------------------------------------------------------------
   // Native non-covalent interactions (Mol* computed providers)
 
-  /** Domain atom keys behind one interaction feature of `unit`. */
-  private interactionFeatureKeys(
-    record: AdapterRecord,
-    interactions: { unitsFeatures: { get(id: number): any } },
-    unit: Unit,
-    feature: number,
-  ): string[] {
-    const features = interactions.unitsFeatures.get(unit.id);
-    const keys = record.atomsByUnit.get(unit);
-    if (!features || !keys || feature < 0 || feature >= features.count) return [];
-    const result: string[] = [];
-    for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
-      const key = keys[features.members[i]];
-      if (key) result.push(key);
-    }
-    return result;
-  }
-
-  /** Closest heavy-atom pair between two interaction features (the drawn contact). */
-  private closestAtomPair(
-    record: AdapterRecord,
-    aKeys: string[],
-    bKeys: string[],
-  ): { aKey: string; bKey: string; distance: number } | undefined {
-    let best: { aKey: string; bKey: string; distance: number } | undefined;
-    for (const aKey of aKeys) {
-      const a = record.posByKey.get(aKey);
-      if (!a) continue;
-      for (const bKey of bKeys) {
-        const b = record.posByKey.get(bKey);
-        if (!b) continue;
-        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-        if (!best || d < best.distance) best = { aKey, bKey, distance: d };
-      }
-    }
-    return best;
-  }
-
   /**
    * Runs Mol*'s NCI providers for one object. Overridable so the aggregation in
    * `computeInteractions` can be exercised without a live Mol* structure.
@@ -2815,13 +2779,9 @@ export class MolstarAdapter implements ViewerPort {
   /**
    * Ligand–environment contacts from Mol*'s native NCI stack (hydrogen bonds,
    * ionic, hydrophobic, metal coordination, halogen bonds, cation-pi,
-   * pi-stacking). Only contacts with exactly one ligand-side feature are kept.
-   *
-   * Every object is computed and de-duplicated on its own: atom keys are only
-   * unique inside one object, so the same category + atom-key pair in two
-   * objects is two contacts, not one. Contacts are never paired across
-   * objects. `distance` is the closest distance between the two interacting
-   * features' representative atoms, not the feature centroid distance.
+   * pi-stacking). Delegates feature extraction, partial-selection attribution,
+   * closest representative pair selection, and per-object de-duplication to
+   * `collectObjectInteractions` in `molstarCore.ts`.
    */
   async computeInteractions(
     ligand: Map<string, Set<string>>,
@@ -2833,76 +2793,25 @@ export class MolstarAdapter implements ViewerPort {
       const record = this.records.get(objId);
       if (!record || ligandKeys.size === 0) continue;
       const interactions = await this.runInteractionProviders(record, providers);
-      // Per-object: keeps the intra-object bidirectional-edge de-duplication
-      // without letting one object's keys shadow another object's contacts.
-      const seen = new Set<string>();
-      const unitById = new Map<number, Unit>();
-      for (const unit of record.structure.units) unitById.set(unit.id, unit);
-
-      const featureKeys = (unit: Unit, feature: number): string[] =>
-        this.interactionFeatureKeys(record, interactions, unit, feature);
-      const isLigandSide = (keys: string[]): boolean => keys.some((key) => ligandKeys.has(key));
-      const closestPair = (
-        aKeys: string[],
-        bKeys: string[],
-      ): { aKey: string; bKey: string; distance: number } | undefined =>
-        this.closestAtomPair(record, aKeys, bKeys);
-      const addContact = (
-        type: number,
-        flag: number,
-        unitA: Unit,
-        featureA: number,
-        unitB: Unit,
-        featureB: number,
-      ): void => {
-        if (flag & InteractionFlag.Filtered) return;
-        const aKeys = featureKeys(unitA, featureA);
-        const bKeys = featureKeys(unitB, featureB);
-        const aLigand = isLigandSide(aKeys);
-        const bLigand = isLigandSide(bKeys);
-        if (aLigand === bLigand) return;
-        const ligandSide = aLigand ? aKeys : bKeys;
-        const partnerSide = aLigand ? bKeys : aKeys;
-        const pair = closestPair(ligandSide, partnerSide);
-        if (!pair) return;
-        const category = interactionTypeLabel(type as any);
-        const dedupe = `${category}|${pair.aKey}|${pair.bKey}`;
-        if (seen.has(dedupe)) return;
-        seen.add(dedupe);
-        out.push({
-          category,
-          ligandObjectId: objId,
-          ligandKey: pair.aKey,
-          partnerObjectId: objId,
-          partnerKey: pair.bKey,
-          distance: pair.distance,
-        });
-      };
-
-      // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
-      for (const unit of record.structure.units) {
-        const graph = interactions.unitsContacts.get(unit.id);
-        if (!graph) continue;
-        for (let e = 0; e < graph.a.length; e++) {
-          addContact(
-            graph.edgeProps.type[e],
-            graph.edgeProps.flag[e],
-            unit,
-            graph.a[e],
-            unit,
-            graph.b[e],
-          );
-        }
-      }
-      // Inter-unit contacts.
-      for (const edge of interactions.contacts.edges) {
-        const unitA = unitById.get(edge.unitA);
-        const unitB = unitById.get(edge.unitB);
-        if (!unitA || !unitB) continue;
-        addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
-      }
+      out.push(
+        ...collectObjectInteractions(
+          objId,
+          record.structure.units,
+          record.atomsByUnit,
+          record.posByKey,
+          interactions as RawInteractionsGraph,
+          ligandKeys,
+        ),
+      );
     }
-    out.sort((a, b) => a.distance - b.distance);
+    out.sort((a, b) => {
+      if (a.distance !== b.distance) return a.distance - b.distance;
+      if (a.category !== b.category) return a.category.localeCompare(b.category);
+      if (a.ligandObjectId !== b.ligandObjectId) return a.ligandObjectId.localeCompare(b.ligandObjectId);
+      if (a.ligandKey !== b.ligandKey) return a.ligandKey.localeCompare(b.ligandKey);
+      if (a.partnerObjectId !== b.partnerObjectId) return a.partnerObjectId.localeCompare(b.partnerObjectId);
+      return a.partnerKey.localeCompare(b.partnerKey);
+    });
     return out;
   }
 
@@ -3200,59 +3109,13 @@ export class MolstarAdapter implements ViewerPort {
       ),
     );
     const units: Unit[] = (record.structure as any)?.units ?? [];
-    const unitById = new Map<number, Unit>();
-    for (const unit of units) unitById.set(unit.id, unit);
-
-    const out: FocusContact[] = [];
-    const seen = new Set<string>();
-    const addContact = (
-      type: number,
-      flag: number,
-      unitA: Unit,
-      featureA: number,
-      unitB: Unit,
-      featureB: number,
-    ): void => {
-      if (flag & InteractionFlag.Filtered) return;
-      const aKeys = this.interactionFeatureKeys(record, interactions, unitA, featureA);
-      const bKeys = this.interactionFeatureKeys(record, interactions, unitB, featureB);
-      const focused = target.keys;
-      if (!aKeys.some((key) => focused.has(key)) && !bKeys.some((key) => focused.has(key))) return;
-      const pair = this.closestAtomPair(record, aKeys, bKeys);
-      if (!pair) return;
-      const category = interactionTypeLabel(type as any);
-      // Order-independent so the same contact seen from both ends is drawn once.
-      const [first, second] = pair.aKey < pair.bKey ? [pair.aKey, pair.bKey] : [pair.bKey, pair.aKey];
-      const dedupe = `${category}|${first}|${second}`;
-      if (seen.has(dedupe)) return;
-      seen.add(dedupe);
-      out.push({ category, aKey: pair.aKey, bKey: pair.bKey, distance: pair.distance });
-    };
-
-    // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
-    for (const unit of units) {
-      const graph = interactions.unitsContacts.get(unit.id);
-      if (!graph) continue;
-      for (let e = 0; e < graph.a.length; e++) {
-        addContact(
-          graph.edgeProps.type[e],
-          graph.edgeProps.flag[e],
-          unit,
-          graph.a[e],
-          unit,
-          graph.b[e],
-        );
-      }
-    }
-    // Inter-unit contacts.
-    for (const edge of interactions.contacts.edges) {
-      const unitA = unitById.get(edge.unitA);
-      const unitB = unitById.get(edge.unitB);
-      if (!unitA || !unitB) continue;
-      addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
-    }
-    out.sort((a, b) => a.distance - b.distance);
-    return out;
+    return collectFocusInteractions(
+      units,
+      record.atomsByUnit,
+      record.posByKey,
+      interactions as RawInteractionsGraph,
+      target.keys,
+    );
   }
 
   /** True while a visible interactions overlay already labels `objectId`. */

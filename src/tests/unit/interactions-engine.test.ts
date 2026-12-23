@@ -180,7 +180,7 @@ describe('interaction thresholds are applied to the unrounded distance (A3)', ()
     for (const distance of testCase.hits) {
       it(`classifies ${testCase.label} at ${distance} Å`, async () => {
         const session = await geometricSession(pairPdb(testCase.ligand, testCase.partner, distance));
-        const outcome = await session.executeCommand('interactions resn LIG, 5');
+        const outcome = await session.executeCommand('interactions resn LIG, 5, engine=geometric');
         expect(outcome.status).toBe('ok');
         const result = lastResult(session);
         expect(result.rows).toHaveLength(1);
@@ -194,7 +194,7 @@ describe('interaction thresholds are applied to the unrounded distance (A3)', ()
     for (const distance of testCase.misses) {
       it(`drops ${testCase.label} at ${distance} Å even though the cell would round to the threshold`, async () => {
         const session = await geometricSession(pairPdb(testCase.ligand, testCase.partner, distance));
-        const outcome = await session.executeCommand('interactions resn LIG, 5');
+        const outcome = await session.executeCommand('interactions resn LIG, 5, engine=geometric');
         expect(outcome.status).toBe('ok');
         const result = lastResult(session);
         expect(result.rows).toHaveLength(0);
@@ -205,9 +205,9 @@ describe('interaction thresholds are applied to the unrounded distance (A3)', ()
 });
 
 describe('interaction engine labelling (A3)', () => {
-  it('marks the headless path as the geometric screen and records what it ran with', async () => {
+  it('marks explicit engine=geometric as the geometric screen and records what it ran with', async () => {
     const session = await geometricSession(pairPdb(POLAR_LIGAND, H_BOND_PARTNER, 3));
-    const outcome = await session.executeCommand('interactions resn LIG, 5');
+    const outcome = await session.executeCommand('interactions resn LIG, 5, engine=geometric');
     expect(outcome.status).toBe('ok');
     expect(outcome.message).toContain('geometric screen');
 
@@ -303,13 +303,13 @@ describe('interaction engine labelling (A3)', () => {
     expect(lastResult(session).provenance.parameters.engine).toBe('geometric-screen');
   });
 
-  it('stops with an explicit switch when engine=native is requested without a viewer', async () => {
+  it('runs Mol* native headlessly when engine=native is requested without a viewer', async () => {
     const session = await geometricSession(pairPdb(POLAR_LIGAND, H_BOND_PARTNER, 3));
     const outcome = await session.executeCommand('interactions resn LIG, 5, engine=native');
-    expect(outcome.status).toBe('error');
-    expect(outcome.message).toMatch(/no 3D viewer is mounted/);
-    expect(outcome.message).toMatch(/engine=geometric/);
-    expect(domainOf(session).results).toHaveLength(0);
+    expect(outcome.status).toBe('ok');
+    const result = lastResult(session);
+    expect(result.provenance.algorithm).toBe('molstar-nci');
+    expect(result.provenance.parameters.engine).toBe('molstar-native');
   });
 
   it('refuses an environment the geometric screen cannot classify', async () => {
@@ -318,7 +318,7 @@ describe('interaction engine labelling (A3)', () => {
       atomLine('HETATM', 2, 'C1', 'LIG', 'L', 1, 1.2, 0, 0, 'C'),
     ].join('\n');
     const session = await geometricSession(ligandOnly);
-    const outcome = await session.executeCommand('interactions resn LIG, 5');
+    const outcome = await session.executeCommand('interactions resn LIG, 5, engine=geometric');
     expect(outcome.status).toBe('error');
     expect(outcome.message).toMatch(/unsupported environment/);
     expect(outcome.message).toMatch(/no polymer atoms are loaded/);
@@ -346,7 +346,7 @@ async function twoObjects(ligandPdb: string, envPdb: string): Promise<StudioSess
 describe('cross-object scope and per-engine inputs', () => {
   it('never pairs a ligand with an environment of another object by default', async () => {
     const session = await twoObjects(LIGAND_ONLY, POLYMER_ONLY);
-    const outcome = await session.executeCommand('interactions resn LIG, 5');
+    const outcome = await session.executeCommand('interactions resn LIG, 5, engine=geometric');
     expect(outcome.status).toBe('error');
     expect(outcome.message).toMatch(/unsupported environment/);
     expect(outcome.message).toMatch(/contain no polymer atoms/);
