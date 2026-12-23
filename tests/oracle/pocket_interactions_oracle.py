@@ -10,7 +10,9 @@ module. It reads a PDB file directly, implements the published definitions:
 * Interactions: ligand heavy atoms vs polymer heavy C/N/O atoms within 4.0 A;
   polar-polar <= 4.0 A on a charged side-chain N/O = Salt bridge, polar-polar
   <= 3.5 A = H-bond, carbon-carbon <= 4.0 A = Hydrophobic; one closest pair per
-  category + residue.
+  category + residue. Every category is reported as a candidate label, and a
+  ligand atom is only paired with environment atoms of its own object
+  (reference-objects scope).
 
 Output JSON is frozen as tests/oracle/pocket-interactions-oracle.json and
 checked against the production command path by the unit test.
@@ -23,6 +25,13 @@ from pathlib import Path
 
 MAX_INTERACTION_CUTOFF = 4.0
 CATEGORY_ORDER = ["Salt bridge", "H-bond", "Hydrophobic"]
+# Every category this screen produces is a heavy-atom candidate: it establishes
+# neither formal charges nor protonation nor donor/acceptor geometry.
+CATEGORY_LABELS = {
+    "Salt bridge": "Salt bridge candidate",
+    "H-bond": "H-bond candidate",
+    "Hydrophobic": "Hydrophobic candidate",
+}
 ANIONIC = {"ASP", "GLU"}
 CATIONIC = {"LYS", "ARG", "HIS"}
 ANIONIC_ATOMS = {"OD1", "OD2", "OE1", "OE2"}
@@ -103,19 +112,30 @@ def analyze_pocket(atoms, reference, cutoff, heavy_only, byres, object_name):
             continue
         if heavy_only and a["is_hydrogen"]:
             continue
-        d2 = min(dist2(a, r) for r in ref_heavy)
+        # Nearest reference atom (first one on a tie), so the reported distance
+        # can be audited as one atom pair.
+        best_r = None
+        d2 = None
+        for r in ref_heavy:
+            cand = dist2(a, r)
+            if d2 is None or cand < d2:
+                d2 = cand
+                best_r = r
         if d2 <= cutoff * cutoff + 1e-9:
-            matched.append((a, d2 ** 0.5))
+            matched.append((a, d2 ** 0.5, best_r))
     groups = OrderedDict()
-    for a, d in matched:
+    for a, d, r in matched:
         gk = f"{object_name}|{a['residue_key']}"
         g = groups.get(gk)
         if g is None:
             g = {"chain": a["chain"], "resi": a["resi"], "resn": a["resn"],
-                 "min": d, "members": set()}
+                 "min": d, "nearest_key": a["key"], "nearest_ref_key": r["key"],
+                 "members": set()}
             groups[gk] = g
         if d < g["min"]:
             g["min"] = d
+            g["nearest_key"] = a["key"]
+            g["nearest_ref_key"] = r["key"]
         if byres:
             for o in atoms:
                 if o["residue_key"] == a["residue_key"] and o["key"] not in ref_keys:
@@ -139,6 +159,8 @@ def analyze_pocket(atoms, reference, cutoff, heavy_only, byres, object_name):
             "distance_raw": round(g["min"], 6),
             "atoms": len(g["members"]),
             "object": object_name,
+            "nearest_key": g["nearest_key"],
+            "nearest_reference_key": g["nearest_ref_key"],
         })
     pocket_keys = {k for g in groups.values() for k in g["members"]}
     return rows, len(ref_heavy), len(pocket_keys)
@@ -205,15 +227,19 @@ def analyze_interactions(atoms, ligand, cutoff, object_name):
     counts = {}
     overlay_keys = set()
     for e in entries:
-        counts[e["category"]] = counts.get(e["category"], 0) + 1
+        label = CATEGORY_LABELS[e["category"]]
+        counts[label] = counts.get(label, 0) + 1
         rows.append({
-            "interaction": e["category"],
+            "interaction": label,
             "ligandAtom": e["ligand"]["name"],
             "residue": f"{e['protein']['resn']} {e['protein']['resi']}",
             "chain": e["protein"]["chain"],
             "proteinAtom": e["protein"]["name"],
+            "object": object_name,
             "distance": round(e["distance"], 2),
             "distance_raw": round(e["distance"], 6),
+            "ligand_key": e["ligand"]["key"],
+            "partner_key": e["protein"]["key"],
         })
         overlay_keys.add(e["ligand"]["key"]); overlay_keys.add(e["protein"]["key"])
     return rows, counts, len(overlay_keys), effective
@@ -249,6 +275,8 @@ def main():
                 "group": "object + chain + resi (insertion code included)",
                 "sort": "min distance asc, chain, numeric resi, object id",
                 "row_values": "residue='RESN RESI', chain, distance rounded 2 decimals, atoms=member count, object name",
+                "row_identity": "nearest_key (environment atom) and nearest_reference_key (reference atom) are the two ends of distance_raw, so the reported distance is auditable as one atom pair",
+                "scope": "reference-objects (default): the environment of each object is searched against that object's own reference atoms only; no distance is measured across objects",
                 "units": "angstrom (A)",
             },
             "interactions": {
@@ -261,7 +289,11 @@ def main():
                 "hydrophobic": "C x C <= 4.0 A",
                 "row_granularity": "one closest pair per category + object + residue (ties keep first in PDB atom order)",
                 "sort": "distance asc, category Salt bridge > H-bond > Hydrophobic, chain, numeric resi",
-                "row_values": "interaction, ligandAtom, residue='RESN RESI', chain, proteinAtom, distance rounded 2 decimals",
+                "row_values": "interaction (candidate label), ligandAtom, residue='RESN RESI', chain, proteinAtom, object (ligand object, or 'ligand -> partner' when they differ), distance rounded 2 decimals",
+                "row_identity": "ligand_key and partner_key are the two ends of distance_raw, so the reported distance is auditable as one atom pair",
+                "labels": "every category is reported as a candidate: the screen establishes neither formal charges nor protonation nor donor/acceptor geometry",
+                "scope": "reference-objects (default): a ligand atom is only paired with environment atoms of its own object; cross-object screening needs an explicit scope=all_objects",
+                "engine": "geometric screen (the headless fallback; the Mol* native engine is a different computation and is not covered by this oracle)",
                 "units": "angstrom (A)",
                 "hydrogen_policy": "heavy-atom heuristic; no formal charge or angle assignment; fixture has no hydrogens",
             },
@@ -287,12 +319,15 @@ def main():
             "expected_provenance": {
                 "toolId": "pocket",
                 "algorithm": "pocket-contact",
-                "algorithmVersion": "1.0.0",
+                "algorithmVersion": "2.0.0",
                 "parameters": {
                     "cutoff": args.pocket_cutoff,
                     "heavyOnly": True,
                     "byres": True,
-                    "referenceAtoms": ref_heavy,
+                    # The provenance records the resolved selection size.
+                    "referenceAtoms": len(reference),
+                    "scope": "reference-objects",
+                    "aggregation": "one row per object + residue, nearest reference heavy-atom distance",
                 },
                 "units": ["Å"],
             },
@@ -300,7 +335,10 @@ def main():
         "interactions": {
             "rows": int_rows,
             "row_count": len(int_rows),
-            "counts": {k: counts.get(k, 0) for k in CATEGORY_ORDER if counts.get(k, 0)},
+            "counts": {
+                CATEGORY_LABELS[k]: counts[CATEGORY_LABELS[k]]
+                for k in CATEGORY_ORDER if counts.get(CATEGORY_LABELS[k])
+            },
             "overlay_atom_count": overlay_atoms,
             "warnings": [
                 "No hydrogen atoms are present; H-bonds and salt bridges are inferred from heavy-atom geometry (heuristic).",
@@ -309,9 +347,14 @@ def main():
             "expected_provenance": {
                 "toolId": "interactions",
                 "algorithm": "contacts-heuristic",
-                "algorithmVersion": "1.0.0",
+                "algorithmVersion": "2.0.0",
                 "parameters": {
-                    "cutoff": effective,
+                    "engine": "geometric-screen",
+                    "cutoffRequested": args.interaction_cutoff,
+                    "cutoffEffective": effective,
+                    "aggregation": "one row per category + object + environment residue, closest pair",
+                    "scope": "reference-objects",
+                    "ligandAtoms": len(reference),
                     "saltBridge": 4.0,
                     "hbond": 3.5,
                     "hydrophobic": 4.0,

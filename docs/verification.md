@@ -492,7 +492,7 @@ BUILD_EXIT:0
     --reference-resn MK1 --pocket-cutoff 5 --interaction-cutoff 5 \
     --out tests/oracle/pocket-interactions-oracle.json
   ```
-  输出（读取生成的 JSON）：pocket `row_count=33`、`selection_atom_count=236`、首行 `ASP 25 B 2.63`、末行 `LEU 76 B 4.96`；interactions `row_count=26`、`counts={Salt bridge:4, H-bond:2, Hydrophobic:20}`、`overlay_atom_count=45`。重复生成到临时文件后 `cmp` 一致（确定性）。
+  输出（读取生成的 JSON）：pocket `row_count=33`、`selection_atom_count=236`、首行 `ASP 25 B 2.63`、末行 `LEU 76 B 4.96`；interactions `row_count=26`、`counts={Salt bridge candidate:4, H-bond candidate:2, Hydrophobic candidate:20}`、`overlay_atom_count=45`。重复生成到临时文件后 `cmp` 一致（确定性）。
 - `npm run typecheck`：exit 0（日志 `/tmp/mol24-t18/typecheck.log`）。
 - `npm test`：exit 0，`Test Files 16 passed (16)`、`Tests 161 passed (161)`，Duration 36.64s（日志 `/tmp/mol24-t18/unit.log`）；新增 `pocket-interactions-oracle.test.ts` 2 条（oracle 元数据/固定 fixture SHA-256/原子数；生产命令逐项对拍），总单测从 15 files/159 tests 增至 16 files/161 tests。
 - 本轮未运行项：未重跑 build 与全量 E2E（无 `src/` 改动）；T21 证据来自 `e6abc16` 既有 E2E 断言，无 GPU 硬件边界不变。
@@ -520,7 +520,7 @@ BUILD_EXIT:0
 | T15 | ✅ | E2E 补全、Esc、History 回填、ArrowUp、ghost echo 点击不执行、输入框内快捷键不触发；DOM 单测覆盖焦点路径 |
 | T16 | ✅ | E2E 异步失败不提交结果/overlay/script/selection；单测失败 partial state；Recipe undo/redo |
 | T17 | ✅ | E2E Pocket/Interactions 工具切换、Results 宽表/CSV/overlay 独立显隐、隐藏 overlay 与删除结果后 overlay/结果相互独立；单测 `focusResultRow` 只调用 viewer.focusSelection 不改 `(sele)` |
-| T18 | ✅ / ⏳ | Pocket/Interactions 参数、单位、几何启发式算法可追溯：独立 Python 标准库脚本 `tests/oracle/pocket_interactions_oracle.py`（不 import `src/`）按 5 Å heavy-atom/byres 与 4.0/3.5/4.0 Å 阈值从 `tests/e2e/fixtures/1hsg.pdb` 重算，冻结为 `tests/oracle/pocket-interactions-oracle.json`；`pocket-interactions-oracle.test.ts` 对生产 `pocket resn MK1, 5` / `interactions resn MK1, 5` 逐行对拍：pocket 33 行/236 原子（首行 `ASP 25 B 2.63`、末行 `LEU 76 B 4.96`），Interactions 26 条（Salt bridge 4 / H-bond 2 / Hydrophobic 20，overlay 45 原子），行顺序、行值、行成员数、provenance/参数/单位/警告与 oracle 完全一致；PyMOL 无同名 pocket 算法，仍标 extension、非 exact；align/Superpose 属阶段 6（P1） |
+| T18 | ✅ / ⏳ | Pocket/Interactions 参数、单位、几何启发式算法可追溯：独立 Python 标准库脚本 `tests/oracle/pocket_interactions_oracle.py`（不 import `src/`）按 5 Å heavy-atom/byres 与 4.0/3.5/4.0 Å 阈值从 `tests/e2e/fixtures/1hsg.pdb` 重算，冻结为 `tests/oracle/pocket-interactions-oracle.json`；`pocket-interactions-oracle.test.ts` 对生产 `pocket resn MK1, 5` / `interactions resn MK1, 5` 逐行对拍：pocket 33 行/236 原子（首行 `ASP 25 B 2.63`、末行 `LEU 76 B 4.96`），Interactions 26 条（Salt bridge candidate 4 / H-bond candidate 2 / Hydrophobic candidate 20，overlay 45 原子），行顺序、行值、行成员数、距离两端原子（按原子对复算 `distance_A`）、provenance/参数/单位/警告与 oracle 完全一致；PyMOL 无同名 pocket 算法，仍标 extension、非 exact；align/Superpose 属阶段 6（P1） |
 | T19 | ✅ | 新增 E2E：保存项目→修改坐标文本→新建→重开，旧结果状态 `stale`、Results 显示 Stale 与重跑提示；单测覆盖 stale 判定 |
 | T20 | ✅ / ⏳ | 项目 JSON 保存/新建/重载往返（E2E/单测，恢复 objects/selections/named/results/overlays/照明/鼠标预设，script 历史不持久化）；**PML 导出/导入属阶段 6 P1，未实现** |
 | T21 | ◐ | Lighting 预设/背景保存重载 E2E；现有 `palette, lighting, project save/new/reopen and PNG capture` 用例断言 Capture PNG 输出为真实 2× PNG（IHDR 宽高 = canvas 尺寸 × 2）、左上角背景像素为白（RGB 三通道均 ≥ 243，捕获前背景设为 `#e2e8f0`，仅输出 PNG 使用 white override）、捕获后视口背景保持 `#e2e8f0`，并校验 PNG 签名与大小 >10 KB、捕获后模态关闭；无“假 ray”承诺；测试环境 SwiftShader，无 GPU 硬件降级路径与高质量 ray 质量对照（环境边界保留） |
@@ -704,7 +704,7 @@ BUILD_EXIT:0
 | T15 | ✅ | E2E 参数补全、Esc、History 回填、ArrowUp、ghost echo、输入框内快捷键不触发；DOM 焦点路径单测 |
 | T16 | ✅ | 异步失败不提交结果/overlay/script/selection；失败 partial state、Recipe undo/redo；阶段 6 Atomic 回滚与一次 Undo |
 | T17 | ✅ | Pocket/Interactions 工具切换、Results 宽表/CSV/overlay 独立显隐；`focusResultRow` 只聚焦不改 `(sele)` |
-| T18 | ✅ / extension | 独立 stdlib Python oracle 逐项对拍 1HSG（pocket 33 行/236 原子、interactions 26 条 Salt bridge 4/H-bond 2/Hydrophobic 20、overlay 45 原子）；Superpose 为 MolStudio extension（阶段 6/8 单测 + 真实 viewer 坐标 E2E），不对比 PyMOL `super`/`cealign` |
+| T18 | ✅ / extension | 独立 stdlib Python oracle 逐项对拍 1HSG（pocket 33 行/236 原子、interactions 26 条 Salt bridge candidate 4/H-bond candidate 2/Hydrophobic candidate 20、overlay 45 原子）；Superpose 为 MolStudio extension（阶段 6/8 单测 + 真实 viewer 坐标 E2E），不对比 PyMOL `super`/`cealign` |
 | T19 | ✅ | 保存项目→改坐标→新建→重开旧结果 `stale`、Results 显示 Stale 与提示；P1 项目持久化；阶段 8 旧项目非法 Superpose 源预校验 |
 | T20 | ✅ | 项目 JSON 保存/重载与 PML 白名单子集导出/导入、Script 编辑器、逐行结果/回滚/一次 Undo；不承诺完整 PyMOL PML/PSE 语法 |
 | T21 | ◐ | Capture PNG 2× 尺寸/左上白像素/捕获后背景恢复 E2E；无 GPU 硬件与 ray 质量对照；4× 仅单测/代码路径；环境边界保留 |

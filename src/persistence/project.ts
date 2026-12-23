@@ -17,6 +17,8 @@ import {
 import {
   REP_KINDS,
   ensureRepColors,
+  cloneProvenance,
+  cloneRowIdentity,
   type AnalysisResultInternal,
   type DomainCounters,
   type DomainObject,
@@ -24,6 +26,10 @@ import {
   type MeasurementInternal,
   structureSignature,
   type OverlayInternal,
+  type ResultInputSelection,
+  type ResultInputSource,
+  type ResultRowAtomEnd,
+  type ResultRowIdentity,
   type ResultRowInternal,
   type NamedSelectionInternal,
 } from '../domain/state';
@@ -145,18 +151,10 @@ function resultToData(result: AnalysisResultInternal): ProjectResultData {
       id: row.id,
       values: { ...row.values },
       members: selectionToEntries(row.members),
+      ...(row.identity ? { identity: cloneRowIdentity(row.identity) } : {}),
     })),
     warnings: [...result.warnings],
-    provenance: {
-      ...result.provenance,
-      parameters: { ...result.provenance.parameters },
-      units: [...result.provenance.units],
-      objectIds: [...result.provenance.objectIds],
-      topologyRevisions: { ...result.provenance.topologyRevisions },
-      ...(result.provenance.structureSignatures
-        ? { structureSignatures: { ...result.provenance.structureSignatures } }
-        : {}),
-    },
+    provenance: cloneProvenance(result.provenance),
   };
 }
 
@@ -292,6 +290,129 @@ function requireArray(rec: Record<string, unknown>, key: string, where: string):
   const value = rec[key];
   if (!Array.isArray(value)) fail(`${where}.${key} must be an array`);
   return value;
+}
+
+/**
+ * Endpoints every tool's row identity must carry to be a complete audit
+ * record. A project written before an endpoint existed still opens; the row is
+ * flagged `incomplete` so the export says so instead of claiming `recorded`.
+ */
+const REQUIRED_ROLES: Record<string, ResultRowAtomEnd['role'][]> = {
+  pocket: ['reference', 'environment'],
+  interactions: ['ligand', 'partner'],
+};
+
+const IDENTITY_ROLES = new Set<string>(['ligand', 'partner', 'environment', 'reference']);
+
+/**
+ * Row identity is additive provenance: results saved before it existed simply
+ * have none, and a structurally malformed value is dropped instead of blocking
+ * the project from opening (the export then says the source was not recorded).
+ * A value that parses but does not satisfy its tool's shape — a missing
+ * endpoint, a repeated role, a distance that is not a finite non-negative
+ * number — is kept and flagged `incomplete` with the reasons.
+ */
+function parseRowIdentity(value: unknown, tool: string): { identity: ResultRowIdentity } | undefined {
+  if (!isRecord(value) || !Array.isArray(value.ends)) return undefined;
+  const ends: ResultRowAtomEnd[] = [];
+  const incomplete: string[] = [];
+  const seenRoles = new Set<string>();
+  for (const end of value.ends) {
+    if (!isRecord(end)) return undefined;
+    if (typeof end.role !== 'string' || !IDENTITY_ROLES.has(end.role)) return undefined;
+    const fields = ['objectId', 'objectName', 'key', 'chain', 'resi', 'resn', 'name', 'altloc'] as const;
+    if (fields.some((field) => typeof end[field] !== 'string')) return undefined;
+    if (seenRoles.has(end.role)) {
+      incomplete.push(`repeated endpoint role: ${end.role}`);
+    }
+    seenRoles.add(end.role);
+    ends.push({
+      role: end.role as ResultRowAtomEnd['role'],
+      objectId: end.objectId as string,
+      objectName: end.objectName as string,
+      key: end.key as string,
+      chain: end.chain as string,
+      resi: end.resi as string,
+      resn: end.resn as string,
+      name: end.name as string,
+      altloc: end.altloc as string,
+    });
+  }
+  for (const role of REQUIRED_ROLES[tool] ?? []) {
+    if (!seenRoles.has(role)) incomplete.push(`missing endpoint: ${role}`);
+  }
+  const machine: Record<string, number | string> = {};
+  let rawDistance: unknown;
+  if (isRecord(value.machine)) {
+    for (const [k, v] of Object.entries(value.machine)) {
+      if (k === 'distance_A') rawDistance = v;
+      if (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) machine[k] = v;
+    }
+  }
+  if (rawDistance === undefined) {
+    incomplete.push('missing machine value: distance_A');
+  } else if (typeof rawDistance !== 'number' || !Number.isFinite(rawDistance) || rawDistance < 0) {
+    // The value itself is dropped (it is not a distance); the row says why.
+    delete machine.distance_A;
+    incomplete.push('machine value distance_A is not a finite non-negative number');
+  }
+  const missing: Record<string, string> = {};
+  if (isRecord(value.missing)) {
+    for (const [k, v] of Object.entries(value.missing)) {
+      if (typeof v === 'string') missing[k] = v;
+    }
+  }
+  return {
+    identity: {
+      ends,
+      machine,
+      ...(Object.keys(missing).length ? { missing } : {}),
+      ...(incomplete.length ? { incomplete } : {}),
+    },
+  };
+}
+
+/**
+ * Resolved input selections of a result. Optional provenance: a file without
+ * it (or with an unusable value) simply records no selection snapshot.
+ */
+function parseInputSelections(raw: unknown): ResultInputSelection[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ResultInputSelection[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    if (entry.role !== 'reference' && entry.role !== 'ligand') continue;
+    if (!isRecord(entry.atoms)) continue;
+    const atoms: Record<string, string[]> = {};
+    for (const [objectId, keys] of Object.entries(entry.atoms)) {
+      if (!Array.isArray(keys)) continue;
+      const list = keys.filter((key): key is string => typeof key === 'string');
+      if (list.length > 0) atoms[objectId] = list;
+    }
+    out.push({
+      role: entry.role,
+      ...(typeof entry.expression === 'string' ? { expression: entry.expression } : {}),
+      atoms,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** Computation-time source metadata of each input object. Optional provenance. */
+function parseInputSources(raw: unknown): Record<string, ResultInputSource> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, ResultInputSource> = {};
+  for (const [objectId, value] of Object.entries(raw)) {
+    if (!isRecord(value)) continue;
+    if (typeof value.name !== 'string') continue;
+    if (typeof value.atomCount !== 'number' || !Number.isFinite(value.atomCount)) continue;
+    out[objectId] = {
+      name: value.name,
+      ...(typeof value.sourceHash === 'string' ? { sourceHash: value.sourceHash } : {}),
+      atomCount: value.atomCount,
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function parseSelectionEntries(value: unknown, where: string): SerializedSelection {
@@ -577,6 +698,7 @@ export function parseProjectJson(text: string): ProjectFile {
     });
     const rowsRaw = entry.rows;
     if (!Array.isArray(rowsRaw)) fail(`${where}.rows must be an array`);
+    const tool = requireString(entry, 'tool', where);
     const rows: ProjectResultRowData[] = rowsRaw.map((r, ri) => {
       if (!isRecord(r)) fail(`${where}.rows[${ri}] must be an object`);
       if (!isRecord(r.values)) fail(`${where}.rows[${ri}].values must be an object`);
@@ -589,6 +711,7 @@ export function parseProjectJson(text: string): ProjectFile {
         id: requireString(r, 'id', `${where}.rows[${ri}]`),
         values,
         members: parseSelectionEntries(r.members, `${where}.rows[${ri}].members`),
+        ...(parseRowIdentity(r.identity, tool) ?? {}),
       };
     });
     const warningsRaw = entry.warnings;
@@ -605,9 +728,11 @@ export function parseProjectJson(text: string): ProjectFile {
     const topologyRevisions: Record<string, number> = {};
     for (const [k, v] of Object.entries(revisionsRaw)) if (typeof v === 'number') topologyRevisions[k] = v;
     const toolId = requireString(provRaw, 'toolId', `${where}.provenance`);
+    const inputSelections = parseInputSelections(provRaw.inputSelections);
+    const inputSources = parseInputSources(provRaw.inputSources);
     return {
       id: requireString(entry, 'id', where),
-      tool: requireString(entry, 'tool', where),
+      tool,
       title: requireString(entry, 'title', where),
       subtitle: typeof entry.subtitle === 'string' ? entry.subtitle : '',
       columns,
@@ -634,6 +759,8 @@ export function parseProjectJson(text: string): ProjectFile {
               ),
             }
           : {}),
+        ...(inputSelections ? { inputSelections } : {}),
+        ...(inputSources ? { inputSources } : {}),
       },
     };
   });
@@ -905,18 +1032,10 @@ export function buildDomainFromProject(
         id: row.id,
         values: { ...row.values },
         members: pruneSelection(entriesToSelection(row.members)),
+        ...(row.identity ? { identity: cloneRowIdentity(row.identity) } : {}),
       })),
       warnings: [...r.warnings],
-      provenance: {
-        ...r.provenance,
-        parameters: { ...r.provenance.parameters },
-        units: [...r.provenance.units],
-        objectIds: [...r.provenance.objectIds],
-        topologyRevisions: { ...r.provenance.topologyRevisions },
-        ...(r.provenance.structureSignatures
-          ? { structureSignatures: { ...r.provenance.structureSignatures } }
-          : {}),
-      },
+      provenance: cloneProvenance(r.provenance),
     });
   }
   // Ensure counters are at least as large as existing generated IDs.

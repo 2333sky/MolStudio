@@ -1008,7 +1008,7 @@ describe('StudioSession core', () => {
       session.exportResultCsv(result.id);
       const csv = await blobs[0]!.text();
       expect(csv.split('\r\n')[0]).toBe('Residue,Chain,Min distance (Å),Atoms,Object');
-      expect(anchors[0]?.download).toBe(`binding-pocket_${result.id}.csv`);
+      expect(anchors[0]?.download).toBe(`ligand-neighborhood-5_${result.id}.csv`);
 
       await expect(session.capturePng()).rejects.toThrow('PNG capture requires the 3D viewer to be mounted.');
       expect(session.getView().consoleLog.at(-1)).toMatchObject({ kind: 'error' });

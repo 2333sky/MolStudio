@@ -3,11 +3,29 @@ import type { DomainObject } from '../domain/state';
 
 export interface InteractionsOptions {
   cutoff: number;
+  /**
+   * Which objects the environment is searched in.
+   * - `reference-objects` (default): only the objects that carry ligand atoms
+   *   are searched, and a ligand atom is only ever paired with an environment
+   *   atom of its own object, so no distance is measured between two objects.
+   * - `all-objects`: every loaded object is searched against every ligand
+   *   atom. This is the legacy behaviour and only makes sense when the objects
+   *   share one coordinate frame (i.e. they were superimposed on purpose).
+   */
+  scope?: InteractionsScope;
 }
+
+export type InteractionsScope = 'reference-objects' | 'all-objects';
 
 export interface InteractionRowDraft {
   values: Record<string, string | number>;
   members: AtomSelection;
+  /** Unrounded distance (Å) behind the rounded `values.distance`. */
+  distance: number;
+  /** Ligand-side atom of the closest pair. */
+  ligand: { objectId: string; key: string };
+  /** Environment-side atom of the closest pair. */
+  partner: { objectId: string; key: string };
 }
 
 export interface InteractionsAnalysis {
@@ -16,9 +34,27 @@ export interface InteractionsAnalysis {
   warnings: string[];
   counts: Record<string, number>;
   cutoff: number;
+  /** Every object whose atoms were searched, including objects that produced no rows. */
+  searchedObjectIds: string[];
 }
 
 const CATEGORY_ORDER = ['Salt bridge', 'H-bond', 'Hydrophobic'];
+
+/**
+ * Display label of a geometric category. Every category this screen produces
+ * is a heavy-atom candidate: it establishes neither formal charges nor
+ * protonation nor donor/acceptor geometry, so a row is never a confirmed
+ * interaction.
+ */
+const CATEGORY_LABELS: Record<string, string> = {
+  'Salt bridge': 'Salt bridge candidate',
+  'H-bond': 'H-bond candidate',
+  Hydrophobic: 'Hydrophobic candidate',
+};
+
+function categoryLabel(category: string): string {
+  return CATEGORY_LABELS[category] ?? `${category} candidate`;
+}
 
 const ANIONIC = new Set(['ASP', 'GLU']);
 const CATIONIC = new Set(['LYS', 'ARG', 'HIS']);
@@ -60,9 +96,24 @@ function categorize(
 }
 
 /**
- * Heavy-atom interaction heuristic between a ligand selection and polymer environment atoms.
+ * Heavy-atom contact candidates between a ligand selection and polymer
+ * environment atoms.
+ *
  * Categories: salt bridge (charged sidechain N/O ↔ ligand N/O ≤ 4.0 Å), H-bond
- * (N/O ↔ N/O ≤ 3.5 Å), hydrophobic (C ↔ C ≤ 4.0 Å). One row per category+residue, closest pair.
+ * (N/O ↔ N/O ≤ 3.5 Å), hydrophobic (C ↔ C ≤ 4.0 Å). One row per
+ * category + object + environment residue, closest pair. This is a geometric
+ * screen: no formal charges, no donor/acceptor orientation, no hydrogens, so
+ * every row is labelled a candidate.
+ *
+ * By default a ligand atom is only compared with environment atoms of its own
+ * object (`reference-objects` scope), because two independently loaded objects
+ * do not share a coordinate frame and a distance between them is meaningless.
+ * `all-objects` restores the legacy cross-object screening and says so.
+ *
+ * The environment must contain polymer atoms. Without them the screen cannot
+ * classify anything (every category requires a polymer partner), so it fails
+ * with an explicit "unsupported environment" instead of returning a zero-hit
+ * result that looks like a successful calculation.
  */
 export function analyzeInteractions(
   objects: DomainObject[],
@@ -74,6 +125,7 @@ export function analyzeInteractions(
     throw new Error(`Interactions cutoff must be a positive number in Å (got '${String(cutoff)}').`);
   }
   if (cutoff > 20) throw new Error(`Interactions cutoff must be at most 20 Å (got ${cutoff}).`);
+  const scope: InteractionsScope = options.scope ?? 'reference-objects';
   const effectiveCutoff = Math.min(cutoff, INTERACTION_MAX_CUTOFF);
   const warnings: string[] = [];
   const ligandAtoms: { obj: DomainObject; atom: DomainObject['atoms'][number] }[] = [];
@@ -86,7 +138,16 @@ export function analyzeInteractions(
   if (ligandAtoms.every((a) => a.atom.isHydrogen)) {
     throw new Error('Interactions: ligand selection contains only hydrogen atoms.');
   }
-  const hasAnyHydrogen = objects.some((o) => o.atoms.some((a) => a.isHydrogen));
+
+  const candidateObjects = objects.filter((o) => o.atoms.length > 0);
+  const searchedObjects =
+    scope === 'all-objects'
+      ? candidateObjects
+      : candidateObjects.filter((o) => (ligand.get(o.id)?.size ?? 0) > 0);
+  const searchedIds = new Set(searchedObjects.map((o) => o.id));
+  const searchedObjectIds = searchedObjects.map((o) => o.id);
+
+  const hasAnyHydrogen = searchedObjects.some((o) => o.atoms.some((a) => a.isHydrogen));
   if (!hasAnyHydrogen) {
     warnings.push(
       'No hydrogen atoms are present; H-bonds and salt bridges are inferred from heavy-atom geometry (heuristic).',
@@ -97,8 +158,30 @@ export function analyzeInteractions(
   );
 
   const ligandHeavy = ligandAtoms.filter(({ atom }) => !atom.isHydrogen);
-  const hasPolymer = objects.some((o) => o.atoms.some((a) => a.isPolymer));
-  if (!hasPolymer) warnings.push('No polymer atoms found; using all non-ligand atoms as the environment.');
+  type LigandAtom = { objectId: string; atom: DomainObject['atoms'][number] };
+  const allLigandHeavy: LigandAtom[] = ligandHeavy.map(({ obj, atom }) => ({ objectId: obj.id, atom }));
+  const ligandHeavyByObject = new Map<string, LigandAtom[]>();
+  for (const entry of allLigandHeavy) {
+    const list = ligandHeavyByObject.get(entry.objectId);
+    if (list) list.push(entry);
+    else ligandHeavyByObject.set(entry.objectId, [entry]);
+  }
+  const hasPolymer = searchedObjects.some((o) => o.atoms.some((a) => a.isPolymer));
+  if (!hasPolymer) {
+    const polymerElsewhere = objects.some(
+      (o) => !searchedIds.has(o.id) && o.atoms.some((a) => a.isPolymer),
+    );
+    throw new Error(
+      polymerElsewhere
+        ? 'Interactions: unsupported environment — the object(s) carrying the ligand selection contain no polymer atoms. The geometric screen classifies contacts against a polymer environment inside the same object; load the protein into the same object, or re-run with scope=all_objects if the objects share one coordinate frame (or use the Mol* native engine with a viewer).'
+        : 'Interactions: unsupported environment — no polymer atoms are loaded. The geometric contact screen classifies contacts against a polymer environment only; load the protein (or use the Mol* native engine with a viewer) and re-run.',
+    );
+  }
+  if (scope === 'all-objects' && searchedObjects.length > 1) {
+    warnings.push(
+      `Environment searched across ${searchedObjects.length} objects in a shared coordinate frame; this assumes the structures are superimposed.`,
+    );
+  }
 
   interface Best {
     category: string;
@@ -109,14 +192,16 @@ export function analyzeInteractions(
     distance: number;
   }
   const bestByKey = new Map<string, Best>();
-  for (const obj of objects) {
+  for (const obj of searchedObjects) {
+    const partners = scope === 'all-objects' ? allLigandHeavy : (ligandHeavyByObject.get(obj.id) ?? []);
+    if (partners.length === 0) continue;
     for (const pAtom of obj.atoms) {
       if (ligand.get(obj.id)?.has(pAtom.key)) continue;
-      if (hasPolymer && !pAtom.isPolymer) continue;
+      if (!pAtom.isPolymer) continue;
       if (pAtom.isHydrogen) continue;
       const pe = pAtom.elem.toUpperCase();
       if (pe !== 'C' && !isPolar(pe)) continue;
-      for (const { obj: lObj, atom: lAtom } of ligandHeavy) {
+      for (const { objectId: ligandObjectId, atom: lAtom } of partners) {
         const le = lAtom.elem.toUpperCase();
         if (pe === 'C' && le !== 'C') continue;
         if (pe !== 'C' && !isPolar(le)) continue;
@@ -130,7 +215,7 @@ export function analyzeInteractions(
           bestByKey.set(key, {
             category,
             ligand: lAtom,
-            ligandObjectId: lObj.id,
+            ligandObjectId,
             protein: pAtom,
             proteinObjectId: obj.id,
             distance: d,
@@ -152,7 +237,8 @@ export function analyzeInteractions(
   const overlay: AtomSelection = new Map();
   const counts: Record<string, number> = {};
   for (const entry of entries) {
-    counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+    const label = categoryLabel(entry.category);
+    counts[label] = (counts[label] ?? 0) + 1;
     const members: AtomSelection = new Map();
     addKeys(members, entry.ligandObjectId, [entry.ligand.key]);
     addKeys(members, entry.proteinObjectId, [entry.protein.key]);
@@ -160,7 +246,7 @@ export function analyzeInteractions(
     addKeys(overlay, entry.proteinObjectId, [entry.protein.key]);
     rows.push({
       values: {
-        interaction: entry.category,
+        interaction: label,
         ligandAtom: entry.ligand.name,
         residue: `${entry.protein.resn} ${entry.protein.resi}`,
         chain: entry.protein.chain,
@@ -168,10 +254,13 @@ export function analyzeInteractions(
         distance: Math.round(entry.distance * 100) / 100,
       },
       members,
+      distance: entry.distance,
+      ligand: { objectId: entry.ligandObjectId, key: entry.ligand.key },
+      partner: { objectId: entry.proteinObjectId, key: entry.protein.key },
     });
   }
   if (rows.length === 0) {
     warnings.push(`No interactions found within ${effectiveCutoff} Å of the ligand.`);
   }
-  return { rows, overlay, warnings, counts, cutoff: effectiveCutoff };
+  return { rows, overlay, warnings, counts, cutoff: effectiveCutoff, searchedObjectIds };
 }

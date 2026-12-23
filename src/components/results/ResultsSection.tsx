@@ -182,6 +182,21 @@ export function ResultsSection() {
               <button
                 type="button"
                 className="ms-btn ms-btn--ghost ms-btn--sm"
+                disabled={!active.canExportCsv}
+                title={
+                  active.canExportCsv
+                    ? 'Download this table plus machine columns (engine, cutoffs, both atom ends, unrounded distances) and a manifest for auditing. Not a replay package: coordinates and commands are not included.'
+                    : 'Audit export is unavailable for this result'
+                }
+                data-testid="result-export-audit"
+                onClick={() => studioApi.exportResultAudit(active.id)}
+              >
+                <Download size={14} />
+                Audit CSV
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-btn--ghost ms-btn--sm"
                 disabled={!active.canSaveSelection}
                 title={
                   active.canSaveSelection

@@ -71,25 +71,40 @@ never imports anything from `src/`.
 Definitions frozen in the oracle JSON and checked against production rows,
 provenance, parameters, units and warnings:
 
-- **Pocket**: `heavyOnly=true`, `byres=true`, cutoff 5.0 Å. Environment atoms
-  are polymer heavy atoms within the cutoff of any reference heavy atom
-  (nearest distance); reference atoms are excluded; matched residues are
-  expanded to all non-reference atoms of the residue in the same object and
-  grouped by object + chain + resi. Sorted by minimum distance, chain,
-  numeric resi. Result: 33 residue rows / 236 atoms; first `ASP 25 B 2.63`,
-  last `LEU 76 B 4.96`. Units Å; algorithm `pocket-contact` 1.0.0;
-  parameters `cutoff=5`, `heavyOnly=true`, `byres=true`,
-  `referenceAtoms=45`.
+- **Pocket**: `heavyOnly=true`, `byres=true`, cutoff 5.0 Å, scope
+  `reference-objects` (the single-object fixture searches inside its own
+  object). Environment atoms are polymer heavy atoms within the cutoff of any
+  reference heavy atom (nearest distance); reference atoms are excluded inside
+  their own object only; matched residues are expanded to all non-reference
+  atoms of the residue in the same object and grouped by object + chain +
+  resi. Sorted by minimum distance, chain, numeric resi. Every row also records
+  the two ends of its distance (`nearest_reference_key` + `nearest_key`), and
+  the test recomputes the pair distance from the loaded coordinates, so
+  `distance_A` is auditable atom-pair by atom-pair. Result: 33 residue
+  rows / 236 atoms; first `ASP 25 B 2.63`, last `LEU 76 B 4.96`. Units Å;
+  algorithm `pocket-contact` 2.0.0; parameters `cutoff=5`, `heavyOnly=true`,
+  `byres=true`, `referenceAtoms=45`, `scope=reference-objects`,
+  `aggregation=one row per object + residue, nearest reference heavy-atom
+  distance`.
 - **Interactions**: requested cutoff 5 Å is clamped to the published maximum
-  4.0 Å. Ligand = reference heavy atoms; environment = polymer heavy atoms
-  with element C/N/O; salt bridge = polar N/O pair ≤ 4.0 Å with a protein
+  4.0 Å; this oracle covers the **geometric screen** only (`engine=geometric`,
+  the headless path) — the Mol* native engine is a different computation and is
+  not pinned here. Ligand = reference heavy atoms; environment = polymer heavy
+  atoms with element C/N/O; salt bridge = polar N/O pair ≤ 4.0 Å with a protein
   charged side-chain atom (`ASP/GLU OD1/OD2/OE1/OE2`, `LYS/ARG/HIS
   NZ/NH1/NH2/NE/ND1/NE2`); H-bond = polar N/O pair ≤ 3.5 Å; hydrophobic =
   C–C ≤ 4.0 Å. One closest pair per category + object + residue (ties keep
-  first in PDB atom order). Result: 26 contacts (`Salt bridge: 4`,
-  `H-bond: 2`, `Hydrophobic: 20`), overlay 45 atoms. Units Å; algorithm
-  `contacts-heuristic` 1.0.0; parameters `cutoff=4`, `saltBridge=4.0`,
-  `hbond=3.5`, `hydrophobic=4.0`.
+  first in PDB atom order); thresholds are applied to the unrounded distance,
+  the display cell is rounded afterwards. Every category is reported as a
+  candidate label (`Salt bridge candidate`, `H-bond candidate`, `Hydrophobic
+  candidate`): the screen establishes neither formal charges nor protonation
+  nor donor/acceptor geometry. Rows record `ligand_key` + `partner_key`, and the
+  test recomputes the pair distance from the loaded coordinates. Result: 26
+  contacts (`Salt bridge candidate: 4`, `H-bond candidate: 2`, `Hydrophobic
+  candidate: 20`), overlay 45 atoms. Units Å; algorithm `contacts-heuristic`
+  2.0.0; parameters `engine=geometric-screen`, `cutoffRequested=5`,
+  `cutoffEffective=4`, `aggregation=…`, `scope=reference-objects`,
+  `ligandAtoms=45`, `saltBridge=4.0`, `hbond=3.5`, `hydrophobic=4.0`.
 - 1HSG has no hydrogen atoms, so production emits the two heuristic warnings
   (inferred H-bonds/salt bridges without hydrogens; no formal charge or angle
   assignment). Both are recorded in the oracle and matched exactly.

@@ -295,11 +295,11 @@ test('context menu, magnetised CA measure, local interactions and pocket stay in
   await menu.getByRole('menuitem', { name: /^Interactions$/ }).click();
 
   await expect
-    .poll(async () => (await getState(page)).results.some((r) => r.title === 'Ligand interactions'), { timeout: 60_000 })
+    .poll(async () => (await getState(page)).results.some((r) => r.title.startsWith('Ligand interactions')), { timeout: 60_000 })
     .toBe(true);
   let state = await getState(page);
   expect(state.selection).toEqual({ atomCount: 45, residueCount: 1 });
-  expect(state.results.some((r) => r.title === 'Ligand interactions' && r.status === 'ready')).toBe(
+  expect(state.results.some((r) => r.title.startsWith('Ligand interactions') && r.status === 'ready')).toBe(
     true,
   );
   expect(state.overlays.some((overlay) => overlay.kind === 'interactions')).toBe(true);

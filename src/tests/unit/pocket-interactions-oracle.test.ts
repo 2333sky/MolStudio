@@ -14,6 +14,10 @@ interface PocketOracleRow {
   distance_raw: number;
   atoms: number;
   object: string;
+  /** Environment atom that produced `distance_raw`. */
+  nearest_key: string;
+  /** Reference atom `distance_raw` was measured to. */
+  nearest_reference_key: string;
 }
 
 interface InteractionOracleRow {
@@ -22,8 +26,11 @@ interface InteractionOracleRow {
   residue: string;
   chain: string;
   proteinAtom: string;
+  object: string;
   distance: number;
   distance_raw: number;
+  ligand_key: string;
+  partner_key: string;
 }
 
 interface ExpectedProvenance {
@@ -46,6 +53,7 @@ interface PocketInteractionsOracle {
     };
     interactions: {
       effective_cutoff_angstrom: number;
+      requested_cutoff_angstrom: number;
       salt_bridge: string;
       hbond: string;
       hydrophobic: string;
@@ -98,6 +106,23 @@ function countMembers(row: { members: AtomSelection }): number {
   return countSelection(row.members);
 }
 
+/**
+ * Distance between the two atom ends a row records, recomputed from the loaded
+ * coordinates: the reported value must be auditable as one atom pair.
+ */
+function pairDistance(
+  session: StudioSession,
+  row: DomainState['results'][number]['rows'][number],
+): number {
+  const [from, to] = row.identity?.ends ?? [];
+  if (!from || !to) throw new Error('row records fewer than two atom ends');
+  const objects = domainOf(session).objects;
+  const a = objects.find((obj) => obj.id === from.objectId)?.byKey.get(from.key);
+  const b = objects.find((obj) => obj.id === to.objectId)?.byKey.get(to.key);
+  if (!a || !b) throw new Error('recorded atom end is not in the loaded objects');
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
 function provenanceOf(result: DomainState['results'][number]): ExpectedProvenance {
   return {
     toolId: result.provenance.toolId,
@@ -125,6 +150,7 @@ function interactionValues(row: InteractionOracleRow): Record<string, string | n
     residue: row.residue,
     chain: row.chain,
     proteinAtom: row.proteinAtom,
+    object: row.object,
     distance: row.distance,
     // The headless heuristic fallback has no bond graph for angle derivation.
     angle: '—',
@@ -178,13 +204,15 @@ describe('independent pocket/interactions geometry oracle', () => {
     expect(pocketOutcome.warnings ?? []).toEqual(ORACLE.pocket.warnings);
     expect(interactionsOutcome.warnings ?? []).toEqual(ORACLE.interactions.warnings);
     expect(pocketOutcome.message).toBe(
-      `Binding pocket: ${ORACLE.pocket.row_count} residues, ${ORACLE.pocket.selection_atom_count} atoms within 5 Å.`,
+      `Ligand neighborhood: ${ORACLE.pocket.row_count} residues, ${ORACLE.pocket.selection_atom_count} atoms within ${ORACLE.definition.pocket.cutoff_angstrom} Å.`,
     );
     const countsText = Object.entries(ORACLE.interactions.counts)
       .map(([name, count]) => `${name}: ${count}`)
       .join(', ');
+    // The headless path is the geometric screen, and it says so; the requested
+    // 5 Å is clamped to the published 4 Å maximum and both values are reported.
     expect(interactionsOutcome.message).toBe(
-      `Interactions: ${ORACLE.interactions.row_count} contacts within 4 Å (${countsText}).`,
+      `Interactions (geometric screen): ${ORACLE.interactions.row_count} contact rows ≤ ${ORACLE.definition.interactions.effective_cutoff_angstrom} Å (requested ${ORACLE.definition.interactions.requested_cutoff_angstrom} Å) (${countsText}).`,
     );
 
     const domain = domainOf(session);
@@ -205,6 +233,14 @@ describe('independent pocket/interactions geometry oracle', () => {
       const expected = ORACLE.pocket.rows[index]!;
       expect(row.values).toEqual(pocketValues(expected));
       expect(countMembers(row)).toBe(expected.atoms);
+      // Both ends of the reported distance, independently recomputed by the
+      // oracle: the value is auditable as one atom pair.
+      const ends = row.identity?.ends ?? [];
+      expect(ends.map((end) => end.role)).toEqual(['reference', 'environment']);
+      expect(ends[0]!.key).toBe(expected.nearest_reference_key);
+      expect(ends[1]!.key).toBe(expected.nearest_key);
+      expect(pairDistance(session, row)).toBeCloseTo(expected.distance_raw, 6);
+      expect(row.identity?.machine.distance_A).toBeCloseTo(expected.distance_raw, 6);
     });
 
     expect(interactions.rows).toHaveLength(ORACLE.interactions.row_count);
@@ -214,7 +250,15 @@ describe('independent pocket/interactions geometry oracle', () => {
       const expected = ORACLE.interactions.rows[index]!;
       expect(row.values).toEqual(interactionValues(expected));
       expect(countMembers(row)).toBe(2);
+      // Same audit for the screen: ligand end, partner end, one pair distance.
+      const ends = row.identity?.ends ?? [];
+      expect(ends.map((end) => end.role)).toEqual(['ligand', 'partner']);
+      expect(ends[0]!.key).toBe(expected.ligand_key);
+      expect(ends[1]!.key).toBe(expected.partner_key);
+      expect(pairDistance(session, row)).toBeCloseTo(expected.distance_raw, 6);
       const category = String(row.values.interaction);
+      // Every geometric category is a candidate, never a confirmed interaction.
+      expect(category).toMatch(/ candidate$/);
       actualCounts[category] = (actualCounts[category] ?? 0) + 1;
     });
     expect(actualCounts).toEqual(ORACLE.interactions.counts);

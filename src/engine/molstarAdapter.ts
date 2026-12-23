@@ -2793,30 +2793,49 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
+   * Runs Mol*'s NCI providers for one object. Overridable so the aggregation in
+   * `computeInteractions` can be exercised without a live Mol* structure.
+   */
+  protected async runInteractionProviders(
+    record: AdapterRecord,
+    providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }>,
+  ): Promise<any> {
+    const plugin = this.requirePlugin();
+    return plugin.runTask(
+      Task.create('molstudio-interactions', (runtime) =>
+        computeInteractions(
+          { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
+          record.structure,
+          { providers } as any,
+        ),
+      ),
+    );
+  }
+
+  /**
    * Ligand–environment contacts from Mol*'s native NCI stack (hydrogen bonds,
    * ionic, hydrophobic, metal coordination, halogen bonds, cation-pi,
    * pi-stacking). Only contacts with exactly one ligand-side feature are kept.
+   *
+   * Every object is computed and de-duplicated on its own: atom keys are only
+   * unique inside one object, so the same category + atom-key pair in two
+   * objects is two contacts, not one. Contacts are never paired across
+   * objects. `distance` is the closest distance between the two interacting
+   * features' representative atoms, not the feature centroid distance.
    */
   async computeInteractions(
     ligand: Map<string, Set<string>>,
     cutoff: number,
   ): Promise<ViewerNativeInteraction[]> {
-    const plugin = this.requirePlugin();
     const out: ViewerNativeInteraction[] = [];
-    const seen = new Set<string>();
     const providers = buildInteractionProviders(cutoff);
     for (const [objId, ligandKeys] of ligand) {
       const record = this.records.get(objId);
       if (!record || ligandKeys.size === 0) continue;
-      const interactions = await plugin.runTask(
-        Task.create('molstudio-interactions', (runtime) =>
-          computeInteractions(
-            { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
-            record.structure,
-            { providers } as any,
-          ),
-        ),
-      );
+      const interactions = await this.runInteractionProviders(record, providers);
+      // Per-object: keeps the intra-object bidirectional-edge de-duplication
+      // without letting one object's keys shadow another object's contacts.
+      const seen = new Set<string>();
       const unitById = new Map<number, Unit>();
       for (const unit of record.structure.units) unitById.set(unit.id, unit);
 
@@ -2885,6 +2904,25 @@ export class MolstarAdapter implements ViewerPort {
     }
     out.sort((a, b) => a.distance - b.distance);
     return out;
+  }
+
+  /**
+   * Per-provider distance thresholds Mol* will apply for `cutoff`, read from the
+   * same table the computation uses, so results can record what was actually
+   * applied instead of restating it.
+   */
+  describeInteractionThresholds(
+    cutoff: number,
+  ): { provider: string; enabled: boolean; distanceMax: number | null }[] {
+    const providers = buildInteractionProviders(cutoff);
+    return Object.entries(providers).map(([provider, spec]) => {
+      const raw = spec.params.distanceMax;
+      return {
+        provider,
+        enabled: spec.name === 'on',
+        distanceMax: typeof raw === 'number' && Number.isFinite(raw) ? raw : null,
+      };
+    });
   }
 
   // ---------------------------------------------------------------------------

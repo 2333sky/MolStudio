@@ -78,7 +78,7 @@ test('browser project reopen marks analysis results stale after coordinate edits
   await runCommand(page, 'select ligand, resn MK1');
   await runCommand(page, 'pocket ligand, 5');
   await expect
-    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Binding pocket'))
+    .poll(async () => (await getState(page)).results.find((r) => r.title === 'Ligand neighborhood · 5 Å'))
     .toMatchObject({ status: 'ready', rows: 33 });
 
   const savePromise = page.waitForEvent('download');
@@ -115,7 +115,7 @@ test('browser project reopen marks analysis results stale after coordinate edits
   });
   await expect.poll(async () => (await getState(page)).objects[0]?.id, { timeout: 60_000 }).toBe('1hsg');
   const state = await getState(page);
-  const result = state.results.find((r) => r.title === 'Binding pocket');
+  const result = state.results.find((r) => r.title === 'Ligand neighborhood · 5 Å');
   expect(result).toMatchObject({ status: 'stale' });
   const resultsPanel = page.getByTestId('results-panel');
   await expect(resultsPanel).toContainText('Stale');

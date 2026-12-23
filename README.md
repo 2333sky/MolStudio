@@ -29,7 +29,8 @@ npm run preview     # 预览 dist/
 | 序列栏 | 单击选整残基、Shift+单击范围选择、Ctrl/Cmd+单击加选、单击链标识选整链 |
 | 鼠标预设 | Modern（Mol\* 原生聚焦）与 PyMOL Classic（单击切换 `(sele)`、250 ms 内双击回滚）；PyMOL 预设下中键单击按残基质心居中 |
 | 测量 | Distance / Angle / Dihedral，悬停 cartoon 优先磁吸 `CA` |
-| Pocket / Interactions | 口袋按配体 5 Å `byres` 几何启发式；相互作用为 heavy-atom 几何启发式，经 Mol\* 原生扩展渲染 |
+| Pocket / Interactions | 配体邻域：参考对象内 5 Å `byres` 重原子邻域（`all_objects` 可回到"共同坐标系中的全部对象"），每行同时记录最近参考原子与最近环境原子；相互作用分两种引擎并各自标注：Mol\* 原生 NCI 引擎（记录请求 cutoff 与各 provider 阈值，不写单一"生效 cutoff"）与 heavy-atom 几何筛选（每一类都标为 candidate，默认不跨对象配对） |
+| 结果导出 | 表格 CSV 保持不变；"Audit CSV" 另附清单（引擎、版本、请求 cutoff 与 provider 阈值、计算时输入快照与当前状态、已解析的输入选择）与机器列（两端原子的 objectId + atom key、未舍入距离）；零命中结果也能导出（`identity_source: no_rows`），它是审计轨迹而不是可复算包 |
 | Superpose / Clipping / Scenes | 叠合预览与应用、相机裁剪、场景快照与导入导出 |
 | Script 与 PML | 逐行执行、遇错停止、原子回滚一次撤销；PML 白名单子集导入导出 |
 | 项目与历史 | 项目 JSON 保存对象、选择、结果、overlay、光照、预设与相机；Undo / Redo |
@@ -150,12 +151,12 @@ CI 状态以实际 workflow 运行记录为准；如需强制禁止红灯合并�
 
 ## 验证状态
 
-以下为 CI 建立前的历史本地执行结果（2026-12-22）：
+以下为 CI 建立前的历史本地执行结果（2026-12-22）。PR #15 合并前于 2026-12-23 在本分支重新执行了 `npx tsc --noEmit`（通过）与 `npx vitest run`（66 files / 700 tests 通过）；其余门禁以 CI 运行记录为准：
 
 | 门禁 | 结果 |
 | --- | --- |
 | `npx tsc --noEmit` | 通过 |
-| `npx vitest run` | 60 files / 655 tests 通过 |
+| `npx vitest run` | 65 files / 684 tests 通过 |
 | `npm run build` | 通过 |
 | `python -m unittest`（`services/tmol`） | 81 通过，33 跳过 |
 | `TMOL_LIVE=1 python -m unittest` | 75 通过，5 跳过 |
@@ -173,7 +174,11 @@ CI 状态以实际 workflow 运行记录为准；如需强制禁止红灯合并�
 ## 科学限制与已知边界
 
 - **不是 PyMOL 的完整兼容实现**：只实现并验证了文档列出的确定性命令子集，不执行任意 Python，不承诺 PSE 兼容或 ray 像素级复刻。
-- **Interactions 与 Pocket 是几何启发式**：基于 3D 坐标与元素/残基分类推断；缺少氢原子时 H-bond 与盐桥判定不精确，结果会附带警告。口袋是 `within 5 Å` 的 `byres` heavy atoms，不做空腔检测、打分或可药性预测。
+- **Interactions 有两种引擎，不是同一种计算**：挂载 3D 视口时默认使用 Mol\* 原生非共价相互作用引擎（`molstar-nci`，按对象独立计算、从不跨对象配对，距离为两端特征代表原子的最近距离）；无视口或显式 `engine=geometric` 时使用 heavy-atom 几何筛选（`contacts-heuristic`，无形式电荷、无取向/角度判定）。结果标题、参数与警告会标明实际使用的引擎；原生返回空数组是"零命中"结果，不会静默回退到几何筛选。
+- **原生 cutoff 不是统一分类标准**：请求的 cutoff 只是交给每个 provider 的上限，各 provider 用自己的阈值分类（例如 hydrogen-bonds 为 3.5 Å），所以结果记录 `cutoffRequested` + `cutoffProviderCap` + `threshold.*` 与语义说明，不再写单一的"生效 cutoff"；报告的距离是两个特征代表原子的最近距离，可能与 provider 的特征距离不同。接触角会记录方法：显式 D–H···A 角（`explicit-hydrogen`）或重原子替代角（`heavy-atom-surrogate`）。
+- **几何筛选的每一类都只是 candidate**：salt bridge / H-bond / hydrophobic 由重原子几何推断，不建立形式电荷、质子化或供受体取向；默认只在携带配体原子的对象内配对（两个独立载入的对象不共享坐标系），跨对象筛选需要显式 `scope=all_objects` 并会提示该假设；原生引擎无法跨对象，因此 `scope=all_objects` 必须同时给 `engine=geometric`，否则直接报错而不是悄悄收窄。
+- **Pocket 是重原子邻域，不是空腔**：环境默认只在携带参考原子的对象内搜索（同一对象内的参考原子才被排除，别的对象里同名的原子仍是候选），`all_objects` 回到旧行为并提示它假设对象处于同一坐标系。每行记录距离两端的原子（最近参考原子 + 最近环境原子），`distance_A` 可按原子对复核。结果记录所有参与搜索的对象（含零命中），移动其中任一对象都会让结果变为 stale。它不做空腔检测、打分或可药性预测。
+- **表格 CSV 与审计导出**：表格 CSV 仍是当前显示列；审计导出追加清单与机器列，机器列使用未舍入数值。它是审计轨迹，不是可复算包（不导出坐标与命令）。零命中结果照样导出并标记 `identity_source: no_rows`；缺端点、角色重复或距离非法的行身份标记 `incomplete` 并写明原因；旧项目里没有行身份的结果标记 `not_recorded`，不会伪装成完整记录。stale 结果仍可导出：清单同时写计算时的输入快照与当前修订/结构签名，并标记 `result_status: stale`。
 - **pLDDT** 仅在结构自身携带置信度数据时启用；实验结构的 B-factor 不会被当作 pLDDT。
 - **TMol 分数是 REU**，不是实验 ΔG，也不是结合亲和力；比较视图固定色标并标注口径。
 - **写回是校验后才生效**：编辑类作业的构件必须通过 SHA-256 与残基映射校验才会替换显示结构；校验失败、映射不可证明或作业期间场景被改动时，场景保持原样。

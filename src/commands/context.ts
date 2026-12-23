@@ -74,6 +74,14 @@ export interface CommandContext {
     ligand: AtomSelection,
     cutoff: number,
   ): Promise<import('../engine/types').ViewerNativeInteraction[] | null>;
+  /**
+   * Per-provider thresholds the native computation applies for `cutoff`.
+   * Optional: returns null / is absent when no native interaction stack is
+   * available.
+   */
+  describeInteractionThresholds?(
+    cutoff: number,
+  ): import('../engine/types').ViewerInteractionThreshold[] | null;
   /** Current Mol* camera snapshot (null when no viewer is mounted). */
   getCameraSnapshot(): unknown | null;
   /** Restore a Mol* camera snapshot (no-op without a viewer). */
