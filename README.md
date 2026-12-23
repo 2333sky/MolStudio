@@ -1,5 +1,7 @@
 # MolStudio
 
+[![CI](https://github.com/2333sky/MolStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/2333sky/MolStudio/actions/workflows/ci.yml)
+
 基于 [Mol\*](https://molstar.org/) 的浏览器分子可视化工作台：现代 GUI 交互 + 可复现的 PyMOL 风格单行命令、Script 会话与 Recipes，并内置原生 TMol 能量计算服务。单一浅色主题，默认白色背景，不提供暗色主题。
 
 在线演示：<https://2333sky.github.io/MolStudio/>（GitHub Pages，与 `main` 同步）
@@ -134,9 +136,21 @@ npm run test:e2e             # Playwright 端到端（真实 Chromium + 真实 M
 | [`docs/verification.md`](docs/verification.md) | 历次验证记录、命令与耗时 |
 | [`docs/screenshots/README.md`](docs/screenshots/README.md) | 集成截图说明 |
 
+## CI（GitHub Actions）
+
+向 `main` 提交、面向 `main` 的 Pull Request 或手动触发时，[CI](https://github.com/2333sky/MolStudio/actions/workflows/ci.yml) 会在 GitHub 托管的 Ubuntu runner 上执行：
+
+- **Frontend**：锁定 npm 依赖（`npm ci`）、TypeScript 类型检查、Vitest、生产构建。
+- **Browser E2E**：真实 Chromium + 软件 WebGL 的 Playwright 回归（TMol provider 专用套件另跑）。
+- **TMol CPU**：Python 3.12、TMol 1.1.0、PyTorch 2.15.0+cpu；检查参考环境一致性，启用 `TMOL_LIVE=1` 的 Python/REST/MCP 回归，以及 `E2E_TMOL=1` 的真实 CPU provider 浏览器测试。测试日志与浏览器失败证据保留 7 天。
+
+所有检查使用只读仓库权限、临时测试凭据和 GitHub 托管 runner，不依赖生产数据或 Secrets。旧的同分支/PR 运行会取消。CPU CI 不覆盖 CUDA、多卡或真实宿主 LLM；请按 [GPU 验收手册](docs/tmol-testing.md#三gpu-验收) 单独在 GPU 机器执行验收，不要用 CPU 通过代替 GPU 验证。
+
+CI 状态以实际 workflow 运行记录为准；如需强制禁止红灯合并，可在 GitHub Settings → Rules 中将上述三个 job 检查设为 main 的 required status checks。
+
 ## 验证状态
 
-本仓库无 CI，以下为本地执行结果。当前 `main`（2026-12-22）：
+以下为 CI 建立前的历史本地执行结果（2026-12-22）：
 
 | 门禁 | 结果 |
 | --- | --- |
