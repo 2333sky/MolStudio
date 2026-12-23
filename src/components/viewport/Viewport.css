@@ -442,6 +442,59 @@
   color: var(--ms-accent-strong);
 }
 
+/* Focus interactions multi-select popover --------------------------------- */
+.ms-nci-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-2) var(--ms-space-3) var(--ms-space-1);
+}
+
+.ms-nci-menu__header .ms-menu__heading {
+  padding: 0;
+}
+
+.ms-nci-menu__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-1);
+}
+
+.ms-nci-menu__action {
+  padding: 1px var(--ms-space-1);
+  border-radius: var(--ms-radius-xs);
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+  transition:
+    background var(--ms-dur-fast) var(--ms-ease),
+    color var(--ms-dur-fast) var(--ms-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-nci-menu__action:hover:not(:disabled) {
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
+  }
+}
+
+.ms-nci-menu__action:disabled {
+  opacity: 0.4;
+}
+
+.ms-nci-menu__swatch {
+  flex: none;
+  width: 12px;
+  height: var(--ms-tick);
+  border-radius: 1px;
+  background: var(--ms-text-3);
+}
+
+.ms-nci-menu__item:not(.is-active) .ms-nci-menu__swatch {
+  opacity: 0.35;
+}
+
 /* Context menu (portalled to body) ---------------------------------------- */
 /* Same language as .ms-menu: 28px rows, radius sm, flat hover tint. */
 .ms-context-menu {

@@ -1,3 +1,5 @@
+import { EVD } from 'molstar/lib/mol-math/linear-algebra/matrix/evd.js';
+import { Matrix } from 'molstar/lib/mol-math/linear-algebra/matrix/matrix.js';
 import type { AtomRecord } from './atoms';
 import type { DomainObject } from './state';
 
@@ -84,14 +86,16 @@ export function rmsdPairs(pairs: PointPair[], transform?: RigidTransform): numbe
 }
 
 /**
- * Proper rigid fit (rotation + translation, no reflection) using Horn's
- * quaternion method. Deterministic, no external math dependency. Throws on
- * fewer than 3 pairs or a degenerate (collinear/coincident) mobile point set.
+ * Proper rigid fit (rotation + translation, no reflection) using Mol*'s
+ * float64 `EVD` + `Matrix` solver (the same Horn quaternion formulation as
+ * Mol*'s `MinimizeRmsd`, kept in float64 to avoid `Mat4`'s Float32 truncation).
+ * Throws on fewer than 3 pairs or a degenerate (coincident/collinear) set.
  */
 export function fitRigid(pairs: PointPair[]): RigidFitResult {
   if (pairs.length < 3) {
     throw new Error(`Rigid fit needs at least 3 atom pairs (got ${pairs.length}).`);
   }
+  const n = pairs.length;
   const cp: Vec3 = [0, 0, 0];
   const cq: Vec3 = [0, 0, 0];
   for (const pair of pairs) {
@@ -100,7 +104,6 @@ export function fitRigid(pairs: PointPair[]): RigidFitResult {
       cq[i] += pair.reference[i];
     }
   }
-  const n = pairs.length;
   for (let i = 0; i < 3; i++) {
     cp[i] /= n;
     cq[i] /= n;
@@ -108,13 +111,14 @@ export function fitRigid(pairs: PointPair[]): RigidFitResult {
   let spreadP = 0;
   let spreadQ = 0;
   const S = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-  for (const pair of pairs) {
+  for (let i = 0; i < n; i++) {
+    const pair = pairs[i]!;
     const p: Vec3 = [pair.mobile[0] - cp[0], pair.mobile[1] - cp[1], pair.mobile[2] - cp[2]];
     const q: Vec3 = [pair.reference[0] - cq[0], pair.reference[1] - cq[1], pair.reference[2] - cq[2]];
     spreadP += p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
     spreadQ += q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
-    for (let i = 0; i < 3; i++) {
-      for (let j = 0; j < 3; j++) S[i * 3 + j] += p[i] * q[j];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) S[r * 3 + c] += p[r]! * q[c]!;
     }
   }
   const eps = 1e-9;
@@ -125,21 +129,33 @@ export function fitRigid(pairs: PointPair[]): RigidFitResult {
   if (maxCrossSection(pairs, 'mobile') <= 1e-6 || maxCrossSection(pairs, 'reference') <= 1e-6) {
     throw new Error('Rigid fit is degenerate: matched atoms are collinear.');
   }
-  const sxx = S[0], sxy = S[1], sxz = S[2];
-  const syx = S[3], syy = S[4], syz = S[5];
-  const szx = S[6], szy = S[7], szz = S[8];
-  const N = [
+  const sxx = S[0]!, sxy = S[1]!, sxz = S[2]!;
+  const syx = S[3]!, syy = S[4]!, syz = S[5]!;
+  const szx = S[6]!, szy = S[7]!, szz = S[8]!;
+  const evd = EVD.createCache(4);
+  evd.matrix = Matrix.create(4, 4, Float64Array);
+  const N = evd.matrix;
+  Matrix.makeZero(N);
+  const rows = [
     [sxx + syy + szz, syz - szy, szx - sxz, sxy - syx],
     [syz - szy, sxx - syy - szz, sxy + syx, szx + sxz],
     [szx - sxz, sxy + syx, -sxx + syy - szz, syz + szy],
     [sxy - syx, szx + sxz, syz + szy, -sxx - syy + szz],
   ];
-  const { vector } = largestEigenvector4(N);
-  const len = Math.hypot(vector[0], vector[1], vector[2], vector[3]) || 1;
-  const w = vector[0] / len;
-  const x = vector[1] / len;
-  const y = vector[2] / len;
-  const z = vector[3] / len;
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) Matrix.set(N, r, c, rows[r]![c]!);
+  }
+  EVD.compute(evd);
+  // Mol* EVD stores eigenvalues ascending; column 3 is the largest eigenvector.
+  const qw = Matrix.get(N, 0, 3);
+  const qx = Matrix.get(N, 1, 3);
+  const qy = Matrix.get(N, 2, 3);
+  const qz = Matrix.get(N, 3, 3);
+  const len = Math.hypot(qw, qx, qy, qz) || 1;
+  const w = qw / len;
+  const x = qx / len;
+  const y = qy / len;
+  const z = qz / len;
   const rotation: Mat3 = [
     w * w + x * x - y * y - z * z,
     2 * (x * y - w * z),
@@ -174,11 +190,6 @@ function maxCrossSection(pairs: PointPair[], side: 'mobile' | 'reference'): numb
     }
     return best;
   }
-  // Large point sets: exhaustive O(n³) search can stall the UI on genuinely
-  // (near-)collinear input. Use an O(n) farthest-point heuristic instead:
-  // anchor a, farthest point b from a, then the point farthest from line ab.
-  // A zero area here means every point lies on line ab (collinear); a
-  // positive area proves non-collinearity, which is all fitRigid needs.
   const a = pairs[0][side];
   let bIdx = 1;
   let bestDist = -1;
@@ -208,58 +219,6 @@ function triangleArea(a: Vec3, b: Vec3, c: Vec3): number {
     ab[0] * ac[1] - ab[1] * ac[0],
   ];
   return Math.hypot(...cross) / 2;
-}
-
-function largestEigenvector4(matrix: number[][]): { value: number; vector: number[] } {
-  const a = matrix.map((row) => [...row]);
-  const v = [
-    [1, 0, 0, 0],
-    [0, 1, 0, 0],
-    [0, 0, 1, 0],
-    [0, 0, 0, 1],
-  ];
-  for (let sweep = 0; sweep < 60; sweep++) {
-    let p = 0;
-    let q = 1;
-    let max = 0;
-    for (let i = 0; i < 4; i++) {
-      for (let j = i + 1; j < 4; j++) {
-        if (Math.abs(a[i][j]) > max) {
-          max = Math.abs(a[i][j]);
-          p = i;
-          q = j;
-        }
-      }
-    }
-    if (max < 1e-12) break;
-    const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
-    const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
-    const c = 1 / Math.sqrt(t * t + 1);
-    const s = t * c;
-    for (let k = 0; k < 4; k++) {
-      if (k !== p && k !== q) {
-        const akp = a[k][p];
-        const akq = a[k][q];
-        a[k][p] = a[p][k] = c * akp - s * akq;
-        a[k][q] = a[q][k] = s * akp + c * akq;
-      }
-    }
-    const app = a[p][p];
-    const aqq = a[q][q];
-    const apq = a[p][q];
-    a[p][p] = c * c * app - 2 * s * c * apq + s * s * aqq;
-    a[q][q] = s * s * app + 2 * s * c * apq + c * c * aqq;
-    a[p][q] = a[q][p] = 0;
-    for (let k = 0; k < 4; k++) {
-      const vkp = v[k][p];
-      const vkq = v[k][q];
-      v[k][p] = c * vkp - s * vkq;
-      v[k][q] = s * vkp + c * vkq;
-    }
-  }
-  let best = 0;
-  for (let i = 1; i < 4; i++) if (a[i][i] > a[best][best]) best = i;
-  return { value: a[best][best], vector: [v[0][best], v[1][best], v[2][best], v[3][best]] };
 }
 
 export function atomPosition(atom: AtomRecord): Vec3 {

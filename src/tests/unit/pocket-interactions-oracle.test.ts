@@ -196,7 +196,9 @@ describe('independent pocket/interactions geometry oracle', () => {
     expect(loaded.status).toBe('ok');
 
     const pocketOutcome = await session.executeCommand(ORACLE.query.pocket_command);
-    const interactionsOutcome = await session.executeCommand(ORACLE.query.interactions_command);
+    const interactionsOutcome = await session.executeCommand(
+      `${ORACLE.query.interactions_command}, engine=geometric`,
+    );
     expect(pocketOutcome.status).toBe('ok');
     expect(pocketOutcome.compatibility).toBe('extension');
     expect(interactionsOutcome.status).toBe('ok');

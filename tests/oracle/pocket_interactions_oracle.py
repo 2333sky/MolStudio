@@ -352,7 +352,7 @@ def main():
                     "engine": "geometric-screen",
                     "cutoffRequested": args.interaction_cutoff,
                     "cutoffEffective": effective,
-                    "aggregation": "one row per category + object + environment residue, closest pair",
+                    "aggregation": "one row per category + ligand object + ligand residue + environment object + environment residue, closest pair",
                     "scope": "reference-objects",
                     "ligandAtoms": len(reference),
                     "saltBridge": 4.0,

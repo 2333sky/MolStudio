@@ -1,5 +1,8 @@
+import { VdwRadius } from 'molstar/lib/mol-model/structure/model/properties/atomic/measures.js';
+import { ElementSymbol } from 'molstar/lib/mol-model/structure/model/types.js';
 import type { AtomRecord, AtomSelection } from '../domain/atoms';
 import { COLOR_MAP } from '../domain/constants';
+import { buildSpatialGrid } from '../domain/spatialGrid';
 import { ensureColors, findObject, type DomainState } from '../domain/state';
 
 export const COLOR_THEMES = [
@@ -96,43 +99,19 @@ export interface ThemeColorResult {
   warnings?: string[];
 }
 
-/**
- * van der Waals radii (Å) for the Shrake–Rupley area pass. Values follow the
- * Bondi/Chothia tables Mol* uses (`VdwRadius` in
- * mol-model/structure/model/properties/atomic/measures.js); anything unknown
- * falls back to Mol*'s `DefaultVdwRadius` (1.7 Å, carbon).
- */
-const VDW_RADII: Record<string, number> = {
-  H: 1.2,
-  D: 1.2,
-  C: 1.7,
-  N: 1.55,
-  O: 1.52,
-  F: 1.47,
-  P: 1.8,
-  S: 1.8,
-  CL: 1.75,
-  SE: 1.9,
-  BR: 1.85,
-  I: 1.98,
-  MG: 1.73,
-  CA: 2.31,
-  MN: 1.73,
-  FE: 1.8,
-  CO: 1.92,
-  NI: 1.63,
-  CU: 1.4,
-  ZN: 1.39,
-  NA: 2.27,
-  K: 2.75,
-};
-const DEFAULT_VDW_RADIUS = 1.7;
-
 /** Shrake & Rupley's original sampling density (also Mol*'s default). */
 const SPHERE_POINT_COUNT = 92;
 
+/**
+ * van der Waals radius (Å) from Mol*'s full periodic-table `VdwRadius`
+ * (`mol-model/structure/model/properties/atomic/measures.js`), falling back to
+ * Mol*'s `DefaultVdwRadius` (1.7 Å) for unknown symbols.
+ */
 export function vdwRadiusOf(elem: string): number {
-  return VDW_RADII[(elem || '').toUpperCase()] ?? DEFAULT_VDW_RADIUS;
+  const clean = (elem || '').trim().toUpperCase();
+  if (!clean) return VdwRadius(ElementSymbol(''));
+  const normalized = clean === 'D' ? 'H' : clean;
+  return VdwRadius(ElementSymbol(normalized));
 }
 
 /** Golden-section spiral points on the unit sphere (Mol* `generateSpherePoints`). */
@@ -151,12 +130,9 @@ function spherePoints(count: number): [number, number, number][] {
 
 /**
  * Per-atom accessible surface area in Å² (Shrake & Rupley, J. Mol. Biol. 79,
- * 351–371, 1973), mirroring Mol*'s `AccessibleSurfaceArea` — golden-section
- * spiral sampling plus the Eisenhaber et al. (1995) occlusion test.
- *
- * Mol*'s own implementation needs a Mol* `Structure` and a task runtime and
- * accumulates area per residue, so it cannot run in the pure domain layer;
- * this version works on plain `AtomRecord`s and reports per-atom areas.
+ * 351–371, 1973), reusing Mol*'s `VdwRadius` table and `GridLookup3D` spatial
+ * index with golden-section spiral sampling and the Eisenhaber et al. (1995)
+ * occlusion test.
  *
  * `probeRadius` is 1.4 Å for the solvent-accessible surface (PyMOL
  * `dot_solvent=1`) and 0 for the plain molecular/van der Waals surface
@@ -175,52 +151,29 @@ export function shrakeRupleyAreas(
     radius[i] = vdwRadiusOf(atoms[i].elem) + probeRadius;
     if (radius[i] > maxRadius) maxRadius = radius[i];
   }
-  // A cell as wide as the largest possible contact distance keeps every
-  // occluding neighbor inside the 27 surrounding cells.
-  const cell = Math.max(1e-3, 2 * maxRadius);
-  const grid = new Map<string, number[]>();
-  const cellKey = (ix: number, iy: number, iz: number) => `${ix}|${iy}|${iz}`;
-  for (let i = 0; i < n; i++) {
-    const a = atoms[i];
-    const key = cellKey(Math.floor(a.x / cell), Math.floor(a.y / cell), Math.floor(a.z / cell));
-    const list = grid.get(key);
-    if (list) list.push(i);
-    else grid.set(key, [i]);
-  }
+  const grid = buildSpatialGrid(atoms, Math.max(1e-3, 2 * maxRadius));
   const points = spherePoints(SPHERE_POINT_COUNT);
   const scalingConstant = (4.0 * Math.PI) / SPHERE_POINT_COUNT;
   for (let i = 0; i < n; i++) {
-    const a = atoms[i];
-    const radius1 = radius[i];
-    const cx = Math.floor(a.x / cell);
-    const cy = Math.floor(a.y / cell);
-    const cz = Math.floor(a.z / cell);
+    const a = atoms[i]!;
+    const radius1 = radius[i]!;
+    const res = grid.find(a.x, a.y, a.z, radius1 + maxRadius);
     const neighbors: { d2: number; sqRadius: number; dx: number; dy: number; dz: number }[] = [];
-    for (let ox = -1; ox <= 1; ox++) {
-      for (let oy = -1; oy <= 1; oy++) {
-        for (let oz = -1; oz <= 1; oz++) {
-          const list = grid.get(cellKey(cx + ox, cy + oy, cz + oz));
-          if (!list) continue;
-          for (const j of list) {
-            if (j === i) continue;
-            const b = atoms[j];
-            const radius2 = radius[j];
-            const dx = b.x - a.x;
-            const dy = b.y - a.y;
-            const dz = b.z - a.z;
-            const d2 = dx * dx + dy * dy + dz * dz;
-            const cutoff = radius1 + radius2;
-            if (d2 >= cutoff * cutoff) continue;
-            neighbors.push({
-              d2,
-              sqRadius: (d2 + radius1 * radius1 - radius2 * radius2) / (2 * radius1),
-              dx,
-              dy,
-              dz,
-            });
-          }
-        }
-      }
+    for (let k = 0; k < res.count; k++) {
+      const j = res.indices[k]!;
+      if (j === i) continue;
+      const b = atoms[j]!;
+      const radius2 = radius[j]!;
+      const d2 = res.squaredDistances[k]!;
+      const cutoff = radius1 + radius2;
+      if (d2 >= cutoff * cutoff) continue;
+      neighbors.push({
+        d2,
+        sqRadius: (d2 + radius1 * radius1 - radius2 * radius2) / (2 * radius1),
+        dx: b.x - a.x,
+        dy: b.y - a.y,
+        dz: b.z - a.z,
+      });
     }
     // Closest occluders first so the sphere-point loop exits early.
     neighbors.sort((p, q) => p.d2 - q.d2);

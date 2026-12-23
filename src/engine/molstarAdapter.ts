@@ -15,8 +15,6 @@ import type { ViewportScreenshotHelper } from 'molstar/lib/mol-plugin/util/viewp
 import { DefaultPluginUISpec } from 'molstar/lib/mol-plugin-ui/spec.js';
 import { Viewport } from 'molstar/lib/mol-plugin-ui/viewport.js';
 import { StructureElement, StructureProperties, Unit, type Structure } from 'molstar/lib/mol-model/structure.js';
-import { Bond } from 'molstar/lib/mol-model/structure/structure/unit/bonds.js';
-import { ModelSecondaryStructure } from 'molstar/lib/mol-model-formats/structure/property/secondary-structure.js';
 import { OrderedSet } from 'molstar/lib/mol-data/int.js';
 import { Loci } from 'molstar/lib/mol-model/loci.js';
 import { PluginBehaviors } from 'molstar/lib/mol-plugin/behavior.js';
@@ -34,15 +32,24 @@ import {
 import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
 import { InteractionsProvider } from 'molstar/lib/mol-model-props/computed/interactions.js';
 import { Task } from 'molstar/lib/mol-task/index.js';
-import { InteractionFlag, interactionTypeLabel } from 'molstar/lib/mol-model-props/computed/interactions/common.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
 import 'molstar/build/viewer/molstar.css';
 
-import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond, type SecondaryStructureCode } from '../domain/atoms';
+import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
 import { normalizeBackgroundSetting } from '../domain/lighting';
 import { DEFAULT_CLIPPING, clipCommandLine, normalizeClipping } from '../domain/clipping';
-import type { CameraProjectionMode, ClippingSettings } from '../domain/types';
-import type { MousePreset, RepKind } from '../domain/types';
+import {
+  DEFAULT_FOCUS_INTERACTION_TYPES,
+  normalizeFocusInteractionTypes,
+} from '../domain/constants';
+import type {
+  CameraProjectionMode,
+  ClippingSettings,
+  FocusInteractionType,
+  MousePreset,
+  RepKind,
+} from '../domain/types';
+import type { AtomValenceHint } from '../tools/hydrogens';
 import type {
   ViewerAtomHit,
   ViewerCallbacks,
@@ -64,11 +71,24 @@ import type {
 } from './types';
 import {
   applyAnnotationShape,
+  buildDashesShape,
   buildMarkersShape,
   buildTextShape,
   type AnnotationMarker,
+  type AnnotationSegment,
   type AnnotationText,
 } from './annotations';
+import {
+  attachStructureSecondaryStructure,
+  buildInteractionProviders,
+  collectFocusInteractions,
+  collectObjectInteractions,
+  computeStructureValenceHints,
+  describeInteractionThresholds as describeMolstarInteractionThresholds,
+  extractStructureData,
+  type ExtractedUnitRange,
+  type RawInteractionsGraph,
+} from './molstarCore';
 import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
 import { interactionColor } from '../app/interactionColors';
 import { clearInteractionTypes, setInteractionTypes } from '../app/interactionTypes';
@@ -124,6 +144,9 @@ function isSurfaceLike(kind: RepKind): boolean {
 const FOCUS_REPR_TAGS = ['structure-focus-target-repr', 'structure-focus-surr-repr'] as const;
 const FOCUS_REPR_TAG_SET: Set<string> = new Set(FOCUS_REPR_TAGS);
 
+/** Tag of Mol*'s native focus non-covalent interaction representation cell. */
+const FOCUS_NCI_REPR_TAG = 'structure-focus-surr-nci-repr';
+
 /** Tag of the overpaint layer MolStudio keeps under each native focus cell. */
 const FOCUS_OVERPAINT_TAG = 'ms-focus-overpaint';
 
@@ -131,16 +154,17 @@ const FOCUS_OVERPAINT_TAG = 'ms-focus-overpaint';
 const MIDDLE_CLICK_MAX_MOVE_PX = 4;
 
 /**
- * Mol* iterates every known contact provider, so each key must be present with
- * its full default params; only the distance cutoff is overridden. Weak
- * hydrogen bonds are disabled to match the Results table.
+ * Builds the `InteractionsProvider` `providers` map for click-to-focus: every
+ * enabled provider keeps Mol*'s own default geometry thresholds, and disabled
+ * providers are explicitly switched off.
  */
-function buildInteractionProviders(
-  cutoff: number,
+export function buildFocusInteractionProviders(
+  enabled: readonly FocusInteractionType[],
 ): Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }> {
+  const enabledSet = new Set<string>(enabled);
   const providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }> = {};
   for (const key of Object.keys(ContactProviderParams)) {
-    if (key === 'weak-hydrogen-bonds') {
+    if (!enabledSet.has(key)) {
       providers[key] = { name: 'off', params: {} };
       continue;
     }
@@ -148,7 +172,7 @@ function buildInteractionProviders(
     const onParams = paramDef.map('on').defaultValue as Record<string, unknown>;
     providers[key] = {
       name: 'on',
-      params: { ...onParams, distanceMax: key === 'hydrogen-bonds' ? Math.min(cutoff, 3.5) : cutoff },
+      params: { ...onParams },
     };
   }
   return providers;
@@ -194,6 +218,8 @@ interface AdapterRecord {
   model: any;
   /** Fallback lookup: Mol* element index → final atom key (for cloned units). */
   keyByElement: Map<number, string>;
+  /** Extracted unit slice ranges matching `atoms` (used by ValenceModel hints). */
+  unitRanges?: ExtractedUnitRange[];
 }
 
 interface KindNodes {
@@ -437,6 +463,7 @@ export class MolstarAdapter implements ViewerPort {
   private interactionSubs: { unsubscribe(): void }[] = [];
   private navigation: ViewportNavigationHandle | undefined;
   private mousePreset: MousePreset = 'modern';
+  private focusInteractionTypes: FocusInteractionType[] = [...DEFAULT_FOCUS_INTERACTION_TYPES];
   private pointerIntent: ViewerPointerIntent = 'navigate';
   private behaviorQueue: Promise<void> = Promise.resolve();
   private lastPointerUpAt = 0;
@@ -1068,6 +1095,69 @@ export class MolstarAdapter implements ViewerPort {
     this.syncFocusBehavior();
   }
 
+  /**
+   * Selects which Mol* non-covalent interaction providers run for click-to-focus.
+   * Updates every loaded root structure's `InteractionsProvider` props (which
+   * `[Focus] Surroundings` inherits on attach), refreshes any live focus NCI
+   * representation cell, and rebuilds focus distance labels + legend.
+   */
+  setFocusInteractionTypes(types: readonly FocusInteractionType[]): void {
+    this.focusInteractionTypes = normalizeFocusInteractionTypes(types);
+    const providers = buildFocusInteractionProviders(this.focusInteractionTypes);
+    for (const record of this.records.values()) {
+      this.applyFocusProvidersToStructure(record.structure, providers);
+    }
+    this.refreshFocusInteractionVisuals();
+    if (this.lastFocusEntry) {
+      this.focusLabelSignature = '';
+      this.handleFocusEntry(this.lastFocusEntry);
+    }
+  }
+
+  private applyFocusProvidersToStructure(
+    structure: Structure,
+    providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }>,
+  ): void {
+    try {
+      InteractionsProvider.set(structure, { providers } as any);
+    } catch {
+      // Minimal/fake structures in headless tests may lack Mol* property storage.
+    }
+  }
+
+  private refreshFocusInteractionVisuals(): void {
+    this.behaviorQueue = this.behaviorQueue
+      .then(async () => {
+        const plugin = this.plugin;
+        if (!plugin) return;
+        const state = plugin.state?.data;
+        if (!state || typeof state.select !== 'function' || typeof state.build !== 'function') return;
+        const nciCells = state.select(
+          StateSelection.Generators.root.subtree().withTag(FOCUS_NCI_REPR_TAG),
+        );
+        if (!nciCells || nciCells.length === 0) return;
+        const b = state.build();
+        let updated = false;
+        for (const cell of nciCells) {
+          const oldParams = cell.transform?.params as Record<string, any> | undefined;
+          if (!oldParams || !oldParams.type) continue;
+          // Passing a fresh shallow `type` object bypasses Mol*'s shallowEqual
+          // check on transform params so StructureRepresentation3D.update runs,
+          // re-attaches InteractionsProvider from the updated root props, and
+          // redraws the cylinders in-place.
+          b.to(cell.transform.ref).update({
+            ...oldParams,
+            type: { ...oldParams.type },
+          });
+          updated = true;
+        }
+        if (updated) await b.commit();
+      })
+      .catch((err) => {
+        this.reportError(`Failed to update focus interactions: ${errMessage(err)}`);
+      });
+  }
+
   setPointerIntent(intent: ViewerPointerIntent): void {
     this.pointerIntent = intent;
     this.syncFocusBehavior();
@@ -1266,6 +1356,11 @@ export class MolstarAdapter implements ViewerPort {
       created.push(structureSel);
       const structure = structureSel.obj?.data as Structure | undefined;
       if (!structure) throw new Error('Failed to build a Mol* structure from the input.');
+      await plugin.runTask(
+        Task.create('molstudio-secondary-structure', (runtime) =>
+          attachStructureSecondaryStructure(structure, runtime, plugin.managers.asset),
+        ),
+      );
       const { rawAtoms, bonds, unitRanges } = this.extractRawAtoms(structure);
       if (!rawAtoms.length) throw new Error('No atoms were found in the structure.');
       const table = finalizeAtoms(objectId, rawAtoms, bonds);
@@ -1309,7 +1404,12 @@ export class MolstarAdapter implements ViewerPort {
         atomsByUnit,
         model: model.obj?.data,
         keyByElement,
+        unitRanges,
       });
+      this.applyFocusProvidersToStructure(
+        structure,
+        buildFocusInteractionProviders(this.focusInteractionTypes),
+      );
       return { rawAtoms, bonds };
     } catch (err) {
       // Best-effort cleanup of partially created nodes (children first).
@@ -1338,105 +1438,7 @@ export class MolstarAdapter implements ViewerPort {
     bonds: RawBond[];
     unitRanges: { unit: Unit; start: number; length: number }[];
   } {
-    const raw: RawAtom[] = [];
-    const unitRanges: { unit: Unit; start: number; length: number }[] = [];
-    const rangeByUnit = new Map<Unit, { start: number; unit: Unit.Atomic }>();
-    const normalizeCode = (value: unknown): string => {
-      const s = String(value ?? '');
-      return s && s !== '.' && s !== '?' ? s : '';
-    };
-    for (const unit of structure.units) {
-      if (!Unit.isAtomic(unit)) continue;
-      const atomicUnit = unit as Unit.Atomic;
-      const start = raw.length;
-      rangeByUnit.set(unit, { start, unit: atomicUnit });
-      const elements = unit.elements;
-      unitRanges.push({ unit, start, length: elements.length });
-      const modelSecondaryStructure = ModelSecondaryStructure.Provider.get(unit.model);
-      for (let i = 0; i < elements.length; i++) {
-        const element = elements[i];
-        const loc = StructureElement.Location.create(structure, unit, element);
-        const chain = String(StructureProperties.chain.auth_asym_id(loc) ?? '');
-        const segi = normalizeCode(StructureProperties.chain.label_asym_id(loc));
-        const resSeqRaw = Number(StructureProperties.residue.auth_seq_id(loc));
-        const resSeq = Number.isFinite(resSeqRaw) ? resSeqRaw : 0;
-        const insCode = normalizeCode(StructureProperties.residue.pdbx_PDB_ins_code(loc));
-        const resn = String(StructureProperties.atom.label_comp_id(loc) ?? '');
-        const name = String(StructureProperties.atom.auth_atom_id(loc) || StructureProperties.atom.label_atom_id(loc) || '');
-        const altloc = normalizeCode(StructureProperties.atom.label_alt_id(loc));
-        const elem = String(StructureProperties.atom.type_symbol(loc) ?? '');
-        const x = Number(StructureProperties.atom.x(loc));
-        const y = Number(StructureProperties.atom.y(loc));
-        const z = Number(StructureProperties.atom.z(loc));
-        const bRaw = Number(StructureProperties.atom.B_iso_or_equiv(loc));
-        const bfactor = Number.isFinite(bRaw) ? bRaw : 0;
-        const idRaw = Number(StructureProperties.atom.id(loc));
-        const id = Number.isFinite(idRaw) ? idRaw : raw.length + 1;
-        const occRaw = Number(StructureProperties.atom.occupancy(loc));
-        const occupancy = Number.isFinite(occRaw) ? occRaw : 1;
-        // Read the model's parsed secondary structure directly. The computed
-        // `residue.secondary_structure_type` property is only populated when
-        // Mol*'s computed-property provider runs (e.g. for cartoon rendering),
-        // which is not guaranteed at load time.
-        const residueIndex = modelSecondaryStructure ? unit.residueIndex[element] : undefined;
-        const ssFlag = Number(
-          modelSecondaryStructure && residueIndex !== undefined
-            ? modelSecondaryStructure.type[modelSecondaryStructure.getIndex(residueIndex)]
-            : 0,
-        );
-        const ss: SecondaryStructureCode =
-          (ssFlag & (2 | 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 | 65536)) !== 0
-            ? 'H'
-            : (ssFlag & (4 | 2097152 | 4194304 | 8388608 | 16777216)) !== 0
-              ? 'S'
-              : '';
-        const entityType = StructureProperties.entity.type(loc);
-        raw.push({
-          id,
-          chain,
-          resSeq,
-          insCode,
-          resn,
-          name,
-          altloc,
-          elem,
-          x: Number.isFinite(x) ? x : 0,
-          y: Number.isFinite(y) ? y : 0,
-          z: Number.isFinite(z) ? z : 0,
-          isPolymer: entityType === 'polymer',
-          isSolvent: entityType === 'water',
-          bfactor,
-          occupancy,
-          segi,
-          ss,
-        });
-      }
-    }
-    // Extract the runtime bond graph (intra-unit and inter-unit) as raw index pairs.
-    const bonds: RawBond[] = [];
-    const seen = new Set<string>();
-    for (const { start, unit } of rangeByUnit.values()) {
-      const iter = new Bond.ElementBondIterator();
-      const elements = unit.elements;
-      for (let i = 0; i < elements.length; i++) {
-        iter.setElement(structure, unit, i as StructureElement.UnitIndex);
-        while (iter.hasNext) {
-          const bond = iter.move();
-          const otherRange = rangeByUnit.get(bond.otherUnit);
-          if (!otherRange) continue;
-          const a = start + i;
-          const b = otherRange.start + bond.otherIndex;
-          if (a === b) continue;
-          const lo = Math.min(a, b);
-          const hi = Math.max(a, b);
-          const key = `${lo}:${hi}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          bonds.push({ a: lo, b: hi });
-        }
-      }
-    }
-    return { rawAtoms: raw, bonds, unitRanges };
+    return extractStructureData(structure);
   }
 
   async removeObject(objectId: string): Promise<void> {
@@ -2754,44 +2756,6 @@ export class MolstarAdapter implements ViewerPort {
   // ---------------------------------------------------------------------------
   // Native non-covalent interactions (Mol* computed providers)
 
-  /** Domain atom keys behind one interaction feature of `unit`. */
-  private interactionFeatureKeys(
-    record: AdapterRecord,
-    interactions: { unitsFeatures: { get(id: number): any } },
-    unit: Unit,
-    feature: number,
-  ): string[] {
-    const features = interactions.unitsFeatures.get(unit.id);
-    const keys = record.atomsByUnit.get(unit);
-    if (!features || !keys || feature < 0 || feature >= features.count) return [];
-    const result: string[] = [];
-    for (let i = features.offsets[feature]; i < features.offsets[feature + 1]; i++) {
-      const key = keys[features.members[i]];
-      if (key) result.push(key);
-    }
-    return result;
-  }
-
-  /** Closest heavy-atom pair between two interaction features (the drawn contact). */
-  private closestAtomPair(
-    record: AdapterRecord,
-    aKeys: string[],
-    bKeys: string[],
-  ): { aKey: string; bKey: string; distance: number } | undefined {
-    let best: { aKey: string; bKey: string; distance: number } | undefined;
-    for (const aKey of aKeys) {
-      const a = record.posByKey.get(aKey);
-      if (!a) continue;
-      for (const bKey of bKeys) {
-        const b = record.posByKey.get(bKey);
-        if (!b) continue;
-        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-        if (!best || d < best.distance) best = { aKey, bKey, distance: d };
-      }
-    }
-    return best;
-  }
-
   /**
    * Runs Mol*'s NCI providers for one object. Overridable so the aggregation in
    * `computeInteractions` can be exercised without a live Mol* structure.
@@ -2815,13 +2779,9 @@ export class MolstarAdapter implements ViewerPort {
   /**
    * Ligand–environment contacts from Mol*'s native NCI stack (hydrogen bonds,
    * ionic, hydrophobic, metal coordination, halogen bonds, cation-pi,
-   * pi-stacking). Only contacts with exactly one ligand-side feature are kept.
-   *
-   * Every object is computed and de-duplicated on its own: atom keys are only
-   * unique inside one object, so the same category + atom-key pair in two
-   * objects is two contacts, not one. Contacts are never paired across
-   * objects. `distance` is the closest distance between the two interacting
-   * features' representative atoms, not the feature centroid distance.
+   * pi-stacking). Delegates feature extraction, partial-selection attribution,
+   * closest representative pair selection, and per-object de-duplication to
+   * `collectObjectInteractions` in `molstarCore.ts`.
    */
   async computeInteractions(
     ligand: Map<string, Set<string>>,
@@ -2833,76 +2793,25 @@ export class MolstarAdapter implements ViewerPort {
       const record = this.records.get(objId);
       if (!record || ligandKeys.size === 0) continue;
       const interactions = await this.runInteractionProviders(record, providers);
-      // Per-object: keeps the intra-object bidirectional-edge de-duplication
-      // without letting one object's keys shadow another object's contacts.
-      const seen = new Set<string>();
-      const unitById = new Map<number, Unit>();
-      for (const unit of record.structure.units) unitById.set(unit.id, unit);
-
-      const featureKeys = (unit: Unit, feature: number): string[] =>
-        this.interactionFeatureKeys(record, interactions, unit, feature);
-      const isLigandSide = (keys: string[]): boolean => keys.some((key) => ligandKeys.has(key));
-      const closestPair = (
-        aKeys: string[],
-        bKeys: string[],
-      ): { aKey: string; bKey: string; distance: number } | undefined =>
-        this.closestAtomPair(record, aKeys, bKeys);
-      const addContact = (
-        type: number,
-        flag: number,
-        unitA: Unit,
-        featureA: number,
-        unitB: Unit,
-        featureB: number,
-      ): void => {
-        if (flag & InteractionFlag.Filtered) return;
-        const aKeys = featureKeys(unitA, featureA);
-        const bKeys = featureKeys(unitB, featureB);
-        const aLigand = isLigandSide(aKeys);
-        const bLigand = isLigandSide(bKeys);
-        if (aLigand === bLigand) return;
-        const ligandSide = aLigand ? aKeys : bKeys;
-        const partnerSide = aLigand ? bKeys : aKeys;
-        const pair = closestPair(ligandSide, partnerSide);
-        if (!pair) return;
-        const category = interactionTypeLabel(type as any);
-        const dedupe = `${category}|${pair.aKey}|${pair.bKey}`;
-        if (seen.has(dedupe)) return;
-        seen.add(dedupe);
-        out.push({
-          category,
-          ligandObjectId: objId,
-          ligandKey: pair.aKey,
-          partnerObjectId: objId,
-          partnerKey: pair.bKey,
-          distance: pair.distance,
-        });
-      };
-
-      // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
-      for (const unit of record.structure.units) {
-        const graph = interactions.unitsContacts.get(unit.id);
-        if (!graph) continue;
-        for (let e = 0; e < graph.a.length; e++) {
-          addContact(
-            graph.edgeProps.type[e],
-            graph.edgeProps.flag[e],
-            unit,
-            graph.a[e],
-            unit,
-            graph.b[e],
-          );
-        }
-      }
-      // Inter-unit contacts.
-      for (const edge of interactions.contacts.edges) {
-        const unitA = unitById.get(edge.unitA);
-        const unitB = unitById.get(edge.unitB);
-        if (!unitA || !unitB) continue;
-        addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
-      }
+      out.push(
+        ...collectObjectInteractions(
+          objId,
+          record.structure.units,
+          record.atomsByUnit,
+          record.posByKey,
+          interactions as RawInteractionsGraph,
+          ligandKeys,
+        ),
+      );
     }
-    out.sort((a, b) => a.distance - b.distance);
+    out.sort((a, b) => {
+      if (a.distance !== b.distance) return a.distance - b.distance;
+      if (a.category !== b.category) return a.category.localeCompare(b.category);
+      if (a.ligandObjectId !== b.ligandObjectId) return a.ligandObjectId.localeCompare(b.ligandObjectId);
+      if (a.ligandKey !== b.ligandKey) return a.ligandKey.localeCompare(b.ligandKey);
+      if (a.partnerObjectId !== b.partnerObjectId) return a.partnerObjectId.localeCompare(b.partnerObjectId);
+      return a.partnerKey.localeCompare(b.partnerKey);
+    });
     return out;
   }
 
@@ -2914,15 +2823,26 @@ export class MolstarAdapter implements ViewerPort {
   describeInteractionThresholds(
     cutoff: number,
   ): { provider: string; enabled: boolean; distanceMax: number | null }[] {
-    const providers = buildInteractionProviders(cutoff);
-    return Object.entries(providers).map(([provider, spec]) => {
-      const raw = spec.params.distanceMax;
-      return {
-        provider,
-        enabled: spec.name === 'on',
-        distanceMax: typeof raw === 'number' && Number.isFinite(raw) ? raw : null,
-      };
-    });
+    return describeMolstarInteractionThresholds(cutoff);
+  }
+
+  /**
+   * Per-atom chemical valence hints (`implicitH`, `charge`, `idealGeometry`)
+   * computed by Mol*'s `ValenceModelProvider` for one loaded object.
+   */
+  async computeValenceHints(objectId: string): Promise<Map<string, AtomValenceHint> | null> {
+    const record = this.records.get(objectId);
+    if (!record || !record.unitRanges) return null;
+    const plugin = this.plugin;
+    const table = { atoms: record.atoms, byKey: new Map(), chains: [], residueCount: 0, bonds: [] };
+    if (plugin) {
+      return plugin.runTask(
+        Task.create('molstudio-valence-model', (runtime) =>
+          computeStructureValenceHints(record.structure, record.unitRanges!, table, runtime),
+        ),
+      );
+    }
+    return computeStructureValenceHints(record.structure, record.unitRanges, table);
   }
 
   // ---------------------------------------------------------------------------
@@ -3189,59 +3109,13 @@ export class MolstarAdapter implements ViewerPort {
       ),
     );
     const units: Unit[] = (record.structure as any)?.units ?? [];
-    const unitById = new Map<number, Unit>();
-    for (const unit of units) unitById.set(unit.id, unit);
-
-    const out: FocusContact[] = [];
-    const seen = new Set<string>();
-    const addContact = (
-      type: number,
-      flag: number,
-      unitA: Unit,
-      featureA: number,
-      unitB: Unit,
-      featureB: number,
-    ): void => {
-      if (flag & InteractionFlag.Filtered) return;
-      const aKeys = this.interactionFeatureKeys(record, interactions, unitA, featureA);
-      const bKeys = this.interactionFeatureKeys(record, interactions, unitB, featureB);
-      const focused = target.keys;
-      if (!aKeys.some((key) => focused.has(key)) && !bKeys.some((key) => focused.has(key))) return;
-      const pair = this.closestAtomPair(record, aKeys, bKeys);
-      if (!pair) return;
-      const category = interactionTypeLabel(type as any);
-      // Order-independent so the same contact seen from both ends is drawn once.
-      const [first, second] = pair.aKey < pair.bKey ? [pair.aKey, pair.bKey] : [pair.bKey, pair.aKey];
-      const dedupe = `${category}|${first}|${second}`;
-      if (seen.has(dedupe)) return;
-      seen.add(dedupe);
-      out.push({ category, aKey: pair.aKey, bKey: pair.bKey, distance: pair.distance });
-    };
-
-    // Intra-unit contacts (each edge appears twice in a/b; dedupe via `seen`).
-    for (const unit of units) {
-      const graph = interactions.unitsContacts.get(unit.id);
-      if (!graph) continue;
-      for (let e = 0; e < graph.a.length; e++) {
-        addContact(
-          graph.edgeProps.type[e],
-          graph.edgeProps.flag[e],
-          unit,
-          graph.a[e],
-          unit,
-          graph.b[e],
-        );
-      }
-    }
-    // Inter-unit contacts.
-    for (const edge of interactions.contacts.edges) {
-      const unitA = unitById.get(edge.unitA);
-      const unitB = unitById.get(edge.unitB);
-      if (!unitA || !unitB) continue;
-      addContact(edge.props.type, edge.props.flag, unitA, edge.indexA, unitB, edge.indexB);
-    }
-    out.sort((a, b) => a.distance - b.distance);
-    return out;
+    return collectFocusInteractions(
+      units,
+      record.atomsByUnit,
+      record.posByKey,
+      interactions as RawInteractionsGraph,
+      target.keys,
+    );
   }
 
   /** True while a visible interactions overlay already labels `objectId`. */
@@ -3525,7 +3399,14 @@ export class MolstarAdapter implements ViewerPort {
     interface Spec {
       parentRef: string;
       signature: string;
-      shapes: { suffix: string; shape: NonNullable<ReturnType<typeof buildTextShape>> | NonNullable<ReturnType<typeof buildMarkersShape>>; params: Record<string, unknown> }[];
+      shapes: {
+        suffix: string;
+        shape:
+          | NonNullable<ReturnType<typeof buildTextShape>>
+          | NonNullable<ReturnType<typeof buildMarkersShape>>
+          | NonNullable<ReturnType<typeof buildDashesShape>>;
+        params: Record<string, unknown>;
+      }[];
     }
     const specs = new Map<string, Spec>();
 
@@ -3571,38 +3452,60 @@ export class MolstarAdapter implements ViewerPort {
       if (!overlay.visible) continue;
       let parentObjectId: string | undefined;
 
-      if (overlay.kind === 'interactions' && overlay.showLabels) {
+      if (overlay.kind === 'interactions') {
+        const isGeometric = overlay.engine === 'geometric';
         const lineTexts: AnnotationText[] = [];
-        const lineSig: unknown[] = [];
+        const lineSegments: AnnotationSegment[] = [];
+        const lineSig: unknown[] = [isGeometric ? 'geometric' : 'native', !!overlay.showLabels];
         for (const seg of overlay.segments) {
-          if (!seg.text) continue;
           const from = posOf(seg.from.objectId, seg.from.key);
           const to = posOf(seg.to.objectId, seg.to.key);
           if (!from || !to) continue;
           parentObjectId = parentObjectId ?? seg.from.objectId;
           const color = interactionColor(seg.label, overlay.color);
-          lineTexts.push({
-            text: seg.text,
-            x: (from.x + to.x) / 2,
-            y: (from.y + to.y) / 2,
-            z: (from.z + to.z) / 2,
-            color,
-          });
-          lineSig.push([seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.text, color]);
+          if (isGeometric) {
+            lineSegments.push({
+              from: [from.x, from.y, from.z],
+              to: [to.x, to.y, to.z],
+              color,
+              label: seg.label ?? overlay.label,
+            });
+            lineSig.push(['dash', seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, color]);
+          }
+          if (overlay.showLabels && seg.text) {
+            lineTexts.push({
+              text: seg.text,
+              x: (from.x + to.x) / 2,
+              y: (from.y + to.y) / 2,
+              z: (from.z + to.z) / 2,
+              color,
+            });
+            lineSig.push(['text', seg.from.objectId, seg.from.key, seg.to.objectId, seg.to.key, seg.text, color]);
+          }
         }
         const parentRef = this.annotationParentRef(parentObjectId);
-        const textShape = parentRef ? buildTextShape(lineTexts, 0.8) : undefined;
-        if (parentRef && textShape) {
-          specs.set(`overlay:${overlay.id}`, {
-            parentRef,
-            signature: JSON.stringify(lineSig),
-            shapes: [
-              {
+        const shapes: Spec['shapes'] = [];
+        if (parentRef) {
+          if (isGeometric) {
+            const dashShape = buildDashesShape(lineSegments);
+            if (dashShape) shapes.push({ suffix: 'dashes', shape: dashShape, params: {} });
+          }
+          if (overlay.showLabels) {
+            const textShape = buildTextShape(lineTexts, 0.8);
+            if (textShape) {
+              shapes.push({
                 suffix: 'text',
                 shape: textShape,
                 params: { sizeFactor: 0.8, borderWidth: 0.3, borderColor: Color(0xffffff), background: false },
-              },
-            ],
+              });
+            }
+          }
+        }
+        if (parentRef && shapes.length > 0) {
+          specs.set(`overlay:${overlay.id}`, {
+            parentRef,
+            signature: JSON.stringify(lineSig),
+            shapes,
           });
         }
       }
@@ -3834,12 +3737,14 @@ export class MolstarAdapter implements ViewerPort {
       structure: Structure;
       bundle: StructureElement.Bundle;
       providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }>;
+      includeNativeNci: boolean;
     }
     const specs = new Map<string, NativeSpec>();
 
     for (const overlay of projection.overlays) {
       if (!overlay.visible || overlay.kind !== 'interactions') continue;
       const cutoff = overlay.cutoff ?? 4;
+      const includeNativeNci = overlay.engine !== 'geometric';
       // Ligand + both ends of every listed contact; the residues around them
       // are what the native representation needs to build complete features.
       const wanted = new Map<string, Set<string>>();
@@ -3868,24 +3773,45 @@ export class MolstarAdapter implements ViewerPort {
           this.interactionStructureToken.set(record.structure, token);
         }
         specs.set(`${overlay.id}:${objId}`, {
-          signature: JSON.stringify([objId, [...residues].sort(), cutoff, token]),
+          signature: JSON.stringify([objId, [...residues].sort(), cutoff, token, includeNativeNci]),
           rootRef: record.rootRef,
           structure: record.structure,
           bundle,
           providers: buildInteractionProviders(cutoff),
+          includeNativeNci,
         });
       }
     }
 
     const staleRefs: string[] = [];
+    const removedObjIds = new Set<string>();
     for (const [id, node] of this.interactionNodes) {
       const spec = specs.get(id);
       if (!spec || spec.signature !== node.signature) {
         staleRefs.push(...node.refs);
         this.interactionNodes.delete(id);
+        const sep = id.indexOf(':');
+        if (sep >= 0) removedObjIds.add(id.slice(sep + 1));
       }
     }
     if (staleRefs.length > 0) await this.deleteRefs(staleRefs);
+    if (removedObjIds.size > 0) {
+      const activeObjIds = new Set<string>();
+      for (const id of specs.keys()) {
+        const sep = id.indexOf(':');
+        if (sep >= 0) activeObjIds.add(id.slice(sep + 1));
+      }
+      let restoredAny = false;
+      const focusProviders = buildFocusInteractionProviders(this.focusInteractionTypes);
+      for (const objId of removedObjIds) {
+        if (activeObjIds.has(objId)) continue;
+        const record = this.records.get(objId);
+        if (!record) continue;
+        this.applyFocusProvidersToStructure(record.structure, focusProviders);
+        restoredAny = true;
+      }
+      if (restoredAny) this.refreshFocusInteractionVisuals();
+    }
 
     const toBuild = [...specs.entries()].filter(([id]) => !this.interactionNodes.has(id));
     for (const [id, spec] of toBuild) {
@@ -3893,16 +3819,15 @@ export class MolstarAdapter implements ViewerPort {
       const sticksRef = `ms/inter/${id}/sticks`;
       const nciRef = `ms/inter/${id}/nci`;
       try {
-        // The representation attaches Mol*'s `InteractionsProvider` lazily and
-        // reads its params from the parent structure, so the tool's cutoff has
-        // to be published there before the cells are committed.
-        InteractionsProvider.set(spec.structure, { providers: spec.providers } as any);
+        if (spec.includeNativeNci) {
+          // The representation attaches Mol*'s `InteractionsProvider` lazily and
+          // reads its params from the parent structure, so the tool's cutoff has
+          // to be published there before the cells are committed.
+          InteractionsProvider.set(spec.structure, { providers: spec.providers } as any);
+        }
         const sticksParams = createStructureRepresentationParams(plugin, undefined, {
           type: 'ball-and-stick' as any,
           typeParams: { sizeFactor: this.stickRadius },
-        } as any);
-        const nciParams = createStructureRepresentationParams(plugin, undefined, {
-          type: 'interactions' as any,
         } as any);
         const b = plugin.state.data.build();
         b.to(spec.rootRef).apply(
@@ -3919,15 +3844,23 @@ export class MolstarAdapter implements ViewerPort {
           sticksParams as any,
           { ref: sticksRef },
         );
-        b.to(compRef).apply(
-          StateTransforms.Representation.StructureRepresentation3D as any,
-          nciParams as any,
-          { ref: nciRef },
-        );
+        const refs: string[] = [];
+        if (spec.includeNativeNci) {
+          const nciParams = createStructureRepresentationParams(plugin, undefined, {
+            type: 'interactions' as any,
+          } as any);
+          b.to(compRef).apply(
+            StateTransforms.Representation.StructureRepresentation3D as any,
+            nciParams as any,
+            { ref: nciRef },
+          );
+          refs.push(nciRef);
+        }
+        refs.push(sticksRef, compRef);
         await b.commit();
         // Children first so deletion never orphans a parent cell.
         this.interactionNodes.set(id, {
-          refs: [nciRef, sticksRef, compRef],
+          refs,
           signature: spec.signature,
         });
       } catch (err) {

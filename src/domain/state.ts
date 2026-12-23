@@ -257,6 +257,8 @@ export interface OverlayInternal {
   cutoff?: number;
   /** Whether per-contact distance labels are drawn in the 3D scene. */
   showLabels?: boolean;
+  /** Which interactions engine produced this overlay (interactions only). */
+  engine?: 'native' | 'geometric';
 }
 
 export interface DomainCounters {
@@ -557,7 +559,10 @@ export function structureSignature(obj: Pick<DomainObject, 'atoms' | 'bonds'>): 
     )
     .sort();
   const bondLines = bonds
-    .map((b) => (b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`))
+    .map((b) => {
+      const pair = b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`;
+      return `${pair}\t${b.order ?? ''}\t${b.aromatic ? 1 : 0}`;
+    })
     .sort();
   const payload = `${atomLines.join('\n')}\n--\n${bondLines.join('\n')}`;
   const signature = SIGNATURE_SEEDS.map((seed) => fnv1a32(payload, seed).toString(16).padStart(8, '0')).join('');
@@ -742,6 +747,7 @@ export function makeOverlay(
     ligand?: AtomSelection;
     cutoff?: number;
     showLabels?: boolean;
+    engine?: 'native' | 'geometric';
   },
 ): OverlayInternal {
   state.counters.overlay += 1;
@@ -756,6 +762,7 @@ export function makeOverlay(
     ...(input.ligand ? { ligand: input.ligand } : {}),
     ...(input.cutoff !== undefined ? { cutoff: input.cutoff } : {}),
     ...(input.showLabels !== undefined ? { showLabels: input.showLabels } : {}),
+    ...(input.engine ? { engine: input.engine } : {}),
   };
   state.overlays = [...state.overlays, overlay];
   return overlay;

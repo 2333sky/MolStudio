@@ -182,19 +182,20 @@ describe('viewport chrome', () => {
     expect(screen.getByTestId('measure-strip')).toBeTruthy();
   });
 
-  it('renders the view controls as a matched pair of icon-only buttons', () => {
+  it('renders the view controls as matched icon-only buttons', () => {
     render(<Viewport />);
     const controls = screen.getByRole('group', { name: 'View controls' });
-    const [mouse, fit] = within(controls).getAllByRole('button');
+    const [focusNci, mouse, fit] = within(controls).getAllByRole('button');
 
+    expect(focusNci.getAttribute('data-testid')).toBe('focus-interactions');
+    expect(focusNci.getAttribute('aria-label')).toBe('Focus interactions (5/8)');
     expect(mouse.getAttribute('data-testid')).toBe('mouse-preset');
     expect(mouse.getAttribute('aria-label')).toBe('Mouse preset: Modern');
     expect(fit.getAttribute('aria-label')).toBe('Fit all in view');
-    expect(mouse.classList.contains('ms-vp-btn')).toBe(true);
-    expect(fit.classList.contains('ms-vp-btn')).toBe(true);
-    expect(mouse.querySelectorAll('svg')).toHaveLength(1);
-    expect(fit.querySelectorAll('svg')).toHaveLength(1);
-    expect(mouse.textContent).toBe('');
-    expect(fit.textContent).toBe('');
+    for (const button of [focusNci, mouse, fit]) {
+      expect(button.classList.contains('ms-vp-btn')).toBe(true);
+      expect(button.querySelectorAll('svg')).toHaveLength(1);
+      expect(button.textContent).toBe('');
+    }
   });
 });
