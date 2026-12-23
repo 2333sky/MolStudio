@@ -1,101 +1,151 @@
 name: Deploy Demo (GitHub Pages)
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  pull_request_target:
     branches: [main]
+    types: [closed, reopened]
   workflow_dispatch:
-    inputs:
-      subdir:
-        description: 'Optional preview subdirectory (e.g. pr16). Leave empty to deploy to site root.'
-        required: false
-        default: ''
-        type: string
+  schedule:
+    - cron: '23 */6 * * *'
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
-  group: deploy-pages
+  group: pages-reconcile
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Build and publish to gh-pages
+  plan:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reconcile the entire site, not just the triggering PR. This also
+          # recovers from GitHub concurrency replacing a pending workflow.
+          gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" | jq -s 'add // []' > pulls.json
+          gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" > main.json
+          MAIN_SHA=$(jq -er '.workflow_runs[0].head_sha' main.json)
+          jq -n --arg sha "$MAIN_SHA" '[{name:"main",sha:$sha,pr:0}]' > plan.json
+          while IFS=$'\t' read -r number sha; do
+            [ -n "$number" ] || continue
+            # Only same-repository PRs are eligible for same-origin previews.
+            runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$sha&status=success&per_page=100")
+            if jq -e --arg sha "$sha" --arg repo "$REPO" --argjson n "$number" '
+              any(.workflow_runs[]; .head_sha == $sha and .head_repository.full_name == $repo and any(.pull_requests[]?; .number == $n))
+            ' <<< "$runs" >/dev/null; then
+              jq --arg sha "$sha" --argjson n "$number" '. + [{name:("pr"+($n|tostring)),sha:$sha,pr:$n}]' plan.json > next.json
+              mv next.json plan.json
+            fi
+          done < <(jq -r --arg repo "$REPO" '.[] | select(.head.repo.full_name == $repo) | [.number,.head.sha] | @tsv' pulls.json)
+          echo "matrix=$(jq -c '{include:.}' plan.json)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+  build:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
-          cache: npm
-
       - run: npm ci
-
-      - name: Compute Pages base path
-        id: paths
+      - name: Build static site
         env:
-          RAW_SUBDIR: ${{ inputs.subdir }}
+          SITE: ${{ matrix.name }}
           REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          SUBDIR="${RAW_SUBDIR#/}"
-          SUBDIR="${SUBDIR%/}"
-          if [ -n "$SUBDIR" ] && ! [[ "$SUBDIR" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            echo "Invalid subdir '$SUBDIR': expected a single path segment ([A-Za-z0-9._-]+)." >&2
-            exit 1
-          fi
-          if [ -n "$SUBDIR" ]; then
-            BASE_PATH="/${REPO_NAME}/${SUBDIR}/"
-          else
-            BASE_PATH="/${REPO_NAME}/"
-          fi
-          echo "subdir=${SUBDIR}" >> "$GITHUB_OUTPUT"
-          echo "base_path=${BASE_PATH}" >> "$GITHUB_OUTPUT"
+          BASE="/$REPO_NAME/"
+          if [ "$SITE" != main ]; then BASE="$BASE$SITE/"; fi
+          npx --no-install vite build --base="$BASE"
+          test -f dist/index.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: demo-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Build production bundle
-        run: npx vite build --base="${{ steps.paths.outputs.base_path }}"
-
-      - name: Publish to gh-pages
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: demo-*
+          path: bundles
+      - name: Assemble current site
         env:
-          SUBDIR: ${{ steps.paths.outputs.subdir }}
-          BASE_PATH: ${{ steps.paths.outputs.base_path }}
-          SOURCE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PLAN: ${{ needs.plan.outputs.matrix }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          WT="$(mktemp -d)"
-          if git fetch origin gh-pages --depth=1; then
-            git worktree add -B gh-pages "$WT" FETCH_HEAD
-          else
-            git worktree add --orphan -b gh-pages "$WT"
-          fi
-
-          touch "$WT/.nojekyll"
-          if [ -n "$SUBDIR" ]; then
-            rm -rf "$WT/$SUBDIR"
-            mkdir -p "$WT/$SUBDIR"
-            cp -R dist/. "$WT/$SUBDIR/"
-            git -C "$WT" add .nojekyll "$SUBDIR"
-            MSG="deploy: ${SUBDIR} from ${SOURCE_SHA:0:7}"
-          else
-            # Update site root while preserving existing PR preview subdirectories.
-            rm -rf "$WT/assets" "$WT/index.html"
-            cp -R dist/. "$WT/"
-            git -C "$WT" add .nojekyll index.html assets
-            MSG="deploy: main (${SOURCE_SHA:0:7})"
-          fi
-
-          if git -C "$WT" diff --cached --quiet; then
-            echo "No changes to publish."
-          else
-            git -C "$WT" commit -m "$MSG"
-            git -C "$WT" push origin gh-pages
-          fi
-          git worktree remove --force "$WT"
-
-          URL="https://${{ github.repository_owner }}.github.io${BASE_PATH}"
-          echo "Deployed demo to ${URL}" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          mkdir site
+          cp -a bundles/demo-main/. site/
+          touch site/.nojekyll
+          gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" | jq -s 'add // []' > live.json
+          while IFS=$'\t' read -r name sha number; do
+            [[ "$name" =~ ^pr[1-9][0-9]*$ ]] || exit 1
+            if jq -e --arg sha "$sha" --arg repo "$REPO" --argjson n "$number" 'any(.[]; .number == $n and .head.sha == $sha and .head.repo.full_name == $repo)' live.json >/dev/null; then
+              mkdir "site/$name"
+              cp -a "bundles/demo-$name/." "site/$name/"
+            fi
+          done < <(jq -r '.include[] | select(.pr != 0) | [.name,.sha,.pr] | @tsv' <<< "$PLAN")
+          # Never execute downloaded PR artifacts in this privileged job.
+          test -z "$(find site -type l -print -quit)"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Update preview links
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PLAN: ${{ needs.plan.outputs.matrix }}
+          URL: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          while IFS=$'\t' read -r name sha number; do
+            [ -d "site/$name" ] || continue
+            body=$(printf '<!-- molstudio-preview -->\nPreview: %s/%s/\n\nCI-approved source: `%s`' "${URL%/}" "$name" "$sha")
+            id=$(gh api --paginate "repos/$REPO/issues/$number/comments?per_page=100" | jq -rs '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- molstudio-preview -->")))] | first | .id // empty')
+            if [ -n "$id" ]; then
+              gh api --method PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
+            else
+              gh api --method POST "repos/$REPO/issues/$number/comments" -f body="$body" >/dev/null
+            fi
+          done < <(jq -r '.include[] | select(.pr != 0) | [.name,.sha,.pr] | @tsv' <<< "$PLAN")
