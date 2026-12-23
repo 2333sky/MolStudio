@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (typecheck, unit, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  browser:
+    name: Browser E2E (Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Run browser suite (without TMol provider)
+        env:
+          E2E_TMOL: '0'
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/browser-junit.xml
+        run: npm run test:e2e -- --reporter=list,junit
+      - name: Upload browser test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  tmol-cpu:
+    name: TMol CPU (native, REST, MCP, browser)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      TMOL_DEVICES: cpu
+      TMOL_DEVICE: cpu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: true
+          cache-dependency-glob: services/tmol/requirements.txt
+          cache-suffix: tmol-1.1.0-torch-2.15.0-cpu
+      - name: Install real TMol CPU runtime
+        run: |
+          uv venv --python "$(command -v python)"
+          uv pip install --torch-backend cpu 'torch==2.15.0+cpu' -r services/tmol/requirements.txt
+          uv pip check
+      - name: Require the recorded scientific reference environment
+        run: |
+          .venv/bin/python - <<'PY'
+          import json
+          from importlib.metadata import version
+          from pathlib import Path
+
+          import tmol
+          import torch
+
+          actual = {"device": "cpu", "tmol": version("tmol"), "torch": str(torch.__version__)}
+          assert not torch.cuda.is_available(), "This job is the CPU-only profile"
+          for name in ("reference.json", "upstream_reference.json"):
+              expected = json.loads((Path("services/tmol/fixtures") / name).read_text())["environment"]
+              for key, value in actual.items():
+                  assert expected[key] == value, f"{name}: {key}: expected {expected[key]}, got {value}"
+          print("Scientific reference environment:", actual)
+          PY
+      - name: Python unit and native CPU regression (including REST/MCP)
+        shell: bash
+        working-directory: services/tmol
+        env:
+          TMOL_LIVE: '1'
+        run: ../../.venv/bin/python -m unittest discover -v 2>&1 | tee tmol-cpu-test.log
+      - name: Upload Python test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tmol-cpu-test-log
+          path: services/tmol/tmol-cpu-test.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Browser E2E against real CPU provider
+        env:
+          E2E_TMOL: '1'
+          E2E_TMOL_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/tmol-junit.xml
+        run: npm run test:e2e -- tests/e2e/tmol-provider.spec.ts --reporter=list,junit
+      - name: Upload TMol browser test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tmol-browser-test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
