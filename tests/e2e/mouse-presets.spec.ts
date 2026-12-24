@@ -228,7 +228,16 @@ async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }>
       if (!viewer || typeof viewer.identifyHit !== 'function') return null;
       for (const point of candidates) {
         if (document.elementFromPoint(point.x, point.y)?.tagName !== 'CANVAS') continue;
-        if (viewer.identifyHit(point.x, point.y, point.x - origin.x, point.y - origin.y)) return point;
+        const hitAt = (dx: number, dy: number) => viewer.identifyHit(
+          point.x + dx, point.y + dy, point.x + dx - origin.x, point.y + dy - origin.y,
+        );
+        // Avoid silhouette/bond boundaries where a neighbouring pixel or
+        // delayed frame can resolve to a different representation.
+        const hit = hitAt(0, 0);
+        if (hit && [[-1, 0], [1, 0], [0, -1], [0, 1]].every(([dx, dy]) => {
+          const neighbor = hitAt(dx!, dy!);
+          return neighbor && neighbor.objectId === hit.objectId;
+        })) return point;
       }
       return null;
     },
@@ -242,7 +251,7 @@ async function prepareStructure(page: Page): Promise<void> {
   await openApp(page);
   await loadStructure(page, '1hsg.pdb');
   await runScript(page, ['hide everything', 'show cartoon, polymer', 'show sticks, resn MK1', 'zoom resn MK1, 8']);
-  await page.waitForTimeout(450);
+  await waitForCameraIdle(page);
 }
 
 test('Modern preset selects the residue natively, focuses, clears on blank and adds on Shift+click', async ({
@@ -426,13 +435,13 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   expect(await isCanvasPoint(page, center)).toBe(true);
 
   // Left drag rotates: position changes, target stays put, selection untouched.
-  let before = await cameraSnapshot(page);
+  let before = await waitForCameraIdle(page);
   await page.mouse.move(center.x, center.y);
   await page.mouse.down();
   await page.mouse.move(center.x + 90, center.y + 30, { steps: 8 });
   await page.mouse.up();
-  await page.waitForTimeout(250);
-  let after = await cameraSnapshot(page);
+  await expect.poll(async () => vecDistance((await cameraSnapshot(page)).position, before.position), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.5);
+  let after = await waitForCameraIdle(page);
   expect(vecDistance(after.position, before.position)).toBeGreaterThan(0.5);
   expect(vecDistance(after.target, before.target)).toBeLessThan(0.5);
   expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
@@ -443,8 +452,8 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   await page.mouse.down({ button: 'middle' });
   await page.mouse.move(center.x + 70, center.y + 20, { steps: 8 });
   await page.mouse.up({ button: 'middle' });
-  await page.waitForTimeout(250);
-  after = await cameraSnapshot(page);
+  await expect.poll(async () => vecDistance((await cameraSnapshot(page)).target, before.target), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.5);
+  after = await waitForCameraIdle(page);
   expect(vecDistance(after.target, before.target)).toBeGreaterThan(0.5);
   expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
 
@@ -458,7 +467,7 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .poll(async () => cameraDelta(await cameraSnapshot(page), beforeMiddlePanClick), { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
-  expect((await getState(page)).selection.residueCount).toBe(1);
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
 
   // Shift+left drag pans and must not trigger a Shift+click selection or rotate.
   const beforeShiftPan = after;
@@ -469,12 +478,12 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   await page.mouse.move(center.x - 70, center.y - 20, { steps: 8 });
   await page.mouse.up();
   await page.keyboard.up('Shift');
-  await page.waitForTimeout(250);
-  after = await cameraSnapshot(page);
+  await expect.poll(async () => vecDistance((await cameraSnapshot(page)).target, beforeShiftPan.target), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.5);
+  after = await waitForCameraIdle(page);
   expect(vecDistance(after.target, beforeShiftPan.target)).toBeGreaterThan(0.5);
   expect(Math.abs(vecDistance(after.position, after.target) - panDeltaBefore)).toBeLessThan(0.5);
   // The Shift+drag pan must not alter the (sele) left by the previous click.
-  expect((await getState(page)).selection.residueCount).toBe(1);
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
 
   // The first click after a Shift+left pan must not be swallowed by Mol*'s
   // InputObserver staying in the drag state.
@@ -485,14 +494,14 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .poll(async () => cameraDelta(await cameraSnapshot(page), beforeShiftPanClick), { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
-  expect((await getState(page)).selection.residueCount).toBe(1);
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
 
   // Wheel zoom changes the camera distance.
   before = after;
   await page.mouse.move(center.x, center.y);
   await page.mouse.wheel(0, -400);
-  await page.waitForTimeout(300);
-  after = await cameraSnapshot(page);
+  await expect.poll(async () => cameraDelta(await cameraSnapshot(page), before), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.1);
+  after = await waitForCameraIdle(page);
   expect(cameraDelta(after, before)).toBeGreaterThan(0.1);
 
   // Right click on blank canvas still opens the viewport context menu.
@@ -510,11 +519,11 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   await page.mouse.down({ button: 'right' });
   await page.mouse.move(blank.x + 80, blank.y + 20, { steps: 10 });
   await page.mouse.up({ button: 'right' });
-  await page.waitForTimeout(250);
+  await expect.poll(async () => vecDistance((await cameraSnapshot(page)).target, beforeRightDrag.target), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.5);
+  const afterRightDrag = await waitForCameraIdle(page);
   await expect(page.getByTestId('context-menu')).toHaveCount(0);
-  const afterRightDrag = await cameraSnapshot(page);
   expect(vecDistance(afterRightDrag.target, beforeRightDrag.target)).toBeGreaterThan(0.5);
-  expect((await getState(page)).selection.residueCount).toBe(1);
+  await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
 
   // Clear (sele) with a Modern blank click so the PyMOL section starts empty.
   const clearBlank = await blankPoint(page);
@@ -527,15 +536,15 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   await page.getByRole('menuitemradio', { name: /PyMOL Classic/ }).click();
   await expect(page.getByTestId('mouse-preset')).toHaveAttribute('aria-label', /PyMOL Classic/);
   const undoBeforePyMolPanClick = await undoDepth(page);
-  const beforePyMolPan = await cameraSnapshot(page);
+  const beforePyMolPan = await waitForCameraIdle(page);
   await page.keyboard.down('Shift');
   await page.mouse.move(center.x, center.y);
   await page.mouse.down();
   await page.mouse.move(center.x + 50, center.y + 16, { steps: 8 });
   await page.mouse.up();
   await page.keyboard.up('Shift');
-  await page.waitForTimeout(250);
-  expect(vecDistance((await cameraSnapshot(page)).target, beforePyMolPan.target)).toBeGreaterThan(0.5);
+  await expect.poll(async () => vecDistance((await cameraSnapshot(page)).target, beforePyMolPan.target), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.5);
+  await waitForCameraIdle(page);
   const atomAfterPyMolPan = await findAtomPointByHit(page);
   await page.mouse.click(atomAfterPyMolPan.x, atomAfterPyMolPan.y);
   await expect

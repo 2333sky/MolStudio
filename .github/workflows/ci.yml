@@ -30,7 +30,28 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      - name: Test Pages reconciliation
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+      - name: Build deployable demo from the tested checkout
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          BASE="/${GITHUB_REPOSITORY#*/}/"
+          SITE=main
+          if [ -n "$PR_NUMBER" ]; then SITE="pr$PR_NUMBER"; BASE="$BASE$SITE/"; fi
+          npm run build -- --base="$BASE"
+          test -f dist/index.html
+          mkdir pages-bundle
+          mv dist pages-bundle/site
+          python3 -c 'import os,json; print(json.dumps({"sha":os.environ["GITHUB_SHA"],"head":os.environ["HEAD_SHA"],"pr":int(os.environ.get("PR_NUMBER") or 0)}))' > pages-bundle/metadata.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-bundle
+          path: pages-bundle/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
 
   browser:
     name: Browser E2E (Chromium)
@@ -51,6 +72,10 @@ jobs:
           E2E_TMOL: '0'
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/browser-junit.xml
         run: npm run test:e2e -- --reporter=list,junit
+      - name: Repeat shared navigation regression (no retries)
+        env:
+          E2E_TMOL: '0'
+        run: npm run test:e2e -- tests/e2e/mouse-presets.spec.ts --grep 'shared navigation' --repeat-each=2 --output=test-results/navigation-repeat
       - name: Upload browser test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
