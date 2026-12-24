@@ -75,7 +75,7 @@ jobs:
       - name: Repeat shared navigation regression (no retries)
         env:
           E2E_TMOL: '0'
-        run: npm run test:e2e -- tests/e2e/mouse-presets.spec.ts --grep 'shared navigation' --repeat-each=2 --output=test-results/navigation-repeat
+        run: npm run test:e2e -- tests/e2e/mouse-presets.spec.ts --grep 'shared navigation' --repeat-each=5 --retries=0 --output=test-results/navigation-repeat
       - name: Upload browser test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

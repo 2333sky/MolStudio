@@ -14,7 +14,7 @@ import type { PluginUIContext } from 'molstar/lib/mol-plugin-ui/context.js';
 import type { ViewportScreenshotHelper } from 'molstar/lib/mol-plugin/util/viewport-screenshot.js';
 import { DefaultPluginUISpec } from 'molstar/lib/mol-plugin-ui/spec.js';
 import { Viewport } from 'molstar/lib/mol-plugin-ui/viewport.js';
-import { StructureElement, StructureProperties, Unit, type Structure } from 'molstar/lib/mol-model/structure.js';
+import { Bond, StructureElement, StructureProperties, Unit, type Structure } from 'molstar/lib/mol-model/structure.js';
 import { OrderedSet } from 'molstar/lib/mol-data/int.js';
 import { Loci } from 'molstar/lib/mol-model/loci.js';
 import { PluginBehaviors } from 'molstar/lib/mol-plugin/behavior.js';
@@ -91,7 +91,7 @@ import {
   type RawInteractionsGraph,
 } from './molstarCore';
 import { cartoonAtomMarkers } from './selectionMarkers';
-import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
+import { configureViewportNavigation } from './navigation';
 import { interactionColor } from '../app/interactionColors';
 import { clearInteractionTypes, setInteractionTypes } from '../app/interactionTypes';
 
@@ -151,9 +151,6 @@ const FOCUS_NCI_REPR_TAG = 'structure-focus-surr-nci-repr';
 
 /** Tag of the overpaint layer MolStudio keeps under each native focus cell. */
 const FOCUS_OVERPAINT_TAG = 'ms-focus-overpaint';
-
-/** A middle press that travels further than this is a pan, not a click. */
-const MIDDLE_CLICK_MAX_MOVE_PX = 4;
 
 /**
  * Builds the `InteractionsProvider` `providers` map for click-to-focus: every
@@ -463,7 +460,6 @@ export class MolstarAdapter implements ViewerPort {
   private pendingRightClick = false;
   private ignoreNextContextMenu = false;
   private interactionSubs: { unsubscribe(): void }[] = [];
-  private navigation: ViewportNavigationHandle | undefined;
   private mousePreset: MousePreset = 'modern';
   private focusInteractionTypes: FocusInteractionType[] = [...DEFAULT_FOCUS_INTERACTION_TYPES];
   private pointerIntent: ViewerPointerIntent = 'navigate';
@@ -630,15 +626,13 @@ export class MolstarAdapter implements ViewerPort {
     this.appliedBackground = null;
     this.appliedLighting = null;
     this.attachListeners();
-    this.attachNavigation();
+    if (this.plugin.canvas3d) configureViewportNavigation(this.plugin.canvas3d);
     this.applyViewSettings();
     this.syncFocusBehavior();
   }
 
   async unmount(): Promise<void> {
     this.detachListeners();
-    this.navigation?.detach();
-    this.navigation = undefined;
     for (const sub of this.interactionSubs) {
       try {
         sub.unsubscribe();
@@ -849,26 +843,6 @@ export class MolstarAdapter implements ViewerPort {
       const info = this.pointerInfo(ev);
       if (info) this.callbacks?.onPointerMove(info);
     };
-    // Middle gestures never reach the container listeners: navigation.ts owns
-    // the middle button and swallows its pointermove/pointerup at the window
-    // (capture) to keep Mol* from starting its own focus zoom. These two window
-    // listeners are registered first, so they still see every middle move and
-    // release and can tell a PyMOL middle click from a middle-drag pan.
-    const onWindowPointerMove: EventListener = (raw) => {
-      const ev = raw as PointerEvent;
-      const gesture = this.pointerDown;
-      if (!gesture || gesture.button !== 1) return;
-      gesture.moved = Math.max(gesture.moved, Math.hypot(ev.clientX - gesture.clientX, ev.clientY - gesture.clientY));
-    };
-    const onWindowPointerUp: EventListener = (raw) => {
-      const ev = raw as PointerEvent;
-      const gesture = this.pointerDown;
-      if (!gesture || gesture.button !== 1) return;
-      this.pointerDown = null;
-      // A middle drag is a pan; only a stationary release centres the view.
-      if (gesture.moved >= MIDDLE_CLICK_MAX_MOVE_PX) return;
-      this.handleMiddleClick(ev);
-    };
     const onPointerUp: EventListener = (raw) => {
       const ev = raw as PointerEvent;
       // Record the input time of every pointerup: Mol*'s click handler can run
@@ -922,32 +896,17 @@ export class MolstarAdapter implements ViewerPort {
       openContextMenu(menuRequest(ev));
     };
 
+    // Suppress browser middle-button autoscroll, but do not cancel pointerdown
+    // or stop propagation: the native InputObserver must see mousedown/up.
+    this.addListener(container, 'mousedown', (raw) => {
+      const ev = raw as MouseEvent;
+      if (ev.button === 1 && ev.target === this.plugin?.canvas3dContext?.canvas) ev.preventDefault();
+    }, true);
     this.addListener(container, 'pointerdown', onPointerDown, true);
     this.addListener(container, 'pointermove', onPointerMove);
     this.addListener(container, 'pointerup', onPointerUp, true);
     this.addListener(container, 'pointerleave', onPointerLeave);
     this.addListener(container, 'contextmenu', onContextMenu);
-    // Must be registered before attachNavigation() (see onWindowPointerUp).
-    this.addListener(window, 'pointermove', onWindowPointerMove, true);
-    this.addListener(window, 'pointerup', onWindowPointerUp, true);
-  }
-
-  /**
-   * PyMOL middle click: centre the view on the residue (or atom) under the
-   * cursor. The Modern preset keeps Mol*'s own behaviour, so this is a no-op
-   * there; a middle drag never gets here (navigation owns the pan).
-   */
-  private handleMiddleClick(ev: PointerEvent): void {
-    if (this.mousePreset !== 'pymol') return;
-    const info = this.pointerInfo(ev);
-    if (!info) return;
-    // Mol*'s GPU pick resolves exactly the rendered atom under the cursor; the
-    // screen-space pick in `pointerInfo` ignores occlusion and is the fallback.
-    const hit = this.identifyHit(ev.clientX, ev.clientY, info.cssX, info.cssY) ?? info.hit;
-    if (!hit) return;
-    // Keep the session the owner of click semantics (it ignores button 1).
-    this.callbacks?.onClick({ ...info, button: 1, hit });
-    this.centerCameraOnAtom(hit.objectId, hit.key);
   }
 
   /** Centroid of the picked atom's residue, or the atom itself when it has none. */
@@ -969,69 +928,6 @@ export class MolstarAdapter implements ViewerPort {
     }
     if (count === 0) return;
     this.centerCameraOn([x / count, y / count, z / count]);
-  }
-
-  private attachNavigation(): void {
-    const container = this.container;
-    if (!container) return;
-    this.navigation = attachViewportNavigation(container, {
-      isCanvas: (target) => !!this.plugin?.canvas3dContext?.canvas && target === this.plugin.canvas3dContext.canvas,
-      onPan: (dx, dy) => this.panCamera(dx, dy),
-    });
-  }
-
-  /**
-   * Screen-space pan shared by both mouse presets. Same math as Mol*'s native
-   * trackball pan, applied directly so Shift+left and middle drag behave
-   * identically to right-drag pan.
-   */
-  private panCamera(dx: number, dy: number): void {
-    const plugin = this.plugin;
-    const canvas3d: any = plugin?.canvas3d;
-    const camera: any = canvas3d?.camera;
-    const canvas = this.plugin?.canvas3dContext?.canvas;
-    if (!plugin || !canvas3d || !camera || !canvas) return;
-    const vp = camera.viewport as { width: number; height: number } | undefined;
-    if (!vp || !(vp.width > 0) || !(vp.height > 0) || !(canvas.clientWidth > 0)) return;
-    const snap = camera.getSnapshot() as any;
-    if (!snap) return;
-    const zoom = Number(camera.zoom);
-    if (!(zoom > 0)) return;
-    const worldPerPx = vp.width / canvas.clientWidth / zoom;
-    const eyeX = snap.position[0] - snap.target[0];
-    const eyeY = snap.position[1] - snap.target[1];
-    const eyeZ = snap.position[2] - snap.target[2];
-    const eyeLen = Math.hypot(eyeX, eyeY, eyeZ);
-    if (!(eyeLen > 0)) return;
-    const ex = eyeX / eyeLen;
-    const ey = eyeY / eyeLen;
-    const ez = eyeZ / eyeLen;
-    const up = Array.isArray(snap.up) ? snap.up : [0, 1, 0];
-    // Camera right vector = normalize(cross(eye, up)), matching Mol* trackball.
-    let rx = ey * up[2] - ez * up[1];
-    let ry = ez * up[0] - ex * up[2];
-    let rz = ex * up[1] - ey * up[0];
-    const rLen = Math.hypot(rx, ry, rz);
-    if (!(rLen > 0)) return;
-    rx /= rLen;
-    ry /= rLen;
-    rz /= rLen;
-    const sx = dx * worldPerPx;
-    const sy = dy * worldPerPx;
-    const ox = rx * sx + up[0] * sy;
-    const oy = ry * sx + up[1] * sy;
-    const oz = rz * sx + up[2] * sy;
-    try {
-      camera.setState(
-        {
-          position: [snap.position[0] + ox, snap.position[1] + oy, snap.position[2] + oz],
-          target: [snap.target[0] + ox, snap.target[1] + oy, snap.target[2] + oz],
-        },
-        0,
-      );
-    } catch (err) {
-      this.reportError(`Failed to pan camera: ${errMessage(err)}`);
-    }
   }
 
   private focusBehaviorParams(preset: MousePreset, intent: ViewerPointerIntent): any {
@@ -1221,6 +1117,19 @@ export class MolstarAdapter implements ViewerPort {
   private handleMolstarClick(ev: any): void {
     const info = this.interactionPointer(ev);
     if (!info) return;
+    // Mol* now owns the entire native drag/click sequence for every mouse
+    // button. Only a real auxiliary click (not a drag) centres PyMOL.
+    if (info.button === 1) {
+      if (this.mousePreset === 'pymol' && info.hit) {
+        this.centerCameraOnAtom(info.hit.objectId, info.hit.key);
+      }
+      return;
+    }
+    // Unsupported, nonempty native loci (e.g. a contact cylinder/label)
+    // are not blank canvas. Clearing the domain selection here would
+    // contradict Mol*'s own distinction between focus and empty click.
+    const loci = ev?.current?.loci;
+    if (!info.hit && loci && !Loci.isEmpty(loci)) return;
     // Camera focus and the focus representation are handled by Mol*'s native
     // Camera.FocusLoci / Representation.FocusLoci behaviors; the persistent
     // selection mark comes from the native SelectLoci behavior driven by
@@ -1277,6 +1186,10 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   private hitFromLoci(loci: any, cssX: number, cssY: number): ViewerAtomHit | undefined {
+    // FocusLoci normalizes native bond hits to structure-element loci.
+    // Use the same conversion before resolving the nearest endpoint; a
+    // stick/bond click must not focus successfully but clear (sele).
+    if (Bond.isLoci(loci)) loci = Bond.toStructureElementLoci(loci);
     if (!loci || loci.kind !== 'element-loci' || !Array.isArray(loci.elements)) return undefined;
     let best: { dist: number; hit: ViewerAtomHit } | undefined;
     for (const element of loci.elements) {

@@ -209,7 +209,9 @@ async function blankPoint(page: Page): Promise<{ x: number; y: number }> {
  * much cheaper than clicking a grid and is used to check that the next click
  * after a navigation drag still reaches Mol*.
  */
-async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }> {
+async function findAtomPointByHit(
+  page: Page, excludeResidue?: string,
+): Promise<{ x: number; y: number; objectId: string; residueKey: string }> {
   const box = await viewportBox(page);
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
@@ -222,10 +224,12 @@ async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }>
     .sort((a, b) => b.distance - a.distance)
     .map(({ point }) => point);
   const found = await page.evaluate(
-    async ({ candidates, origin }) => {
+    async ({ candidates, origin, excluded }) => {
       const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
       const viewer = (mod.session as any).viewer;
       if (!viewer || typeof viewer.identifyHit !== 'function') return null;
+      const canvas = viewer.plugin.canvas3dContext.canvas;
+      const rect = canvas.getBoundingClientRect();
       for (const point of candidates) {
         if (document.elementFromPoint(point.x, point.y)?.tagName !== 'CANVAS') continue;
         const hitAt = (dx: number, dy: number) => viewer.identifyHit(
@@ -234,17 +238,57 @@ async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }>
         // Avoid silhouette/bond boundaries where a neighbouring pixel or
         // delayed frame can resolve to a different representation.
         const hit = hitAt(0, 0);
-        if (hit && [[-1, 0], [1, 0], [0, -1], [0, 1]].every(([dx, dy]) => {
+        if (!hit) continue;
+        const residueOf = (h: any) => viewer.records.get(h.objectId)?.atoms.find((a: any) => a.key === h.key)?.residueKey;
+        const residueKey = residueOf(hit);
+        if (!residueKey || `${hit.objectId}:${residueKey}` === excluded) continue;
+        // Use an element hit for this one-residue test. A peptide bond can
+        // legitimately focus both endpoint residues in Mol*; its adapter
+        // mapping is covered by the separate bond regression.
+        const picked = viewer.plugin.canvas3d.identify([point.x - rect.left, point.y - rect.top]);
+        if (viewer.plugin.canvas3d.getLoci(picked?.id)?.loci?.kind !== 'element-loci') continue;
+        if ([[-1, 0], [1, 0], [0, -1], [0, 1]].every(([dx, dy]) => {
           const neighbor = hitAt(dx!, dy!);
-          return neighbor && neighbor.objectId === hit.objectId;
-        })) return point;
+          return neighbor && neighbor.objectId === hit.objectId && residueOf(neighbor) === residueKey;
+        })) return { ...point, objectId: hit.objectId as string, residueKey: residueKey as string };
       }
       return null;
     },
-    { candidates: points, origin: { x: box.x, y: box.y } },
+    { candidates: points, origin: { x: box.x, y: box.y }, excluded: excludeResidue },
   );
   if (!found) throw new Error('Could not find a pickable atom point at least 80px from the viewport centre');
   return found;
+}
+
+/** Check both the domain residue and native focus, not just camera motion
+ * (a blank click resetting the camera can also move it). */
+async function selectedResidues(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const session = mod.session as any;
+    const residues = new Set<string>();
+    for (const [id, keys] of session.domain.currentSelection) {
+      for (const atom of session.viewer.records.get(id)?.atoms ?? []) {
+        if (keys.has(atom.key)) residues.add(`${id}:${atom.residueKey}`);
+      }
+    }
+    return [...residues].sort();
+  });
+}
+
+async function nativeFocusedResidues(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const viewer = (mod.session as any).viewer;
+    const loci = viewer.plugin?.managers.structure.focus.current?.loci;
+    const keys = loci && viewer.keysFromLoci(loci);
+    if (!keys) return [];
+    const residues = new Set<string>();
+    for (const atom of viewer.records.get(keys.objectId)?.atoms ?? []) {
+      if (keys.keys.has(atom.key)) residues.add(`${keys.objectId}:${atom.residueKey}`);
+    }
+    return [...residues].sort();
+  });
 }
 
 async function prepareStructure(page: Page): Promise<void> {
@@ -605,6 +649,9 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+  const middleResidue = [`${atomAfterMiddlePan.objectId}:${atomAfterMiddlePan.residueKey}`];
+  await expect.poll(() => selectedResidues(page)).toEqual(middleResidue);
+  await expect.poll(() => nativeFocusedResidues(page)).toEqual(middleResidue);
 
   // Shift+left drag pans and must not trigger a Shift+click selection or rotate.
   const beforeShiftPan = after;
@@ -622,9 +669,9 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   // The Shift+drag pan must not alter the (sele) left by the previous click.
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
 
-  // The first click after a Shift+left pan must not be swallowed by Mol*'s
-  // InputObserver staying in the drag state.
-  const atomAfterShiftPan = await findAtomPointByHit(page);
+  // The first click after a Shift+left pan must reach the native InputObserver
+  // and focus/select the exact same residue. A camera reset is not a focus.
+  const atomAfterShiftPan = await findAtomPointByHit(page, middleResidue[0]);
   const beforeShiftPanClick = after;
   await page.mouse.click(atomAfterShiftPan.x, atomAfterShiftPan.y);
   await expect
@@ -632,6 +679,25 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+  const shiftResidue = [`${atomAfterShiftPan.objectId}:${atomAfterShiftPan.residueKey}`];
+  await expect.poll(() => selectedResidues(page)).toEqual(shiftResidue);
+  await expect.poll(() => nativeFocusedResidues(page)).toEqual(shiftResidue);
+
+  // A drag that travels away and comes back to its start is still a drag.
+  // The previous interception hid the movement from InputObserver, leaving
+  // only down/up at the same position, which can look like a Shift+click.
+  const beforeLoop = await undoDepth(page);
+  const loopPoint = await findAtomPointByHit(page, shiftResidue[0]);
+  await page.mouse.move(loopPoint.x, loopPoint.y);
+  await page.keyboard.down('Shift');
+  await page.mouse.down();
+  await page.mouse.move(loopPoint.x + 30, loopPoint.y + 15, { steps: 5 });
+  await page.mouse.move(loopPoint.x, loopPoint.y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  after = await waitForCameraIdle(page);
+  expect(await undoDepth(page)).toBe(beforeLoop);
+  expect(await selectedResidues(page)).toEqual(shiftResidue);
 
   // Wheel zoom changes the camera distance.
   before = after;
@@ -688,6 +754,7 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .poll(async () => (await getState(page)).selection.atomCount, { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0);
   expect(await undoDepth(page)).toBe(undoBeforePyMolPanClick + 1);
+  await expect.poll(() => selectedResidues(page)).toEqual([`${atomAfterPyMolPan.objectId}:${atomAfterPyMolPan.residueKey}`]);
 
   expect(pageErrors).toEqual([]);
 });
