@@ -41,7 +41,7 @@ npm run preview     # 预览 dist/
 
 ### 交互参考
 
-Pick 是持续选择模式，暂时禁用 Modern 的 Mol* 原生点击聚焦；选择 Atom / Residue / Chain / Object 或关闭设置面板后，仍可继续选择。再次点击 Pick 图标可重新打开设置；按 S、点击视口的 Pick 退出按钮，或在设置面板已关闭时按 Esc，回到原生聚焦，现有选区不会被清空。
+Pick 是持续选择模式，暂时禁用 Modern 的 Mol* 原生点击聚焦；选择 Atom / Residue / Chain / Object 或关闭设置面板后，仍可继续选择。再次点击 Pick 图标可重新打开设置；按 S、点击视口的 Pick 退出按钮，或在设置面板已关闭时按 Esc，回到原生聚焦，现有选区不会被清空。原子模式的持续选区按精确原子集合标记；Sticks / Spheres 提供原子级几何，Cartoon 主要以残基级几何显示，无法将未绘制的单独原子直接着色。
 
 序列栏操作语义：
 

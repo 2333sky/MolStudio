@@ -1180,7 +1180,12 @@ export class MolstarAdapter implements ViewerPort {
         const record = this.records.get(objId);
         if (!record || keys.size === 0) continue;
         const loci = this.lociForStructure(record.structure, keys);
-        if (loci && !Loci.isEmpty(loci)) selects.select({ loci });
+        // The session has already resolved Atom / Residue / Chain / Object
+        // into exact keys. Mol* defaults to residue granularity, so allowing
+        // its selection manager to expand again would tint the whole residue
+        // even for a single atom. Do not change the global picking granularity:
+        // native hover/focus behavior is independent of the persistent selection.
+        if (loci && !Loci.isEmpty(loci)) selects.select({ loci }, false);
       }
     } catch (err) {
       this.reportError(`Failed to highlight selection: ${errMessage(err)}`);

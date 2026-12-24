@@ -187,6 +187,25 @@ describe('MolstarAdapter interaction mapping', () => {
     expect(calls.selects).toHaveLength(0);
   });
 
+  it('marks exact domain loci without applying Mol* default residue granularity again', () => {
+    const { adapter, plugin } = makeAdapterFixture();
+    const key = 'A:1:GLY:CA';
+    const structure = {};
+    addRecord(adapter, 'obj', [atom(key, '1', 0, 0, 0)], { structure });
+    const loci = {
+      kind: 'element-loci',
+      structure,
+      elements: [{ unit: {}, indices: OrderedSet.ofSortedArray([0]) }],
+    };
+    (adapter as any).lociForStructure = () => loci;
+    const selected: { entry: any; applyGranularity: boolean }[] = [];
+    plugin.managers.interactivity.lociSelects.select = (entry: any, applyGranularity = true) => {
+      selected.push({ entry, applyGranularity });
+    };
+    adapter.setSelection(new Map([['obj', new Set([key])]]));
+    expect(selected).toEqual([{ entry: { loci }, applyGranularity: false }]);
+  });
+
   it('does not run Modern highlight for PyMOL, tool intent, modifier keys, or non-primary buttons', () => {
     const { adapter, calls } = makeAdapterFixture();
     const clicked: any[] = [];

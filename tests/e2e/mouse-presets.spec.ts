@@ -325,6 +325,38 @@ test('Modern preset selects the residue natively, focuses, clears on blank and a
   expect(pageErrors).toEqual([]);
 });
 
+test('Pick atom marks exactly one native Mol* element, not its whole residue', async ({ page }) => {
+  test.setTimeout(180_000);
+  await prepareStructure(page);
+  // Use atom-resolved sticks: cartoon geometry can represent whole residues.
+  await runScript(page, ['hide everything', 'show sticks, resn MK1', 'zoom resn MK1, 8']);
+  await waitForCameraIdle(page);
+  const rail = page.locator('[data-rail-tool="pick"]');
+  const nativeCount = () => page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    return (mod.session as any).viewer?.plugin?.managers?.structure?.selection?.stats?.elementCount ?? -1;
+  });
+
+  await rail.click();
+  await page.locator('[data-pick-granularity="atom"]').click();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('pick');
+  const point = await findAtomPointByHit(page);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(1);
+  await expect.poll(nativeCount).toBe(1);
+
+  // The same displayed atom in residue mode expands in the domain, and the
+  // native mark must contain exactly the same number of elements.
+  await rail.click();
+  await page.locator('[data-pick-granularity="residue"]').click();
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBeGreaterThan(1);
+  const residueAtoms = (await getState(page)).selection.atomCount;
+  await expect.poll(nativeCount).toBe(residueAtoms);
+  await runCommand(page, 'deselect');
+  await expect.poll(nativeCount).toBe(0);
+});
+
 test('Pick exit restores Modern native camera and structure focus after the panel auto-dismisses', async ({ page }) => {
   test.setTimeout(180_000);
   await prepareStructure(page);
