@@ -17,10 +17,10 @@
   },
   "pr19": {
     "head": "752a73721a7120c21839376b740a2ec05f0a9efc",
-    "requested_head": "752a73721a7120c21839376b740a2ec05f0a9efc",
-    "requested_sha": "dfbf3494a689984077decc525f53cba3822e6860",
+    "requested_head": "665be63a826dd42f4ce13f834a0519af23457c9a",
+    "requested_sha": "553b8939ef8a539b301cd77d608a981733d08581",
     "run_id": 51521034948,
     "sha": "dfbf3494a689984077decc525f53cba3822e6860",
-    "status": "current"
+    "status": "last-good"
   }
 }
