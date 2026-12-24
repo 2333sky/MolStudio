@@ -111,12 +111,12 @@ describe('pick panel', () => {
     expect(dialog.querySelectorAll('[data-pick-mode]')).toHaveLength(0);
   });
 
-  it('exits Pick when its explicit panel close button is clicked', () => {
+  it('closing the settings panel does not exit Pick', () => {
     mocks.state.activeTool = 'pick';
     mocks.state.toolPanel = 'pick';
     render(<PickPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Close Pick panel' }));
-    expect(mocks.api.setActiveTool).toHaveBeenCalledWith(null);
+    expect(mocks.api.setActiveTool).not.toHaveBeenCalled();
     expect(mocks.api.openToolPanel).toHaveBeenCalledWith(null);
   });
 
@@ -130,17 +130,19 @@ describe('pick panel', () => {
 
     fireEvent.click(within(group).getByRole('button', { name: 'Chain' }));
     expect(mocks.api.setPickGranularity).toHaveBeenCalledWith('chain');
+    expect(mocks.api.openToolPanel).toHaveBeenCalledWith(null);
+    expect(mocks.api.setActiveTool).not.toHaveBeenCalled();
   });
 });
 
 describe('left rail pick glyph', () => {
-  it('exits Pick with one click even when its panel was dismissed', () => {
+  it('reopens the Pick settings without changing the active selection tool', () => {
     mocks.state.activeTool = 'pick';
     mocks.state.toolPanel = null;
     render(<LeftToolRail />);
     fireEvent.click(screen.getByRole('button', { name: /^Pick \(Residue\)/ }));
-    expect(mocks.api.setActiveTool).toHaveBeenCalledWith(null);
-    expect(mocks.api.openToolPanel).not.toHaveBeenCalledWith('pick');
+    expect(mocks.api.setActiveTool).not.toHaveBeenCalled();
+    expect(mocks.api.openToolPanel).toHaveBeenCalledWith('pick');
   });
 
   it('encodes the current granularity on the Pick button without any words', () => {

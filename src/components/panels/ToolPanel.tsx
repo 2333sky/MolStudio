@@ -9,7 +9,6 @@ interface ToolPanelProps {
   title: string;
   icon: LucideIcon;
   children: ReactNode;
-  onClose?: () => void;
   /** Fixed footer shown below the scrollable body (never overlays controls). */
   note?: ReactNode;
 }
@@ -17,9 +16,9 @@ interface ToolPanelProps {
 /**
  * Shell for the pinned tool panels that float over the left edge of the
  * viewport. It never resizes the 3D canvas; closing it only clears
- * `state.toolPanel` by default; interaction tools can supply an explicit exit.
+ * `state.toolPanel` and keeps any results/overlays the tool produced.
  */
-export function ToolPanel({ toolId, title, icon: Icon, children, note, onClose }: ToolPanelProps) {
+export function ToolPanel({ toolId, title, icon: Icon, children, note }: ToolPanelProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [scrollState, setScrollState] = useState({ top: false, bottom: false });
@@ -91,7 +90,7 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note, onClose }
           className="ms-icon-btn ms-icon-btn--sm ms-tool-panel__close"
           aria-label={`Close ${title} panel`}
           title="Close panel"
-          onClick={onClose ?? (() => studioApi.openToolPanel(null))}
+          onClick={() => studioApi.openToolPanel(null)}
         >
           <X size={16} />
         </button>

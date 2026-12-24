@@ -14,19 +14,10 @@ import { ToolPanel } from './ToolPanel';
  * shows the current mode, and selection tools live in the right panel.
  */
 export function PickPanel() {
-  const activeTool = useStudio((state) => state.activeTool);
   const granularity = useStudio((state) => state.pickGranularity);
 
   return (
-    <ToolPanel
-      toolId="pick"
-      title="Pick"
-      icon={MousePointer2}
-      onClose={() => {
-        if (activeTool === 'pick') studioApi.setActiveTool(null);
-        studioApi.openToolPanel(null);
-      }}
-    >
+    <ToolPanel toolId="pick" title="Pick" icon={MousePointer2}>
       <div className="ms-seg ms-seg--block" role="group" aria-label="Pick granularity">
         {PICK_GRANULARITIES.map((id) => {
           const Icon = PICK_GRANULARITY_ICON[id];
@@ -38,7 +29,10 @@ export function PickPanel() {
               aria-pressed={granularity === id}
               data-pick-granularity={id}
               onClick={() =>
-                void safeCall(() => studioApi.setPickGranularity(id), 'Set pick granularity')
+                void safeCall(() => {
+                  studioApi.setPickGranularity(id);
+                  studioApi.openToolPanel(null);
+                }, 'Set pick granularity')
               }
             >
               <Icon size={14} strokeWidth={1.5} className="ms-seg__glyph" aria-hidden="true" />

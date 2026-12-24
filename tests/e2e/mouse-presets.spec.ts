@@ -345,22 +345,31 @@ test('Pick exit restores Modern native camera and structure focus after the pane
   expect(cameraDelta(await waitForCameraIdle(page), before)).toBeLessThan(0.05);
   expect(await hasNativeFocus()).toBe(false);
 
-  // A single click on the active rail toggle leaves Pick, not merely
-  // reopening its panel; the very next canvas click must focus natively.
+  // Reopen the granularity panel while staying in Pick. Choosing an option
+  // closes only the panel, not the selection mode.
   await rail.click();
+  await expect.poll(async () => (await getState(page)).toolPanel).toBe('pick');
+  await page.locator('[data-pick-granularity="chain"]').click();
+  await expect.poll(async () => (await getState(page)).toolPanel).toBeNull();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('pick');
+  await expect(page.getByTestId('pick-strip')).toContainText('Chain');
+  // Explicitly exit; the very next canvas click must focus natively.
+  await page.getByTestId('pick-close').click();
   await expect.poll(async () => (await getState(page)).activeTool).toBeNull();
   await expect(page.getByTestId('pick-strip')).toHaveCount(0);
   await page.mouse.click(atom.x, atom.y);
   await expect.poll(hasNativeFocus, { timeout: CAMERA_CHANGE_TIMEOUT }).toBe(true);
   await expect.poll(async () => cameraDelta(await cameraSnapshot(page), before), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.5);
 
-  // Escape also exits in one step while the granularity panel is open.
+  // Escape closes the settings panel first, then exits the active tool.
   await waitForCameraIdle(page);
   await rail.click();
   await expect.poll(async () => (await getState(page)).toolPanel).toBe('pick');
   await page.keyboard.press('Escape');
-  await expect.poll(async () => (await getState(page)).activeTool).toBeNull();
   await expect.poll(async () => (await getState(page)).toolPanel).toBeNull();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('pick');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await getState(page)).activeTool).toBeNull();
 });
 
 test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, and clears (sele) on blank clicks', async ({

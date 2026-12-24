@@ -14,7 +14,6 @@ import './panels.css';
 
 export function ToolPanelHost() {
   const toolPanel = useStudio((state) => state.toolPanel);
-  const activeTool = useStudio((state) => state.activeTool);
   // Read the registry through its subscription: an extension that unregisters
   // while its panel is open must drop the panel on the next render.
   const railExtensions = useRailExtensions();
@@ -24,9 +23,7 @@ export function ToolPanelHost() {
   );
   // Escape closes the pinned popover as its own layer (plan §4.2); mouseleave
   // never closes it, so editing parameters cannot lose the panel.
-  // Pick has its own Escape layer in Viewport; one Escape must leave Pick,
-  // even while its granularity panel is still open.
-  useEscapeLayer(toolPanel !== null && !(toolPanel === 'pick' && activeTool === 'pick'), () => studioApi.openToolPanel(null));
+  useEscapeLayer(toolPanel !== null, () => studioApi.openToolPanel(null));
 
   useEffect(() => {
     if (toolPanel === null) return undefined;
