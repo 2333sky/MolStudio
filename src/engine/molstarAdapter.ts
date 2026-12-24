@@ -1121,6 +1121,7 @@ export class MolstarAdapter implements ViewerPort {
     // button. Only a real auxiliary click (not a drag) centres PyMOL.
     if (info.button === 1) {
       if (this.mousePreset === 'pymol' && info.hit) {
+        this.callbacks?.onClick({ ...info, timeStamp: this.lastPointerUpAt || undefined });
         this.centerCameraOnAtom(info.hit.objectId, info.hit.key);
       }
       return;

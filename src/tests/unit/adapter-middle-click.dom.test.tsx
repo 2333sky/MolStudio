@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { InputObserver } from 'molstar/lib/mol-util/input/input-observer.js';
 import type { AtomRecord } from '@/domain/atoms';
 import { addRecord, makeAdapterFixture } from './adapter-harness';
 
 // ---------------------------------------------------------------------------
-// PyMOL middle click: centre the view on the residue (or atom) under the
-// cursor. navigation.ts owns the middle button and swallows its
-// pointermove/pointerup at the window, so the adapter's own window listeners
-// (registered first) must still tell a click from a pan.
+// PyMOL middle click: drive Mol*'s real InputObserver in the DOM, with
+// the GPU loci supplied by the fixture. No custom drag classifier or
+// synthetic click fallback. The browser E2E covers actual trackball pans.
 // ---------------------------------------------------------------------------
 
 function atom(key: string, residueKey: string | undefined, x: number, y: number, z: number): AtomRecord {
@@ -39,6 +39,7 @@ interface Fixture {
   clicks: any[];
   menus: any[];
   camera: any;
+  drags: any[];
 }
 
 let cleanup: (() => void) | null = null;
@@ -57,6 +58,8 @@ function makeFixture(options: { preset?: 'modern' | 'pymol'; hit?: any } = {}): 
   document.body.appendChild(container);
   Object.defineProperty(canvas, 'clientWidth', { value: 800 });
   Object.defineProperty(canvas, 'clientHeight', { value: 600 });
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
   plugin.canvas3dContext = { canvas };
   (adapter as any).container = container;
   (adapter as any).plugin = plugin;
@@ -79,21 +82,30 @@ function makeFixture(options: { preset?: 'modern' | 'pymol'; hit?: any } = {}): 
     onError: () => {},
   };
 
-  // Same order as mount(): the adapter's listeners first, then navigation.
+  const input = InputObserver.fromElement(canvas);
+  const drags: any[] = [];
+  input.drag.subscribe(event => drags.push(event));
+  // The real Canvas3D interaction helper supplies this same click payload
+  // from InputObserver.click after resolving GPU loci.
+  input.click.subscribe(({ x, y, button, buttons, modifiers }) => {
+    (adapter as any).handleMolstarClick({
+      page: [x, y], button, buttons, modifiers, current: plugin.canvas3d.lociResult,
+    });
+  });
   (adapter as any).attachListeners();
-  (adapter as any).attachNavigation();
   cleanup = () => {
     (adapter as any).detachListeners();
-    (adapter as any).navigation?.detach();
+    input.dispose();
   };
-  return { adapter, plugin, canvas, calls, clicks, menus, camera };
+  return { adapter, plugin, canvas, calls, clicks, menus, camera, drags };
 }
 
-function fire(canvas: HTMLCanvasElement, type: string, x: number, y: number, button: number): void {
-  const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button });
-  // jsdom has no PointerEvent; navigation.ts needs a pointerId to own a gesture.
-  Object.defineProperty(ev, 'pointerId', { value: 1 });
-  canvas.dispatchEvent(ev);
+function fire(canvas: HTMLCanvasElement, type: string, x: number, y: number, button: number, shiftKey = false): void {
+  const buttons = type === 'pointerup' || type === 'contextmenu' ? 0 : button === 1 ? 4 : button === 2 ? 2 : 1;
+  const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, button, buttons, shiftKey };
+  canvas.dispatchEvent(new MouseEvent(type, init));
+  // jsdom does not emit compatibility mouse events automatically.
+  if (type.startsWith('pointer')) canvas.dispatchEvent(new MouseEvent(type.replace('pointer', 'mouse'), init));
 }
 
 const HIT = { objectId: 'obj', key: 'A:1:GLY:CA', cssX: 0, cssY: 0, atomX: 0, atomY: 0, depth: 0 };
@@ -131,7 +143,7 @@ describe('PyMOL middle-click centring', () => {
   });
 
   it('keeps the middle-drag pan and never centres for it', () => {
-    const { canvas, calls, camera } = makeFixture({ hit: HIT });
+    const { canvas, calls, drags } = makeFixture({ hit: HIT });
 
     fire(canvas, 'pointerdown', 200, 100, 1);
     fire(canvas, 'pointermove', 230, 110, 1);
@@ -139,8 +151,8 @@ describe('PyMOL middle-click centring', () => {
     fire(canvas, 'pointerup', 260, 120, 1);
 
     expect(calls.setSnapshot).toHaveLength(0);
-    // The pan still happened through the shared navigation path.
-    expect(camera.setCalls.length).toBeGreaterThan(0);
+    // Mol* receives motion samples, not a fabricated click at the endpoint.
+    expect(drags.length).toBeGreaterThan(0);
   });
 
   it('ignores a tiny wiggle below the click threshold', () => {
@@ -171,6 +183,22 @@ describe('PyMOL middle-click centring', () => {
 
     expect(calls.setSnapshot).toHaveLength(0);
     expect(clicks).toHaveLength(0);
+  });
+
+  it('does not emit a Shift click for a drag out and back, and delivers the next ordinary click', () => {
+    const { canvas, clicks, drags } = makeFixture({ preset: 'modern', hit: HIT });
+    fire(canvas, 'pointerdown', 200, 100, 0, true);
+    fire(canvas, 'pointermove', 260, 130, 0, true);
+    fire(canvas, 'pointermove', 200, 100, 0, true);
+    fire(canvas, 'pointerup', 200, 100, 0, true);
+    expect(drags).toHaveLength(2);
+    expect(clicks).toHaveLength(0);
+    // Deliberately no timer or second attempt between gestures.
+    fire(canvas, 'pointerdown', 220, 120, 0);
+    fire(canvas, 'pointerup', 220, 120, 0);
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0].hit).toEqual(HIT);
+    expect(clicks[0].shiftKey).toBe(false);
   });
 
   it('leaves the right-button context menu untouched', () => {

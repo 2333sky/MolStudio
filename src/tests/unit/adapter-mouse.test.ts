@@ -338,6 +338,7 @@ describe('MolstarAdapter interaction mapping', () => {
     adapter.setMousePreset('pymol');
     (adapter as any).handleMolstarClick(event);
     expect(centered).toEqual([['obj', 'A:1:GLY:CA']]);
-    expect(clicked).toHaveLength(0);
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0].button).toBe(1);
   });
 });
