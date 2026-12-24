@@ -16,11 +16,11 @@
     "status": "pending"
   },
   "pr19": {
-    "head": null,
-    "requested_head": "3ee9197ab1bb510738951277f703031a82086769",
-    "requested_sha": "87cf49def6f3cea5361085c34f8a8505b160c1a0",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "head": "ce40a055db99e4ba6248e013d63bc788f7bef0c3",
+    "requested_head": "ce40a055db99e4ba6248e013d63bc788f7bef0c3",
+    "requested_sha": "c74fef0a8fa8e1e2ce67338cbfc9190ca0585b9b",
+    "run_id": 51502034190,
+    "sha": "c74fef0a8fa8e1e2ce67338cbfc9190ca0585b9b",
+    "status": "current"
   }
 }
