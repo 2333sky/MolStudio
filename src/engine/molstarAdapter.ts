@@ -33,6 +33,7 @@ import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-mode
 import { InteractionsProvider } from 'molstar/lib/mol-model-props/computed/interactions.js';
 import { Task } from 'molstar/lib/mol-task/index.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
+import { MarkerAction } from 'molstar/lib/mol-util/marker-action.js';
 import 'molstar/build/viewer/molstar.css';
 
 import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
@@ -89,6 +90,7 @@ import {
   type ExtractedUnitRange,
   type RawInteractionsGraph,
 } from './molstarCore';
+import { cartoonAtomMarkers } from './selectionMarkers';
 import { attachViewportNavigation, type ViewportNavigationHandle } from './navigation';
 import { interactionColor } from '../app/interactionColors';
 import { clearInteractionTypes, setInteractionTypes } from '../app/interactionTypes';
@@ -1457,6 +1459,9 @@ export class MolstarAdapter implements ViewerPort {
     if (!plugin || !record) return;
     this.records.delete(objectId);
     this.objectVisible.delete(objectId);
+    // Atom markers are children of the structure being removed. Forget their
+    // cached signature so reloading the same object recreates them.
+    this.annotationNodes.delete(`atom-selection:${objectId}`);
     // Focus labels hang under the structure cell that is about to disappear,
     // so they go with it — never delete them in a second, racing commit.
     if (this.focusLabelObjectId === objectId) this.dropFocusInteractionLabels();
@@ -3404,6 +3409,7 @@ export class MolstarAdapter implements ViewerPort {
     interface Spec {
       parentRef: string;
       signature: string;
+      nonPickable?: boolean;
       shapes: {
         suffix: string;
         shape:
@@ -3417,6 +3423,27 @@ export class MolstarAdapter implements ViewerPort {
 
     const posOf = (objectId: string, key: string): { x: number; y: number; z: number } | undefined =>
       this.records.get(objectId)?.posByKey.get(key);
+
+    // Native Mol* sphere annotations supply an atom-level visual when a
+    // cartoon is the only visible geometry for a selected atom. They are
+    // deliberately not selectable or focusable; the exact domain/native
+    // selection remains owned by setSelection, independent of this marker.
+    for (const obj of projection.objects) {
+      const record = this.records.get(obj.objectId);
+      if (!record) continue;
+      const markers = cartoonAtomMarkers(obj, record.atoms, projection.selection?.get(obj.objectId));
+      if (!markers.length) continue;
+      const shape = buildMarkersShape(markers);
+      if (!shape) continue;
+      specs.set(`atom-selection:${obj.objectId}`, {
+        parentRef: record.rootRef,
+        signature: JSON.stringify(markers),
+        nonPickable: true,
+        // Radius in structure/world units (Å), so the sphere follows the atom
+        // through camera, clipping, screenshots and all coordinate changes.
+        shapes: [{ suffix: 'atoms', shape, params: { sizeFactor: 0.65 } }],
+      });
+    }
 
     // Atom labels (residue-level labels land on the CA atom only — the label
     // command enforces that; here every labeled atom gets one fixed text).
@@ -3565,6 +3592,15 @@ export class MolstarAdapter implements ViewerPort {
     }
     try {
       await b.commit();
+      for (const [id, spec] of toBuild) {
+        if (!spec.nonPickable) continue;
+        const refs = this.annotationNodes.get(id)?.refs ?? [];
+        for (const ref of refs) {
+          const repr = (plugin.state.data.cells.get(ref)?.obj?.data as any)?.repr;
+          // This is Mol*'s own Representation.State, not a renderer override.
+          repr?.setState({ pickable: false, markerActions: MarkerAction.None });
+        }
+      }
     } catch (err) {
       // Roll back bookkeeping so the next sync retries the failed shapes.
       for (const [id] of toBuild) this.annotationNodes.delete(id);

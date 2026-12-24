@@ -357,6 +357,64 @@ test('Pick atom marks exactly one native Mol* element, not its whole residue', a
   await expect.poll(nativeCount).toBe(0);
 });
 
+test('Cartoon atom selection has a non-pickable native sphere that tracks selection and visibility', async ({ page }) => {
+  test.setTimeout(180_000);
+  await prepareStructure(page);
+  await runScript(page, ['hide everything', 'show cartoon, polymer', 'zoom polymer, 8']);
+  await waitForCameraIdle(page);
+  const markerState = () => page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const viewer = (mod.session as any).viewer;
+    const markers: { key: string; xyz: number[] }[] = [];
+    let pickable = false;
+    let valid = true;
+    for (const [id, node] of viewer.annotationNodes) {
+      if (!id.startsWith('atom-selection:')) continue;
+      const repr = viewer.plugin.state.data.cells.get(node.refs[0])?.obj?.data;
+      const shape = repr?.sourceData?.data;
+      if (!shape || shape.geometry.kind !== 'spheres' || !repr.repr) {
+        valid = false;
+        continue;
+      }
+      pickable ||= repr.repr.state.pickable;
+      for (const marker of shape.sourceData) {
+        markers.push({ key: marker.label, xyz: [marker.x, marker.y, marker.z] });
+      }
+    }
+    // The sphere is at the original picked atom, not a residue centroid.
+    const selected = viewer.plugin.managers.structure.selection.stats.elementCount;
+    let coordinatesMatch = true;
+    for (const marker of markers) {
+      const record = [...viewer.records.values()].find((r: any) => r.posByKey.has(marker.key)) as any;
+      const pos = record?.posByKey.get(marker.key);
+      coordinatesMatch &&= Boolean(pos && marker.xyz.every((v, i) => Math.abs(v - [pos.x, pos.y, pos.z][i]) < 1e-5));
+    }
+    return { count: markers.length, selected, pickable, valid, coordinatesMatch };
+  });
+
+  await page.locator('[data-rail-tool="pick"]').click();
+  await page.locator('[data-pick-granularity="atom"]').click();
+  const point = await findAtomPointByHit(page);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(1);
+  await expect.poll(markerState).toEqual({ count: 1, selected: 1, pickable: false, valid: true, coordinatesMatch: true });
+
+  // A real atom representation already shows the native selection; no extra
+  // sphere is needed. Hiding it restores only the cartoon marker.
+  await runCommand(page, 'show spheres, sele');
+  await expect.poll(async () => (await markerState()).count).toBe(0);
+  await runCommand(page, 'hide spheres, sele');
+  await expect.poll(async () => (await markerState()).count).toBe(1);
+  await runCommand(page, 'hide cartoon, polymer');
+  await expect.poll(async () => (await markerState()).count).toBe(0);
+  await runCommand(page, 'show cartoon, polymer');
+  await expect.poll(async () => (await markerState()).count).toBe(1);
+  await runCommand(page, 'deselect');
+  await expect.poll(async () => (await markerState()).count).toBe(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(markerState).toEqual({ count: 1, selected: 1, pickable: false, valid: true, coordinatesMatch: true });
+});
+
 test('Pick exit restores Modern native camera and structure focus after the panel auto-dismisses', async ({ page }) => {
   test.setTimeout(180_000);
   await prepareStructure(page);
