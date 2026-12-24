@@ -12,6 +12,9 @@ import { TextBuilder } from 'molstar/lib/mol-geo/geometry/text/text-builder.js';
 import { Text } from 'molstar/lib/mol-geo/geometry/text/text.js';
 import { SpheresBuilder } from 'molstar/lib/mol-geo/geometry/spheres/spheres-builder.js';
 import { Spheres } from 'molstar/lib/mol-geo/geometry/spheres/spheres.js';
+import { CylindersBuilder } from 'molstar/lib/mol-geo/geometry/cylinders/cylinders-builder.js';
+import { Cylinders } from 'molstar/lib/mol-geo/geometry/cylinders/cylinders.js';
+import { Vec3 } from 'molstar/lib/mol-math/linear-algebra.js';
 import { Shape } from 'molstar/lib/mol-model/shape/shape.js';
 import { PluginStateObject as SO } from 'molstar/lib/mol-plugin-state/objects.js';
 import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js';
@@ -33,6 +36,13 @@ export interface AnnotationMarker {
   x: number;
   y: number;
   z: number;
+  color: string;
+  label: string;
+}
+
+export interface AnnotationSegment {
+  from: [number, number, number];
+  to: [number, number, number];
   color: string;
   label: string;
 }
@@ -84,14 +94,45 @@ export function buildMarkersShape(markers: AnnotationMarker[]): Shape<Spheres> |
   );
 }
 
-type AnyShape = Shape<Text> | Shape<Spheres>;
+/**
+ * Dashed contact cylinders built with Mol*'s `CylindersBuilder`, used when an
+ * interactions overlay came from the geometric screen (including cross-object
+ * `scope=all-objects` contacts) so the 3D scene matches the geometric table
+ * instead of showing Mol* native NCI cylinders.
+ */
+export function buildDashesShape(segments: AnnotationSegment[]): Shape<Cylinders> | null {
+  if (segments.length === 0) return null;
+  const builder = CylindersBuilder.create(segments.length * 8, segments.length * 4);
+  const colors: Color[] = [];
+  segments.forEach((s, i) => {
+    const start = Vec3.create(s.from[0], s.from[1], s.from[2]);
+    const end = Vec3.create(s.to[0], s.to[1], s.to[2]);
+    builder.addFixedLengthDashes(start, end, 0.25, 0.06, true, true, false, i);
+    colors.push(hexColor(s.color, INK));
+  });
+  const geometry = builder.getCylinders();
+  return Shape.create(
+    'molstudio-geometric-contacts',
+    segments,
+    geometry,
+    (group) => colors[group] ?? INK,
+    () => 1,
+    (group) => segments[group]?.label ?? '',
+  );
+}
+
+type AnyShape = Shape<Text> | Shape<Spheres> | Shape<Cylinders>;
 
 function geometryUtilsFor(shape: AnyShape) {
-  return shape.geometry.kind === 'text' ? Text.Utils : Spheres.Utils;
+  if (shape.geometry.kind === 'text') return Text.Utils;
+  if (shape.geometry.kind === 'spheres') return Spheres.Utils;
+  return Cylinders.Utils;
 }
 
 function geometryParamsFor(shape: AnyShape) {
-  return shape.geometry.kind === 'text' ? Text.Params : Spheres.Params;
+  if (shape.geometry.kind === 'text') return Text.Params;
+  if (shape.geometry.kind === 'spheres') return Spheres.Params;
+  return Cylinders.Params;
 }
 
 const MolStudioShape = StateTransformer.builderFactory('molstudio')({

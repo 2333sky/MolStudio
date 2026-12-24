@@ -1,4 +1,9 @@
-import { APP_VERSION, clampStickRadius } from '../domain/constants';
+import {
+  APP_VERSION,
+  DEFAULT_FOCUS_INTERACTION_TYPES,
+  clampStickRadius,
+  normalizeFocusInteractionTypes,
+} from '../domain/constants';
 import { normalizeBackgroundSetting } from '../domain/lighting';
 import { DEFAULT_CLIPPING, normalizeClipping } from '../domain/clipping';
 import {
@@ -236,6 +241,7 @@ export function serializeProject(
       ...(ov.ligand ? { ligand: selectionToEntries(ov.ligand) } : {}),
       ...(ov.cutoff !== undefined ? { cutoff: ov.cutoff } : {}),
       ...(ov.showLabels !== undefined ? { showLabels: ov.showLabels } : {}),
+      ...(ov.engine ? { engine: ov.engine } : {}),
     })),
     customColors: Object.fromEntries(state.customColors),
     counters: { ...state.counters },
@@ -322,6 +328,9 @@ function parseRowIdentity(value: unknown, tool: string): { identity: ResultRowId
     if (typeof end.role !== 'string' || !IDENTITY_ROLES.has(end.role)) return undefined;
     const fields = ['objectId', 'objectName', 'key', 'chain', 'resi', 'resn', 'name', 'altloc'] as const;
     if (fields.some((field) => typeof end[field] !== 'string')) return undefined;
+    if (!end.objectId || !end.key || !end.name) {
+      incomplete.push(`empty required endpoint field on role: ${end.role}`);
+    }
     if (seenRoles.has(end.role)) {
       incomplete.push(`repeated endpoint role: ${end.role}`);
     }
@@ -637,6 +646,9 @@ export function parseProjectJson(text: string): ProjectFile {
     autoExpandDrawerOnCliUse: profileRaw.autoExpandDrawerOnCliUse !== false,
     showGhostCommandEcho: profileRaw.showGhostCommandEcho !== false,
     enableXRayMeasurePeek: profileRaw.enableXRayMeasurePeek !== false,
+    focusInteractionTypes: Array.isArray(profileRaw.focusInteractionTypes)
+      ? normalizeFocusInteractionTypes(profileRaw.focusInteractionTypes)
+      : [...DEFAULT_FOCUS_INTERACTION_TYPES],
   };
   const selections: ProjectSelectionData[] = requireArray(raw, 'selections', 'project').map((entry, idx) => {
     const where = `project.selections[${idx}]`;
@@ -784,6 +796,7 @@ export function parseProjectJson(text: string): ProjectFile {
         : {}),
       ...(typeof entry.cutoff === 'number' ? { cutoff: entry.cutoff } : {}),
       ...(typeof entry.showLabels === 'boolean' ? { showLabels: entry.showLabels } : {}),
+      ...(entry.engine === 'native' || entry.engine === 'geometric' ? { engine: entry.engine } : {}),
     };
   });
   const customColorsRaw = isRecord(raw.customColors) ? raw.customColors : {};

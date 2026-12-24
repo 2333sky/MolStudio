@@ -5,6 +5,7 @@ import {
   type AtomSelection,
 } from '../domain/atoms';
 import type { DomainState } from '../domain/state';
+import { buildSpatialGrid } from '../domain/spatialGrid';
 import type { ResiPoint, SelectionExpr, ResiTerm } from './expression';
 import { parseSelection } from './expression';
 
@@ -110,10 +111,6 @@ function collectCoords(sel: AtomSelection, ctx: EvalContext): AtomCoord[] {
   return out;
 }
 
-function cellKey(x: number, y: number, z: number, cell: number): string {
-  return `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
-}
-
 function filterWithin(
   leftSel: AtomSelection,
   targetSel: AtomSelection,
@@ -126,15 +123,8 @@ function filterWithin(
   const targets = collectCoords(targetSel, ctx);
   const out: AtomSelection = new Map();
   if (!targets.length) return out;
-  const d2 = distance * distance + 1e-9;
-  const cell = Math.max(distance, 1e-6);
-  const grid = new Map<string, AtomCoord[]>();
-  for (const t of targets) {
-    const k = cellKey(t.x, t.y, t.z, cell);
-    const bucket = grid.get(k);
-    if (bucket) bucket.push(t);
-    else grid.set(k, [t]);
-  }
+  const queryRadius = Math.sqrt(distance * distance + 1e-9);
+  const grid = buildSpatialGrid(targets, Math.max(distance, 1e-3));
   for (const [objectId, keys] of leftSel) {
     const map = ctx.atomByObject.get(objectId);
     if (!map) continue;
@@ -142,28 +132,7 @@ function filterWithin(
     for (const key of keys) {
       const atom = map.get(key);
       if (!atom) continue;
-      const cx = Math.floor(atom.x / cell);
-      const cy = Math.floor(atom.y / cell);
-      const cz = Math.floor(atom.z / cell);
-      let found = false;
-      for (let dx = -1; dx <= 1 && !found; dx++) {
-        for (let dy = -1; dy <= 1 && !found; dy++) {
-          for (let dz = -1; dz <= 1 && !found; dz++) {
-            const bucket = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
-            if (!bucket) continue;
-            for (const t of bucket) {
-              const ddx = atom.x - t.x;
-              const ddy = atom.y - t.y;
-              const ddz = atom.z - t.z;
-              if (ddx * ddx + ddy * ddy + ddz * ddz <= d2) {
-                found = true;
-                break;
-              }
-            }
-          }
-        }
-      }
-      if (found) hit.add(key);
+      if (grid.check(atom.x, atom.y, atom.z, queryRadius)) hit.add(key);
     }
     if (hit.size) out.set(objectId, hit);
   }

@@ -10,6 +10,8 @@ export interface ParsedStructureParams {
   sourceUrl?: string;
   sourceHash?: string;
   revision?: number;
+  /** When true, validate/parse under a transient viewer id without modifying the live object. */
+  probe?: boolean;
 }
 
 export interface CommandRunResult {
@@ -82,6 +84,10 @@ export interface CommandContext {
   describeInteractionThresholds?(
     cutoff: number,
   ): import('../engine/types').ViewerInteractionThreshold[] | null;
+  /** Per-atom chemical valence hints from Mol*'s ValenceModelProvider (null without a viewer). */
+  computeValenceHints?(
+    objectId: string,
+  ): Promise<Map<string, import('../tools/hydrogens').AtomValenceHint> | null>;
   /** Current Mol* camera snapshot (null when no viewer is mounted). */
   getCameraSnapshot(): unknown | null;
   /** Restore a Mol* camera snapshot (no-op without a viewer). */

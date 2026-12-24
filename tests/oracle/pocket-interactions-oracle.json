@@ -735,7 +735,7 @@
         "engine": "geometric-screen",
         "cutoffRequested": 5.0,
         "cutoffEffective": 4.0,
-        "aggregation": "one row per category + object + environment residue, closest pair",
+        "aggregation": "one row per category + ligand object + ligand residue + environment object + environment residue, closest pair",
         "scope": "reference-objects",
         "ligandAtoms": 45,
         "saltBridge": 4.0,

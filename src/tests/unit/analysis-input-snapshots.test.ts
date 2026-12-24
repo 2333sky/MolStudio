@@ -64,7 +64,7 @@ describe('analysis input selection snapshots', () => {
   it('records every selected atom, not only the ones that produced a row', async () => {
     const session = await loadedSession();
     expect((await session.executeCommand('pocket resn LIG, 5')).status).toBe('ok');
-    expect((await session.executeCommand('interactions resn LIG, 5')).status).toBe('ok');
+    expect((await session.executeCommand('interactions resn LIG, 5, engine=geometric')).status).toBe('ok');
 
     const [pocket, interactions] = domainOf(session).results;
     expect(pocket!.provenance.inputSelections).toEqual([
@@ -87,8 +87,8 @@ describe('analysis input selection snapshots', () => {
 
   it('tells two different ligand selections apart, including a zero-hit one', async () => {
     const session = await loadedSession();
-    expect((await session.executeCommand('interactions resn LIG and name O1, 5')).status).toBe('ok');
-    expect((await session.executeCommand('interactions resn LIG and name C1, 5')).status).toBe('ok');
+    expect((await session.executeCommand('interactions resn LIG and name O1, 5, engine=geometric')).status).toBe('ok');
+    expect((await session.executeCommand('interactions resn LIG and name C1, 5, engine=geometric')).status).toBe('ok');
 
     const [contacting, zeroHit] = domainOf(session).results;
     expect(contacting!.provenance.inputSelections).toEqual([

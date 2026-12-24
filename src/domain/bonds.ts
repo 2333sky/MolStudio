@@ -8,6 +8,8 @@
  * the Mol* graph at load time (bonds are never persisted in project files).
  */
 
+import { buildSpatialGrid } from './spatialGrid';
+
 export interface BondGeometryAtom {
   x: number;
   y: number;
@@ -44,66 +46,51 @@ const COVALENT_RADII: Record<string, number> = {
 
 /** PyMOL-compatible tolerance: C–C reaches ~2.075 Å, C–N/C–O ~1.975 Å. */
 const BOND_TOLERANCE = 0.52;
-// Cell size must cover the largest possible bond cutoff (I–I ≈ 3.30 Å),
-// otherwise heavy-element pairs more than one cell apart would be missed
-// by the ±1 neighbourhood scan.
+const MAX_COVALENT_RADIUS = 1.39;
 const GRID_CELL = 3.4;
 
 /**
- * Infer covalent bonds from coordinates. Elements without a covalent radius
- * entry (e.g. metals) are left to the Mol* bond graph.
+ * Infer covalent bonds from coordinates using Mol*'s `GridLookup3D`. Elements
+ * without a covalent radius entry (e.g. metals) are left to the Mol* bond graph.
  */
 export function inferCovalentBondPairs(atoms: ReadonlyArray<BondGeometryAtom>): BondIndexPair[] {
-  const grid = new Map<string, number[]>();
-  const cellKey = (cx: number, cy: number, cz: number) => `${cx}:${cy}:${cz}`;
+  const indexed: { origIdx: number; radius: number; atom: BondGeometryAtom }[] = [];
   for (let i = 0; i < atoms.length; i++) {
-    const a = atoms[i];
-    if (!COVALENT_RADII[a.elem.trim().toUpperCase()]) continue;
-    const cx = Math.floor(a.x / GRID_CELL);
-    const cy = Math.floor(a.y / GRID_CELL);
-    const cz = Math.floor(a.z / GRID_CELL);
-    const key = cellKey(cx, cy, cz);
-    const bucket = grid.get(key);
-    if (bucket) bucket.push(i);
-    else grid.set(key, [i]);
+    const atom = atoms[i]!;
+    const radius = COVALENT_RADII[atom.elem.trim().toUpperCase()];
+    if (!radius) continue;
+    indexed.push({ origIdx: i, radius, atom });
   }
+  if (indexed.length < 2) return [];
 
+  const grid = buildSpatialGrid(
+    indexed.map((entry) => entry.atom),
+    GRID_CELL,
+  );
   const pairs: BondIndexPair[] = [];
-  for (let i = 0; i < atoms.length; i++) {
-    const a = atoms[i];
-    const ra = COVALENT_RADII[a.elem.trim().toUpperCase()];
-    if (!ra) continue;
-    const cx = Math.floor(a.x / GRID_CELL);
-    const cy = Math.floor(a.y / GRID_CELL);
-    const cz = Math.floor(a.z / GRID_CELL);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          const bucket = grid.get(cellKey(cx + dx, cy + dy, cz + dz));
-          if (!bucket) continue;
-          for (const j of bucket) {
-            if (j <= i) continue;
-            const b = atoms[j];
-            const rb = COVALENT_RADII[b.elem.trim().toUpperCase()];
-            if (!rb) continue;
-            // Alternate locations of the same atom are not covalently bonded to each other.
-            if (
-              a.chain === b.chain &&
-              a.resSeq === b.resSeq &&
-              a.insCode === b.insCode &&
-              a.name === b.name
-            ) {
-              continue;
-            }
-            const ddx = a.x - b.x;
-            const ddy = a.y - b.y;
-            const ddz = a.z - b.z;
-            const maxDistance = ra + rb + BOND_TOLERANCE;
-            if (ddx * ddx + ddy * ddy + ddz * ddz < maxDistance * maxDistance) {
-              pairs.push({ a: i, b: j });
-            }
-          }
-        }
+  for (let i = 0; i < indexed.length; i++) {
+    const aEntry = indexed[i]!;
+    const a = aEntry.atom;
+    const ra = aEntry.radius;
+    const res = grid.find(a.x, a.y, a.z, ra + MAX_COVALENT_RADIUS + BOND_TOLERANCE);
+    for (let k = 0; k < res.count; k++) {
+      const j = res.indices[k]!;
+      if (j <= i) continue;
+      const bEntry = indexed[j]!;
+      const b = bEntry.atom;
+      const rb = bEntry.radius;
+      // Alternate locations of the same atom are not covalently bonded to each other.
+      if (
+        a.chain === b.chain &&
+        a.resSeq === b.resSeq &&
+        a.insCode === b.insCode &&
+        a.name === b.name
+      ) {
+        continue;
+      }
+      const maxDistance = ra + rb + BOND_TOLERANCE;
+      if (res.squaredDistances[k]! < maxDistance * maxDistance) {
+        pairs.push({ a: aEntry.origIdx, b: bEntry.origIdx });
       }
     }
   }

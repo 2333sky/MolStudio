@@ -209,7 +209,7 @@ export function analyzeInteractions(
         if (d > effectiveCutoff + 1e-9) continue;
         const category = categorize(lAtom, pAtom, d);
         if (!category) continue;
-        const key = `${category}|${obj.id}|${pAtom.residueKey}`;
+        const key = `${category}|${ligandObjectId}|${lAtom.residueKey}|${obj.id}|${pAtom.residueKey}`;
         const prev = bestByKey.get(key);
         if (!prev || d < prev.distance) {
           bestByKey.set(key, {

@@ -4,7 +4,7 @@
  * without WebGL or a browser.
  */
 import type { AtomRecord } from '../domain/atoms';
-import type { MousePreset, RepKind } from '../domain/types';
+import type { FocusInteractionType, MousePreset, RepKind } from '../domain/types';
 
 export interface ViewerAtomRef {
   objectId: string;
@@ -83,6 +83,8 @@ export interface ViewerProjectionOverlay {
   ligand?: Map<string, Set<string>>;
   cutoff?: number;
   showLabels?: boolean;
+  /** Which engine produced this interactions overlay; defaults to native for legacy overlays. */
+  engine?: 'native' | 'geometric';
 }
 
 export interface ViewerProjection {
@@ -185,6 +187,16 @@ export interface ViewerNativeInteraction {
    * distance between feature centroids.
    */
   distance: number;
+  /** Full Mol* chemical feature atom keys on the ligand side (sorted). */
+  ligandFeatureKeys?: string[];
+  /** Full Mol* chemical feature atom keys on the partner side (sorted). */
+  partnerFeatureKeys?: string[];
+  /** Actual input selection atoms that belonged to the ligand feature (sorted). */
+  ligandSelectedKeys?: string[];
+  /** True when the input selection matched only a subset of the ligand feature. */
+  partialFeatureMatch?: boolean;
+  /** True when `ligandKey` (the closest representative atom) was in the input selection. */
+  representativeSelected?: boolean;
 }
 
 /** One Mol* contact provider and the distance threshold it was run with. */
@@ -228,6 +240,12 @@ export interface ViewerPort {
   orientSelection?(selection: Map<string, Set<string>>): void;
   /** Select the active mouse preset ('modern' | 'pymol'). */
   setMousePreset(preset: MousePreset): void;
+  /**
+   * Choose which Mol* non-covalent interaction providers run for native
+   * click-to-focus visuals and distance labels.
+   * Optional: headless fakes may omit it.
+   */
+  setFocusInteractionTypes?(types: readonly FocusInteractionType[]): void;
   /** 'tool' temporarily disables native click-to-focus while Pick/Measure is active. */
   setPointerIntent(intent: ViewerPointerIntent): void;
   capturePng(options?: ViewerCaptureOptions): Promise<void>;
@@ -253,6 +271,13 @@ export interface ViewerPort {
    * has no native interaction stack.
    */
   describeInteractionThresholds?(cutoff: number): ViewerInteractionThreshold[];
+  /**
+   * Per-atom chemical valence hints (`implicitH`, `charge`, `idealGeometry`)
+   * computed by Mol*'s `ValenceModelProvider` for one loaded object.
+   */
+  computeValenceHints?(
+    objectId: string,
+  ): Promise<Map<string, import('../tools/hydrogens').AtomValenceHint> | null>;
 
   pickAtomAt(cssX: number, cssY: number): ViewerAtomHit | undefined;
   findAtom(request: ViewerFindAtomRequest): ViewerFoundAtom | undefined;

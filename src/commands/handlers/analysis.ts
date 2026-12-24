@@ -18,6 +18,7 @@ import {
   type ResultRowIdentity,
 } from '../../domain/state';
 import type { MeasurementKind, ResultColumn } from '../../domain/types';
+import { buildSpatialGrid } from '../../domain/spatialGrid';
 import { computeMeasurement, formatMeasurementValue } from '../../tools/geometry';
 import { analyzeInteractions } from '../../tools/interactions';
 import { analyzePocket, type PocketScope } from '../../tools/pocket';
@@ -67,18 +68,24 @@ function angleAt(a: AtomRecord, vertex: AtomRecord, b: AtomRecord): number {
 }
 
 /**
- * How an angle was obtained: from an explicit bonded hydrogen (a real
- * D–H···A angle) or from the partner's heaviest neighbour (a surrogate that
- * only approximates the donor direction).
+ * How an angle was obtained:
+ * - `explicit-hydrogen`: real D–H···A angle with vertex at the best-aligned bonded H
+ * - `halogen-sigma-hole`: C–X···A angle with vertex at the halogen atom X
+ * - `heavy-atom-surrogate`: fallback angle at the partner/ligand heavy atom when no explicit H is present
  */
-type AngleMethod = 'explicit-hydrogen' | 'heavy-atom-surrogate';
+type AngleMethod = 'explicit-hydrogen' | 'halogen-sigma-hole' | 'heavy-atom-surrogate';
+
+const HALOGEN_ELEMENTS = new Set(['F', 'CL', 'BR', 'I', 'AT']);
 
 /**
- * Donor–H···acceptor angle (degrees) for a hydrogen/halogen contact, with the
- * method that produced it. Prefers an explicit bonded hydrogen on either side;
- * otherwise approximates the donor direction with the partner heavy neighbour
- * giving the largest angle. Returns null when no geometry is available (or for
- * non-directional contact categories); the caller records why the cell is empty.
+ * Contact angle (degrees) for a hydrogen/halogen bond, with the method that
+ * produced it:
+ * - Hydrogen Bond: evaluates every bonded hydrogen on both ends (handles
+ *   multi-H donors like LYS NZ / ARG NH* / water and dual-H pairs like
+ *   Ser-OH···ligand-NH) and picks the H giving the largest D–H···A angle.
+ *   Falls back to heavy neighbors (`heavy-atom-surrogate`) when no H is present.
+ * - Halogen Bond: computes the σ-hole angle C–X···A around the halogen atom X
+ *   using its bonded heavy neighbor(s), never an unrelated acceptor O–H···X.
  */
 function contactAngle(
   category: string,
@@ -91,35 +98,70 @@ function contactAngle(
   if (category !== 'Hydrogen Bond' && category !== 'Halogen Bond') return null;
   const ligAdj = adjacency.get(ligandObj.id);
   const parAdj = adjacency.get(partnerObj.id);
-  const bondedH = (
-    obj: DomainObject,
-    adj: Map<string, string[]> | undefined,
-    atom: AtomRecord,
-  ): AtomRecord | undefined => {
-    for (const nk of adj?.get(atom.key) ?? []) {
-      const n = obj.byKey.get(nk);
-      if (n?.isHydrogen) return n;
+
+  if (category === 'Halogen Bond') {
+    const ligandIsHalogen = HALOGEN_ELEMENTS.has(ligandAtom.elem.toUpperCase());
+    const partnerIsHalogen = HALOGEN_ELEMENTS.has(partnerAtom.elem.toUpperCase());
+    const evaluateHeavy = (
+      vertexObj: DomainObject,
+      vertexAdj: Map<string, string[]> | undefined,
+      vertexAtom: AtomRecord,
+      otherAtom: AtomRecord,
+    ): number | undefined => {
+      let best: number | undefined;
+      for (const nk of vertexAdj?.get(vertexAtom.key) ?? []) {
+        const n = vertexObj.byKey.get(nk);
+        if (!n || n.isHydrogen) continue;
+        const ang = angleAt(n, vertexAtom, otherAtom);
+        if (Number.isFinite(ang) && (best === undefined || ang > best)) best = ang;
+      }
+      return best;
+    };
+    if (ligandIsHalogen) {
+      const ang = evaluateHeavy(ligandObj, ligAdj, ligandAtom, partnerAtom);
+      if (ang !== undefined) return { value: ang, method: 'halogen-sigma-hole' };
     }
-    return undefined;
-  };
-  const parH = bondedH(partnerObj, parAdj, partnerAtom);
-  if (parH) {
-    const ang = angleAt(partnerAtom, parH, ligandAtom);
-    if (Number.isFinite(ang)) return { value: ang, method: 'explicit-hydrogen' };
+    if (partnerIsHalogen) {
+      const ang = evaluateHeavy(partnerObj, parAdj, partnerAtom, ligandAtom);
+      if (ang !== undefined) return { value: ang, method: 'halogen-sigma-hole' };
+    }
+    const fallback =
+      evaluateHeavy(partnerObj, parAdj, partnerAtom, ligandAtom) ??
+      evaluateHeavy(ligandObj, ligAdj, ligandAtom, partnerAtom);
+    return fallback === undefined ? null : { value: fallback, method: 'heavy-atom-surrogate' };
   }
-  const ligH = bondedH(ligandObj, ligAdj, ligandAtom);
-  if (ligH) {
-    const ang = angleAt(ligandAtom, ligH, partnerAtom);
-    if (Number.isFinite(ang)) return { value: ang, method: 'explicit-hydrogen' };
+
+  let bestHAngle: number | undefined;
+  for (const nk of parAdj?.get(partnerAtom.key) ?? []) {
+    const h = partnerObj.byKey.get(nk);
+    if (!h?.isHydrogen) continue;
+    const ang = angleAt(partnerAtom, h, ligandAtom);
+    if (Number.isFinite(ang) && (bestHAngle === undefined || ang > bestHAngle)) bestHAngle = ang;
   }
-  let best: number | undefined;
+  for (const nk of ligAdj?.get(ligandAtom.key) ?? []) {
+    const h = ligandObj.byKey.get(nk);
+    if (!h?.isHydrogen) continue;
+    const ang = angleAt(ligandAtom, h, partnerAtom);
+    if (Number.isFinite(ang) && (bestHAngle === undefined || ang > bestHAngle)) bestHAngle = ang;
+  }
+  if (bestHAngle !== undefined) return { value: bestHAngle, method: 'explicit-hydrogen' };
+
+  let bestSurrogate: number | undefined;
   for (const nk of parAdj?.get(partnerAtom.key) ?? []) {
     const n = partnerObj.byKey.get(nk);
     if (!n || n.isHydrogen) continue;
     const ang = angleAt(n, partnerAtom, ligandAtom);
-    if (Number.isFinite(ang) && (best === undefined || ang > best)) best = ang;
+    if (Number.isFinite(ang) && (bestSurrogate === undefined || ang > bestSurrogate)) bestSurrogate = ang;
   }
-  return best === undefined ? null : { value: best, method: 'heavy-atom-surrogate' };
+  if (bestSurrogate === undefined) {
+    for (const nk of ligAdj?.get(ligandAtom.key) ?? []) {
+      const n = ligandObj.byKey.get(nk);
+      if (!n || n.isHydrogen) continue;
+      const ang = angleAt(n, ligandAtom, partnerAtom);
+      if (Number.isFinite(ang) && (bestSurrogate === undefined || ang > bestSurrogate)) bestSurrogate = ang;
+    }
+  }
+  return bestSurrogate === undefined ? null : { value: bestSurrogate, method: 'heavy-atom-surrogate' };
 }
 
 function requireAtoms(
@@ -175,81 +217,65 @@ function distanceBetweenAtoms(a: FlatAtom, b: FlatAtom): number {
 }
 
 /**
- * Closest pair between two atom sets via a spatial hash grid over `right`,
- * expanding ring search per left atom. Avoids the O(n×m) brute force for
- * large selections while returning the exact same pair (ties keep the first
- * pair in left-then-right iteration order, matching the old brute force).
+ * Closest pair between two atom sets via Mol*'s `GridLookup3D` over `right`.
+ * Avoids the O(n×m) brute force for large selections while returning the exact
+ * same pair (ties keep the first pair in left-then-right iteration order).
  */
 export function closestPairBetween(
   left: FlatAtom[],
   right: FlatAtom[],
 ): { pair: [FlatAtom, FlatAtom]; dist: number } | null {
   if (left.length === 0 || right.length === 0) return null;
-  const CELL = 4;
-  const cellOf = (v: number): number => Math.floor(v / CELL);
-  const grid = new Map<string, FlatAtom[]>();
-  let minCx = Infinity, minCy = Infinity, minCz = Infinity;
-  let maxCx = -Infinity, maxCy = -Infinity, maxCz = -Infinity;
-  for (const b of right) {
-    const cx = cellOf(b.atom.x), cy = cellOf(b.atom.y), cz = cellOf(b.atom.z);
-    const key = `${cx}:${cy}:${cz}`;
-    const bucket = grid.get(key);
-    if (bucket) bucket.push(b);
-    else grid.set(key, [b]);
-    if (cx < minCx) minCx = cx;
-    if (cy < minCy) minCy = cy;
-    if (cz < minCz) minCz = cz;
-    if (cx > maxCx) maxCx = cx;
-    if (cy > maxCy) maxCy = cy;
-    if (cz > maxCz) maxCz = cz;
-  }
+  const grid = buildSpatialGrid(
+    right.map((b) => b.atom),
+    4,
+  );
   let best = Infinity;
   let bestPair: [FlatAtom, FlatAtom] | null = null;
   for (const a of left) {
-    const cx = cellOf(a.atom.x), cy = cellOf(a.atom.y), cz = cellOf(a.atom.z);
-    // Largest ring that can still intersect the grid's bounding box.
-    const maxRing = Math.max(
-      cx - minCx, maxCx - cx,
-      cy - minCy, maxCy - cy,
-      cz - minCz, maxCz - cz,
-      0,
-    );
-    // Sparse-grid fallback: when the ring cube would visit far more cells
-    // than actually exist (e.g. two distant clusters), scan occupied buckets
-    // directly instead of iterating mostly-empty rings.
-    if ((2 * maxRing + 1) ** 3 > grid.size * 8) {
-      for (const bucket of grid.values()) {
-        for (const b of bucket) {
-          if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
-          const d = distanceBetweenAtoms(a, b);
-          if (d < best) {
-            best = d;
-            bestPair = [a, b];
-          }
+    // Query up to 2 nearest points in case the closest atom in `right` is `a` itself.
+    const near = grid.nearest(a.atom.x, a.atom.y, a.atom.z, Math.min(2, right.length));
+    let candidateDist = Infinity;
+    let candidateIdx = -1;
+    let allSelf = near.count > 0;
+    for (let k = 0; k < near.count; k++) {
+      const idx = near.indices[k]!;
+      const b = right[idx]!;
+      if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
+      allSelf = false;
+      const d = Math.sqrt(near.squaredDistances[k]!);
+      if (d < candidateDist || (d === candidateDist && (candidateIdx < 0 || idx < candidateIdx))) {
+        candidateDist = d;
+        candidateIdx = idx;
+      }
+    }
+    if (allSelf) {
+      for (const b of right) {
+        if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
+        const d = distanceBetweenAtoms(a, b);
+        if (d < best) {
+          best = d;
+          bestPair = [a, b];
         }
       }
       continue;
     }
-    for (let r = 0; r <= maxRing; r++) {
-      // Any atom in ring r is at least (r-1)*CELL away from a.
-      if (r > 0 && (r - 1) * CELL >= best) break;
-      for (let dx = -r; dx <= r; dx++) {
-        for (let dy = -r; dy <= r; dy++) {
-          for (let dz = -r; dz <= r; dz++) {
-            if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) !== r) continue;
-            const bucket = grid.get(`${cx + dx}:${cy + dy}:${cz + dz}`);
-            if (!bucket) continue;
-            for (const b of bucket) {
-              if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
-              const d = distanceBetweenAtoms(a, b);
-              if (d < best) {
-                best = d;
-                bestPair = [a, b];
-              }
-            }
-          }
-        }
+    if (candidateIdx < 0 || candidateDist >= best) continue;
+    // Break exact distance ties in favor of the earliest index in `right`.
+    const tied = grid.find(a.atom.x, a.atom.y, a.atom.z, candidateDist + 1e-12);
+    for (let k = 0; k < tied.count; k++) {
+      const idx = tied.indices[k]!;
+      const b = right[idx]!;
+      if (a.objectId === b.objectId && a.atom.key === b.atom.key) continue;
+      const d = distanceBetweenAtoms(a, b);
+      if (d < candidateDist || (d === candidateDist && idx < candidateIdx)) {
+        candidateDist = d;
+        candidateIdx = idx;
       }
+    }
+    if (candidateDist < best) {
+      best = candidateDist;
+      bestPair = [a, right[candidateIdx]!];
     }
   }
   return bestPair ? { pair: bestPair, dist: best } : null;
@@ -426,35 +452,41 @@ export const dihedralHandler: CommandHandler = (ctx, args) => {
   });
 };
 
+interface AnalysisKeywordSpec {
+  group: 'engine' | 'scope';
+  value: string;
+}
+
 interface AnalysisArgs {
   selectionExpr?: string;
   cutoff: number;
-  /** Canonical value of every trailing keyword argument that was given. */
-  keywords: Record<string, string>;
+  /** Option group → canonical value of every trailing keyword argument that was given. */
+  keywords: Partial<Record<'engine' | 'scope', string>>;
 }
 
 /**
  * Splits `[selection[, cutoff]]` plus any number of trailing keyword
- * arguments. `keywords` maps the accepted keyword spellings (lower case) to
- * their canonical value; anything else keeps the old "Usage" error. A keyword
- * may appear at most once, so `engine=native geometric` is a usage error
- * instead of a silent last-one-wins.
+ * arguments. `keywords` maps each accepted keyword spelling (lower case) to
+ * its option group and canonical value; anything else keeps the old "Usage"
+ * error. Each option group may appear at most once, so `engine=native geometric`
+ * or `scope=reference-objects scope=all-objects` is a usage error instead of a
+ * silent override.
  */
 function resolveAnalysisArgs(
   args: string[],
   command: string,
   usage: string,
-  keywords: Record<string, string>,
+  keywords: Record<string, AnalysisKeywordSpec>,
 ): AnalysisArgs {
   const positional = [...args];
-  const found: Record<string, string> = {};
+  const found: Partial<Record<'engine' | 'scope', string>> = {};
   while (positional.length > 0) {
     const token = argText(positional[positional.length - 1]).toLowerCase();
     // Own property only: `in` would also match `toString`, `constructor`, …
     if (!Object.hasOwn(keywords, token)) break;
-    const canonical = keywords[token]!;
-    if (found[canonical] !== undefined) throw new Error(`Usage: ${usage}`);
-    found[canonical] = token;
+    const spec = keywords[token]!;
+    if (found[spec.group] !== undefined) throw new Error(`Usage: ${usage}`);
+    found[spec.group] = spec.value;
     positional.pop();
   }
   if (positional.length === 0) return { cutoff: 5, keywords: found };
@@ -490,13 +522,15 @@ function snapshotSelection(
 }
 
 /** Environment scope shared by `pocket` and `interactions`. */
-const SCOPE_KEYWORDS: Record<string, PocketScope> = {
-  'scope=reference-objects': 'reference-objects',
-  'scope=reference_objects': 'reference-objects',
-  reference_objects: 'reference-objects',
-  'scope=all-objects': 'all-objects',
-  'scope=all_objects': 'all-objects',
-  all_objects: 'all-objects',
+const SCOPE_KEYWORDS: Record<string, AnalysisKeywordSpec> = {
+  'scope=reference-objects': { group: 'scope', value: 'reference-objects' },
+  'scope=reference_objects': { group: 'scope', value: 'reference-objects' },
+  'reference-objects': { group: 'scope', value: 'reference-objects' },
+  reference_objects: { group: 'scope', value: 'reference-objects' },
+  'scope=all-objects': { group: 'scope', value: 'all-objects' },
+  'scope=all_objects': { group: 'scope', value: 'all-objects' },
+  'all-objects': { group: 'scope', value: 'all-objects' },
+  all_objects: { group: 'scope', value: 'all-objects' },
 };
 
 interface PocketArgs {
@@ -511,22 +545,18 @@ function resolvePocketArgs(args: string[], command: string, usage: string): Pock
   return {
     selectionExpr: parsed.selectionExpr,
     cutoff: parsed.cutoff,
-    scope: parsed.keywords['reference-objects']
-      ? 'reference-objects'
-      : parsed.keywords['all-objects']
-        ? 'all-objects'
-        : undefined,
+    scope: parsed.keywords.scope as PocketScope | undefined,
   };
 }
 
 /** Which engine computes the contacts; undefined means "native when available". */
 type InteractionsEngine = 'native' | 'geometric';
 
-const INTERACTIONS_ENGINE_KEYWORDS: Record<string, InteractionsEngine> = {
-  'engine=native': 'native',
-  native: 'native',
-  'engine=geometric': 'geometric',
-  geometric: 'geometric',
+const INTERACTIONS_ENGINE_KEYWORDS: Record<string, AnalysisKeywordSpec> = {
+  'engine=native': { group: 'engine', value: 'native' },
+  native: { group: 'engine', value: 'native' },
+  'engine=geometric': { group: 'engine', value: 'geometric' },
+  geometric: { group: 'engine', value: 'geometric' },
 };
 
 function resolveInteractionsArgs(
@@ -541,12 +571,8 @@ function resolveInteractionsArgs(
   return {
     selectionExpr: parsed.selectionExpr,
     cutoff: parsed.cutoff,
-    engine: parsed.keywords.native ? 'native' : parsed.keywords.geometric ? 'geometric' : undefined,
-    scope: parsed.keywords['reference-objects']
-      ? 'reference-objects'
-      : parsed.keywords['all-objects']
-        ? 'all-objects'
-        : undefined,
+    engine: parsed.keywords.engine as InteractionsEngine | undefined,
+    scope: parsed.keywords.scope as PocketScope | undefined,
   };
 }
 
@@ -721,6 +747,12 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     );
   }
   const cutoff = parsed.cutoff;
+  if (!Number.isFinite(cutoff) || cutoff <= 0) {
+    throw new Error(`Interactions cutoff must be a positive number in Å (got '${String(cutoff)}').`);
+  }
+  if (cutoff > 20) {
+    throw new Error(`Interactions cutoff must be at most 20 Å (got ${cutoff}).`);
+  }
   const requestedEngine = parsed.engine;
   const scope: PocketScope = parsed.scope ?? 'reference-objects';
   if (scope === 'all-objects' && requestedEngine !== 'geometric') {
@@ -777,6 +809,8 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     rows = [];
     overlayMembers = new Map();
     counts = {};
+    let partialFeatureRows = 0;
+    let repOutsideSelectionRows = 0;
     for (const contact of native) {
       const ligandObj = findObject(state, contact.ligandObjectId);
       const partnerObj = findObject(state, contact.partnerObjectId);
@@ -790,6 +824,12 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
       addKeys(overlayMembers, contact.ligandObjectId, [contact.ligandKey]);
       addKeys(overlayMembers, contact.partnerObjectId, [contact.partnerKey]);
       const angle = contactAngle(contact.category, ligandAtom, partnerAtom, ligandObj, partnerObj, adjacency);
+      const hasFeatureInfo =
+        contact.ligandFeatureKeys !== undefined && contact.ligandSelectedKeys !== undefined;
+      const isPartial = contact.partialFeatureMatch === true;
+      const repSelected = contact.representativeSelected ?? true;
+      if (isPartial) partialFeatureRows += 1;
+      if (hasFeatureInfo && !repSelected) repOutsideSelectionRows += 1;
       rows.push({
         values: {
           interaction: contact.category,
@@ -810,6 +850,17 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
           machine: {
             distance_A: contact.distance,
             ...(angle === null ? {} : { angle_deg: angle.value, angle_method: angle.method }),
+            ...(hasFeatureInfo
+              ? {
+                  ligand_feature_match: isPartial ? 'partial' : 'full',
+                  representative_in_selection: repSelected ? 'true' : 'false',
+                  ligand_selected_keys: contact.ligandSelectedKeys!.join(' '),
+                  ligand_feature_keys: contact.ligandFeatureKeys!.join(' '),
+                  ...(contact.partnerFeatureKeys
+                    ? { partner_feature_keys: contact.partnerFeatureKeys.join(' ') }
+                    : {}),
+                }
+              : {}),
           },
           ...(angle === null ? { missing: { angle: angleMissingReason(contact.category) } } : {}),
         },
@@ -820,6 +871,11 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
       `The requested ${cutoff} Å is the cap handed to every provider; each provider classifies with its own threshold (see the threshold.* parameters), so it is not a universal cutoff.`,
       'Angles are explicit D–H···A angles when a bonded hydrogen exists, otherwise heavy-atom surrogates (see angle_method).',
     ];
+    if (partialFeatureRows > 0) {
+      warnings.push(
+        `${partialFeatureRows} contact row${partialFeatureRows === 1 ? '' : 's'} matched a partial multi-atom Mol* feature (${repOutsideSelectionRows} with representative atom outside the input selection); complete feature semantics are preserved and recorded in ligand_selected_keys / ligand_feature_keys.`,
+      );
+    }
     if (rows.length === 0) {
       warnings.push(`Mol* native providers found no contacts within ${cutoff} Å of the ligand.`);
     }
@@ -902,7 +958,7 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     algorithm = 'contacts-heuristic';
     algorithmVersion = '2.0.0';
     engineLabel = 'geometric screen';
-    aggregation = 'one row per category + object + environment residue, closest pair';
+    aggregation = 'one row per category + ligand object + ligand residue + environment object + environment residue, closest pair';
     parameters = {
       engine: 'geometric-screen',
       cutoffRequested: cutoff,
@@ -933,6 +989,7 @@ export const interactionsHandler: CommandHandler = async (ctx, args) => {
     // Distances are the point of the overlay, so they are drawn as soon as the
     // interactions appear; the results card toggle still hides them on demand.
     showLabels: true,
+    engine: native ? 'native' : 'geometric',
   });
   const countsText = Object.entries(counts)
     .map(([k, v]) => `${k}: ${v}`)

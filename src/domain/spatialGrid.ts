@@ -1,0 +1,92 @@
+/**
+ * Shared 3D spatial index backed by Mol*'s `GridLookup3D` (typed-array buckets,
+ * zero string-key allocations, pure math with no WebGL/DOM dependency).
+ *
+ * Replaces ad-hoc `Map<string, ...>` spatial grids across selection `within`,
+ * covalent bond inference, Shrake–Rupley SASA, pocket search and closest-pair
+ * distance measurements.
+ */
+import { OrderedSet } from 'molstar/lib/mol-data/int.js';
+import { getFastBoundary } from 'molstar/lib/mol-math/geometry/boundary.js';
+import { GridLookup3D } from 'molstar/lib/mol-math/geometry/lookup3d/grid.js';
+import type { PositionData } from 'molstar/lib/mol-math/geometry/common.js';
+import type { Result } from 'molstar/lib/mol-math/geometry/lookup3d/common.js';
+import { Vec3 } from 'molstar/lib/mol-math/linear-algebra.js';
+
+export interface SpatialPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface SpatialGrid {
+  readonly count: number;
+  /**
+   * Transient Mol* lookup result for all points within `radius` Å of `(x, y, z)`.
+   * Copy before issuing another query on the same grid.
+   */
+  find(x: number, y: number, z: number, radius: number): Result<number>;
+  /** True iff at least one indexed point lies within `radius` Å of `(x, y, z)`. */
+  check(x: number, y: number, z: number, radius: number): boolean;
+  /**
+   * Transient Mol* lookup result for up to `k` nearest points to `(x, y, z)`.
+   * Copy before issuing another query on the same grid.
+   */
+  nearest(x: number, y: number, z: number, k?: number): Result<number>;
+}
+
+const EMPTY_RESULT: Result<number> = { count: 0, indices: [], squaredDistances: [] };
+
+const EMPTY_GRID: SpatialGrid = {
+  count: 0,
+  find: () => EMPTY_RESULT,
+  check: () => false,
+  nearest: () => EMPTY_RESULT,
+};
+
+/**
+ * Build a Mol* `GridLookup3D` over `points`.
+ *
+ * `cellSize` (Å) sets the uniform voxel width when provided; otherwise Mol*
+ * picks an automatic cell count from the bounding box.
+ */
+export function buildSpatialGrid(
+  points: ReadonlyArray<SpatialPoint>,
+  cellSize?: number,
+): SpatialGrid {
+  const n = points.length;
+  if (n === 0) return EMPTY_GRID;
+  const x = new Float64Array(n);
+  const y = new Float64Array(n);
+  const z = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = points[i]!;
+    x[i] = p.x;
+    y[i] = p.y;
+    z[i] = p.z;
+  }
+  const data: PositionData = {
+    x,
+    y,
+    z,
+    indices: OrderedSet.ofBounds(0, n),
+  };
+  const boundary = getFastBoundary(data);
+  const cell =
+    cellSize !== undefined && Number.isFinite(cellSize) && cellSize > 0
+      ? Vec3.create(cellSize, cellSize, cellSize)
+      : undefined;
+  const lookup = GridLookup3D(data, boundary, cell);
+  return {
+    count: n,
+    find(qx: number, qy: number, qz: number, radius: number) {
+      return lookup.find(qx, qy, qz, radius);
+    },
+    check(qx: number, qy: number, qz: number, radius: number) {
+      return lookup.check(qx, qy, qz, radius);
+    },
+    nearest(qx: number, qy: number, qz: number, k = 1) {
+      return lookup.nearest(qx, qy, qz, k);
+    },
+  };
+}

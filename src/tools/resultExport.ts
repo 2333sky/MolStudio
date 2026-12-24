@@ -61,19 +61,28 @@ function csvEscape(value: string | number | undefined | null): string {
 
 /**
  * Manifest values are written verbatim into a file that leaves the machine, so
- * URLs (which may carry tokens) and local paths are redacted.
+ * URLs (which may carry tokens) and local paths are redacted. Selection
+ * expressions may legally use PyMOL slash paths (`/obj/chain/resi/name`), so
+ * callers can opt out of the POSIX path regex while still redacting URLs.
  */
-function sanitizeManifestValue(value: string): string {
-  return value
-    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url removed>')
-    .replace(/(?:^|\s)(?:[A-Za-z]:\\|\/)[\w./\\-]+/g, (match) => `${match.startsWith(' ') ? ' ' : ''}<path removed>`)
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
+function sanitizeText(value: string, options?: { preserveSlashSelection?: boolean }): string {
+  let out = value.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url removed>');
+  if (!options?.preserveSlashSelection) {
+    out = out.replace(
+      /(?:^|\s)(?:[A-Za-z]:\\|\/)[\w./\\-]+/g,
+      (match) => `${/^\s/.test(match) ? match[0] : ''}<path removed>`,
+    );
+  }
+  return out.replace(/[\r\n]+/g, ' ').trim();
 }
 
-function manifestLine(key: string, value: string | number | boolean | null | undefined): string {
+function manifestLine(
+  key: string,
+  value: string | number | boolean | null | undefined,
+  options?: { preserveSlashSelection?: boolean },
+): string {
   if (value === undefined || value === null || value === '') return `# ${key}: (not recorded)`;
-  return `# ${key}: ${sanitizeManifestValue(String(value))}`;
+  return `# ${key}: ${sanitizeText(String(value), options)}`;
 }
 
 function slug(value: string): string {
@@ -171,10 +180,29 @@ export function buildAuditCsv(input: AuditExportInput): AuditExportFile {
             ? 'incomplete'
             : 'partial';
 
+  // Mirror `statusOfResult`: check both provenance inputs and any object still
+  // referenced by a row's members (handles legacy files with partial objectIds).
   const inputStates = result.provenance.objectIds.map((objectId) =>
     inputStatus(result, objectId, objects.find((candidate) => candidate.id === objectId)),
   );
-  const resultStatus = inputStates.every((state) => state === 'unchanged') ? 'ready' : 'stale';
+  const extraMemberObjectIds = new Set<string>();
+  for (const row of result.rows) {
+    for (const objectId of row.members.keys()) {
+      if (!result.provenance.objectIds.includes(objectId)) extraMemberObjectIds.add(objectId);
+    }
+  }
+  const extraMemberStates = [...extraMemberObjectIds].map((objectId) =>
+    inputStatus(result, objectId, objects.find((candidate) => candidate.id === objectId)),
+  );
+  const resultStatus =
+    inputStates.every((state) => state === 'unchanged') &&
+    extraMemberStates.every((state) => state === 'unchanged')
+      ? 'ready'
+      : 'stale';
+
+  const isPerProviderEngine =
+    engine === 'molstar-native' || result.provenance.algorithm === 'molstar-nci' || providerCap !== undefined;
+  const effectiveCutoffLineValue = cutoffEffective ?? (isPerProviderEngine ? undefined : cutoffRequested);
 
   const manifest: string[] = [
     `# format: ${AUDIT_EXPORT_FORMAT}`,
@@ -191,7 +219,7 @@ export function buildAuditCsv(input: AuditExportInput): AuditExportFile {
     manifestLine('cutoff_requested_A', cutoffRequested),
     // Only an engine with one effective cutoff gets this line; a per-provider
     // engine records the cap and its semantics instead.
-    manifestLine('cutoff_effective_A', cutoffEffective ?? (providerCap === undefined ? cutoffRequested : undefined)),
+    manifestLine('cutoff_effective_A', effectiveCutoffLineValue),
     manifestLine('cutoff_provider_cap_A', providerCap),
     manifestLine('cutoff_semantics', parameterText(parameters, 'cutoffSemantics')),
     manifestLine('distance_semantics', parameterText(parameters, 'distanceSemantics')),
@@ -225,7 +253,11 @@ export function buildAuditCsv(input: AuditExportInput): AuditExportFile {
   const selections = result.provenance.inputSelections ?? [];
   if (selections.length === 0) manifest.push('# selection: (not recorded)');
   for (const selection of selections) {
-    manifest.push(manifestLine(`selection.${selection.role}.expression`, selection.expression));
+    manifest.push(
+      manifestLine(`selection.${selection.role}.expression`, selection.expression, {
+        preserveSlashSelection: true,
+      }),
+    );
     const objectIds = Object.keys(selection.atoms).sort();
     const total = objectIds.reduce((sum, objectId) => sum + (selection.atoms[objectId]?.length ?? 0), 0);
     manifest.push(manifestLine(`selection.${selection.role}.atoms`, total));
@@ -261,7 +293,10 @@ export function buildAuditCsv(input: AuditExportInput): AuditExportFile {
   const header = [...displayHeaders, ...machineHeaders].map(csvEscape).join(',');
 
   const lines = result.rows.map((row, index) => {
-    const cells: (string | number | undefined)[] = result.columns.map((column) => row.values[column.key]);
+    const cells: (string | number | undefined)[] = result.columns.map((column) => {
+      const raw = row.values[column.key];
+      return typeof raw === 'string' && column.key === 'object' ? sanitizeText(raw) : raw;
+    });
     const ends = row.identity?.ends ?? [];
     cells.push(
       result.id,
@@ -270,7 +305,11 @@ export function buildAuditCsv(input: AuditExportInput): AuditExportFile {
       ...(hasIncompleteReasons ? [(row.identity?.incomplete ?? []).join('; ')] : []),
       ...roles.flatMap((role) => {
         const end = ends.find((candidate) => candidate.role === role);
-        return END_FIELDS.map((field) => (end ? field.pick(end) : ''));
+        return END_FIELDS.map((field) => {
+          if (!end) return '';
+          const value = field.pick(end);
+          return field.column === 'object_name' ? sanitizeText(value) : value;
+        });
       }),
       ...machineKeys.map((key) => row.identity?.machine[key]),
       ...missingKeys.map((key) => row.identity?.missing?.[key] ?? ''),

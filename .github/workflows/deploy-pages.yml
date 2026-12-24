@@ -6,93 +6,24 @@ on:
     types: [completed]
   pull_request_target:
     branches: [main]
-    types: [closed, reopened]
+    types: [opened, synchronize, closed, reopened]
   workflow_dispatch:
   schedule:
     - cron: '23 */6 * * *'
 
 permissions: {}
-
 concurrency:
   group: pages-reconcile
   cancel-in-progress: false
 
 jobs:
-  plan:
+  publish:
+    # Only trusted default-branch code runs with publishing permissions.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-    steps:
-      - id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Reconcile the entire site, not just the triggering PR. This also
-          # recovers from GitHub concurrency replacing a pending workflow.
-          gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" | jq -s 'add // []' > pulls.json
-          gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" > main.json
-          MAIN_SHA=$(jq -er '.workflow_runs[0].head_sha' main.json)
-          jq -n --arg sha "$MAIN_SHA" '[{name:"main",sha:$sha,pr:0}]' > plan.json
-          while IFS=$'\t' read -r number sha; do
-            [ -n "$number" ] || continue
-            # Only same-repository PRs are eligible for same-origin previews.
-            runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$sha&status=success&per_page=100")
-            if jq -e --arg sha "$sha" --arg repo "$REPO" --argjson n "$number" '
-              any(.workflow_runs[]; .head_sha == $sha and .head_repository.full_name == $repo and any(.pull_requests[]?; .number == $n))
-            ' <<< "$runs" >/dev/null; then
-              jq --arg sha "$sha" --argjson n "$number" '. + [{name:("pr"+($n|tostring)),sha:$sha,pr:$n}]' plan.json > next.json
-              mv next.json plan.json
-            fi
-          done < <(jq -r --arg repo "$REPO" '.[] | select(.head.repo.full_name == $repo) | [.number,.head.sha] | @tsv' pulls.json)
-          echo "matrix=$(jq -c '{include:.}' plan.json)" >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ matrix.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '22'
-      - run: npm ci
-      - name: Build static site
-        env:
-          SITE: ${{ matrix.name }}
-          REPO_NAME: ${{ github.event.repository.name }}
-        run: |
-          BASE="/$REPO_NAME/"
-          if [ "$SITE" != main ]; then BASE="$BASE$SITE/"; fi
-          npx --no-install vite build --base="$BASE"
-          test -f dist/index.html
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: demo-${{ matrix.name }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 1
-
-  publish:
-    needs: [plan, build]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
+      contents: write
       actions: read
       pull-requests: write
       pages: write
@@ -101,51 +32,61 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          pattern: demo-*
-          path: bundles
-      - name: Assemble current site
+          ref: main
+          path: trusted
+          persist-credentials: false
+      # gh-pages is the persistent last-published snapshot, not executable code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: gh-pages
+          path: snapshot
+      - name: Reconcile successful CI bundles
+        id: assemble
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PLAN: ${{ needs.plan.outputs.matrix }}
         run: |
-          set -euo pipefail
-          mkdir site
-          cp -a bundles/demo-main/. site/
-          touch site/.nojekyll
-          gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" | jq -s 'add // []' > live.json
-          while IFS=$'\t' read -r name sha number; do
-            [[ "$name" =~ ^pr[1-9][0-9]*$ ]] || exit 1
-            if jq -e --arg sha "$sha" --arg repo "$REPO" --argjson n "$number" 'any(.[]; .number == $n and .head.sha == $sha and .head.repo.full_name == $repo)' live.json >/dev/null; then
-              mkdir "site/$name"
-              cp -a "bundles/demo-$name/." "site/$name/"
-            fi
-          done < <(jq -r '.include[] | select(.pr != 0) | [.name,.sha,.pr] | @tsv' <<< "$PLAN")
-          # Never execute downloaded PR artifacts in this privileged job.
-          test -z "$(find site -type l -print -quit)"
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+          python3 trusted/.github/scripts/reconcile_pages.py snapshot site
+          git -C snapshot add -A
+          if git -C snapshot diff --cached --quiet && [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        if: steps.assemble.outputs.changed == 'true'
         with:
           path: site
       - id: deploy
-        uses: actions/deploy-pages@v4
-      - name: Update preview links
+        if: steps.assemble.outputs.changed == 'true'
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+      - name: Persist the successfully published snapshot
+        if: steps.assemble.outputs.changed == 'true'
+        run: |
+          if ! git -C snapshot diff --cached --quiet; then
+            git -C snapshot -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Reconcile static Pages snapshot"
+            git -C snapshot push origin HEAD:gh-pages
+          fi
+      - name: Update preview links and revision status
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PLAN: ${{ needs.plan.outputs.matrix }}
-          URL: ${{ steps.deploy.outputs.page_url }}
+          SITE_URL: https://2333sky.github.io/MolStudio
         run: |
           set -euo pipefail
-          while IFS=$'\t' read -r name sha number; do
-            [ -d "site/$name" ] || continue
-            body=$(printf '<!-- molstudio-preview -->\nPreview: %s/%s/\n\nCI-approved source: `%s`' "${URL%/}" "$name" "$sha")
+          while IFS=$'\t' read -r slot status sha requested; do
+            [[ "$slot" =~ ^pr[1-9][0-9]*$ ]] || continue
+            number=${slot#pr}
+            if [ "$status" = pending ]; then
+              body=$(printf '<!-- molstudio-preview -->\nPreview pending successful CI.\n\nRequested head: `%s`' "$requested")
+            else
+              body=$(printf '<!-- molstudio-preview -->\nPreview: %s/%s/\n\nStatus: **%s** · tested merge SHA: `%s` · requested head: `%s`' "$SITE_URL" "$slot" "$status" "$sha" "$requested")
+            fi
             id=$(gh api --paginate "repos/$REPO/issues/$number/comments?per_page=100" | jq -rs '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- molstudio-preview -->")))] | first | .id // empty')
             if [ -n "$id" ]; then
               gh api --method PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
             else
               gh api --method POST "repos/$REPO/issues/$number/comments" -f body="$body" >/dev/null
             fi
-          done < <(jq -r '.include[] | select(.pr != 0) | [.name,.sha,.pr] | @tsv' <<< "$PLAN")
+          done < <(jq -r 'to_entries[] | select(.key != "main") | [.key,.value.status,(.value.sha // "unverified"),.value.requested_head] | @tsv' snapshot/deployment.json)

@@ -19,6 +19,15 @@ export type CommandSource = 'gui' | 'cli' | 'script' | 'recipe' | 'agent';
 export type CommandStatus = 'ok' | 'noop' | 'error' | 'cancelled';
 export type Compatibility = 'exact' | 'approximate' | 'extension' | 'unsupported' | 'unverified';
 export type MousePreset = 'modern' | 'pymol';
+export type FocusInteractionType =
+  | 'hydrogen-bonds'
+  | 'hydrophobic'
+  | 'halogen-bonds'
+  | 'ionic'
+  | 'metal-coordination'
+  | 'cation-pi'
+  | 'pi-stacking'
+  | 'weak-hydrogen-bonds';
 export type DrawerTab = 'console' | 'results' | 'script';
 export type MeasurementKind = 'distance' | 'angle' | 'dihedral';
 export type SelectMode = 'replace' | 'add' | 'subtract' | 'toggle';
@@ -284,6 +293,7 @@ export interface InteractionProfile {
   autoExpandDrawerOnCliUse: boolean;
   showGhostCommandEcho: boolean;
   enableXRayMeasurePeek: boolean;
+  focusInteractionTypes: FocusInteractionType[];
 }
 
 export interface LightingSettings {

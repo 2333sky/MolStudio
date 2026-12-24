@@ -1,4 +1,5 @@
 import { AtomSelection, addKeys, residueKeyOf } from '../domain/atoms';
+import { buildSpatialGrid, type SpatialGrid } from '../domain/spatialGrid';
 import type { DomainObject } from '../domain/state';
 
 export interface PocketOptions {
@@ -55,21 +56,30 @@ interface PointAtom {
   z: number;
 }
 
-/** Squared distance to the nearest point, plus that point (first one on a tie). */
-function nearestPoint(atom: PointAtom, points: PointAtom[]): { d2: number; point: PointAtom | null } {
+/**
+ * Nearest reference point within `cutoff` Å using Mol*'s `GridLookup3D`,
+ * preserving deterministic first-in-array tie-breaking.
+ */
+function nearestPointWithin(
+  atom: { x: number; y: number; z: number },
+  points: PointAtom[],
+  grid: SpatialGrid,
+  cutoff: number,
+): { d2: number; point: PointAtom | null } {
+  const limitSq = cutoff * cutoff + 1e-9;
+  const res = grid.find(atom.x, atom.y, atom.z, Math.sqrt(limitSq));
   let best = Infinity;
-  let bestPoint: PointAtom | null = null;
-  for (const p of points) {
-    const dx = atom.x - p.x;
-    const dy = atom.y - p.y;
-    const dz = atom.z - p.z;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 < best) {
+  let bestIdx = -1;
+  for (let k = 0; k < res.count; k++) {
+    const idx = res.indices[k]!;
+    const d2 = res.squaredDistances[k]!;
+    if (d2 > limitSq) continue;
+    if (d2 < best || (d2 === best && (bestIdx < 0 || idx < bestIdx))) {
       best = d2;
-      bestPoint = p;
+      bestIdx = idx;
     }
   }
-  return { d2: best, point: bestPoint };
+  return { d2: best, point: bestIdx >= 0 ? points[bestIdx]! : null };
 }
 
 /**
@@ -102,14 +112,11 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     }
   }
   if (refAtoms.length === 0) throw new Error('Pocket: reference selection is empty.');
-  let refPointAtoms = refAtoms;
-  if (options.heavyOnly) {
-    const heavy = refAtoms.filter((a) => !a.atom.isHydrogen);
-    if (heavy.length === 0) {
-      warnings.push('Reference selection contains no heavy atoms; using all reference atoms as reference.');
-    } else {
-      refPointAtoms = heavy;
-    }
+  const refAtomsByObject = new Map<string, { obj: DomainObject; atom: DomainObject['atoms'][number] }[]>();
+  for (const ref of refAtoms) {
+    const list = refAtomsByObject.get(ref.obj.id);
+    if (list) list.push(ref);
+    else refAtomsByObject.set(ref.obj.id, [ref]);
   }
   const toPoint = ({ obj, atom }: { obj: DomainObject; atom: DomainObject['atoms'][number] }): PointAtom => ({
     objectId: obj.id,
@@ -124,14 +131,23 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     scope === 'all-objects'
       ? candidateObjects
       : candidateObjects.filter((o) => (reference.get(o.id)?.size ?? 0) > 0);
-  const hasPolymer = searchedObjects.some((o) => o.atoms.some((a) => a.isPolymer));
-  const allRefPoints = refPointAtoms.map(toPoint);
-  const refPointsByObject = new Map<string, PointAtom[]>();
-  for (const ref of refPointAtoms) {
-    const list = refPointsByObject.get(ref.obj.id);
-    const point = toPoint(ref);
-    if (list) list.push(point);
-    else refPointsByObject.set(ref.obj.id, [point]);
+
+  let allRefPoints: PointAtom[] = [];
+  let allRefGrid: SpatialGrid | null = null;
+  let globalHasPolymer = false;
+  if (scope === 'all-objects') {
+    let refPointAtoms = refAtoms;
+    if (options.heavyOnly) {
+      const heavy = refAtoms.filter((a) => !a.atom.isHydrogen);
+      if (heavy.length === 0) {
+        warnings.push('Reference selection contains no heavy atoms; using all reference atoms as reference.');
+      } else {
+        refPointAtoms = heavy;
+      }
+    }
+    allRefPoints = refPointAtoms.map(toPoint);
+    allRefGrid = buildSpatialGrid(allRefPoints, Math.max(cutoff, 1));
+    globalHasPolymer = searchedObjects.some((o) => o.atoms.some((a) => a.isPolymer));
   }
 
   const matched: {
@@ -145,18 +161,54 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     // Reference atoms are only excluded inside their own object: a same-named
     // atom of another object is a different atom and stays eligible.
     const refKeysForObj = reference.get(obj.id);
-    const refPoints = scope === 'all-objects' ? allRefPoints : (refPointsByObject.get(obj.id) ?? []);
+    let refPoints: PointAtom[];
+    let refGrid: SpatialGrid;
+    let objHasPolymer: boolean;
+    if (scope === 'all-objects') {
+      refPoints = allRefPoints;
+      refGrid = allRefGrid!;
+      objHasPolymer = globalHasPolymer;
+    } else {
+      const objRefAtoms = refAtomsByObject.get(obj.id) ?? [];
+      if (objRefAtoms.length === 0) continue;
+      let objRefPointAtoms = objRefAtoms;
+      if (options.heavyOnly) {
+        const heavy = objRefAtoms.filter((a) => !a.atom.isHydrogen);
+        if (heavy.length === 0) {
+          warnings.push(
+            searchedObjects.length === 1
+              ? 'Reference selection contains no heavy atoms; using all reference atoms as reference.'
+              : `Reference selection in '${obj.name}' contains no heavy atoms; using all reference atoms in '${obj.name}' as reference.`,
+          );
+        } else {
+          objRefPointAtoms = heavy;
+        }
+      }
+      refPoints = objRefPointAtoms.map(toPoint);
+      refGrid = buildSpatialGrid(refPoints, Math.max(cutoff, 1));
+      objHasPolymer = obj.atoms.some((a) => a.isPolymer);
+      if (!objHasPolymer) {
+        warnings.push(
+          searchedObjects.length === 1
+            ? 'No polymer atoms found; using all non-reference atoms as the environment.'
+            : `No polymer atoms found in '${obj.name}'; using all non-reference atoms in '${obj.name}' as the environment.`,
+        );
+      }
+    }
+    if (refPoints.length === 0) continue;
     for (const atom of obj.atoms) {
       if (refKeysForObj?.has(atom.key)) continue;
-      if (hasPolymer && !atom.isPolymer) continue;
+      if (objHasPolymer && !atom.isPolymer) continue;
       if (options.heavyOnly && atom.isHydrogen) continue;
-      const { d2, point } = nearestPoint(atom, refPoints);
-      if (point && d2 <= cutoff * cutoff + 1e-9) {
+      const { d2, point } = nearestPointWithin(atom, refPoints, refGrid, cutoff);
+      if (point) {
         matched.push({ obj, atom, distance: Math.sqrt(d2), refObjectId: point.objectId, refKey: point.key });
       }
     }
   }
-  if (!hasPolymer) warnings.push('No polymer atoms found; using all non-reference atoms as the environment.');
+  if (scope === 'all-objects' && !globalHasPolymer) {
+    warnings.push('No polymer atoms found; using all non-reference atoms as the environment.');
+  }
   if (scope === 'all-objects' && searchedObjects.length > 1) {
     warnings.push(
       `Environment searched across ${searchedObjects.length} objects in a shared coordinate frame; this assumes the structures are superimposed.`,

@@ -31,9 +31,19 @@ export const INTERACTION_TYPE_SHORT: Readonly<Record<string, string>> = {
   'Weak Hydrogen Bond': 'Weak H-bond',
 };
 
+/** Geometric screen candidate labels mapped to their base category colors. */
+const CANDIDATE_CATEGORY_COLORS: Readonly<Record<string, string>> = {
+  'H-bond candidate': INTERACTION_TYPE_COLORS['Hydrogen Bond']!,
+  'Salt bridge candidate': INTERACTION_TYPE_COLORS['Ionic Interaction']!,
+  'Hydrophobic candidate': INTERACTION_TYPE_COLORS['Hydrophobic Contact']!,
+  'H-bond': INTERACTION_TYPE_COLORS['Hydrogen Bond']!,
+  'Salt bridge': INTERACTION_TYPE_COLORS['Ionic Interaction']!,
+  Hydrophobic: INTERACTION_TYPE_COLORS['Hydrophobic Contact']!,
+};
+
 /** Mol*'s fallback for an unknown interaction type. */
 export const INTERACTION_FALLBACK_COLOR = '#cccccc';
 
 export function interactionColor(category: string | undefined, fallback = INTERACTION_FALLBACK_COLOR): string {
-  return (category && INTERACTION_TYPE_COLORS[category]) || fallback;
+  return (category && (INTERACTION_TYPE_COLORS[category] || CANDIDATE_CATEGORY_COLORS[category])) || fallback;
 }
