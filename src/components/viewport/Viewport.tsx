@@ -166,6 +166,22 @@ export function Viewport() {
       <div id="molstudio-viewport" ref={containerRef} className="ms-viewport__canvas" />
 
       <div className="ms-viewport__top">
+        {activeTool === 'pick' ? (
+          <div className="ms-pick-strip" data-testid="pick-strip">
+            <span className="ms-mode-strip__dot" aria-hidden="true" />
+            <span role="status" className="ms-mode-strip__title">Pick mode · selection only</span>
+            <button
+              type="button"
+              className="ms-hud__btn ms-hud__btn--close"
+              aria-label="Exit Pick mode"
+              title="Exit Pick mode (Esc)"
+              data-testid="pick-close"
+              onClick={exitPickMode}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        ) : null}
         {activeTool === 'measure' ? (
           <div className="ms-measure-strip" role="status" aria-live="polite" data-testid="measure-strip">
             <div className="ms-measure-strip__row">

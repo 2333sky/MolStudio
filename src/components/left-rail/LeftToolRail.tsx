@@ -116,13 +116,8 @@ export function LeftToolRail() {
     if (tool.action === 'tool') {
       const active = activeTool === tool.id;
       if (active) {
-        // Pick mode outlives its pinned builder panel when an outside click
-        // dismisses the panel (§4.2). Clicking Pick again reopens the closed
-        // panel; only a second click exits Pick mode.
-        if (tool.id === 'pick' && toolPanel !== 'pick') {
-          studioApi.openToolPanel('pick');
-          return;
-        }
+        // The active Pick button is always an exit toggle, even if the
+        // first canvas click already dismissed its granularity panel.
         if (tool.id === 'measure' && measurePicks.length > 0) studioApi.cancelMeasure();
         studioApi.setActiveTool(null);
         if (toolPanel === tool.id) studioApi.openToolPanel(null);

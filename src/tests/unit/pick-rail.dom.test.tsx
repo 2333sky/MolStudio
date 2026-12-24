@@ -8,8 +8,8 @@ import { Viewport } from '@/components/viewport/Viewport';
 /**
  * Pick surface contract: the panel is only the granularity switch, the rail
  * button encodes the current granularity as a glyph (no words), and the
- * viewport keeps its chrome minimal — no pick-mode strip, no drag hint, and a
- * matched pair of icon-only view controls.
+ * viewport shows an explicit exit while Pick is active and keeps its chrome
+ * minimal otherwise.
  *
  * The store is mocked so the components render against a fixed view state
  * without booting a StudioSession or Mol*.
@@ -111,6 +111,15 @@ describe('pick panel', () => {
     expect(dialog.querySelectorAll('[data-pick-mode]')).toHaveLength(0);
   });
 
+  it('exits Pick when its explicit panel close button is clicked', () => {
+    mocks.state.activeTool = 'pick';
+    mocks.state.toolPanel = 'pick';
+    render(<PickPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close Pick panel' }));
+    expect(mocks.api.setActiveTool).toHaveBeenCalledWith(null);
+    expect(mocks.api.openToolPanel).toHaveBeenCalledWith(null);
+  });
+
   it('marks the current granularity and switches it through the studio api', () => {
     render(<PickPanel />);
     const group = screen.getByRole('group', { name: 'Pick granularity' });
@@ -125,6 +134,15 @@ describe('pick panel', () => {
 });
 
 describe('left rail pick glyph', () => {
+  it('exits Pick with one click even when its panel was dismissed', () => {
+    mocks.state.activeTool = 'pick';
+    mocks.state.toolPanel = null;
+    render(<LeftToolRail />);
+    fireEvent.click(screen.getByRole('button', { name: /^Pick \(Residue\)/ }));
+    expect(mocks.api.setActiveTool).toHaveBeenCalledWith(null);
+    expect(mocks.api.openToolPanel).not.toHaveBeenCalledWith('pick');
+  });
+
   it('encodes the current granularity on the Pick button without any words', () => {
     mocks.state.pickGranularity = 'atom';
     const { rerender } = render(<LeftToolRail />);
@@ -166,12 +184,14 @@ describe('left rail pick glyph', () => {
 });
 
 describe('viewport chrome', () => {
-  it('shows neither the pick-mode strip nor the drag / pan / zoom hint', () => {
+  it('keeps a visible exit for Pick even after the panel closes', () => {
     mocks.state.activeTool = 'pick';
+    mocks.state.toolPanel = null;
     const { container } = render(<Viewport />);
 
-    expect(screen.queryByText(/Pick mode/)).toBeNull();
-    expect(container.querySelector('.ms-mode-strip')).toBeNull();
+    expect(screen.getByTestId('pick-strip')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit Pick mode' }));
+    expect(mocks.api.setActiveTool).toHaveBeenCalledWith(null);
     expect(screen.queryByText(/Drag to rotate/)).toBeNull();
     expect(container.querySelector('.ms-viewport__hint')).toBeNull();
   });
