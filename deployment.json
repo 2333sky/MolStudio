@@ -1,0 +1,18 @@
+{
+  "main": {
+    "head": "aefe1bd5ae57ab7dbc03fee7590d427784661586",
+    "requested_head": "aefe1bd5ae57ab7dbc03fee7590d427784661586",
+    "requested_sha": "aefe1bd5ae57ab7dbc03fee7590d427784661586",
+    "run_id": 51499100090,
+    "sha": "aefe1bd5ae57ab7dbc03fee7590d427784661586",
+    "status": "current"
+  },
+  "pr18": {
+    "head": null,
+    "requested_head": "d1cac0f816e17aeb0d030ac0ead491ba638a0b1b",
+    "requested_sha": "44ac884f19dea292728cac039d254cc06fc7d7cf",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
+  }
+}
