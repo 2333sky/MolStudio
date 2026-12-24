@@ -212,6 +212,6 @@ CI 状态以实际 workflow 运行记录为准；如需强制禁止红灯合并�
 - 同仓库 PR：`https://2333sky.github.io/MolStudio/pr<number>/`，PR 评论自动给出链接与实际已测试 SHA。
 - CI 对 PR 的 GitHub 合并测试提交构建带相应 base 的静态产物；所有 CI job 成功后才允许部署。主站只允许当前 main push 的绿色产物更新。
 - 新提交 CI 中或失败时保留上次成功的预览与主站，而非删除或回滚；`deployment.json` 显示 current / last-good / pending / legacy-unverified。旧站点若没有可验证 CI 记录，明确标注 legacy-unverified。
-- PR 关闭或合并后，预览目录自动移除；重新打开后按 CI 状态恢复。发布任务串行重整全站，每 6 小时补偿一次遗漏事件，也可手动触发。
+- PR 关闭或合并后，预览目录自动移除；重新打开后按 CI 状态恢复。只读 Preview Lifecycle 工作流通知发布任务（避免启用公开仓库的 pull_request_target）；发布任务串行重整全站，每 6 小时补偿一次遗漏事件，也可手动触发。
 - 构建仅发生在非特权 CI 中，发布任务不会执行下载的 PR 代码。只允许同仓库 PR（预览共享主站 origin，不能给不受信任的贡献者写权限）。产物保留 30 天；已发布内容缓存在 gh-pages，不因产物过期而消失。
 - 首次启用：Settings → Pages → Build and deployment → Source 选择 **GitHub Actions**，保留现有 gh-pages 分支作为上次成功发布的静态快照。必须允许 github-pages 环境从 main 发布。切换后手动运行 Deploy Demo (GitHub Pages) 进行核验。
