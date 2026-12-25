@@ -22,5 +22,13 @@
     "run_id": 51526985049,
     "sha": "553b8939ef8a539b301cd77d608a981733d08581",
     "status": "current"
+  },
+  "pr21": {
+    "head": "f93c6a6fc8b1e7005f764527b2d5efe9c6a6d992",
+    "requested_head": "f93c6a6fc8b1e7005f764527b2d5efe9c6a6d992",
+    "requested_sha": "ab8e45a471c5f6c6372d2481f29dc0f68e9bcdaa",
+    "run_id": 51706977183,
+    "sha": "ab8e45a471c5f6c6372d2481f29dc0f68e9bcdaa",
+    "status": "current"
   }
 }
