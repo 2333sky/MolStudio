@@ -9,10 +9,10 @@
   },
   "pr21": {
     "head": "646590e1aa83d9848ade6a986d5a4b350211a315",
-    "requested_head": "646590e1aa83d9848ade6a986d5a4b350211a315",
-    "requested_sha": "5e2287f15dc7372b4a256bd4f532e2bdad726e24",
+    "requested_head": "6350fb0074c94cbadf5409aaf780106d77629d76",
+    "requested_sha": "74dd188da328864d2c4ee9a3f87d1cd024bf63ad",
     "run_id": 51715445361,
     "sha": "5e2287f15dc7372b4a256bd4f532e2bdad726e24",
-    "status": "current"
+    "status": "last-good"
   }
 }
