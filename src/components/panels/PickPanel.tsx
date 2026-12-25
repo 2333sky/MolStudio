@@ -29,7 +29,10 @@ export function PickPanel() {
               aria-pressed={granularity === id}
               data-pick-granularity={id}
               onClick={() =>
-                void safeCall(() => studioApi.setPickGranularity(id), 'Set pick granularity')
+                void safeCall(() => {
+                  studioApi.setPickGranularity(id);
+                  studioApi.openToolPanel(null);
+                }, 'Set pick granularity')
               }
             >
               <Icon size={14} strokeWidth={1.5} className="ms-seg__glyph" aria-hidden="true" />

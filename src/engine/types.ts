@@ -89,6 +89,8 @@ export interface ViewerProjectionOverlay {
 
 export interface ViewerProjection {
   objects: ViewerProjectionObject[];
+  /** Exact persistent domain selection; optional for headless/legacy projections. */
+  selection?: ReadonlyMap<string, ReadonlySet<string>>;
   overlays: ViewerProjectionOverlay[];
   measurements: ViewerMeasurement[];
   background: string;

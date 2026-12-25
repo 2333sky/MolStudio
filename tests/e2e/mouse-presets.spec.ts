@@ -209,7 +209,9 @@ async function blankPoint(page: Page): Promise<{ x: number; y: number }> {
  * much cheaper than clicking a grid and is used to check that the next click
  * after a navigation drag still reaches Mol*.
  */
-async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }> {
+async function findAtomPointByHit(
+  page: Page, excludeResidue?: string,
+): Promise<{ x: number; y: number; objectId: string; residueKey: string }> {
   const box = await viewportBox(page);
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
@@ -222,10 +224,12 @@ async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }>
     .sort((a, b) => b.distance - a.distance)
     .map(({ point }) => point);
   const found = await page.evaluate(
-    async ({ candidates, origin }) => {
+    async ({ candidates, origin, excluded }) => {
       const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
       const viewer = (mod.session as any).viewer;
       if (!viewer || typeof viewer.identifyHit !== 'function') return null;
+      const canvas = viewer.plugin.canvas3dContext.canvas;
+      const rect = canvas.getBoundingClientRect();
       for (const point of candidates) {
         if (document.elementFromPoint(point.x, point.y)?.tagName !== 'CANVAS') continue;
         const hitAt = (dx: number, dy: number) => viewer.identifyHit(
@@ -234,17 +238,57 @@ async function findAtomPointByHit(page: Page): Promise<{ x: number; y: number }>
         // Avoid silhouette/bond boundaries where a neighbouring pixel or
         // delayed frame can resolve to a different representation.
         const hit = hitAt(0, 0);
-        if (hit && [[-1, 0], [1, 0], [0, -1], [0, 1]].every(([dx, dy]) => {
+        if (!hit) continue;
+        const residueOf = (h: any) => viewer.records.get(h.objectId)?.atoms.find((a: any) => a.key === h.key)?.residueKey;
+        const residueKey = residueOf(hit);
+        if (!residueKey || `${hit.objectId}:${residueKey}` === excluded) continue;
+        // Use an element hit for this one-residue test. A peptide bond can
+        // legitimately focus both endpoint residues in Mol*; its adapter
+        // mapping is covered by the separate bond regression.
+        const picked = viewer.plugin.canvas3d.identify([point.x - rect.left, point.y - rect.top]);
+        if (viewer.plugin.canvas3d.getLoci(picked?.id)?.loci?.kind !== 'element-loci') continue;
+        if ([[-1, 0], [1, 0], [0, -1], [0, 1]].every(([dx, dy]) => {
           const neighbor = hitAt(dx!, dy!);
-          return neighbor && neighbor.objectId === hit.objectId;
-        })) return point;
+          return neighbor && neighbor.objectId === hit.objectId && residueOf(neighbor) === residueKey;
+        })) return { ...point, objectId: hit.objectId as string, residueKey: residueKey as string };
       }
       return null;
     },
-    { candidates: points, origin: { x: box.x, y: box.y } },
+    { candidates: points, origin: { x: box.x, y: box.y }, excluded: excludeResidue },
   );
   if (!found) throw new Error('Could not find a pickable atom point at least 80px from the viewport centre');
   return found;
+}
+
+/** Check both the domain residue and native focus, not just camera motion
+ * (a blank click resetting the camera can also move it). */
+async function selectedResidues(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const session = mod.session as any;
+    const residues = new Set<string>();
+    for (const [id, keys] of session.domain.currentSelection) {
+      for (const atom of session.viewer.records.get(id)?.atoms ?? []) {
+        if (keys.has(atom.key)) residues.add(`${id}:${atom.residueKey}`);
+      }
+    }
+    return [...residues].sort();
+  });
+}
+
+async function nativeFocusedResidues(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const viewer = (mod.session as any).viewer;
+    const loci = viewer.plugin?.managers.structure.focus.current?.loci;
+    const keys = loci && viewer.keysFromLoci(loci);
+    if (!keys) return [];
+    const residues = new Set<string>();
+    for (const atom of viewer.records.get(keys.objectId)?.atoms ?? []) {
+      if (keys.keys.has(atom.key)) residues.add(`${keys.objectId}:${atom.residueKey}`);
+    }
+    return [...residues].sort();
+  });
 }
 
 async function prepareStructure(page: Page): Promise<void> {
@@ -323,6 +367,143 @@ test('Modern preset selects the residue natively, focuses, clears on blank and a
   expect(await undoDepth(page)).toBe(depthBefore + 2);
 
   expect(pageErrors).toEqual([]);
+});
+
+test('Pick atom marks exactly one native Mol* element, not its whole residue', async ({ page }) => {
+  test.setTimeout(180_000);
+  await prepareStructure(page);
+  // Use atom-resolved sticks: cartoon geometry can represent whole residues.
+  await runScript(page, ['hide everything', 'show sticks, resn MK1', 'zoom resn MK1, 8']);
+  await waitForCameraIdle(page);
+  const rail = page.locator('[data-rail-tool="pick"]');
+  const nativeCount = () => page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    return (mod.session as any).viewer?.plugin?.managers?.structure?.selection?.stats?.elementCount ?? -1;
+  });
+
+  await rail.click();
+  await page.locator('[data-pick-granularity="atom"]').click();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('pick');
+  const point = await findAtomPointByHit(page);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(1);
+  await expect.poll(nativeCount).toBe(1);
+
+  // The same displayed atom in residue mode expands in the domain, and the
+  // native mark must contain exactly the same number of elements.
+  await rail.click();
+  await page.locator('[data-pick-granularity="residue"]').click();
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBeGreaterThan(1);
+  const residueAtoms = (await getState(page)).selection.atomCount;
+  await expect.poll(nativeCount).toBe(residueAtoms);
+  await runCommand(page, 'deselect');
+  await expect.poll(nativeCount).toBe(0);
+});
+
+test('Cartoon atom selection has a non-pickable native sphere that tracks selection and visibility', async ({ page }) => {
+  test.setTimeout(180_000);
+  await prepareStructure(page);
+  await runScript(page, ['hide everything', 'show cartoon, polymer', 'zoom polymer, 8']);
+  await waitForCameraIdle(page);
+  const markerState = () => page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const viewer = (mod.session as any).viewer;
+    const markers: { key: string; xyz: number[] }[] = [];
+    let pickable = false;
+    let valid = true;
+    for (const [id, node] of viewer.annotationNodes) {
+      if (!id.startsWith('atom-selection:')) continue;
+      const repr = viewer.plugin.state.data.cells.get(node.refs[0])?.obj?.data;
+      const shape = repr?.sourceData?.data;
+      if (!shape || shape.geometry.kind !== 'spheres' || !repr.repr) {
+        valid = false;
+        continue;
+      }
+      pickable ||= repr.repr.state.pickable;
+      for (const marker of shape.sourceData) {
+        markers.push({ key: marker.label, xyz: [marker.x, marker.y, marker.z] });
+      }
+    }
+    // The sphere is at the original picked atom, not a residue centroid.
+    const selected = viewer.plugin.managers.structure.selection.stats.elementCount;
+    let coordinatesMatch = true;
+    for (const marker of markers) {
+      const record = [...viewer.records.values()].find((r: any) => r.posByKey.has(marker.key)) as any;
+      const pos = record?.posByKey.get(marker.key);
+      coordinatesMatch &&= Boolean(pos && marker.xyz.every((v, i) => Math.abs(v - [pos.x, pos.y, pos.z][i]) < 1e-5));
+    }
+    return { count: markers.length, selected, pickable, valid, coordinatesMatch };
+  });
+
+  await page.locator('[data-rail-tool="pick"]').click();
+  await page.locator('[data-pick-granularity="atom"]').click();
+  const point = await findAtomPointByHit(page);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(1);
+  await expect.poll(markerState).toEqual({ count: 1, selected: 1, pickable: false, valid: true, coordinatesMatch: true });
+
+  // A real atom representation already shows the native selection; no extra
+  // sphere is needed. Hiding it restores only the cartoon marker.
+  await runCommand(page, 'show spheres, sele');
+  await expect.poll(async () => (await markerState()).count).toBe(0);
+  await runCommand(page, 'hide spheres, sele');
+  await expect.poll(async () => (await markerState()).count).toBe(1);
+  await runCommand(page, 'hide cartoon, polymer');
+  await expect.poll(async () => (await markerState()).count).toBe(0);
+  await runCommand(page, 'show cartoon, polymer');
+  await expect.poll(async () => (await markerState()).count).toBe(1);
+  await runCommand(page, 'deselect');
+  await expect.poll(async () => (await markerState()).count).toBe(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(markerState).toEqual({ count: 1, selected: 1, pickable: false, valid: true, coordinatesMatch: true });
+});
+
+test('Pick exit restores Modern native camera and structure focus after the panel auto-dismisses', async ({ page }) => {
+  test.setTimeout(180_000);
+  await prepareStructure(page);
+  const rail = page.locator('[data-rail-tool="pick"]');
+  const hasNativeFocus = () => page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    return Boolean((mod.session as any).viewer?.plugin?.managers?.structure?.focus?.current);
+  });
+
+  await rail.click();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('pick');
+  const before = await waitForCameraIdle(page);
+  const atom = await findAtomPointByHit(page);
+  await page.mouse.click(atom.x, atom.y);
+  await expect.poll(async () => (await getState(page)).selection.atomCount).toBeGreaterThan(0);
+  await expect.poll(async () => (await getState(page)).toolPanel).toBeNull();
+  await expect(page.getByTestId('pick-strip')).toBeVisible();
+  expect(cameraDelta(await waitForCameraIdle(page), before)).toBeLessThan(0.05);
+  expect(await hasNativeFocus()).toBe(false);
+
+  // Reopen the granularity panel while staying in Pick. Choosing an option
+  // closes only the panel, not the selection mode.
+  await rail.click();
+  await expect.poll(async () => (await getState(page)).toolPanel).toBe('pick');
+  await page.locator('[data-pick-granularity="chain"]').click();
+  await expect.poll(async () => (await getState(page)).toolPanel).toBeNull();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('pick');
+  await expect(page.getByTestId('pick-strip')).toContainText('Chain');
+  // Explicitly exit; the very next canvas click must focus natively.
+  await page.getByTestId('pick-close').click();
+  await expect.poll(async () => (await getState(page)).activeTool).toBeNull();
+  await expect(page.getByTestId('pick-strip')).toHaveCount(0);
+  await page.mouse.click(atom.x, atom.y);
+  await expect.poll(hasNativeFocus, { timeout: CAMERA_CHANGE_TIMEOUT }).toBe(true);
+  await expect.poll(async () => cameraDelta(await cameraSnapshot(page), before), { timeout: CAMERA_CHANGE_TIMEOUT }).toBeGreaterThan(0.5);
+
+  // Escape closes the settings panel first, then exits the active tool.
+  await waitForCameraIdle(page);
+  await rail.click();
+  await expect.poll(async () => (await getState(page)).toolPanel).toBe('pick');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await getState(page)).toolPanel).toBeNull();
+  await expect.poll(async () => (await getState(page)).activeTool).toBe('pick');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await getState(page)).activeTool).toBeNull();
 });
 
 test('PyMOL preset toggles (sele) per click, rolls back a 250 ms second click, and clears (sele) on blank clicks', async ({
@@ -468,6 +649,9 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+  const middleResidue = [`${atomAfterMiddlePan.objectId}:${atomAfterMiddlePan.residueKey}`];
+  await expect.poll(() => selectedResidues(page)).toEqual(middleResidue);
+  await expect.poll(() => nativeFocusedResidues(page)).toEqual(middleResidue);
 
   // Shift+left drag pans and must not trigger a Shift+click selection or rotate.
   const beforeShiftPan = after;
@@ -485,9 +669,9 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
   // The Shift+drag pan must not alter the (sele) left by the previous click.
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
 
-  // The first click after a Shift+left pan must not be swallowed by Mol*'s
-  // InputObserver staying in the drag state.
-  const atomAfterShiftPan = await findAtomPointByHit(page);
+  // The first click after a Shift+left pan must reach the native InputObserver
+  // and focus/select the exact same residue. A camera reset is not a focus.
+  const atomAfterShiftPan = await findAtomPointByHit(page, middleResidue[0]);
   const beforeShiftPanClick = after;
   await page.mouse.click(atomAfterShiftPan.x, atomAfterShiftPan.y);
   await expect
@@ -495,6 +679,25 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .toBeGreaterThan(0.5);
   after = await waitForCameraIdle(page);
   await expect.poll(async () => (await getState(page)).selection.residueCount).toBe(1);
+  const shiftResidue = [`${atomAfterShiftPan.objectId}:${atomAfterShiftPan.residueKey}`];
+  await expect.poll(() => selectedResidues(page)).toEqual(shiftResidue);
+  await expect.poll(() => nativeFocusedResidues(page)).toEqual(shiftResidue);
+
+  // A drag that travels away and comes back to its start is still a drag.
+  // The previous interception hid the movement from InputObserver, leaving
+  // only down/up at the same position, which can look like a Shift+click.
+  const beforeLoop = await undoDepth(page);
+  const loopPoint = await findAtomPointByHit(page, shiftResidue[0]);
+  await page.mouse.move(loopPoint.x, loopPoint.y);
+  await page.keyboard.down('Shift');
+  await page.mouse.down();
+  await page.mouse.move(loopPoint.x + 30, loopPoint.y + 15, { steps: 5 });
+  await page.mouse.move(loopPoint.x, loopPoint.y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  after = await waitForCameraIdle(page);
+  expect(await undoDepth(page)).toBe(beforeLoop);
+  expect(await selectedResidues(page)).toEqual(shiftResidue);
 
   // Wheel zoom changes the camera distance.
   before = after;
@@ -551,6 +754,7 @@ test('shared navigation: left drag rotates, middle and Shift+left drag pan, whee
     .poll(async () => (await getState(page)).selection.atomCount, { timeout: CAMERA_CHANGE_TIMEOUT })
     .toBeGreaterThan(0);
   expect(await undoDepth(page)).toBe(undoBeforePyMolPanClick + 1);
+  await expect.poll(() => selectedResidues(page)).toEqual([`${atomAfterPyMolPan.objectId}:${atomAfterPyMolPan.residueKey}`]);
 
   expect(pageErrors).toEqual([]);
 });

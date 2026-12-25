@@ -28,6 +28,7 @@
 
 /* ---------- Shared floating card ---------- */
 .ms-measure-strip,
+.ms-pick-strip,
 .ms-busy,
 .ms-vp-btn,
 .ms-peek-chip,
@@ -68,6 +69,14 @@
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   font-weight: var(--ms-fw-medium);
+}
+
+.ms-pick-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--ms-space-2);
+  max-width: 100%;
+  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-1) var(--ms-space-3);
 }
 
 /* Measure strip: same card, one row of controls plus the picked-atom list. */

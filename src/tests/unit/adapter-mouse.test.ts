@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Bond } from 'molstar/lib/mol-model/structure.js';
 import { OrderedSet } from 'molstar/lib/mol-data/int.js';
 import { PluginBehaviors } from 'molstar/lib/mol-plugin/behavior.js';
 import { Binding } from 'molstar/lib/mol-util/binding.js';
@@ -155,7 +156,7 @@ describe('MolstarAdapter interaction mapping', () => {
     (adapter as any).callbacks = makeCallbacks({ onClick: (info: any) => clicked.push(info) });
     (adapter as any).hitFromLoci = () => undefined;
 
-    const current = { loci: { kind: 'every-loci' } };
+    const current = { loci: { kind: 'empty-loci' } };
     (adapter as any).handleMolstarClick({
       page: [10, 20],
       button: primary,
@@ -187,12 +188,31 @@ describe('MolstarAdapter interaction mapping', () => {
     expect(calls.selects).toHaveLength(0);
   });
 
+  it('marks exact domain loci without applying Mol* default residue granularity again', () => {
+    const { adapter, plugin } = makeAdapterFixture();
+    const key = 'A:1:GLY:CA';
+    const structure = {};
+    addRecord(adapter, 'obj', [atom(key, '1', 0, 0, 0)], { structure });
+    const loci = {
+      kind: 'element-loci',
+      structure,
+      elements: [{ unit: {}, indices: OrderedSet.ofSortedArray([0]) }],
+    };
+    (adapter as any).lociForStructure = () => loci;
+    const selected: { entry: any; applyGranularity: boolean }[] = [];
+    plugin.managers.interactivity.lociSelects.select = (entry: any, applyGranularity = true) => {
+      selected.push({ entry, applyGranularity });
+    };
+    adapter.setSelection(new Map([['obj', new Set([key])]]));
+    expect(selected).toEqual([{ entry: { loci }, applyGranularity: false }]);
+  });
+
   it('does not run Modern highlight for PyMOL, tool intent, modifier keys, or non-primary buttons', () => {
     const { adapter, calls } = makeAdapterFixture();
     const clicked: any[] = [];
     (adapter as any).callbacks = makeCallbacks({ onClick: (info: any) => clicked.push(info) });
     (adapter as any).hitFromLoci = () => undefined;
-    const current = { loci: { kind: 'every-loci' } };
+    const current = { loci: { kind: 'empty-loci' } };
     const base = { page: [10, 20], modifiers: {}, current };
 
     adapter.setMousePreset('pymol');
@@ -271,11 +291,54 @@ describe('MolstarAdapter interaction mapping', () => {
     expect((adapter as any).identifyHit(130, 90, 50, 60)).toBeUndefined();
   });
 
-  it('pans the camera in screen space by the drag delta', () => {
-    const { adapter, camera } = makeAdapterFixture();
-    (adapter as any).panCamera(20, 10);
-    expect(camera.state.position).toEqual([-2, 1, 10]);
-    expect(camera.state.target).toEqual([-2, 1, 0]);
-    expect(camera.setCalls[camera.setCalls.length - 1].durationMs).toBe(0);
+  it('normalizes native bond loci and resolves the closest visible endpoint', () => {
+    const { adapter } = makeAdapterFixture();
+    const unit = { id: 1 };
+    const keys = ['A:1:GLY:CA', 'A:2:ALA:N'];
+    const structure = { unitMap: new Map([[unit.id, unit]]) };
+    addRecord(adapter, 'obj', [atom(keys[0], '1', 10, 0, 0), atom(keys[1], '2', 20, 0, 0)], {
+      atomsByUnit: new Map([[unit, keys]]),
+    });
+    (adapter as any).projectPoint = (x: number, y: number) => ({ x, y, depth: 0 });
+    const loci = Bond.Loci(structure as any, [
+      Bond.Location(structure as any, unit as any, 0 as any, structure as any, unit as any, 1 as any),
+    ]);
+    const clicked: any[] = [];
+    (adapter as any).callbacks = makeCallbacks({ onClick: (info: any) => clicked.push(info) });
+    // Fixture canvas offset is 20 CSS pixels, so pageX=-1 resolves to x=19.
+    (adapter as any).handleMolstarClick({
+      page: [-1, -20], button: primary, modifiers: {}, current: { loci },
+    });
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0].hit.key).toBe(keys[1]);
+  });
+
+  it('does not turn an unsupported nonempty native locus into a deselecting blank click', () => {
+    const { adapter } = makeAdapterFixture();
+    const clicked: any[] = [];
+    (adapter as any).callbacks = makeCallbacks({ onClick: (info: any) => clicked.push(info) });
+    const event = { page: [10, 20], button: primary, modifiers: {} };
+    (adapter as any).handleMolstarClick({ ...event, current: { loci: { kind: 'every-loci' } } });
+    expect(clicked).toHaveLength(0);
+    (adapter as any).handleMolstarClick({ ...event, current: { loci: { kind: 'empty-loci' } } });
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0].hit).toBeUndefined();
+  });
+
+  it('uses the native auxiliary click only for PyMOL centring', () => {
+    const { adapter } = makeAdapterFixture();
+    const centered: string[][] = [];
+    const clicked: any[] = [];
+    (adapter as any).callbacks = makeCallbacks({ onClick: (info: any) => clicked.push(info) });
+    (adapter as any).hitFromLoci = () => ({ objectId: 'obj', key: 'A:1:GLY:CA' });
+    (adapter as any).centerCameraOnAtom = (id: string, key: string) => centered.push([id, key]);
+    const event = { page: [10, 20], button: auxiliary, modifiers: {}, current: { loci: { kind: 'empty-loci' } } };
+    (adapter as any).handleMolstarClick(event);
+    expect(centered).toHaveLength(0);
+    adapter.setMousePreset('pymol');
+    (adapter as any).handleMolstarClick(event);
+    expect(centered).toEqual([['obj', 'A:1:GLY:CA']]);
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0].button).toBe(1);
   });
 });

@@ -680,6 +680,7 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
   }
   return {
     objects,
+    selection: cloneSelection(domain.currentSelection),
     overlays,
     measurements,
     background: domain.lighting.background,

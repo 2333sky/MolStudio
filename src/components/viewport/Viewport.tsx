@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { studioApi, useStudio } from '@/stores/studioStore';
+import { PICK_GRANULARITY_LABEL } from '@/app/toolCatalog';
 import {
   DEFAULT_FOCUS_INTERACTION_TYPES,
   FOCUS_INTERACTION_DETAIL,
@@ -77,6 +78,7 @@ export function Viewport() {
   const busy = useStudio((state) => state.busy);
   const activeTool = useStudio((state) => state.activeTool);
   const toolPanel = useStudio((state) => state.toolPanel);
+  const pickGranularity = useStudio((state) => state.pickGranularity);
   const measureKind = useStudio((state) => state.measureKind);
   const measurePicks = useStudio((state) => state.measurePicks);
   const snap = useStudio((state) => state.snap);
@@ -123,7 +125,9 @@ export function Viewport() {
     if (toolPanel === 'pick') studioApi.openToolPanel(null);
   };
 
-  useEscapeLayer(activeTool === 'pick', exitPickMode);
+  // The settings panel has its own Escape layer. Close that first without
+  // changing the active tool; the next Escape exits Pick.
+  useEscapeLayer(activeTool === 'pick' && toolPanel !== 'pick', exitPickMode);
   useEscapeLayer(activeTool === 'measure' && measurePicks.length > 0, () => studioApi.cancelMeasure());
   useEscapeLayer(activeTool === 'measure' && measurePicks.length === 0, () => {
     studioApi.cancelMeasure();
@@ -166,6 +170,22 @@ export function Viewport() {
       <div id="molstudio-viewport" ref={containerRef} className="ms-viewport__canvas" />
 
       <div className="ms-viewport__top">
+        {activeTool === 'pick' ? (
+          <div className="ms-pick-strip" data-testid="pick-strip">
+            <span className="ms-mode-strip__dot" aria-hidden="true" />
+            <span role="status" className="ms-mode-strip__title">Pick · {PICK_GRANULARITY_LABEL[pickGranularity]} · selection only</span>
+            <button
+              type="button"
+              className="ms-hud__btn ms-hud__btn--close"
+              aria-label="Exit Pick mode"
+              title="Exit Pick mode (Esc)"
+              data-testid="pick-close"
+              onClick={exitPickMode}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        ) : null}
         {activeTool === 'measure' ? (
           <div className="ms-measure-strip" role="status" aria-live="polite" data-testid="measure-strip">
             <div className="ms-measure-strip__row">
