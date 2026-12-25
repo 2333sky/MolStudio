@@ -48,8 +48,10 @@ export function provenanceRows(
   return rows;
 }
 
+import { safeCsvCell } from '../tools/csv';
+
 function csvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  return safeCsvCell(value);
 }
 
 function slug(value: string): string {

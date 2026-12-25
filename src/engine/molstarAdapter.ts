@@ -753,14 +753,13 @@ export class MolstarAdapter implements ViewerPort {
     const rect = container.getBoundingClientRect();
     const cssX = ev.clientX - rect.left;
     const cssY = ev.clientY - rect.top;
-    // Tool modes (pick/measure) must report the atom actually under the
-    // cursor: Mol*'s own GPU pick resolves exactly the rendered atom, while the
-    // screen-space fallback ignores occlusion and can land on a hidden atom
-    // behind the one the user points at.
-    const hit =
-      this.pointerIntent === 'tool'
-        ? this.identifyHit(ev.clientX, ev.clientY, cssX, cssY)
-        : this.pickAtomAt(cssX, cssY);
+    // Use Mol*'s GPU pick (`canvas3d.identify`) whenever the 3D canvas is live:
+    // it is O(1), respects 3D occlusion, and avoids O(N) CPU projection on every
+    // pointermove. Fall back to screen-space picking only in headless/mock tests.
+    const hasGpuPick = typeof this.plugin?.canvas3d?.identify === 'function';
+    const hit = hasGpuPick
+      ? this.identifyHit(ev.clientX, ev.clientY, cssX, cssY)
+      : this.pickAtomAt(cssX, cssY);
     return {
       cssX,
       cssY,
@@ -907,6 +906,19 @@ export class MolstarAdapter implements ViewerPort {
     this.addListener(container, 'pointerup', onPointerUp, true);
     this.addListener(container, 'pointerleave', onPointerLeave);
     this.addListener(container, 'contextmenu', onContextMenu);
+    const canvas = container.querySelector('canvas');
+    if (canvas) {
+      this.addListener(canvas, 'webglcontextlost', (raw) => {
+        raw.preventDefault();
+      });
+      this.addListener(canvas, 'webglcontextrestored', () => {
+        try {
+          this.plugin?.canvas3d?.requestDraw();
+        } catch {
+          // ignore
+        }
+      });
+    }
   }
 
   /** Centroid of the picked atom's residue, or the atom itself when it has none. */
@@ -2234,7 +2246,17 @@ export class MolstarAdapter implements ViewerPort {
     this.flushPendingCamera();
   }
 
-  private projectPoint(x: number, y: number, z: number): { x: number; y: number; depth: number } | undefined {
+  private getProjectionFrame():
+    | {
+        cam: any;
+        vp: { x: number; y: number; width: number; height: number };
+        sx: number;
+        sy: number;
+        offsetX: number;
+        offsetY: number;
+        canvasHeight: number;
+      }
+    | undefined {
     const plugin = this.plugin;
     const container = this.container;
     const camera = plugin?.canvas3d?.camera;
@@ -2242,22 +2264,43 @@ export class MolstarAdapter implements ViewerPort {
     const canvas = container.querySelector('canvas') as HTMLCanvasElement | null;
     if (!canvas) return undefined;
     const cam: any = camera;
-    const out: any = [0, 0, 0, 0];
-    try {
-      cam.project(out, [x, y, z]);
-    } catch {
-      return undefined;
-    }
-    if (!out || out[3] <= 0) return undefined;
     const vp = cam.viewport as { x: number; y: number; width: number; height: number };
     if (!vp || vp.width <= 0 || vp.height <= 0) return undefined;
     const canvasRect = canvas.getBoundingClientRect();
     const containerRect = container.getBoundingClientRect();
-    const sx = canvasRect.width / vp.width;
-    const sy = canvasRect.height / vp.height;
-    const cssX = canvasRect.left - containerRect.left + (out[0] - vp.x) * sx;
-    const cssY = canvasRect.top - containerRect.top + canvasRect.height - (out[1] - vp.y) * sy;
+    return {
+      cam,
+      vp,
+      sx: canvasRect.width / vp.width,
+      sy: canvasRect.height / vp.height,
+      offsetX: canvasRect.left - containerRect.left,
+      offsetY: canvasRect.top - containerRect.top,
+      canvasHeight: canvasRect.height,
+    };
+  }
+
+  private projectPointWithFrame(
+    frame: NonNullable<ReturnType<MolstarAdapter['getProjectionFrame']>>,
+    x: number,
+    y: number,
+    z: number,
+  ): { x: number; y: number; depth: number } | undefined {
+    const out: any = [0, 0, 0, 0];
+    try {
+      frame.cam.project(out, [x, y, z]);
+    } catch {
+      return undefined;
+    }
+    if (!out || out[3] <= 0) return undefined;
+    const cssX = frame.offsetX + (out[0] - frame.vp.x) * frame.sx;
+    const cssY = frame.offsetY + frame.canvasHeight - (out[1] - frame.vp.y) * frame.sy;
     return { x: cssX, y: cssY, depth: out[2] };
+  }
+
+  private projectPoint(x: number, y: number, z: number): { x: number; y: number; depth: number } | undefined {
+    const frame = this.getProjectionFrame();
+    if (!frame) return undefined;
+    return this.projectPointWithFrame(frame, x, y, z);
   }
 
   private visibleKeySet(objectId: string): Set<string> | undefined {
@@ -2278,6 +2321,7 @@ export class MolstarAdapter implements ViewerPort {
     maxDistance: number,
     predicate?: (atom: AtomRecord) => boolean,
   ): ViewerFoundAtom | undefined {
+    const frame = this.getProjectionFrame();
     let best: { hit: ViewerAtomHit; atom: AtomRecord; distance: number; depth: number } | undefined;
     for (const record of this.records.values()) {
       if (this.objectVisible.get(record.objectId) === false) continue;
@@ -2288,7 +2332,9 @@ export class MolstarAdapter implements ViewerPort {
       for (const atom of record.atoms) {
         if (predicate && !predicate(atom)) continue;
         if (visible && !visible.has(stripDuplicateSuffix(atom.key))) continue;
-        const proj = this.projectPoint(atom.x, atom.y, atom.z);
+        const proj = frame
+          ? this.projectPointWithFrame(frame, atom.x, atom.y, atom.z)
+          : this.projectPoint(atom.x, atom.y, atom.z);
         if (!proj) continue;
         const dist = Math.hypot(proj.x - cssX, proj.y - cssY);
         if (dist > maxDistance) continue;
@@ -3013,6 +3059,8 @@ export class MolstarAdapter implements ViewerPort {
     clearInteractionTypes('focus');
   }
 
+  private readonly focusInteractionsCache = new WeakMap<object, RawInteractionsGraph>();
+
   /**
    * Contacts the native focus representation draws for `target`: every contact
    * with at least one atom in the focused selection, in either direction.
@@ -3023,21 +3071,25 @@ export class MolstarAdapter implements ViewerPort {
   ): Promise<FocusContact[]> {
     const record = this.records.get(target.objectId);
     if (!record || target.keys.size === 0) return [];
-    const interactions = await plugin.runTask(
-      Task.create('molstudio-focus-interactions', (runtime) =>
-        computeInteractions(
-          { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
-          record.structure,
-          focusInteractionProps(record.structure),
+    let interactions = this.focusInteractionsCache.get(record.structure);
+    if (!interactions) {
+      interactions = (await plugin.runTask(
+        Task.create('molstudio-focus-interactions', (runtime) =>
+          computeInteractions(
+            { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
+            record.structure,
+            focusInteractionProps(record.structure),
+          ),
         ),
-      ),
-    );
+      )) as RawInteractionsGraph;
+      this.focusInteractionsCache.set(record.structure, interactions);
+    }
     const units: Unit[] = (record.structure as any)?.units ?? [];
     return collectFocusInteractions(
       units,
       record.atomsByUnit,
       record.posByKey,
-      interactions as RawInteractionsGraph,
+      interactions,
       target.keys,
     );
   }

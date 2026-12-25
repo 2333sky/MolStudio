@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Header } from '@/components/header/Header';
 import { LeftToolRail } from '@/components/left-rail/LeftToolRail';
 import { SequenceBar } from '@/components/sequence/SequenceBar';
@@ -10,6 +10,7 @@ import { CommandBar } from '@/components/command/CommandBar';
 import { CommandPalette } from '@/components/palette/CommandPalette';
 import { CaptureDialog } from '@/components/capture/CaptureDialog';
 import { Toasts } from '@/components/toasts/Toasts';
+import { Modal } from '@/components/common/Modal';
 import { useUiStore } from '@/app/uiStore';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import './App.css';
@@ -27,6 +28,17 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
+const SHORTCUTS: ReadonlyArray<{ keys: string; description: string }> = [
+  { keys: 'Cmd/Ctrl + K', description: 'Open command palette' },
+  { keys: 'Cmd/Ctrl + Z', description: 'Undo last action' },
+  { keys: 'Cmd/Ctrl + Shift + Z / Y', description: 'Redo action' },
+  { keys: 'Cmd/Ctrl + S', description: 'Export / save project JSON' },
+  { keys: 'S', description: 'Toggle Pick selection tool' },
+  { keys: '/', description: 'Focus PyMOL> command bar' },
+  { keys: '?', description: 'Show / hide keyboard shortcuts' },
+  { keys: 'Escape', description: 'Close active menu, modal, or tool' },
+];
+
 /**
  * App shell (docs/plan-v0.4.md §3.1):
  *   Header
@@ -37,6 +49,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
  *   │           └ Objects & Overlays panel (right)
  */
 export function App() {
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
   // Responsive rule (§16.1): on narrow viewports collapse the right panel
   // first so it never crowds out the viewport. Re-expanding manually is
   // always allowed; the listener only reacts to crossing the breakpoint.
@@ -51,19 +65,63 @@ export function App() {
     return () => query.removeEventListener('change', onChange);
   }, []);
 
-  // Global shortcuts (§16.6): Cmd/Ctrl+K opens the palette anywhere; "S"
-  // toggles Pick mode when focus is not in a text field.
+  // Warn before leaving when there are unsaved changes in the current project.
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (useStudio.getState().project.dirty) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // Global shortcuts (§16.6): Cmd/Ctrl+K palette, Cmd/Ctrl+Z/Shift+Z undo/redo,
+  // Cmd/Ctrl+S save project, "S" Pick toggle, "/" focus CLI, "?" shortcuts help.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+      const mod = event.metaKey || event.ctrlKey;
+      const keyLower = event.key.toLowerCase();
+
+      if (mod && !event.altKey && keyLower === 'k') {
         event.preventDefault();
         useUiStore.getState().setPaletteOpen(true);
         return;
       }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key.toLowerCase() !== 's') return;
+      if (mod && !event.altKey && keyLower === 's') {
+        event.preventDefault();
+        void studioApi.saveProject();
+        return;
+      }
+      if (mod && !event.altKey && !isTypingTarget(event.target)) {
+        if (keyLower === 'z' && !event.shiftKey) {
+          event.preventDefault();
+          void studioApi.undo();
+          return;
+        }
+        if ((keyLower === 'z' && event.shiftKey) || keyLower === 'y') {
+          event.preventDefault();
+          void studioApi.redo();
+          return;
+        }
+      }
+      if (mod || event.altKey) return;
       const ui = useUiStore.getState();
       if (ui.paletteOpen || ui.captureOpen || isTypingTarget(event.target)) return;
+
+      if (event.key === '/') {
+        event.preventDefault();
+        const input = document.querySelector<HTMLInputElement>('[data-testid="command-input"]');
+        input?.focus();
+        return;
+      }
+      if (event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+      if (keyLower !== 's') return;
       const state = useStudio.getState();
       if (state.activeTool === 'pick') {
         studioApi.setActiveTool(null);
@@ -99,6 +157,23 @@ export function App() {
       <CommandPalette />
       <CaptureDialog />
       <Toasts />
+      {shortcutsOpen && (
+        <Modal
+          onClose={() => setShortcutsOpen(false)}
+          title="Keyboard shortcuts"
+        >
+          <table className="ms-shortcuts-table" data-testid="shortcuts-modal" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+            <tbody>
+              {SHORTCUTS.map((item) => (
+                <tr key={item.keys} style={{ borderBottom: '1px solid var(--ms-border, #e2e8f0)' }}>
+                  <td style={{ padding: '6px 8px', fontFamily: 'monospace', fontWeight: 600 }}>{item.keys}</td>
+                  <td style={{ padding: '6px 8px', color: 'var(--ms-text-muted, #475569)' }}>{item.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Modal>
+      )}
     </div>
   );
 }

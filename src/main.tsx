@@ -7,6 +7,7 @@ import { useTmolStore } from './tmol/store';
 import { scoreInBackground } from './tmol/background';
 import type { StudioBridge } from './sdk';
 import { App } from '@/app/App';
+import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { installEscapeStack } from '@/app/escapeStack';
 import { registerBuiltinRailExtensions } from '@/app/builtinRailExtensions';
 import './styles/index.css';
@@ -30,7 +31,11 @@ function bootstrap() {
   // itself has no import-time side effects.
   registerBuiltinRailExtensions();
   const root = createRoot(container);
-  root.render(<App />);
+  root.render(
+    <ErrorBoundary onExportEmergency={() => void session.saveProject()}>
+      <App />
+    </ErrorBoundary>,
+  );
   if (embedded) {
     const bridge: StudioBridge = {
       execute: line => session.executeCommand(line),

@@ -37,6 +37,7 @@ import { buildColorMenu } from '@/components/common/colorMenuTree';
 import { Popover } from '@/components/common/Popover';
 import { RepGlyph } from '@/components/common/RepGlyph';
 import { ResultsSection } from '@/components/results/ResultsSection';
+import { buildActionFindModifyNodes } from './actionMenuTree';
 
 type LetterKind = 'A' | 'S' | 'H' | 'L' | 'C';
 
@@ -729,8 +730,28 @@ function RowPopoverContent({
   const isObject = row.kind === 'object' && row.target.kind === 'object';
   const objectTarget = row.target.kind === 'object' ? row.target : null;
   const objectView = objectTarget ? objects.find((o) => o.id === objectTarget.objectId) : undefined;
-  const polarExpr = isObject ? (expression ? `${expression} and organic` : null) : labelTarget;
-  const canFindPolar = isObject ? Boolean(objectView?.hasLigand && polarExpr) : Boolean(expression);
+  const selectionTargetName = row.kind === 'named-selection' ? quoteName(row.label) : null;
+  const findModifyNodes = expression
+    ? buildActionFindModifyNodes({
+        expression,
+        selectionTargetName,
+        isObject,
+        hasLigand: Boolean(objectView?.hasLigand),
+        runCommand: (cmd) => {
+          void runCommandFromUi(cmd, 'gui');
+        },
+        onAddHydrogens: objectTarget
+          ? () => {
+              void safeCall(() => studioApi.addHydrogens(objectTarget.objectId));
+            }
+          : undefined,
+        onRemoveHydrogens: objectTarget
+          ? () => {
+              void safeCall(() => studioApi.removeHydrogens(objectTarget.objectId));
+            }
+          : undefined,
+      })
+    : [];
   return (
     <div className='ms-menu'>
       <div className='ms-menu__heading'>Actions for {display}</div>
@@ -753,6 +774,17 @@ function RowPopoverContent({
           if (expression) void runCommandFromUi(`center ${expression}`, 'gui');
         }}
       />
+      <MenuButton
+        icon={<Crosshair size={16} />}
+        label='Orient'
+        detail='orient'
+        disabled={!expression}
+        title={expression ? `orient ${expression}` : 'No command expression for this row'}
+        onClick={() => {
+          onClose();
+          if (expression) void runCommandFromUi(`orient ${expression}`, 'gui');
+        }}
+      />
       {isObject && expression && (
         <MenuButton
           icon={row.visible ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -764,25 +796,18 @@ function RowPopoverContent({
           }}
         />
       )}
-      <div className='ms-menu__heading'>Find</div>
-      <MenuButton
-        icon={<Search size={16} />}
-        label='Polar contacts'
-        detail='interactions'
-        disabled={!canFindPolar}
-        title={
-          canFindPolar
-            ? 'Find non-covalent interactions around the ligand / selection'
-            : isObject
-              ? 'This object has no ligand; select a ligand residue first'
-              : 'No command expression for this row'
-        }
-        onClick={() => {
-          onClose();
-          if (polarExpr) void runCommandFromUi(`interactions ${polarExpr}, 3.5`, 'gui');
-        }}
-      />
-      <div className='ms-menu__heading'>Modify</div>
+      {findModifyNodes.length > 0 && (
+        <>
+          <div className='ms-menu__divider' role='separator' />
+          <ColorCascadeMenu
+            nodes={findModifyNodes}
+            heading=''
+            currentColor={null}
+            onDone={onClose}
+          />
+        </>
+      )}
+      <div className='ms-menu__divider' role='separator' />
       {canRename && <RenameForm row={row} onDone={onClose} />}
       {objectTarget && (
         <MenuButton
@@ -795,26 +820,27 @@ function RowPopoverContent({
           }}
         />
       )}
-      {objectTarget && (
+      {!isObject && row.kind !== 'all' && expression && (
         <MenuButton
-          icon={<Atom size={16} />}
-          label='Remove hydrogens'
-          detail='h_remove'
+          icon={<Copy size={16} />}
+          label='Copy to object'
+          detail='create'
           onClick={() => {
             onClose();
-            void safeCall(() => studioApi.removeHydrogens(objectTarget.objectId));
+            const safeBase = row.label.replace(/[^A-Za-z0-9_.-]/g, '_') || 'selection';
+            void runCommandFromUi(`create ${safeBase}_obj, ${expression}`, 'gui');
           }}
         />
       )}
-      {objectTarget && (
+      {expression && (
         <MenuButton
           icon={<Atom size={16} />}
-          label='Add hydrogens'
-          detail='h_add'
-          title='Protonate at pH 7: amino-acid templates, water, and valence rules for ligands'
+          label='Save PDB'
+          detail='save'
           onClick={() => {
             onClose();
-            void safeCall(() => studioApi.addHydrogens(objectTarget.objectId));
+            const safeBase = row.label.replace(/[^A-Za-z0-9_.-]/g, '_') || 'structure';
+            void runCommandFromUi(`save ${safeBase}.pdb, ${expression}`, 'gui');
           }}
         />
       )}

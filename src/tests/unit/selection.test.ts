@@ -268,7 +268,7 @@ describe('selection parsing and evaluation semantics', () => {
   });
 
   it('rejects unsupported PyMOL tokens explicitly with position', () => {
-    const cases = ['bymolecule resi 1', 'byring 1', 'gap 5', 'index 1', 'p.prop 1', 'p.stick', '%foo', 'polymer.protein', 'polymer.nucleic'];
+    const cases = ['byring 1', 'gap 5', 'index 1', 'p.prop 1', 'p.stick', '%foo', 'polymer.protein', 'polymer.nucleic'];
     for (const source of cases) {
       let caught: unknown;
       try {
@@ -373,7 +373,7 @@ describe('selection parsing and evaluation semantics', () => {
     ))).toBe(0);
     // Invalid expression propagates SelectionError.
     expect(() => resolveTargetSelection(
-      { kind: 'expression', expression: 'bymolecule resi 1' },
+      { kind: 'expression', expression: 'byring 1' },
       state,
     )).toThrowError(SelectionError);
   });

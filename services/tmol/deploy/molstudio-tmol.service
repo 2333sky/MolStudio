@@ -29,6 +29,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
+MemoryHigh=12G
+MemoryMax=16G
 
 [Install]
 WantedBy=multi-user.target

@@ -186,9 +186,10 @@ describe('MolstarAdapter native interactions', () => {
       name: 'on',
       params: { distanceMax: 3.5 },
     });
+    // Metal coordination stays capped at Mol*'s own 3.0 Å threshold rather than inflating to cutoff.
     expect(props.providers['metal-coordination']).toMatchObject({
       name: 'on',
-      params: { distanceMax: 4 },
+      params: { distanceMax: 3 },
     });
 
     // An unchanged projection must not rebuild anything.

@@ -362,6 +362,62 @@ export function fitPairsFromDomain(
   return { pointPairs, fit: fit.transform, rmsdBefore, rmsdAfter: fit.rmsd };
 }
 
+/**
+ * PyMOL-style iterative outlier rejection (default `cycles = 5, cutoff = 2.0`):
+ * on each cycle, reject pairs whose post-fit residual exceeds `cutoff * rmsd`,
+ * keeping at least 3 pairs so the rigid fit stays well-conditioned.
+ */
+export function fitPairsFromDomainIterative(
+  mobile: DomainObject,
+  reference: DomainObject,
+  pairs: DomainAtomPair[],
+  cycles = 5,
+  cutoff = 2.0,
+): {
+  activePairs: DomainAtomPair[];
+  rejectedCount: number;
+  fit: RigidTransform;
+  rmsdBefore: number;
+  rmsdAfter: number;
+} {
+  let active = pairs.slice();
+  const initial = fitPairsFromDomain(mobile, reference, active);
+  const rmsdBefore = initial.rmsdBefore;
+  let current = initial;
+  const maxCycles = Math.max(0, Math.floor(cycles));
+  const sigma = Number.isFinite(cutoff) && cutoff > 0 ? cutoff : 2.0;
+
+  for (let c = 0; c < maxCycles; c++) {
+    if (active.length <= 3) break;
+    const threshold = current.rmsdAfter * sigma;
+    if (threshold <= 1e-6) break;
+    const R = current.fit.rotation;
+    const t = current.fit.translation;
+    const kept: DomainAtomPair[] = [];
+    for (let i = 0; i < active.length; i++) {
+      const p = current.pointPairs[i]!;
+      const mx = p.mobile[0];
+      const my = p.mobile[1];
+      const mz = p.mobile[2];
+      const tx = R[0] * mx + R[1] * my + R[2] * mz + t[0];
+      const ty = R[3] * mx + R[4] * my + R[5] * mz + t[1];
+      const tz = R[6] * mx + R[7] * my + R[8] * mz + t[2];
+      const d = Math.hypot(tx - p.reference[0], ty - p.reference[1], tz - p.reference[2]);
+      if (d <= threshold) kept.push(active[i]!);
+    }
+    if (kept.length === active.length || kept.length < 3) break;
+    active = kept;
+    current = fitPairsFromDomain(mobile, reference, active);
+  }
+  return {
+    activePairs: active,
+    rejectedCount: pairs.length - active.length,
+    fit: current.fit,
+    rmsdBefore,
+    rmsdAfter: current.rmsdAfter,
+  };
+}
+
 export function matrixToArray(rotation: Mat3): number[] {
   return [...rotation];
 }

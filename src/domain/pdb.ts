@@ -305,9 +305,12 @@ export function parsePdbText(text: string): PdbPrecheck {
 
 /** Merge PDB-only ss/SEGID annotations onto RawAtoms extracted by Mol*. */
 export function mergePdbAnnotations(raw: RawAtom[], precheck: PdbPrecheck): RawAtom[] {
+  const hasPdbSs = precheck.ssByResidue.size > 0;
   return raw.map((atom) => ({
     ...atom,
-    ss: secondaryStructureLookup(precheck.ssByResidue, atom.chain, atom.resSeq, atom.insCode),
+    ss: hasPdbSs
+      ? secondaryStructureLookup(precheck.ssByResidue, atom.chain, atom.resSeq, atom.insCode)
+      : atom.ss || '',
     segi: precheck.segiBySerial.get(atom.id ?? 0) ?? '',
   }));
 }

@@ -1155,7 +1155,7 @@ describe('StudioSession core', () => {
       residueCount: 0,
       objectCount: 0,
     });
-    expect(() => session.getSelectionPreview('bymolecule resi 1')).toThrow(SelectionError);
+    expect(() => session.getSelectionPreview('byring 1')).toThrow(SelectionError);
     expect(session.getSelectionPreview('resn MK1')).toEqual({
       atomCount: 3,
       residueCount: 1,
