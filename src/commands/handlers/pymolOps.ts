@@ -6,6 +6,7 @@ import { downloadBlob } from '../../app/fileIo';
 import {
   addKeys,
   selectionSize,
+  type AtomBond,
   type AtomRecord,
   type AtomSelection,
 } from '../../domain/atoms';
@@ -31,7 +32,7 @@ import {
 } from '../../domain/rigid';
 import {
   fitPairsFromDomainIterative,
-  matchSequencePairs,
+  matchMultiChainSequencePairs,
   matrixToArray,
   type SuperposeMetadata,
 } from '../../domain/superpose';
@@ -42,18 +43,33 @@ import type { CommandHandler, CommandRunResult } from '../context';
 import { argText } from '../helpers';
 import { applyDefaultCartoon } from './system';
 
+const CHAIN_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz';
+
 function formatPdbCoord(v: number): string {
   const s = v.toFixed(3);
   return s.length > 8 ? s.slice(0, 8) : s.padStart(8);
 }
 
-/** Serialize an ordered list of AtomRecords into a valid PDB coordinate file. */
-export function serializeAtomsToPdb(atoms: ReadonlyArray<AtomRecord>): string {
+/**
+ * Serialize an ordered list of AtomRecords into a PDB coordinate file.
+ * When `bonds` is supplied, emits standard PDB `CONECT` records for non-polymer
+ * bonds, inter-residue bonds (disulfides / covalent ligands / metal coordination),
+ * and any explicit multiple/aromatic bonds so chemical topology survives export.
+ */
+export function serializeAtomsToPdb(
+  atoms: ReadonlyArray<AtomRecord>,
+  bonds?: ReadonlyArray<AtomBond>,
+): string {
   const lines: string[] = [];
+  const keyToSerial = new Map<string, number>();
+  const keyToAtom = new Map<string, AtomRecord>();
   let serial = 0;
   for (const atom of atoms) {
     serial++;
-    const serialStr = String(serial > 99999 ? serial % 100000 : serial).padStart(5);
+    const serialNum = serial > 99999 ? serial % 100000 : serial;
+    keyToSerial.set(atom.key, serialNum);
+    keyToAtom.set(atom.key, atom);
+    const serialStr = String(serialNum).padStart(5);
     const record = atom.isPolymer ? 'ATOM  ' : 'HETATM';
     const rawName = atom.name.trim();
     const name = rawName.length >= 4 ? rawName.slice(0, 4) : ` ${rawName.padEnd(3)}`;
@@ -72,8 +88,82 @@ export function serializeAtomsToPdb(atoms: ReadonlyArray<AtomRecord>): string {
         `${occ}${bfac}      ${segi}${elem}`,
     );
   }
+  if (bonds && bonds.length > 0) {
+    const conect = new Map<number, Set<number>>();
+    const addEdge = (u: number, v: number) => {
+      let set = conect.get(u);
+      if (!set) {
+        set = new Set();
+        conect.set(u, set);
+      }
+      set.add(v);
+    };
+    for (const bond of bonds) {
+      const sa = keyToSerial.get(bond.a);
+      const sb = keyToSerial.get(bond.b);
+      if (sa === undefined || sb === undefined || sa === sb) continue;
+      const aa = keyToAtom.get(bond.a)!;
+      const ab = keyToAtom.get(bond.b)!;
+      const isSpecial =
+        !aa.isPolymer ||
+        !ab.isPolymer ||
+        aa.residueKey !== ab.residueKey ||
+        Boolean(bond.aromatic) ||
+        (bond.order !== undefined && bond.order > 1);
+      if (!isSpecial) continue;
+      addEdge(sa, sb);
+      addEdge(sb, sa);
+    }
+    const sortedSerials = [...conect.keys()].sort((a, b) => a - b);
+    for (const s of sortedSerials) {
+      const partners = [...conect.get(s)!].sort((a, b) => a - b);
+      for (let i = 0; i < partners.length; i += 4) {
+        const chunk = partners.slice(i, i + 4).map((p) => String(p).padStart(5)).join('');
+        lines.push(`CONECT${String(s).padStart(5)}${chunk}`);
+      }
+    }
+  }
   lines.push('END');
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Preserve explicit bond topology (`order`, `aromatic`, metal/covalent-ligand
+ * bonds) from source object(s) onto a parsed target object so re-parsing PDB
+ * text never drops chemical bond metadata.
+ */
+function mergePreservedBonds(
+  parsedBonds: ReadonlyArray<AtomBond>,
+  sourceBonds: ReadonlyArray<AtomBond>,
+  validKeys: ReadonlyMap<string, AtomRecord>,
+): AtomBond[] {
+  const byPair = new Map<string, AtomBond>();
+  const keyOf = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  for (const bond of parsedBonds) {
+    if (!validKeys.has(bond.a) || !validKeys.has(bond.b) || bond.a === bond.b) continue;
+    const [lo, hi] = bond.a < bond.b ? [bond.a, bond.b] : [bond.b, bond.a];
+    byPair.set(`${lo}|${hi}`, { ...bond, a: lo, b: hi });
+  }
+  for (const bond of sourceBonds) {
+    if (!validKeys.has(bond.a) || !validKeys.has(bond.b) || bond.a === bond.b) continue;
+    const [lo, hi] = bond.a < bond.b ? [bond.a, bond.b] : [bond.b, bond.a];
+    const k = keyOf(lo, hi);
+    const existing = byPair.get(k);
+    if (existing) {
+      if (bond.aromatic && !existing.aromatic) existing.aromatic = true;
+      if (bond.order !== undefined && (existing.order === undefined || bond.order > existing.order)) {
+        existing.order = bond.order;
+      }
+    } else {
+      byPair.set(k, {
+        a: lo,
+        b: hi,
+        ...(bond.order !== undefined ? { order: bond.order } : {}),
+        ...(bond.aromatic ? { aromatic: true } : {}),
+      });
+    }
+  }
+  return [...byPair.values()];
 }
 
 function preserveObjectAnnotations(state: DomainState, obj: DomainObject): void {
@@ -112,29 +202,45 @@ function preserveObjectAnnotations(state: DomainState, obj: DomainObject): void 
   }
 }
 
-async function removeAtomsFromState(
+interface PreparedObjectRemoval {
+  index: number;
+  objectId: string;
+  objectName: string;
+  removedCount: number;
+  replacement: DomainObject | null;
+}
+
+/**
+ * Prepare all object updates for atom removal without mutating `ctx.state`.
+ * Preserves explicit bond orders & aromatic flags from each source object.
+ */
+async function prepareAtomRemovals(
   ctx: Parameters<CommandHandler>[0],
   selection: AtomSelection,
-): Promise<{ removedAtoms: number; removedObjects: string[]; updatedObjects: string[] }> {
+): Promise<PreparedObjectRemoval[]> {
   const state = ctx.state;
-  let removedAtoms = 0;
-  const removedObjects: string[] = [];
-  const updatedObjects: string[] = [];
+  const plan: PreparedObjectRemoval[] = [];
 
   for (let i = state.objects.length - 1; i >= 0; i--) {
     const obj = state.objects[i]!;
     const dropKeys = selection.get(obj.id);
     if (!dropKeys || dropKeys.size === 0) continue;
     const remaining = obj.atoms.filter((a) => !dropKeys.has(a.key));
-    const droppedHere = obj.atoms.length - remaining.length;
-    if (droppedHere === 0) continue;
-    removedAtoms += droppedHere;
+    const removedCount = obj.atoms.length - remaining.length;
+    if (removedCount === 0) continue;
     if (remaining.length === 0) {
-      removeObject(state, obj.id);
-      removedObjects.push(obj.name);
+      plan.push({
+        index: i,
+        objectId: obj.id,
+        objectName: obj.name,
+        removedCount,
+        replacement: null,
+      });
       continue;
     }
-    const pdbText = serializeAtomsToPdb(remaining);
+    const keptKeys = new Set(remaining.map((a) => a.key));
+    const survivingBonds = obj.bonds.filter((b) => keptKeys.has(b.a) && keptKeys.has(b.b));
+    const pdbText = serializeAtomsToPdb(remaining, survivingBonds);
     const parsed = await ctx.parseStructure({
       objectId: obj.id,
       name: obj.name,
@@ -143,15 +249,44 @@ async function removeAtomsFromState(
       sourceHash: hashText(pdbText),
       revision: obj.revision + 1,
     });
-    state.objects[i] = {
-      ...parsed.object,
-      sourceUrl: obj.sourceUrl,
-      // Coordinates are already baked into the rewritten PDB text.
-      superpose: undefined,
-    };
-    preserveObjectAnnotations(state, state.objects[i]!);
-    markStructureChanged(state, obj.id);
-    updatedObjects.push(obj.name);
+    const mergedBonds = mergePreservedBonds(parsed.object.bonds, survivingBonds, parsed.object.byKey);
+    plan.push({
+      index: i,
+      objectId: obj.id,
+      objectName: obj.name,
+      removedCount,
+      replacement: {
+        ...parsed.object,
+        bonds: mergedBonds,
+        sourceUrl: obj.sourceUrl,
+        superpose: undefined,
+      },
+    });
+  }
+  return plan;
+}
+
+function commitAtomRemovals(
+  state: DomainState,
+  plan: ReadonlyArray<PreparedObjectRemoval>,
+): { removedAtoms: number; removedObjects: string[]; updatedObjects: string[] } {
+  let removedAtoms = 0;
+  const removedObjects: string[] = [];
+  const updatedObjects: string[] = [];
+  for (const step of plan) {
+    removedAtoms += step.removedCount;
+    if (!step.replacement) {
+      removeObject(state, step.objectId);
+      removedObjects.push(step.objectName);
+    } else {
+      const idx = state.objects.findIndex((o) => o.id === step.objectId);
+      if (idx >= 0) {
+        state.objects[idx] = step.replacement;
+        preserveObjectAnnotations(state, step.replacement);
+        markStructureChanged(state, step.objectId);
+        updatedObjects.push(step.objectName);
+      }
+    }
   }
   return { removedAtoms, removedObjects, updatedObjects };
 }
@@ -165,10 +300,11 @@ export const removeHandler: CommandHandler = async (ctx, args): Promise<CommandR
   if (selectionSize(selection) === 0) {
     return { status: 'ok', message: `remove: 0 atoms matched '${expr}'.` };
   }
-  const { removedAtoms, removedObjects, updatedObjects } = await removeAtomsFromState(ctx, selection);
-  if (removedAtoms === 0) {
+  const plan = await prepareAtomRemovals(ctx, selection);
+  if (plan.length === 0) {
     return { status: 'ok', message: `remove: 0 atoms matched '${expr}'.` };
   }
+  const { removedAtoms, removedObjects, updatedObjects } = commitAtomRemovals(ctx.state, plan);
   ctx.markChanged();
   const details: string[] = [];
   if (updatedObjects.length) details.push(`updated ${updatedObjects.join(', ')}`);
@@ -179,6 +315,78 @@ export const removeHandler: CommandHandler = async (ctx, args): Promise<CommandR
   };
 };
 
+function nextFreeChain(used: Set<string>): string {
+  for (const ch of CHAIN_ALPHABET) {
+    if (!used.has(ch)) return ch;
+  }
+  return 'Z';
+}
+
+function collectSelectionWithBonds(
+  objects: ReadonlyArray<DomainObject>,
+  selection: AtomSelection,
+): { atoms: AtomRecord[]; bonds: AtomBond[]; warnings: string[] } {
+  const atoms: AtomRecord[] = [];
+  const bonds: AtomBond[] = [];
+  const warnings: string[] = [];
+  const usedChains = new Set<string>();
+
+  for (const obj of objects) {
+    const keys = selection.get(obj.id);
+    if (!keys || keys.size === 0) continue;
+    const objPicked = obj.atoms.filter((a) => keys.has(a.key));
+    if (objPicked.length === 0) continue;
+
+    // Remap chain IDs that collide with chains already contributed by an earlier object.
+    const chainRemap = new Map<string, string>();
+    const objChains = new Set(objPicked.map((a) => a.chain));
+    for (const ch of objChains) {
+      if (usedChains.has(ch)) {
+        const fresh = nextFreeChain(usedChains);
+        chainRemap.set(ch, fresh);
+        usedChains.add(fresh);
+        warnings.push(`Remapped chain '${ch || '(blank)'}' from ${obj.name} → '${fresh}' to avoid residue collision.`);
+      } else {
+        usedChains.add(ch);
+      }
+    }
+
+    const oldToNewKey = new Map<string, string>();
+    for (const atom of objPicked) {
+      const mappedChain = chainRemap.get(atom.chain) ?? atom.chain;
+      const newKey =
+        mappedChain === atom.chain
+          ? atom.key
+          : `${mappedChain}:${atom.resi}:${atom.resn}:${atom.name}${atom.altloc ? `:${atom.altloc}` : ''}`;
+      oldToNewKey.set(atom.key, newKey);
+      atoms.push(
+        mappedChain === atom.chain
+          ? atom
+          : {
+              ...atom,
+              chain: mappedChain,
+              key: newKey,
+              residueKey: `${mappedChain}|${atom.resi}`,
+            },
+      );
+    }
+
+    for (const bond of obj.bonds) {
+      const a = oldToNewKey.get(bond.a);
+      const b = oldToNewKey.get(bond.b);
+      if (a && b && a !== b) {
+        bonds.push({
+          a,
+          b,
+          ...(bond.order !== undefined ? { order: bond.order } : {}),
+          ...(bond.aromatic ? { aromatic: true } : {}),
+        });
+      }
+    }
+  }
+  return { atoms, bonds, warnings };
+}
+
 async function createObjectFromSelection(
   ctx: Parameters<CommandHandler>[0],
   rawName: string,
@@ -188,57 +396,62 @@ async function createObjectFromSelection(
   const name = rawName.trim();
   if (!name) throw new Error(`Usage: ${extractFromSource ? 'extract' : 'create'} <name>, <selection>`);
   const selection = evaluateSelectionText(expr, createSelectionEvalContext(ctx.state));
-  const picked: AtomRecord[] = [];
-  for (const obj of ctx.state.objects) {
-    const keys = selection.get(obj.id);
-    if (!keys || keys.size === 0) continue;
-    for (const atom of obj.atoms) {
-      if (keys.has(atom.key)) picked.push(atom);
-    }
-  }
+  const { atoms: picked, bonds: pickedBonds, warnings } = collectSelectionWithBonds(ctx.state.objects, selection);
   if (picked.length === 0) {
     throw new Error(`${extractFromSource ? 'extract' : 'create'}: selection '${expr}' matched 0 atoms.`);
   }
-  const pdbText = serializeAtomsToPdb(picked);
+
+  // Prepare phase: parse the new object AND (for extract) all updated source objects
+  // BEFORE mutating ctx.state, so any failure leaves state completely untouched.
+  const pdbText = serializeAtomsToPdb(picked, pickedBonds);
   const existing = new Set(ctx.state.objects.map((o) => o.id));
   const objectId = makeObjectId(name, existing);
-  const parsed = await ctx.parseStructure({
+  const parsedNew = await ctx.parseStructure({
     objectId,
     name,
     format: 'pdb',
     sourceText: pdbText,
     sourceHash: hashText(pdbText),
   });
-  ctx.state.objects.push(parsed.object);
-  ctx.state.objectVisible.set(parsed.object.id, true);
-  const addedCartoon = applyDefaultCartoon(ctx.state, parsed.object);
+  const newObject: DomainObject = {
+    ...parsedNew.object,
+    bonds: mergePreservedBonds(parsedNew.object.bonds, pickedBonds, parsedNew.object.byKey),
+  };
+
+  const removalPlan = extractFromSource ? await prepareAtomRemovals(ctx, selection) : [];
+
+  // Atomic commit phase: all parses succeeded; mutate state synchronously.
+  ctx.state.objects.push(newObject);
+  ctx.state.objectVisible.set(newObject.id, true);
+  const addedCartoon = applyDefaultCartoon(ctx.state, newObject);
   if (addedCartoon === 0) {
-    const mask = ensureMask(ctx.state, parsed.object.id);
-    for (const atom of parsed.object.atoms) mask.sticks.add(atom.key);
+    const mask = ensureMask(ctx.state, newObject.id);
+    for (const atom of newObject.atoms) mask.sticks.add(atom.key);
   }
-  if (extractFromSource) {
-    await removeAtomsFromState(ctx, selection);
+  if (extractFromSource && removalPlan.length > 0) {
+    commitAtomRemovals(ctx.state, removalPlan);
   }
   ctx.markChanged();
   return {
     status: 'ok',
-    message: `${extractFromSource ? 'Extracted' : 'Created'} object '${parsed.object.name}' (${parsed.object.atoms.length} atoms, ${parsed.object.residueCount} residues).`,
+    message: `${extractFromSource ? 'Extracted' : 'Created'} object '${newObject.name}' (${newObject.atoms.length} atoms, ${newObject.residueCount} residues).`,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
-/** `create <name>, <selection>` — copy selected atoms into a new object. */
+/** `create <name>, <selection>` — copy selected atoms (and explicit bonds) into a new object. */
 export const createHandler: CommandHandler = async (ctx, args) => {
   if (args.length !== 2) throw new Error('Usage: create <name>, <selection>');
   return createObjectFromSelection(ctx, argText(args[0]), argText(args[1]), false);
 };
 
-/** `extract <name>, <selection>` — move selected atoms into a new object. */
+/** `extract <name>, <selection>` — atomically move selected atoms into a new object. */
 export const extractHandler: CommandHandler = async (ctx, args) => {
   if (args.length !== 2) throw new Error('Usage: extract <name>, <selection>');
   return createObjectFromSelection(ctx, argText(args[0]), argText(args[1]), true);
 };
 
-/** `save <filename>[, <selection>]` — download selected atoms as a PDB file. */
+/** `save <filename>[, <selection>]` — download selected atoms as a PDB file with CONECT records. */
 export const saveHandler: CommandHandler = (ctx, args): CommandRunResult => {
   if (args.length < 1 || args.length > 2) throw new Error('Usage: save <filename.pdb>[, <selection>]');
   let filename = argText(args[0]).trim();
@@ -246,24 +459,18 @@ export const saveHandler: CommandHandler = (ctx, args): CommandRunResult => {
   if (!/\.(pdb|ent)$/i.test(filename)) filename = `${filename}.pdb`;
   const expr = args.length === 2 ? argText(args[1]).trim() : 'all';
   const selection = evaluateSelectionText(expr || 'all', createSelectionEvalContext(ctx.state));
-  const picked: AtomRecord[] = [];
-  for (const obj of ctx.state.objects) {
-    const keys = selection.get(obj.id);
-    if (!keys || keys.size === 0) continue;
-    for (const atom of obj.atoms) {
-      if (keys.has(atom.key)) picked.push(atom);
-    }
-  }
+  const { atoms: picked, bonds: pickedBonds, warnings } = collectSelectionWithBonds(ctx.state.objects, selection);
   if (picked.length === 0) {
     throw new Error(`save: selection '${expr || 'all'}' matched 0 atoms.`);
   }
-  const pdbText = serializeAtomsToPdb(picked);
+  const pdbText = serializeAtomsToPdb(picked, pickedBonds);
   if (typeof Blob !== 'undefined' && typeof document !== 'undefined') {
     downloadBlob(filename, new Blob([pdbText], { type: 'chemical/x-pdb;charset=utf-8' }));
   }
   return {
     status: 'ok',
-    message: `Saved ${picked.length} atoms to ${filename} (PDB, current coordinates).`,
+    message: `Saved ${picked.length} atoms to ${filename} (PDB with CONECT, current coordinates).`,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 };
 
@@ -306,7 +513,11 @@ export const getAreaHandler: CommandHandler = (ctx, args): CommandRunResult => {
   };
 };
 
-/** `clashes [<selection>][, cutoff=2.2]` — detect non-bonded heavy-atom steric clashes. */
+/**
+ * `clashes [<selection>][, cutoff=2.2]` — detect non-bonded heavy-atom steric
+ * clashes both within each object and across different loaded objects using a
+ * global 3D spatial index.
+ */
 export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
   if (args.length > 2) throw new Error('Usage: clashes [selection][, cutoff]');
   const expr = args.length >= 1 && argText(args[0]).trim() ? argText(args[0]).trim() : 'all';
@@ -323,21 +534,12 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
   if (selectionSize(selection) === 0) {
     throw new Error(`clashes: selection '${expr}' matched 0 atoms.`);
   }
-  const rows: {
-    values: Record<string, string | number>;
-    members: AtomSelection;
-    distance: number;
-    overlap: number;
-    from: { objectId: string; key: string };
-    to: { objectId: string; key: string };
-  }[] = [];
-  const overlaySelection: AtomSelection = new Map();
 
+  // Build global heavy-atom index across all loaded objects so inter-object
+  // clashes (e.g. protein in Object A + docked ligand in Object B) are detected.
+  const entries: { obj: DomainObject; atom: AtomRecord; x: number; y: number; z: number }[] = [];
+  const adjByObj = new Map<string, Map<string, Set<string>>>();
   for (const obj of ctx.state.objects) {
-    const selKeys = selection.get(obj.id);
-    if (!selKeys || selKeys.size === 0) continue;
-    const heavy = obj.atoms.filter((a) => !a.isHydrogen);
-    if (heavy.length < 2) continue;
     const adj = new Map<string, Set<string>>();
     for (const b of obj.bonds) {
       if (!adj.has(b.a)) adj.set(b.a, new Set());
@@ -345,46 +547,79 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
       adj.get(b.a)!.add(b.b);
       adj.get(b.b)!.add(b.a);
     }
-    const is12Or13 = (k1: string, k2: string): boolean => {
-      const n1 = adj.get(k1);
-      if (!n1) return false;
-      if (n1.has(k2)) return true;
-      for (const mid of n1) {
-        if (adj.get(mid)?.has(k2)) return true;
-      }
-      return false;
-    };
-    const grid = buildSpatialGrid(heavy, Math.max(cutoff, 3.0));
+    adjByObj.set(obj.id, adj);
+    for (const atom of obj.atoms) {
+      if (!atom.isHydrogen) entries.push({ obj, atom, x: atom.x, y: atom.y, z: atom.z });
+    }
+  }
+
+  const is12Or13 = (objId: string, k1: string, k2: string): boolean => {
+    const adj = adjByObj.get(objId);
+    if (!adj) return false;
+    const n1 = adj.get(k1);
+    if (!n1) return false;
+    if (n1.has(k2)) return true;
+    for (const mid of n1) {
+      if (adj.get(mid)?.has(k2)) return true;
+    }
+    return false;
+  };
+
+  const rows: {
+    values: Record<string, string | number>;
+    members: AtomSelection;
+    distance: number;
+    overlap: number;
+  }[] = [];
+  const overlaySelection: AtomSelection = new Map();
+  const multiObj = ctx.state.objects.length > 1;
+  const formatAtom = (obj: DomainObject, a: AtomRecord) =>
+    `${multiObj ? `${obj.name}/` : ''}${a.chain || '-'}:${a.resn}${a.resi}:${a.name}`;
+
+  if (entries.length >= 2) {
+    const grid = buildSpatialGrid(entries, Math.max(cutoff, 3.0));
     const seen = new Set<string>();
-    for (let i = 0; i < heavy.length; i++) {
-      const a = heavy[i]!;
-      if (!selKeys.has(a.key)) continue;
-      const res = grid.find(a.x, a.y, a.z, cutoff);
+    for (let i = 0; i < entries.length; i++) {
+      const ea = entries[i]!;
+      const selKeys = selection.get(ea.obj.id);
+      if (!selKeys || !selKeys.has(ea.atom.key)) continue;
+      const res = grid.find(ea.x, ea.y, ea.z, cutoff);
       for (let k = 0; k < res.count; k++) {
         const j = res.indices[k]!;
         if (j === i) continue;
-        const b = heavy[j]!;
-        if (a.altloc && b.altloc && a.altloc !== b.altloc) continue;
-        if (a.chain === b.chain && a.resi === b.resi && a.name === b.name) continue;
-        const pairKey = a.key < b.key ? `${a.key}|${b.key}` : `${b.key}|${a.key}`;
+        const eb = entries[j]!;
+        const idA = `${ea.obj.id}|${ea.atom.key}`;
+        const idB = `${eb.obj.id}|${eb.atom.key}`;
+        const pairKey = idA < idB ? `${idA}<>${idB}` : `${idB}<>${idA}`;
         if (seen.has(pairKey)) continue;
         seen.add(pairKey);
-        if (is12Or13(a.key, b.key)) continue;
+
+        if (ea.obj.id === eb.obj.id) {
+          if (ea.atom.altloc && eb.atom.altloc && ea.atom.altloc !== eb.atom.altloc) continue;
+          if (
+            ea.atom.chain === eb.atom.chain &&
+            ea.atom.resi === eb.atom.resi &&
+            ea.atom.name === eb.atom.name
+          ) {
+            continue;
+          }
+          if (is12Or13(ea.obj.id, ea.atom.key, eb.atom.key)) continue;
+        }
         const d = Math.sqrt(res.squaredDistances[k]!);
-        const vdwSum = vdwRadiusOf(a.elem) + vdwRadiusOf(b.elem);
+        const vdwSum = vdwRadiusOf(ea.atom.elem) + vdwRadiusOf(eb.atom.elem);
         const overlap = Math.max(0, vdwSum - d);
         const members: AtomSelection = new Map();
-        addKeys(members, obj.id, [a.key, b.key]);
-        addKeys(overlaySelection, obj.id, [a.key, b.key]);
+        addKeys(members, ea.obj.id, [ea.atom.key]);
+        addKeys(members, eb.obj.id, [eb.atom.key]);
+        addKeys(overlaySelection, ea.obj.id, [ea.atom.key]);
+        addKeys(overlaySelection, eb.obj.id, [eb.atom.key]);
         rows.push({
           distance: d,
           overlap,
-          from: { objectId: obj.id, key: a.key },
-          to: { objectId: obj.id, key: b.key },
           members,
           values: {
-            atomA: `${a.chain || '-'}:${a.resn}${a.resi}:${a.name}`,
-            atomB: `${b.chain || '-'}:${b.resn}${b.resi}:${b.name}`,
+            atomA: formatAtom(ea.obj, ea.atom),
+            atomB: formatAtom(eb.obj, eb.atom),
             distance: Math.round(d * 100) / 100,
             overlap: Math.round(overlap * 100) / 100,
           },
@@ -392,6 +627,7 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
       }
     }
   }
+
   rows.sort((a, b) => a.distance - b.distance);
   const top = rows.slice(0, 200);
   const overlay = makeOverlay(ctx.state, {
@@ -409,7 +645,7 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
     subtitle:
       rows.length === 0
         ? `No non-bonded heavy-atom clashes within ${cutoff} Å.`
-        : `${rows.length} non-bonded heavy-atom clash${rows.length === 1 ? '' : 'es'} within ${cutoff} Å (excluding 1–2/1–3 bonded pairs).`,
+        : `${rows.length} non-bonded heavy-atom clash${rows.length === 1 ? '' : 'es'} within ${cutoff} Å (intra- and inter-object, excluding 1–2/1–3 bonded pairs).`,
     parameters: { engine: 'clash-screen', selection: expr, cutoff },
     warnings: rows.length > 200 ? [`Showing 200 closest clashes out of ${rows.length}.`] : [],
     columns: [
@@ -436,7 +672,9 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
 
 /**
  * `align <mobile>, <target>[, cycles=5][, cutoff=2.0][, fit=backbone|ca]`
- * Sequence alignment (BLOSUM62 Gotoh) followed by iterative Horn-Kabsch outlier rejection.
+ * Multi-chain BLOSUM62 Gotoh sequence alignment followed by PyMOL-style
+ * iterative Horn-Kabsch outlier rejection (`cutoff` is in RMS multiples,
+ * matching PyMOL `align(..., cutoff=2.0, cycles=5)`).
  */
 export const alignHandler: CommandHandler = (ctx, args): CommandRunResult => {
   if (args.length < 2 || args.length > 5) {
@@ -464,7 +702,7 @@ export const alignHandler: CommandHandler = (ctx, args): CommandRunResult => {
     } else if (lower.startsWith('cutoff=')) {
       cutoff = Number.parseFloat(token.slice(7));
       if (!Number.isFinite(cutoff) || cutoff <= 0 || cutoff > 10) {
-        throw new Error(`align: cutoff must be a positive number ≤ 10 (got '${token}').`);
+        throw new Error(`align: cutoff must be a positive RMS multiple ≤ 10 (got '${token}').`);
       }
     } else if (lower.startsWith('fit=')) {
       const v = lower.slice(4);
@@ -477,7 +715,7 @@ export const alignHandler: CommandHandler = (ctx, args): CommandRunResult => {
     }
   }
 
-  const matched = matchSequencePairs(mobile, reference, fitAtoms);
+  const matched = matchMultiChainSequencePairs(mobile, reference, fitAtoms);
   const fitted = fitPairsFromDomainIterative(mobile, reference, matched.pairs, cycles, cutoff);
   const prior = mobile.superpose?.transform ?? identityTransform();
   const cumulative = composeTransforms(fitted.fit, prior);
@@ -512,16 +750,21 @@ export const alignHandler: CommandHandler = (ctx, args): CommandRunResult => {
   void matrixToArray(fitted.fit.rotation);
   markStructureChanged(ctx.state, mobile.id);
 
+  const chainSummary =
+    matched.chainPairs && matched.chainPairs.length > 0
+      ? matched.chainPairs.map(([a, b]) => `${a || '-'}→${b || '-'}`).join(', ')
+      : '';
   const result = makeResult(ctx.state, {
     tool: 'superpose',
     title: `Align ${mobile.name} → ${reference.name}`,
-    subtitle: `RMSD ${fitted.rmsdAfter.toFixed(3)} Å (${fitted.activePairs.length} atoms after ${cycles} cycle${cycles === 1 ? '' : 's'}, ${fitted.rejectedCount} outliers rejected; initial ${fitted.rmsdBefore.toFixed(3)} Å).`,
+    subtitle: `RMSD ${fitted.rmsdAfter.toFixed(3)} Å (${fitted.activePairs.length} atoms after ${cycles} cycle${cycles === 1 ? '' : 's'}, cutoff ${cutoff}×RMS, ${fitted.rejectedCount} outliers rejected${chainSummary ? `, chains ${chainSummary}` : ''}; initial ${fitted.rmsdBefore.toFixed(3)} Å).`,
     parameters: {
       mobile: mobile.name,
       reference: reference.name,
       fitAtoms,
       cycles,
-      cutoff,
+      cutoffRmsMultiple: cutoff,
+      chainPairs: chainSummary,
       pairCount: fitted.activePairs.length,
       rejectedOutliers: fitted.rejectedCount,
     },
@@ -542,6 +785,6 @@ export const alignHandler: CommandHandler = (ctx, args): CommandRunResult => {
   ctx.markChanged();
   return {
     status: 'ok',
-    message: `Aligned ${mobile.name} onto ${reference.name}: RMSD = ${fitted.rmsdAfter.toFixed(3)} Å (${fitted.activePairs.length} atoms, ${fitted.rejectedCount} rejected over ${cycles} cycles; before ${fitted.rmsdBefore.toFixed(3)} Å).`,
+    message: `Aligned ${mobile.name} onto ${reference.name}${chainSummary ? ` (${chainSummary})` : ''}: RMSD = ${fitted.rmsdAfter.toFixed(3)} Å (${fitted.activePairs.length} atoms, ${fitted.rejectedCount} rejected over ${cycles} cycles at ${cutoff}×RMS; before ${fitted.rmsdBefore.toFixed(3)} Å).`,
   };
 };

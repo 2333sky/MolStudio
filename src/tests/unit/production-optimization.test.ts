@@ -147,11 +147,33 @@ describe('P0 scientific & security regression fixes', () => {
 
   it('P0-6: safeCsvCell neutralizes spreadsheet formulas while preserving negative numbers', () => {
     expect(safeCsvCell('=cmd|calc')).toBe("'=cmd|calc");
+    expect(safeCsvCell(' =HYPERLINK("http://evil")')).toBe(`"' =HYPERLINK(""http://evil"")"`);
+    expect(safeCsvCell('\t+1+1')).toBe("'\t+1+1");
     expect(safeCsvCell('+1+1')).toBe("'+1+1");
     expect(safeCsvCell('@SUM(A1)')).toBe("'@SUM(A1)");
     expect(safeCsvCell('-cmd|calc')).toBe("'-cmd|calc");
     expect(safeCsvCell(-12.34)).toBe('-12.34');
     expect(safeCsvCell('-12.34')).toBe('-12.34');
+  });
+
+  it('P1-5: mergePdbAnnotations preserves Mol* DSSP on unannotated chains in partially annotated PDBs', () => {
+    const partialPdb = [
+      'HELIX    1   1 ALA A    1  ALA A    5  1                                   5',
+      'ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C',
+      'ATOM      2  CA  ALA B   1      10.000   0.000   0.000  1.00 20.00           C',
+      'END',
+    ].join('\n');
+    const precheck = parsePdbText(partialPdb);
+    const merged = mergePdbAnnotations(
+      [
+        { chain: 'A', resSeq: 1, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 0, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'S' },
+        { chain: 'B', resSeq: 1, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 10, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'S' },
+      ],
+      precheck,
+    );
+    // Chain A uses PDB HELIX record ('H'); Chain B has no PDB records so keeps Mol* DSSP ('S').
+    expect(merged[0]!.ss).toBe('H');
+    expect(merged[1]!.ss).toBe('S');
   });
 });
 
@@ -190,6 +212,81 @@ describe('P2 PyMOL selectors, commands, and A-menu Find/Modify', () => {
 
     const clashes = await session.executeCommand('clashes mini, 2.2');
     expect(clashes.status).toBe('ok');
+  });
+
+  it('preserves explicit aromatic/double bonds & CONECT in create/extract/save and remaps colliding chains across objects', async () => {
+    const { serializeAtomsToPdb } = await import('@/commands/handlers/pymolOps');
+    const session = new StudioSession();
+    await session.openPdbText(MINI_COMPLEX_PDB, 'obj1');
+    await session.openPdbText(MINI_COMPLEX_PDB, 'obj2');
+
+    // Inject an explicit aromatic double bond on obj1's ligand to verify preservation.
+    const domain = (session as any).domain;
+    const obj1 = domain.objects.find((o: any) => o.name === 'obj1');
+    obj1.bonds.push({ a: 'A:101:LIG:C1', b: 'A:101:LIG:O1', order: 2, aromatic: true });
+
+    const pdbOut = serializeAtomsToPdb(obj1.atoms, obj1.bonds);
+    expect(pdbOut).toContain('CONECT   14   15');
+
+    const created = await session.executeCommand('create lig_copy, obj1 and organic');
+    expect(created.status).toBe('ok');
+    const ligCopy = (session as any).domain.objects.find((o: any) => o.name === 'lig_copy');
+    const preserved = ligCopy.bonds.find(
+      (b: any) =>
+        (b.a === 'A:101:LIG:C1' && b.b === 'A:101:LIG:O1') ||
+        (b.a === 'A:101:LIG:O1' && b.b === 'A:101:LIG:C1'),
+    );
+    expect(preserved?.order).toBe(2);
+    expect(preserved?.aromatic).toBe(true);
+
+    // Multi-object create with colliding Chain A auto-remaps second object's chain.
+    const combined = await session.executeCommand('create both_ligs, (obj1 or obj2) and organic');
+    expect(combined.status).toBe('ok');
+    expect(combined.warnings?.some((w) => w.includes('Remapped chain'))).toBe(true);
+    expect(session.getSelectionPreview('both_ligs').atomCount).toBe(4);
+  });
+
+  it('detects inter-object steric clashes between protein and overlapping ligand object', async () => {
+    const session = new StudioSession();
+    const protPdb = 'ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\nEND\n';
+    const ligPdb = 'HETATM    1  C1  LIG B   1       1.000   0.000   0.000  1.00 20.00           C\nEND\n';
+    await session.openPdbText(protPdb, 'prot');
+    await session.openPdbText(ligPdb, 'lig');
+    const res = await session.executeCommand('clashes all, 2.2');
+    expect(res.status).toBe('ok');
+    expect(res.message).toContain('1 clash found');
+  });
+
+  it('aligns multi-chain dimers across all homologous chains and rejects outlier residues iteratively', async () => {
+    const makeDimerPdb = (shiftX: number, outlierShift: number) => {
+      const residues = ['ALA', 'VAL', 'LEU', 'ILE', 'PHE', 'TYR', 'TRP', 'GLY'];
+      const lines: string[] = [];
+      let serial = 1;
+      for (const [chainIdx, chain] of ['A', 'B'].entries()) {
+        for (let i = 0; i < residues.length; i++) {
+          const isOutlier = chain === 'A' && i === residues.length - 1;
+          const x = i * 3.8 + shiftX + (isOutlier ? outlierShift : 0);
+          const y = Math.sin(i) * 2.0 + chainIdx * 12.0;
+          const z = Math.cos(i) * 1.5;
+          const resn = residues[i]!;
+          lines.push(
+            `ATOM  ${String(serial++).padStart(5)}  CA  ${resn} ${chain}${String(i + 1).padStart(4)}    ` +
+              `${x.toFixed(3).padStart(8)}${y.toFixed(3).padStart(8)}${z.toFixed(3).padStart(8)}  1.00 20.00           C`,
+          );
+        }
+      }
+      lines.push('END');
+      return lines.join('\n');
+    };
+    const session = new StudioSession();
+    await session.openPdbText(makeDimerPdb(0, 0), 'ref');
+    await session.openPdbText(makeDimerPdb(20, 15), 'mob');
+    const res = await session.executeCommand('align mob, ref, cycles=5, cutoff=2.0, fit=ca');
+    expect(res.status).toBe('ok');
+    // Both chains A->A and B->B matched, and the 15 Å outlier was rejected.
+    expect(res.message).toContain('A→A');
+    expect(res.message).toContain('B→B');
+    expect(res.message).toContain('RMSD = 0.000 Å');
   });
 
   it('builds complete PyMOL A -> Find and A -> Modify cascade trees and dispatches commands', () => {

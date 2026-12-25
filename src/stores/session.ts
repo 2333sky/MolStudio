@@ -10,6 +10,7 @@
  */
 
 import { downloadBlob, readFileText } from '../app/fileIo';
+import { clearAutosaveDraft } from '../persistence/autosave';
 import {
   cloneSelection,
   emptySelection,
@@ -2565,9 +2566,20 @@ export class StudioSession implements StudioApi {
 
   async openProjectFile(file: File): Promise<void> {
     let text: string;
-    let project: ProjectFile;
     try {
       text = await readFileText(file);
+    } catch (error) {
+      const message = errorMessage(error);
+      this.log('error', message);
+      this.publish();
+      throw error instanceof Error ? error : new Error(message);
+    }
+    return this.openProjectText(text);
+  }
+
+  async openProjectText(text: string): Promise<void> {
+    let project: ProjectFile;
+    try {
       project = parseProjectJson(text);
     } catch (error) {
       const message = errorMessage(error);
@@ -2698,8 +2710,7 @@ export class StudioSession implements StudioApi {
     }
   }
 
-  async saveProject(): Promise<void> {
-    this.commitPendingPyMolClick();
+  serializeCurrentProjectJson(): { projectName: string; json: string } {
     let camera: unknown;
     if (this.viewer) {
       try {
@@ -2719,11 +2730,20 @@ export class StudioSession implements StudioApi {
         activeTool: this.activeTool,
       },
     });
-    const json = JSON.stringify(data, null, 2);
-    downloadBlob(`${slugifyName(data.projectName || 'molstudio-project')}.molstudio.json`, new Blob([json], {
+    return {
+      projectName: data.projectName || 'molstudio-project',
+      json: JSON.stringify(data, null, 2),
+    };
+  }
+
+  async saveProject(): Promise<void> {
+    this.commitPendingPyMolClick();
+    const { projectName, json } = this.serializeCurrentProjectJson();
+    downloadBlob(`${slugifyName(projectName)}.molstudio.json`, new Blob([json], {
       type: 'application/json',
     }));
     this.dirty = false;
+    void clearAutosaveDraft();
     this.showToast('success', 'Project saved.');
   }
 
@@ -2733,6 +2753,7 @@ export class StudioSession implements StudioApi {
     this.undoStack = [];
     this.redoStack = [];
     this.activeResultId = null;
+    void clearAutosaveDraft();
     this.scriptLines = [];
     this.events = [];
     this.eventSeq = 0;

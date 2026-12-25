@@ -5,6 +5,7 @@ import {
   type AtomSelection,
 } from '../domain/atoms';
 import type { DomainState } from '../domain/state';
+import { inferCovalentBondPairs } from '../domain/bonds';
 import { buildSpatialGrid } from '../domain/spatialGrid';
 import type { ResiPoint, SelectionExpr, ResiTerm } from './expression';
 import { parseSelection } from './expression';
@@ -260,10 +261,29 @@ function byMolecule(selection: AtomSelection, ctx: EvalContext): AtomSelection {
   for (const obj of ctx.objects) {
     const seed = selection.get(obj.id);
     if (!seed || seed.size === 0) continue;
-    const graph = obj.bondNeighbors;
+    let graph = obj.bondNeighbors;
     if (!graph) {
-      out.set(obj.id, new Set(seed));
-      continue;
+      // Infer geometric covalent bonds on-the-fly for bondless fixtures so
+      // `bymolecule` does not silently degrade to the raw seed selection.
+      const inferred = inferCovalentBondPairs(obj.atoms);
+      const built = new Map<string, Set<string>>();
+      for (const pair of inferred) {
+        const a = obj.atoms[pair.a]!;
+        const b = obj.atoms[pair.b]!;
+        let sa = built.get(a.key);
+        if (!sa) {
+          sa = new Set();
+          built.set(a.key, sa);
+        }
+        sa.add(b.key);
+        let sb = built.get(b.key);
+        if (!sb) {
+          sb = new Set();
+          built.set(b.key, sb);
+        }
+        sb.add(a.key);
+      }
+      graph = built;
     }
     const visited = new Set<string>(seed);
     const queue: string[] = [...seed];

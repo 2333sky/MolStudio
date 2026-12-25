@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Header } from '@/components/header/Header';
 import { LeftToolRail } from '@/components/left-rail/LeftToolRail';
 import { SequenceBar } from '@/components/sequence/SequenceBar';
@@ -12,7 +12,13 @@ import { CaptureDialog } from '@/components/capture/CaptureDialog';
 import { Toasts } from '@/components/toasts/Toasts';
 import { Modal } from '@/components/common/Modal';
 import { useUiStore } from '@/app/uiStore';
-import { studioApi, useStudio } from '@/stores/studioStore';
+import { session, studioApi, useStudio } from '@/stores/studioStore';
+import {
+  clearAutosaveDraft,
+  loadAutosaveDraft,
+  saveAutosaveDraft,
+  type AutosaveDraft,
+} from '@/persistence/autosave';
 import './App.css';
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -39,6 +45,8 @@ const SHORTCUTS: ReadonlyArray<{ keys: string; description: string }> = [
   { keys: 'Escape', description: 'Close active menu, modal, or tool' },
 ];
 
+const AUTOSAVE_DEBOUNCE_MS = 2000;
+
 /**
  * App shell (docs/plan-v0.4.md §3.1):
  *   Header
@@ -50,6 +58,11 @@ const SHORTCUTS: ReadonlyArray<{ keys: string; description: string }> = [
  */
 export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [recoveryDraft, setRecoveryDraft] = useState<AutosaveDraft | null>(null);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const autosaveGenRef = useRef(0);
+  const autosaveFailedNotifiedRef = useRef(false);
 
   // Responsive rule (§16.1): on narrow viewports collapse the right panel
   // first so it never crowds out the viewport. Re-expanding manually is
@@ -63,6 +76,63 @@ export function App() {
     const onChange = (event: MediaQueryListEvent) => collapseOnNarrow(event.matches);
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  // Check IndexedDB on startup for an unsaved crash-recovery draft.
+  useEffect(() => {
+    let cancelled = false;
+    void loadAutosaveDraft().then((draft) => {
+      if (cancelled || !draft) return;
+      if (useStudio.getState().objects.length === 0) {
+        setRecoveryDraft(draft);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced IndexedDB autosave whenever the session has unsaved changes,
+  // guarded by a monotonic generation counter so stale async writes never
+  // overwrite newer state.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = useStudio.subscribe((state, prev) => {
+      if (state.project.dirty === prev.project.dirty && state.objects === prev.objects && state.events.length === prev.events.length) {
+        return;
+      }
+      if (!state.project.dirty || state.objects.length === 0) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        return;
+      }
+      if (timer) clearTimeout(timer);
+      const gen = ++autosaveGenRef.current;
+      timer = setTimeout(() => {
+        timer = null;
+        if (gen !== autosaveGenRef.current) return;
+        const current = useStudio.getState();
+        if (!current.project.dirty || current.objects.length === 0) return;
+        let payload: { projectName: string; json: string };
+        try {
+          payload = session.serializeCurrentProjectJson();
+        } catch {
+          return;
+        }
+        void saveAutosaveDraft(payload.projectName, payload.json).then((ok) => {
+          if (!ok && gen === autosaveGenRef.current && !autosaveFailedNotifiedRef.current) {
+            autosaveFailedNotifiedRef.current = true;
+            console.warn('[MolStudio] IndexedDB autosave failed; save manually with Cmd/Ctrl+S.');
+          }
+        });
+      }, AUTOSAVE_DEBOUNCE_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
   // Warn before leaving when there are unsaved changes in the current project.
@@ -138,6 +208,27 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const handleRestoreDraft = async () => {
+    if (!recoveryDraft) return;
+    setRecovering(true);
+    setRecoveryError(null);
+    try {
+      await session.openProjectText(recoveryDraft.json);
+      await clearAutosaveDraft();
+      setRecoveryDraft(null);
+    } catch (err) {
+      setRecoveryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRecovering(false);
+    }
+  };
+
+  const handleDiscardDraft = () => {
+    void clearAutosaveDraft();
+    setRecoveryDraft(null);
+    setRecoveryError(null);
+  };
+
   return (
     <div className="ms-app" data-testid="app">
       <Header />
@@ -157,6 +248,37 @@ export function App() {
       <CommandPalette />
       <CaptureDialog />
       <Toasts />
+      {recoveryDraft && (
+        <Modal
+          onClose={handleDiscardDraft}
+          title="Recover unsaved session?"
+        >
+          <div data-testid="autosave-recovery-modal" style={{ fontSize: '13px', lineHeight: 1.5 }}>
+            <p style={{ margin: '0 0 12px' }}>
+              An unsaved autosave draft for <strong>{recoveryDraft.projectName}</strong> was found
+              (saved {new Date(recoveryDraft.savedAt).toLocaleString()}).
+            </p>
+            {recoveryError && (
+              <p className="ms-error-text" style={{ margin: '0 0 12px' }}>
+                {recoveryError}
+              </p>
+            )}
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+              <button type="button" className="ms-btn" disabled={recovering} onClick={handleDiscardDraft}>
+                Discard
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-btn--primary"
+                disabled={recovering}
+                onClick={() => void handleRestoreDraft()}
+              >
+                {recovering ? 'Restoring...' : 'Restore draft'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {shortcutsOpen && (
         <Modal
           onClose={() => setShortcutsOpen(false)}

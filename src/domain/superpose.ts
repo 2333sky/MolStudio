@@ -38,6 +38,8 @@ export interface SuperposeMatchResult {
   rejected: number;
   alignedResidues: number;
   chainPair?: [string, string];
+  /** All matched chain pairs when multi-chain alignment is used (e.g. dimers, antibodies). */
+  chainPairs?: [string, string][];
   /** Chain pairs that scored identically to the chosen one (includes it). */
   ambiguousChainPairs?: [string, string][];
 }
@@ -310,7 +312,106 @@ export function matchSequencePairs(
     rejected: best.rejected,
     alignedResidues: best.alignedResidues,
     chainPair: best.chainPair,
+    chainPairs: [best.chainPair],
     ...(tied.length > 0 ? { ambiguousChainPairs: tied } : {}),
+  };
+}
+
+/**
+ * Multi-chain 1-to-1 sequence pairing for dimers, antibodies, and multi-subunit
+ * complexes: scores every `(mobileChain, refChain)` pair via BLOSUM62 Gotoh
+ * alignment, greedily selects the highest-scoring non-overlapping chain pairs
+ * (preferring identical chain IDs on ties), and pools their matched atom pairs.
+ */
+export function matchMultiChainSequencePairs(
+  mobile: DomainObject,
+  reference: DomainObject,
+  fitAtoms: FitAtomMode,
+): SuperposeMatchResult {
+  const mobileChains = groupPolymerResidues(mobile);
+  const refChains = groupPolymerResidues(reference);
+  const names = fitAtoms === 'ca' ? ['CA'] : BACKBONE;
+
+  interface ChainCandidate {
+    mChain: string;
+    rChain: string;
+    pairs: DomainAtomPair[];
+    alignedResidues: number;
+    rejected: number;
+    score: number;
+    matches: number;
+  }
+  const candidates: ChainCandidate[] = [];
+  for (const [mChain, mList] of mobileChains) {
+    const mNames = mList.map((r) => r.resn);
+    for (const [rChain, rList] of refChains) {
+      const rNames = rList.map((r) => r.resn);
+      const alignment = alignResidueNames(mNames, rNames);
+      if (alignment.score <= 0 || alignment.residuePairs.length < 3) continue;
+      const pairs: DomainAtomPair[] = [];
+      let alignedResidues = 0;
+      let rejected = 0;
+      for (const { a, b } of alignment.residuePairs) {
+        const mr = mList[a]!;
+        const rr = rList[b]!;
+        alignedResidues++;
+        for (const atomName of names) {
+          const ma = mr.byName.get(atomName);
+          const ra = rr.byName.get(atomName);
+          if (ma && ra) pairs.push({ mobileKey: ma.key, referenceKey: ra.key });
+          else rejected++;
+        }
+      }
+      if (pairs.length < 3) continue;
+      candidates.push({
+        mChain,
+        rChain,
+        pairs,
+        alignedResidues,
+        rejected,
+        score: alignment.score,
+        matches: alignment.matches,
+      });
+    }
+  }
+  if (candidates.length === 0) {
+    throw new Error(
+      `No matching polymer chains/residues found between ${mobile.name} and ${reference.name}; use explicit atom pairs.`,
+    );
+  }
+  candidates.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.matches !== a.matches) return b.matches - a.matches;
+    const aSame = a.mChain === a.rChain ? 1 : 0;
+    const bSame = b.mChain === b.rChain ? 1 : 0;
+    if (bSame !== aSame) return bSame - aSame;
+    if (b.pairs.length !== a.pairs.length) return b.pairs.length - a.pairs.length;
+    return `${a.mChain}:${a.rChain}`.localeCompare(`${b.mChain}:${b.rChain}`);
+  });
+
+  const usedMobile = new Set<string>();
+  const usedRef = new Set<string>();
+  const allPairs: DomainAtomPair[] = [];
+  const chainPairs: [string, string][] = [];
+  let totalAligned = 0;
+  let totalRejected = 0;
+
+  for (const cand of candidates) {
+    if (usedMobile.has(cand.mChain) || usedRef.has(cand.rChain)) continue;
+    usedMobile.add(cand.mChain);
+    usedRef.add(cand.rChain);
+    allPairs.push(...cand.pairs);
+    chainPairs.push([cand.mChain, cand.rChain]);
+    totalAligned += cand.alignedResidues;
+    totalRejected += cand.rejected;
+  }
+
+  return {
+    pairs: allPairs,
+    rejected: totalRejected,
+    alignedResidues: totalAligned,
+    chainPair: chainPairs[0],
+    chainPairs,
   };
 }
 

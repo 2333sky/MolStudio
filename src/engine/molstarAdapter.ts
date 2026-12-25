@@ -3059,7 +3059,10 @@ export class MolstarAdapter implements ViewerPort {
     clearInteractionTypes('focus');
   }
 
-  private readonly focusInteractionsCache = new WeakMap<object, RawInteractionsGraph>();
+  private readonly focusInteractionsCache = new WeakMap<
+    object,
+    { propsKey: string; graph: RawInteractionsGraph }
+  >();
 
   /**
    * Contacts the native focus representation draws for `target`: every contact
@@ -3071,18 +3074,28 @@ export class MolstarAdapter implements ViewerPort {
   ): Promise<FocusContact[]> {
     const record = this.records.get(target.objectId);
     if (!record || target.keys.size === 0) return [];
-    let interactions = this.focusInteractionsCache.get(record.structure);
-    if (!interactions) {
+    const props = focusInteractionProps(record.structure);
+    let propsKey = '';
+    try {
+      propsKey = JSON.stringify(props);
+    } catch {
+      propsKey = String(Date.now());
+    }
+    const cached = this.focusInteractionsCache.get(record.structure);
+    let interactions: RawInteractionsGraph;
+    if (cached && cached.propsKey === propsKey) {
+      interactions = cached.graph;
+    } else {
       interactions = (await plugin.runTask(
         Task.create('molstudio-focus-interactions', (runtime) =>
           computeInteractions(
             { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
             record.structure,
-            focusInteractionProps(record.structure),
+            props,
           ),
         ),
       )) as RawInteractionsGraph;
-      this.focusInteractionsCache.set(record.structure, interactions);
+      this.focusInteractionsCache.set(record.structure, { propsKey, graph: interactions });
     }
     const units: Unit[] = (record.structure as any)?.units ?? [];
     return collectFocusInteractions(
