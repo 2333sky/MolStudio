@@ -57,6 +57,7 @@ const AUTOSAVE_DEBOUNCE_MS = 2000;
  *   │           └ Objects & Overlays panel (right)
  */
 export function App() {
+  const sequenceVisible = useStudio((s) => s.sequenceVisible);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [recoveryDraft, setRecoveryDraft] = useState<AutosaveDraft | null>(null);
   const [recovering, setRecovering] = useState(false);
@@ -182,7 +183,7 @@ export function App() {
 
       if (event.key === '/') {
         event.preventDefault();
-        const input = document.querySelector<HTMLInputElement>('[data-testid="command-input"]');
+        const input = document.querySelector<HTMLInputElement>('#ms-cmd-input');
         input?.focus();
         return;
       }
@@ -234,7 +235,7 @@ export function App() {
       <Header />
       <div className="ms-app__body">
         <main className="ms-app__center">
-          <SequenceBar />
+          {sequenceVisible ? <SequenceBar /> : null}
           <div className="ms-app__stage">
             <Viewport />
             <CompareViewport />
@@ -252,18 +253,8 @@ export function App() {
         <Modal
           onClose={handleDiscardDraft}
           title="Recover unsaved session?"
-        >
-          <div data-testid="autosave-recovery-modal" style={{ fontSize: '13px', lineHeight: 1.5 }}>
-            <p style={{ margin: '0 0 12px' }}>
-              An unsaved autosave draft for <strong>{recoveryDraft.projectName}</strong> was found
-              (saved {new Date(recoveryDraft.savedAt).toLocaleString()}).
-            </p>
-            {recoveryError && (
-              <p className="ms-error-text" style={{ margin: '0 0 12px' }}>
-                {recoveryError}
-              </p>
-            )}
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+          footer={
+            <>
               <button type="button" className="ms-btn" disabled={recovering} onClick={handleDiscardDraft}>
                 Discard
               </button>
@@ -275,7 +266,15 @@ export function App() {
               >
                 {recovering ? 'Restoring...' : 'Restore draft'}
               </button>
-            </div>
+            </>
+          }
+        >
+          <div className="ms-recovery" data-testid="autosave-recovery-modal">
+            <p>
+              An unsaved autosave draft for <strong>{recoveryDraft.projectName}</strong> was found
+              (saved {new Date(recoveryDraft.savedAt).toLocaleString()}).
+            </p>
+            {recoveryError ? <p className="ms-error-text">{recoveryError}</p> : null}
           </div>
         </Modal>
       )}
@@ -284,12 +283,30 @@ export function App() {
           onClose={() => setShortcutsOpen(false)}
           title="Keyboard shortcuts"
         >
-          <table className="ms-shortcuts-table" data-testid="shortcuts-modal" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+          <table className="ms-shortcuts-table" data-testid="shortcuts-modal">
             <tbody>
               {SHORTCUTS.map((item) => (
-                <tr key={item.keys} style={{ borderBottom: '1px solid var(--ms-border, #e2e8f0)' }}>
-                  <td style={{ padding: '6px 8px', fontFamily: 'monospace', fontWeight: 600 }}>{item.keys}</td>
-                  <td style={{ padding: '6px 8px', color: 'var(--ms-text-muted, #475569)' }}>{item.description}</td>
+                <tr key={item.keys}>
+                  <td className="ms-shortcuts-table__keys">
+                    <span className="ms-shortcuts-keys">
+                      {item.keys.split(' + ').map((part, groupIndex) => (
+                        <span key={part} className="ms-shortcuts-keys__part">
+                          {groupIndex > 0 ? (
+                            <span className="ms-shortcuts-keys__sep" aria-hidden="true">+</span>
+                          ) : null}
+                          {part.split(' / ').map((alt, altIndex) => (
+                            <span key={alt} className="ms-shortcuts-keys__part">
+                              {altIndex > 0 ? (
+                                <span className="ms-shortcuts-keys__sep" aria-hidden="true">/</span>
+                              ) : null}
+                              <kbd className="ms-kbd">{alt}</kbd>
+                            </span>
+                          ))}
+                        </span>
+                      ))}
+                    </span>
+                  </td>
+                  <td className="ms-shortcuts-table__desc">{item.description}</td>
                 </tr>
               ))}
             </tbody>

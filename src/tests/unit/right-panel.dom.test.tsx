@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ObjectPanel } from '@/components/object-panel/ObjectPanel';
 import type { OutlinerRow, RepKind } from '@/domain/types';
@@ -22,6 +22,12 @@ const mocks = vi.hoisted(() => {
     executeScript: vi.fn(async () => [{ status: 'ok' }]),
     colorRep: vi.fn(),
     clearRepColor: vi.fn(),
+    showRep: vi.fn(async () => undefined),
+    hideRep: vi.fn(async () => undefined),
+    hideEverything: vi.fn(async () => undefined),
+    deleteTarget: vi.fn(async () => undefined),
+    deleteSelection: vi.fn(async () => undefined),
+    renameSelection: vi.fn(async () => undefined),
   };
   return { state: {} as Record<string, any>, api };
 });
@@ -263,5 +269,112 @@ describe('right panel C menu parity', () => {
     const plddt = dialog.querySelector<HTMLButtonElement>('[data-node-id="sp-plddt"]');
     expect(plddt).not.toBeNull();
     expect(plddt?.disabled).toBe(true);
+  });
+});
+
+describe('right panel S/H/L/A menu contracts', () => {
+  beforeEach(() => {
+    resetApi();
+    setState();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('S menu marks representation rows as checkboxes reflecting shown reps', () => {
+    render(<ObjectPanel />);
+    fireEvent.click(
+      within(row('obj:1hsg')).getByRole('button', { name: 'Show representation for 1hsg' }),
+    );
+    const menu = screen.getByRole('menu', { name: 'Show representation for 1hsg' });
+
+    expect(within(menu).getByRole('menuitemcheckbox', { name: 'Cartoon' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(menu).getByRole('menuitemcheckbox', { name: 'Sticks' }).getAttribute('aria-checked')).toBe('false');
+    expect(within(menu).getByRole('menuitem', { name: 'Everything' })).toBeTruthy();
+    expect(within(menu).queryByRole('menuitemcheckbox', { name: 'Everything' })).toBeNull();
+  });
+
+  it('H menu lists only currently shown representations plus Hide everything and Clear labels', () => {
+    render(<ObjectPanel />);
+    fireEvent.click(within(row('obj:1hsg')).getByRole('button', { name: 'Hide for 1hsg' }));
+    const menu = screen.getByRole('menu', { name: 'Hide for 1hsg' });
+
+    expect(within(menu).getByRole('menuitem', { name: 'Hide everything' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'Clear labels' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'Cartoon' })).toBeTruthy();
+    expect(within(menu).queryByRole('menuitem', { name: 'Sticks' })).toBeNull();
+  });
+
+  it('H menu omits the rep section cleanly when nothing is shown', () => {
+    setState({
+      outliner: [ALL_ROW, OBJECT_ROW, { ...NAMED_ROW }, SELE_ROW].map((r) =>
+        r.id === 'obj:1hsg' ? { ...r, activeReps: [] as RepKind[] } : r,
+      ),
+    });
+    render(<ObjectPanel />);
+    fireEvent.click(within(row('obj:1hsg')).getByRole('button', { name: 'Hide for 1hsg' }));
+    const menu = screen.getByRole('menu', { name: 'Hide for 1hsg' });
+
+    const labels = within(menu).queryAllByRole('menuitem').map((el) => el.textContent);
+    expect(labels).toEqual(['Hide everything', 'Clear labels']);
+  });
+
+  it('L menu lists Chains once without a duplicate Chain identifier row', () => {
+    render(<ObjectPanel />);
+    fireEvent.click(within(row('obj:1hsg')).getByRole('button', { name: 'Label for 1hsg' }));
+    const menu = screen.getByRole('menu', { name: 'Label for 1hsg' });
+
+    expect(within(menu).getAllByRole('menuitem', { name: 'Chains' })).toHaveLength(1);
+    expect(within(menu).queryByRole('menuitem', { name: 'Chain identifier' })).toBeNull();
+  });
+
+  it('A menu Rename opens a Rename dialog and renames via set_name', async () => {
+    render(<ObjectPanel />);
+    fireEvent.click(within(row('obj:1hsg')).getByRole('button', { name: 'Action for 1hsg' }));
+    const aDialog = screen.getByRole('dialog', { name: 'Actions for 1hsg' });
+    expect(aDialog.querySelector('.ms-rename-form')).toBeNull();
+
+    fireEvent.click(within(aDialog).getByRole('menuitem', { name: 'Rename…' }));
+    const renameDialog = screen.getByRole('dialog', { name: 'Rename object' });
+    const form = renameDialog.querySelector('form.ms-rename-form')!;
+    const input = within(renameDialog).getByRole('textbox') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'protein1' } });
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(mocks.api.executeCommand).toHaveBeenCalledWith('set_name 1hsg, protein1', 'gui');
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Rename object' })).toBeNull();
+    });
+  });
+
+  it('A menu object Delete opens a confirm dialog instead of window.confirm', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    render(<ObjectPanel />);
+    fireEvent.click(within(row('obj:1hsg')).getByRole('button', { name: 'Action for 1hsg' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Actions for 1hsg' })).getByRole('menuitem', { name: 'Delete' }));
+
+    const confirmDialog = screen.getByRole('dialog', { name: 'Delete 1hsg' });
+    expect(confirmDialog.textContent).toContain('Remove 1hsg and its representations?');
+    expect(mocks.api.deleteTarget).not.toHaveBeenCalled();
+
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Delete 1hsg' })).toBeNull();
+    expect(mocks.api.deleteTarget).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row('obj:1hsg')).getByRole('button', { name: 'Action for 1hsg' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Actions for 1hsg' })).getByRole('menuitem', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete 1hsg' })).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(mocks.api.deleteTarget).toHaveBeenCalledWith({ kind: 'object', objectId: '1hsg' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Delete 1hsg' })).toBeNull();
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
   });
 });

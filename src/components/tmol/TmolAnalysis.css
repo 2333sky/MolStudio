@@ -74,6 +74,21 @@
   gap: var(--ms-space-1);
 }
 
+.ms-tmol__compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ms-space-2);
+}
+
+.ms-tmol__compare .ms-field {
+  gap: 4px;
+}
+
+.ms-tmol__compare .ms-select {
+  height: var(--ms-control-h-sm);
+  font-size: var(--ms-fs-xs);
+}
+
 .ms-tmol__table {
   width: 100%;
   border-collapse: collapse;
@@ -82,15 +97,21 @@
 
 .ms-tmol__table th,
 .ms-tmol__table td {
-  padding: 2px var(--ms-space-1);
+  padding: 4px var(--ms-space-1);
   border-bottom: 1px solid var(--ms-border-1);
   text-align: left;
   color: var(--ms-text-2);
 }
 
 .ms-tmol__table th {
+  position: sticky;
+  top: 0;
+  z-index: var(--ms-z-base);
+  background: var(--ms-bg-3);
   color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
   font-weight: var(--ms-fw-medium);
+  white-space: nowrap;
 }
 
 .ms-tmol__table tr.is-hovered {

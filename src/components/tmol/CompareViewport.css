@@ -15,9 +15,10 @@
 }
 
 .ms-compare__canvas {
-  position: absolute;
-  inset: 0;
-  z-index: var(--ms-z-base);
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
 }
 
 .ms-compare__canvas canvas {
@@ -25,9 +26,8 @@
 }
 
 .ms-compare__bar {
-  position: relative;
-  z-index: var(--ms-z-hud);
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--ms-space-2);
   padding: var(--ms-space-1) var(--ms-space-2);
@@ -45,8 +45,7 @@
   white-space: nowrap;
 }
 
-.ms-compare .ms-error-text {
-  position: relative;
-  z-index: var(--ms-z-hud);
+.ms-compare > .ms-error-text {
+  flex: none;
   margin: var(--ms-space-2);
 }

@@ -1,21 +1,22 @@
-import { Search } from 'lucide-react';
+import { Ellipsis, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { classNames } from '@/app/format';
 import { safeCall } from '@/app/actions';
 import {
-  MORE_CATALOG,
-  MORE_GROUPS,
+  MORE_AVAILABLE_GROUPS,
+  MORE_ROADMAP_GROUP,
+  TOOL_BY_ID,
   type ToolMeta,
 } from '@/app/toolCatalog';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { ToolPanel } from './ToolPanel';
 
-type ScopeFilter = 'all' | 'available' | 'planned';
+type ScopeFilter = 'available' | 'roadmap' | 'all';
 
 const SCOPE_FILTERS: { id: ScopeFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
   { id: 'available', label: 'Available' },
-  { id: 'planned', label: 'Planned' },
+  { id: 'roadmap', label: 'Roadmap' },
+  { id: 'all', label: 'All' },
 ];
 
 /** Catalogue groups are titled "P2 · Planned analysis"; drop the phase jargon. */
@@ -49,23 +50,18 @@ export function MorePanel() {
   const sequenceVisible = useStudio((state) => state.sequenceVisible);
 
   const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<ScopeFilter>('all');
+  const [scope, setScope] = useState<ScopeFilter>('available');
 
-  // Without a search, More only lists the planned P2/P3 catalogue — the rail
-  // already exposes every available tool, so duplicating them here was noise.
-  // Searching (or filtering by availability) looks through the full catalogue
-  // so rail tools remain reachable by name.
+  // Default to implemented Available tools; unimplemented P2/P3 items live
+  // under Roadmap (or All / Roadmap scope, and search within that scope).
   const groups = useMemo(() => {
     const trimmed = query.trim();
-    const searching = trimmed !== '' || scope !== 'all';
-    const source = searching
-      ? [
-          {
-            title: scope === 'planned' ? 'Planned tools' : 'Search results',
-            items: MORE_CATALOG,
-          },
-        ]
-      : MORE_GROUPS;
+    const source =
+      scope === 'available'
+        ? MORE_AVAILABLE_GROUPS
+        : scope === 'roadmap'
+          ? [MORE_ROADMAP_GROUP]
+          : [...MORE_AVAILABLE_GROUPS, MORE_ROADMAP_GROUP];
     return source
       .map((group) => ({
         title: group.title,
@@ -113,11 +109,13 @@ export function MorePanel() {
 
   const resetFilters = () => {
     setQuery('');
-    setScope('all');
+    setScope('available');
   };
 
+  const MoreIcon = TOOL_BY_ID.get('more')?.icon ?? Ellipsis;
+
   return (
-    <ToolPanel toolId="more" title="More" icon={Search}>
+    <ToolPanel toolId="more" title="More" icon={MoreIcon}>
       <div className="ms-more-filters">
         <label className="ms-search-box">
           <Search size={16} aria-hidden="true" />
@@ -131,7 +129,7 @@ export function MorePanel() {
             spellCheck={false}
           />
         </label>
-        <div className="ms-seg" role="group" aria-label="Filter by availability">
+        <div className="ms-seg ms-seg--block" role="group" aria-label="Filter by availability">
           {SCOPE_FILTERS.map((item) => (
             <button
               key={item.id}
@@ -176,17 +174,11 @@ export function MorePanel() {
                       title={meta.description}
                     >
                       <span className="ms-more-item__icon" aria-hidden="true">
-                        <Icon size={16} strokeWidth={1.5} />
+                        <Icon size={15} strokeWidth={1.5} />
                       </span>
                       <div className="ms-more-item__text">
-                        <div className="ms-more-item__head">
-                          <span className="ms-more-item__label">{meta.label}</span>
-                          {available ? null : (
-                            <span className="ms-badge" title="Not available yet">
-                              Planned
-                            </span>
-                          )}
-                        </div>
+                        <span className="ms-more-item__label">{meta.label}</span>
+                        <span className="ms-more-item__hint">{meta.hint}</span>
                       </div>
                       {available ? (
                         <button
@@ -198,8 +190,8 @@ export function MorePanel() {
                           {meta.action === 'sequence' ? (sequenceVisible ? 'Hide' : 'Show') : 'Open'}
                         </button>
                       ) : (
-                        <span className="ms-more-item__unavailable" aria-label="Unavailable">
-                          —
+                        <span className="ms-more-item__phase" title="Planned — not available yet">
+                          {meta.phase}
                         </span>
                       )}
                     </li>

@@ -12,10 +12,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ms-space-1) var(--ms-space-3);
+  gap: var(--ms-space-1) 10px;
   /* Stay left of the viewport centre: bottom centre belongs to the selection
    * HUD, bottom right to the view controls, top centre to the measure strip. */
   max-width: min(264px, calc(50% - var(--ms-rail-w) - var(--ms-space-5)));
+  padding: 4px 8px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: rgba(255, 255, 255, 0.88);
   color: var(--ms-text-2);
   font-size: var(--ms-fs-2xs);
   line-height: var(--ms-lh-snug);
@@ -33,6 +37,7 @@
 .ms-legend__chip {
   flex: none;
   width: 10px;
-  height: var(--ms-tick);
+  height: 3px;
+  border-radius: 2px;
   background: var(--ms-text-3);
 }

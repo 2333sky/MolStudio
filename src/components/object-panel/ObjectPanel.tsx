@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -7,23 +7,38 @@ import type {
 } from 'react';
 import {
   Atom,
+  BarChart3,
+  CaseUpper,
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Copy,
+  CopyPlus,
   Crosshair,
+  Eraser,
   Eye,
   EyeOff,
+  FileDown,
+  Hash,
   Highlighter,
   Layers,
+  Link2,
   PanelRightClose,
   PanelRightOpen,
-  Search,
+  Pencil,
+  Percent,
   Tag,
+  Tags,
+  TextCursorInput,
   Trash2,
+  Type,
   X,
   ZoomIn,
+  type LucideIcon,
 } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { REP_INFO, REP_LABEL } from '@/domain/constants';
 import type { OutlinerRow, RepKind } from '@/domain/types';
 import { studioApi, useStudio } from '@/stores/studioStore';
@@ -34,6 +49,8 @@ import { targetToExpression } from '@/app/targetExpression';
 import { useUiStore } from '@/app/uiStore';
 import { ColorCascadeMenu } from '@/components/common/ColorCascadeMenu';
 import { buildColorMenu } from '@/components/common/colorMenuTree';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { Modal } from '@/components/common/Modal';
 import { Popover } from '@/components/common/Popover';
 import { RepGlyph } from '@/components/common/RepGlyph';
 import { ResultsSection } from '@/components/results/ResultsSection';
@@ -66,17 +83,18 @@ function quoteName(name: string): string {
   return /^[A-Za-z0-9_][A-Za-z0-9_.\-]*$/.test(name) ? name : `"${name.replace(/"/g, '\\"')}"`;
 }
 
-/** Inline rename form for objects, named selections and the temporary (sele). */
-function RenameForm({ row, onDone }: { row: OutlinerRow; onDone: () => void }) {
-  const inputId = useId();
+/** Rename dialog for objects, named selections and the temporary (sele). */
+function RenameDialog({ row, onClose }: { row: OutlinerRow; onClose: () => void }) {
   const namedId = row.target.kind === 'named-selection' ? row.target.selectionId : null;
   const objectId = row.target.kind === 'object' ? row.target.objectId : null;
   const [value, setValue] = useState(row.label);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const title = objectId ? 'Rename object' : namedId ? 'Rename selection' : 'Save selection as';
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     const name = value.trim();
     if (!name) {
       setError('Enter a name.');
@@ -96,7 +114,7 @@ function RenameForm({ row, onDone }: { row: OutlinerRow; onDone: () => void }) {
         }
       } else if (namedId) await studioApi.renameSelection(namedId, name);
       else await studioApi.saveSelectionAs(name);
-      onDone();
+      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -104,28 +122,35 @@ function RenameForm({ row, onDone }: { row: OutlinerRow; onDone: () => void }) {
   };
 
   return (
-    <form className='ms-rename-form' onSubmit={onSubmit}>
-      <label className='ms-field__label' htmlFor={inputId}>
-        {objectId ? 'Rename object' : namedId ? 'Rename selection' : 'Save selection as'}
-      </label>
-      <div className='ms-panel-form__row'>
-        <input
-          id={inputId}
-          className='ms-input ms-input--sm'
+    <Modal title={title} subtitle={displayLabel(row)} onClose={onClose} width={380}>
+      <form className='ms-rename-form' onSubmit={(e) => void onSubmit(e)}>
+        <TextInput
+          label={title}
           value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError(null);
+          onChange={(next) => {
+            setValue(next);
+            if (error) setError(null);
           }}
+          onFocus={(e) => (e.currentTarget as HTMLInputElement).select()}
           placeholder='binding_site'
-          disabled={busy}
+          isDisabled={busy}
+          hasAutoFocus
+          hasSpellCheck={false}
+          autoComplete='off'
+          status={error ? { type: 'error', message: error } : undefined}
         />
-        <button type='submit' className='ms-btn ms-btn--primary ms-btn--sm' disabled={busy}>
-          {namedId || objectId ? 'Rename' : 'Save'}
-        </button>
-      </div>
-      {error && <p className='ms-error-text'>{error}</p>}
-    </form>
+        <div className='ms-rename-form__actions'>
+          <Button label='Cancel' variant='secondary' onClick={onClose} isDisabled={busy} />
+          <Button
+            type='submit'
+            label={namedId || objectId ? 'Rename' : 'Save'}
+            variant='primary'
+            isDisabled={busy}
+            isLoading={busy}
+          />
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -135,23 +160,30 @@ interface MenuButtonProps {
   detail?: string;
   danger?: boolean;
   disabled?: boolean;
+  checked?: boolean;
   title?: string;
   onClick: () => void;
 }
 
-function MenuButton({ icon, label, detail, danger, disabled, title, onClick }: MenuButtonProps) {
+function MenuButton({ icon, label, detail, danger, disabled, checked, title, onClick }: MenuButtonProps) {
   return (
     <button
       type='button'
-      role='menuitem'
+      role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+      aria-checked={checked}
       className={classNames('ms-menu__item', danger && 'ms-menu__item--danger')}
       disabled={disabled}
       title={title}
       onClick={onClick}
     >
-      <span className='ms-menu__icon'>{icon}</span>
+      <span className='ms-menu__icon' aria-hidden='true'>{icon}</span>
       <span className='ms-menu__label'>{label}</span>
       {detail && <span className='ms-menu__detail'>{detail}</span>}
+      {checked !== undefined && (
+        <span className='ms-menu__check' aria-hidden='true'>
+          {checked ? <Check size={15} /> : null}
+        </span>
+      )}
     </button>
   );
 }
@@ -168,6 +200,8 @@ export function ObjectPanel() {
   const rightCollapsed = useStudio((s) => s.rightCollapsed);
   const rightWidth = useUiStore((s) => s.rightWidth);
   const [popover, setPopover] = useState<OpenPopover | null>(null);
+  const [renameRow, setRenameRow] = useState<OutlinerRow | null>(null);
+  const [deleteRow, setDeleteRow] = useState<OutlinerRow | null>(null);
   const [propsOpen, setPropsOpen] = useState(false);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -416,7 +450,7 @@ export function ObjectPanel() {
                   </span>
                 </div>
 
-                {row.activeReps.length > 0 && (
+                {row.kind !== 'all' && row.activeReps.length > 0 && (
                   <div className='ms-outliner__reps'>
                     {row.activeReps.map((kind) => (
                       <span key={kind} className='ms-rep-chip'>
@@ -505,7 +539,22 @@ export function ObjectPanel() {
                     ? `Hide for ${displayLabel(popoverRow)}`
                     : `Label for ${displayLabel(popoverRow)}`
           }
-          width={popover.kind === 'C' ? 292 : 244}
+          width={
+            popover.kind === 'C'
+              ? 292
+              : popover.kind === 'A'
+                ? 264
+                : popover.kind === 'S'
+                  ? 248
+                  : popover.kind === 'H'
+                    ? 232
+                    : 248
+          }
+          className={
+            popover.kind === 'A' || popover.kind === 'C'
+              ? 'ms-popover--flush'
+              : 'ms-popover--scroll'
+          }
         >
           <RowPopoverContent
             row={popoverRow}
@@ -517,8 +566,25 @@ export function ObjectPanel() {
             outliner={outliner}
             results={results}
             onClose={closePopover}
+            onRequestRename={(target) => setRenameRow(target)}
+            onRequestDeleteObject={(target) => setDeleteRow(target)}
           />
         </Popover>
+      )}
+
+      {renameRow && (
+        <RenameDialog key={renameRow.id} row={renameRow} onClose={() => setRenameRow(null)} />
+      )}
+      {deleteRow && (
+        <ConfirmDialog
+          key={deleteRow.id}
+          title={`Delete ${displayLabel(deleteRow)}`}
+          message={`Remove ${deleteRow.label} and its representations?`}
+          confirmLabel='Delete'
+          danger
+          onConfirm={() => safeCall(() => studioApi.deleteTarget(deleteRow.target))}
+          onClose={() => setDeleteRow(null)}
+        />
       )}
     </aside>
   );
@@ -532,6 +598,8 @@ interface RowPopoverContentProps {
   outliner: OutlinerRow[];
   results: Parameters<typeof targetToExpression>[1]['results'];
   onClose: () => void;
+  onRequestRename: (row: OutlinerRow) => void;
+  onRequestDeleteObject: (row: OutlinerRow) => void;
 }
 
 function RowPopoverContent({
@@ -542,6 +610,8 @@ function RowPopoverContent({
   outliner,
   results,
   onClose,
+  onRequestRename,
+  onRequestDeleteObject,
 }: RowPopoverContentProps) {
   const expression = targetToExpression(row.target, { outliner, results });
   const labelTarget = row.target.kind === 'current-selection' ? 'sele' : (expression ?? 'sele');
@@ -605,7 +675,6 @@ function RowPopoverContent({
         <MenuButton
           icon={<Layers size={16} />}
           label='Everything'
-          detail='all reps'
           onClick={() => {
             onClose();
             const expr = expression ?? 'all';
@@ -627,7 +696,8 @@ function RowPopoverContent({
             key={rep.kind}
             icon={<RepGlyph kind={rep.kind} size={16} />}
             label={rep.label}
-            detail={rep.hint}
+            title={rep.hint}
+            checked={row.activeReps.includes(rep.kind as RepKind)}
             onClick={() => {
               onClose();
               void safeCall(() => studioApi.showRep(row.target, rep.kind));
@@ -639,39 +709,40 @@ function RowPopoverContent({
   }
 
   if (kind === 'H') {
+    const shownReps = REP_INFO.filter((rep) => row.activeReps.includes(rep.kind as RepKind));
     return (
       <div className='ms-menu'>
         <div className='ms-menu__heading'>Hide on {display}</div>
         <MenuButton
           icon={<EyeOff size={16} />}
           label='Hide everything'
-          detail='all reps'
           onClick={() => {
             onClose();
             void safeCall(() => studioApi.hideEverything(row.target));
           }}
         />
-        <div className='ms-menu__divider' role='separator' />
-        {REP_INFO.map((rep) => {
-          const active = row.activeReps.includes(rep.kind as RepKind);
-          return (
-            <MenuButton
-              key={rep.kind}
-              icon={<RepGlyph kind={rep.kind} size={16} />}
-              label={rep.label}
-              detail={active ? 'active' : 'not shown'}
-              onClick={() => {
-                onClose();
-                void safeCall(() => studioApi.hideRep(row.target, rep.kind));
-              }}
-            />
-          );
-        })}
+        {shownReps.length > 0 && (
+          <>
+            <div className='ms-menu__divider' role='separator' />
+            {shownReps.map((rep) => (
+              <MenuButton
+                key={rep.kind}
+                icon={<RepGlyph kind={rep.kind} size={16} />}
+                label={rep.label}
+                title={rep.hint}
+                onClick={() => {
+                  onClose();
+                  void safeCall(() => studioApi.hideRep(row.target, rep.kind));
+                }}
+              />
+            ))}
+          </>
+        )}
         <div className='ms-menu__divider' role='separator' />
         <MenuButton
-          icon={<Tag size={16} />}
-          label='Labels'
-          detail='clear labels'
+          icon={<Eraser size={16} />}
+          label='Clear labels'
+          title='Clear labels on this target'
           onClick={() => {
             onClose();
             void runCommandFromUi(`label ${labelTarget}, ""`, 'gui');
@@ -684,42 +755,44 @@ function RowPopoverContent({
   if (kind === 'L') {
     // PyMOL's L (label) menu — mol_labels in modules/pymol/menu.py — as plain
     // text items, each running the matching `label` command.
-    const labelOptions: { expr: string; label: string }[] = [
-      { expr: 'resn+"-"+resi', label: 'residues' },
-      { expr: 'oneletter+resi', label: 'residues (oneletter)' },
-      { expr: 'chain', label: 'chains' },
-      { expr: 'name', label: 'atom name' },
-      { expr: 'elem', label: 'element symbol' },
-      { expr: 'resn', label: 'residue name' },
-      { expr: 'oneletter', label: 'one letter code' },
-      { expr: 'resi', label: 'residue identifier' },
-      { expr: 'chain', label: 'chain identifier' },
-      { expr: '"%1.2f"%(b)', label: 'b-factor' },
-      { expr: '"%1.2f"%(q)', label: 'occupancy' },
+    const labelOptions: { expr: string; label: string; icon: LucideIcon }[] = [
+      { expr: 'resn+"-"+resi', label: 'Residues', icon: Tag },
+      { expr: 'oneletter+resi', label: 'Residues (one-letter)', icon: Type },
+      { expr: 'chain', label: 'Chains', icon: Link2 },
+      { expr: 'name', label: 'Atom name', icon: TextCursorInput },
+      { expr: 'elem', label: 'Element symbol', icon: Atom },
+      { expr: 'resn', label: 'Residue name', icon: Tags },
+      { expr: 'oneletter', label: 'One-letter code', icon: CaseUpper },
+      { expr: 'resi', label: 'Residue identifier', icon: Hash },
+      { expr: '"%1.2f"%(b)', label: 'B-factor', icon: BarChart3 },
+      { expr: '"%1.2f"%(q)', label: 'Occupancy', icon: Percent },
     ];
     return (
       <div className='ms-menu'>
-        <div className='ms-menu__heading'>Label {display}</div>
+        <div className='ms-menu__heading'>Label on {display}</div>
         <MenuButton
           icon={<X size={16} />}
-          label='clear'
+          label='Clear'
           onClick={() => {
             onClose();
             void runCommandFromUi(`label ${labelTarget}, ""`, 'gui');
           }}
         />
         <div className='ms-menu__divider' role='separator' />
-        {labelOptions.map((option, index) => (
-          <MenuButton
-            key={`${option.label}-${index}`}
-            icon={<Tag size={16} />}
-            label={option.label}
-            onClick={() => {
-              onClose();
-              void runCommandFromUi(`label ${labelTarget}, ${option.expr}`, 'gui');
-            }}
-          />
-        ))}
+        {labelOptions.map((option, index) => {
+          const OptionIcon = option.icon;
+          return (
+            <MenuButton
+              key={`${option.label}-${index}`}
+              icon={<OptionIcon size={16} />}
+              label={option.label}
+              onClick={() => {
+                onClose();
+                void runCommandFromUi(`label ${labelTarget}, ${option.expr}`, 'gui');
+              }}
+            />
+          );
+        })}
       </div>
     );
   }
@@ -753,126 +826,139 @@ function RowPopoverContent({
       })
     : [];
   return (
-    <div className='ms-menu'>
-      <div className='ms-menu__heading'>Actions for {display}</div>
-      <MenuButton
-        icon={<ZoomIn size={16} />}
-        label='Zoom'
-        onClick={() => {
-          onClose();
-          void safeCall(() => studioApi.focusTarget(row.target));
-        }}
-      />
-      <MenuButton
-        icon={<Crosshair size={16} />}
-        label='Center'
-        detail='center'
-        disabled={!expression}
-        title={expression ? `center ${expression}` : 'No command expression for this row'}
-        onClick={() => {
-          onClose();
-          if (expression) void runCommandFromUi(`center ${expression}`, 'gui');
-        }}
-      />
-      <MenuButton
-        icon={<Crosshair size={16} />}
-        label='Orient'
-        detail='orient'
-        disabled={!expression}
-        title={expression ? `orient ${expression}` : 'No command expression for this row'}
-        onClick={() => {
-          onClose();
-          if (expression) void runCommandFromUi(`orient ${expression}`, 'gui');
-        }}
-      />
-      {isObject && expression && (
+    <div className='ms-a-menu'>
+      <div className='ms-menu ms-menu--scroll ms-a-menu__scroll'>
         <MenuButton
-          icon={row.visible ? <EyeOff size={16} /> : <Eye size={16} />}
-          label={row.visible ? 'Disable object' : 'Enable object'}
-          detail={row.visible ? 'disable' : 'enable'}
+          icon={<ZoomIn size={16} />}
+          label='Zoom'
+          title={expression ? `zoom ${expression}` : 'Zoom to target'}
           onClick={() => {
             onClose();
-            void runCommandFromUi(`${row.visible ? 'disable' : 'enable'} ${expression}`, 'gui');
+            void safeCall(() => studioApi.focusTarget(row.target));
           }}
         />
-      )}
-      {findModifyNodes.length > 0 && (
-        <>
+        <MenuButton
+          icon={<Crosshair size={16} />}
+          label='Center'
+          disabled={!expression}
+          title={expression ? `center ${expression}` : 'No command expression for this row'}
+          onClick={() => {
+            onClose();
+            if (expression) void runCommandFromUi(`center ${expression}`, 'gui');
+          }}
+        />
+        <MenuButton
+          icon={<Compass size={16} />}
+          label='Orient'
+          disabled={!expression}
+          title={expression ? `orient ${expression}` : 'No command expression for this row'}
+          onClick={() => {
+            onClose();
+            if (expression) void runCommandFromUi(`orient ${expression}`, 'gui');
+          }}
+        />
+        {isObject && expression && (
+          <MenuButton
+            icon={row.visible ? <EyeOff size={16} /> : <Eye size={16} />}
+            label={row.visible ? 'Disable object' : 'Enable object'}
+            onClick={() => {
+              onClose();
+              void runCommandFromUi(`${row.visible ? 'disable' : 'enable'} ${expression}`, 'gui');
+            }}
+          />
+        )}
+        {(objectTarget || (!isObject && row.kind !== 'all' && expression)) && (
           <div className='ms-menu__divider' role='separator' />
+        )}
+        {objectTarget && (
+          <MenuButton
+            icon={<Copy size={16} />}
+            label='Copy object'
+            title='Duplicate this object'
+            onClick={() => {
+              onClose();
+              void safeCall(() => studioApi.copyObject(objectTarget.objectId));
+            }}
+          />
+        )}
+        {!isObject && row.kind !== 'all' && expression && (
+          <MenuButton
+            icon={<CopyPlus size={16} />}
+            label='Copy to object'
+            title='Create a new object from this selection'
+            onClick={() => {
+              onClose();
+              const safeBase = row.label.replace(/[^A-Za-z0-9_.-]/g, '_') || 'selection';
+              void runCommandFromUi(`create ${safeBase}_obj, ${expression}`, 'gui');
+            }}
+          />
+        )}
+        {expression && (
+          <MenuButton
+            icon={<FileDown size={16} />}
+            label='Save PDB'
+            title={`save ${row.label}.pdb`}
+            onClick={() => {
+              onClose();
+              const safeBase = row.label.replace(/[^A-Za-z0-9_.-]/g, '_') || 'structure';
+              void runCommandFromUi(`save ${safeBase}.pdb, ${expression}`, 'gui');
+            }}
+          />
+        )}
+        {canRename && (
+          <>
+            <div className='ms-menu__divider' role='separator' />
+            <MenuButton
+              icon={<Pencil size={16} />}
+              label='Rename…'
+              title={row.kind === 'object' ? 'Rename object' : 'Rename or save selection'}
+              onClick={() => {
+                onClose();
+                onRequestRename(row);
+              }}
+            />
+          </>
+        )}
+        {canDelete && (
+          <>
+            <div className='ms-menu__divider' role='separator' />
+            <MenuButton
+              icon={<Trash2 size={16} />}
+              label={row.kind === 'named-selection' ? 'Delete selection' : row.kind === 'selection' ? 'Clear selection' : 'Delete'}
+              danger
+              onClick={() => {
+                if (row.kind === 'named-selection' && namedSelectionId) {
+                  onClose();
+                  void safeCall(() => studioApi.deleteSelection(namedSelectionId));
+                  return;
+                }
+                if (row.kind === 'selection') {
+                  onClose();
+                  void safeCall(() => studioApi.clearSelection());
+                  return;
+                }
+                if (isObject) {
+                  onClose();
+                  onRequestDeleteObject(row);
+                  return;
+                }
+                onClose();
+                void safeCall(() => studioApi.deleteTarget(row.target));
+              }}
+            />
+          </>
+        )}
+      </div>
+      {findModifyNodes.length > 0 && (
+        <div className='ms-a-menu__cascade'>
           <ColorCascadeMenu
             nodes={findModifyNodes}
             heading=''
             currentColor={null}
             onDone={onClose}
           />
-        </>
+        </div>
       )}
-      <div className='ms-menu__divider' role='separator' />
-      {canRename && <RenameForm row={row} onDone={onClose} />}
-      {objectTarget && (
-        <MenuButton
-          icon={<Copy size={16} />}
-          label='Copy object'
-          detail='duplicate'
-          onClick={() => {
-            onClose();
-            void safeCall(() => studioApi.copyObject(objectTarget.objectId));
-          }}
-        />
-      )}
-      {!isObject && row.kind !== 'all' && expression && (
-        <MenuButton
-          icon={<Copy size={16} />}
-          label='Copy to object'
-          detail='create'
-          onClick={() => {
-            onClose();
-            const safeBase = row.label.replace(/[^A-Za-z0-9_.-]/g, '_') || 'selection';
-            void runCommandFromUi(`create ${safeBase}_obj, ${expression}`, 'gui');
-          }}
-        />
-      )}
-      {expression && (
-        <MenuButton
-          icon={<Atom size={16} />}
-          label='Save PDB'
-          detail='save'
-          onClick={() => {
-            onClose();
-            const safeBase = row.label.replace(/[^A-Za-z0-9_.-]/g, '_') || 'structure';
-            void runCommandFromUi(`save ${safeBase}.pdb, ${expression}`, 'gui');
-          }}
-        />
-      )}
-      <div className='ms-menu__divider' role='separator' />
-      <MenuButton
-        icon={<Trash2 size={16} />}
-        label={row.kind === 'named-selection' ? 'Delete selection' : row.kind === 'selection' ? 'Clear selection' : 'Delete'}
-        danger
-        disabled={!canDelete}
-        title={canDelete ? undefined : 'The all row cannot be deleted'}
-        onClick={() => {
-          if (!canDelete) return;
-          if (row.kind === 'named-selection' && namedSelectionId) {
-            onClose();
-            void safeCall(() => studioApi.deleteSelection(namedSelectionId));
-            return;
-          }
-          if (row.kind === 'selection') {
-            onClose();
-            void safeCall(() => studioApi.clearSelection());
-            return;
-          }
-          if (isObject) {
-            const confirmed =
-              typeof window === 'undefined' ||
-              window.confirm(`Remove ${row.label} and its representations?`);
-            if (!confirmed) return;
-          }
-          onClose();
-          void safeCall(() => studioApi.deleteTarget(row.target));
-        }}
-      />
     </div>
   );
 }

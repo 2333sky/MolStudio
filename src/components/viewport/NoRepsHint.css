@@ -1,8 +1,7 @@
 /* Loaded structures without a visible representation.
  *
- * A prompt, not a card: an outlined 32px glyph, a title, one sentence and a
- * single primary action, centred on the canvas. Nothing is boxed, and the
- * pointer passes straight through everything except the button. */
+ * A compact floating capsule: icon, title and one primary action on a single
+ * row. Only the button takes the pointer. */
 
 .ms-viewport__noreps {
   position: absolute;
@@ -16,11 +15,15 @@
 
 .ms-noreps {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: var(--ms-space-2);
-  max-width: 380px;
-  text-align: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-pill);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-float);
   pointer-events: none;
 }
 
@@ -28,32 +31,30 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: var(--ms-space-8);
-  height: var(--ms-space-8);
-  margin-bottom: var(--ms-space-1);
-  border: 1px solid var(--ms-border-2);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-bg-1);
+  width: 20px;
+  height: 20px;
   color: var(--ms-text-3);
 }
 
 .ms-noreps__copy {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-1);
   min-width: 0;
 }
 
 .ms-noreps__title {
+  margin: 0;
   color: var(--ms-text-1);
-  font-size: var(--ms-fs-md);
+  font-size: var(--ms-fs-sm);
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-tight);
+  white-space: nowrap;
 }
 
 .ms-noreps__action {
   flex: none;
-  margin-top: var(--ms-space-2);
+  margin-top: 0;
+  border-radius: var(--ms-radius-pill);
   pointer-events: auto;
 }
 

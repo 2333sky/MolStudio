@@ -168,20 +168,11 @@
   align-items: center;
   gap: var(--ms-space-2);
   padding: var(--ms-space-1) var(--ms-space-3);
+  border-top: 1px solid color-mix(in srgb, var(--ms-danger) 14%, transparent);
   background: var(--ms-bg-danger-soft);
   color: var(--ms-danger-strong);
   font-size: var(--ms-fs-xs);
   line-height: var(--ms-lh-snug);
-}
-
-.ms-cmd__error::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: var(--ms-tick);
-  background: var(--ms-danger);
 }
 
 .ms-cmd__error-text {
@@ -225,12 +216,12 @@
 .ms-cmd__pop {
   position: absolute;
   bottom: calc(100% + 6px);
-  left: 64px;
+  left: var(--ms-cmd-field-left, 64px);
   z-index: var(--ms-z-popover);
   display: flex;
   flex-direction: column;
-  width: min(560px, calc(100vw - 20px));
-  max-height: min(320px, 46vh);
+  width: min(560px, calc(100% - var(--ms-cmd-field-left, 64px) - 12px));
+  max-height: min(340px, 48vh);
   overflow: hidden;
   border-radius: var(--ms-radius-lg);
   background: var(--ms-surface-float);
@@ -267,21 +258,10 @@
   }
 }
 
-/* Active completion: accent wash plus the ruler tick on the leading edge. */
+/* Active completion: quiet accent wash. */
 .ms-completion.is-active {
   background: var(--ms-bg-accent-soft);
   color: var(--ms-text-1);
-}
-
-.ms-completion.is-active::before {
-  content: '';
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 0;
-  width: var(--ms-tick);
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-accent);
 }
 
 .ms-completion__value {
@@ -408,13 +388,28 @@
 .ms-cmd__pop-foot {
   display: flex;
   flex: none;
+  align-items: center;
   gap: var(--ms-space-3);
   padding: var(--ms-space-1) var(--ms-space-3);
   border-top: 1px solid var(--ms-border-1);
-  background: var(--ms-surface-float);
+  background: var(--ms-bg-input);
   color: var(--ms-text-4);
-  font-family: var(--ms-font-mono);
+  font-family: var(--ms-font-sans);
   font-size: var(--ms-fs-2xs);
+}
+
+.ms-cmd__pop-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ms-cmd__pop-foot .ms-kbd {
+  height: 16px;
+  min-width: 16px;
+  padding: 0 3px;
+  background: var(--ms-bg-1);
+  font-size: 10px;
 }
 
 /* History popover panel */
@@ -464,17 +459,6 @@
   outline: none;
 }
 
-.ms-history__item:focus-visible::before {
-  content: '';
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 0;
-  width: var(--ms-tick);
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-accent);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .ms-history__item:hover {
     background: var(--ms-bg-hover);
@@ -490,8 +474,9 @@
 }
 
 .ms-history__hint {
-  margin: 0;
-  padding: 0 var(--ms-space-1);
+  margin: 0 calc(var(--ms-space-1) * -1) calc(var(--ms-space-1) * -1);
+  padding: 6px var(--ms-space-2) 4px;
+  border-top: 1px solid var(--ms-border-1);
   color: var(--ms-text-4);
   font-size: var(--ms-fs-2xs);
 }

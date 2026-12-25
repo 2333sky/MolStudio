@@ -37,50 +37,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (!this.state.error) return this.props.children;
     const message = this.state.error.message || 'An unexpected rendering error occurred.';
     return (
-      <div
-        role="alert"
-        data-testid="error-boundary"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minHeight: '100vh',
-          padding: '24px',
-          background: '#f8fafc',
-          color: '#0f172a',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-        }}
-      >
-        <div
-          style={{
-            maxWidth: '520px',
-            width: '100%',
-            background: '#ffffff',
-            border: '1px solid #cbd5e1',
-            borderRadius: '10px',
-            padding: '24px',
-            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
-          }}
-        >
-          <h2 style={{ margin: '0 0 8px', fontSize: '18px' }}>MolStudio encountered an unexpected error</h2>
-          <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
+      <div role="alert" data-testid="error-boundary" className="ms-error-screen">
+        <div className="ms-error-card">
+          <h1>MolStudio encountered an unexpected error</h1>
+          <p>
             The user interface failed to render. Your session state in memory may still be recoverable.
           </p>
-          <pre
-            style={{
-              margin: '0 0 16px',
-              padding: '10px 12px',
-              background: '#f1f5f9',
-              borderRadius: '6px',
-              fontSize: '12px',
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              color: '#b91c1c',
-            }}
-          >
-            {message}
-          </pre>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <pre>{message}</pre>
+          <div className="ms-error-card__actions">
             {this.props.onExportEmergency && (
               <button
                 type="button"

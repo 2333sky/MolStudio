@@ -42,7 +42,7 @@
   --ms-bg-danger-soft: rgba(185, 28, 28, 0.08);
   --ms-bg-warning-soft: rgba(180, 83, 9, 0.09);
   --ms-bg-success-soft: rgba(21, 128, 61, 0.09);
-  --ms-bg-backdrop: rgba(226, 232, 240, 0.78);
+  --ms-bg-backdrop: rgba(15, 23, 42, 0.28);
 
   /* ---- Text (three roles + meta) ---- */
   --ms-text-1: #0f172a;
@@ -129,7 +129,7 @@
   --ms-control-h-sm: 24px;
   --ms-row-h: 28px;
   --ms-row-h-sm: 24px;
-  --ms-rail-btn: 28px;
+  --ms-rail-btn: 32px;
   --ms-icon: 16px;
   --ms-icon-sm: 14px;
   --ms-tree-indent: 24px;

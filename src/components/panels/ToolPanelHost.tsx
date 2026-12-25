@@ -33,6 +33,9 @@ export function ToolPanelHost() {
       if (target.closest('[data-tool-panel]')) return;
       if (target.closest('[data-testid="left-rail"]')) return;
       if (target.closest('.ms-context-menu')) return;
+      // Menus/dialogs opened from a panel portal outside its DOM subtree.
+      if (target.closest('.ms-popover')) return;
+      if (target.closest('.ms-modal-overlay')) return;
       // The TMol wheel replaces the context menu while its panel is pinned;
       // picking a wedge must not unpin the panel that shows the job.
       if (target.closest('.ms-tmol-wheel')) return;

@@ -163,7 +163,6 @@ export function CompareViewport() {
 
   return (
     <section className="ms-compare" data-testid="tmol-compare-viewport" aria-label="Comparison viewport">
-      <div className="ms-compare__canvas" ref={containerRef} />
       <div className="ms-compare__bar">
         <span className="ms-compare__title">
           v{state.revision} vs v{state.baseRevision} · {state.comparison.method.scoreFunction} · Δ scale ±
@@ -183,6 +182,7 @@ export function CompareViewport() {
           {error}
         </p>
       ) : null}
+      <div className="ms-compare__canvas" ref={containerRef} />
     </section>
   );
 }

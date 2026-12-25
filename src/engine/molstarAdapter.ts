@@ -127,8 +127,12 @@ const REP_TRANSFORM: Record<Exclude<RepKind, 'labels'>, string> = {
 
 /** Per-kind representation params layered over the provider defaults. */
 const REP_TYPE_PARAMS: Partial<Record<Exclude<RepKind, 'labels'>, Record<string, unknown>>> = {
-  ribbon: { visuals: ['polymer-backbone-cylinder'] },
-  mesh: { visuals: ['molecular-surface-wireframe'] },
+  // Mol* 5.14 enables `solidInterior` (stencil mark/fill cap passes with depth test
+  // disabled near the camera plane) by default on surface/backbone meshes. MolStudio
+  // does not use those caps, and the extra passes are costly on software GL.
+  ribbon: { visuals: ['polymer-backbone-cylinder'], solidInterior: false },
+  surface: { solidInterior: false },
+  mesh: { visuals: ['molecular-surface-wireframe'], solidInterior: false },
 };
 
 /** Surface-like reps are computed on the full structure and masked afterwards. */
@@ -608,12 +612,33 @@ export class MolstarAdapter implements ViewerPort {
     try {
       this.plugin.canvas3d?.setProps({
         renderer: {
+          colorMarker: true,
           selectColor: Color.fromNormalizedRgb(1.0, 0.4, 0.6),
           selectStrength: 0.25,
         },
       } as any);
     } catch {
       // ignore; only affects selection tint
+    }
+    // Mol* 5.14 draws marking in a separate multi-sampled overlay pass that
+    // re-renders full-scene depth and mask geometry for every sample whenever
+    // anything is marked. With `colorMarker` on and `marking` off, Mol* tints
+    // highlighted/selected objects directly in the scene material shader with
+    // the same colors above and no extra geometry passes.
+    try {
+      this.plugin.canvas3d?.setProps({ marking: { enabled: false } } as any);
+    } catch {
+      // ignore; material color marker still falls back gracefully
+    }
+    // Mol* 5.14 removed the fence-sync GPU throttle and defaults to temporal
+    // multi-sampling, so a single state change queues 5 full-scene renders
+    // back-to-back (restarting on any mark/camera change). Under software GL
+    // that floods the command queue and blocks the main thread for tens of
+    // seconds. SMAA postprocessing antialiasing remains active for smooth edges.
+    try {
+      this.plugin.canvas3d?.setProps({ multiSample: { mode: 'off' } } as any);
+    } catch {
+      // ignore; postprocessing antialiasing still applies
     }
     // Mol* ships a corner orientation gizmo by default; the studio UI does not
     // use it, so keep the viewport free of the RGB axes helper.
@@ -2056,6 +2081,11 @@ export class MolstarAdapter implements ViewerPort {
             draft.renderer.interiorDarkening = 0.5;
             draft.renderer.ambientIntensity = 0.4;
           }
+          // Mol* 5.14 renders bloom by default and its `isTransparentDepthRequired`
+          // includes `BloomPass.isEnabled` without checking for emissive objects.
+          // MolStudio uses no emissive materials, so leaving bloom on only adds a
+          // full transparent depth pass per frame on translucent surfaces.
+          draft.postprocessing.bloom = { name: 'off', params: {} };
         });
       } catch (err) {
         this.reportError(`Failed to apply background or lighting preset: ${errMessage(err)}`);

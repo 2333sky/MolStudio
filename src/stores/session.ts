@@ -2291,6 +2291,7 @@ export class StudioSession implements StudioApi {
       return;
     }
     this.contextMenu = null;
+    this.publish();
     try {
       await this.executeContextAction(actionId, target);
     } finally {
@@ -2655,7 +2656,7 @@ export class StudioSession implements StudioApi {
         tab: isDrawerTab(uiDrawer?.tab) ? uiDrawer.tab : 'console',
       };
       this.rightCollapsed = project.ui?.rightCollapsed === true;
-      this.sequenceVisible = project.ui?.sequenceVisible === true;
+      this.sequenceVisible = project.ui?.sequenceVisible !== false;
       const activeTool = project.ui?.activeTool;
       this.activeTool = isToolId(activeTool) ? activeTool : null;
       this.profile = sanitizeProfile(project.profile);

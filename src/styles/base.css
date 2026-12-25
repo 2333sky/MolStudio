@@ -49,7 +49,7 @@ p {
   margin: 0;
 }
 
-button,
+button:where(:not(.astryx-button)),
 input,
 select,
 textarea {
@@ -57,7 +57,7 @@ textarea {
   color: inherit;
 }
 
-button {
+button:where(:not(.astryx-button)) {
   background: none;
   border: 0;
   padding: 0;
@@ -82,6 +82,27 @@ textarea {
 :focus-visible {
   outline: 2px solid var(--ms-accent);
   outline-offset: 2px;
+}
+
+/* Astryx controls live in @layer astryx-base; these unlayered bridges keep global
+ * element resets from leaking into their inner input or theme wrapper. */
+.astryx-text-input input {
+  font-family: var(--font-family-body);
+  font-size: var(--text-body-size);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--text-body-leading);
+  color: var(--color-text-primary);
+}
+
+.astryx-text-input input:focus,
+.astryx-text-input input:focus-visible {
+  outline: none;
+}
+
+div[data-astryx-theme] {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 ::selection {
@@ -154,16 +175,6 @@ textarea {
   white-space: nowrap;
 }
 
-/* ---------- Press feedback: scale(.97) 160ms on every pressable ---------- */
-button:not(:disabled):active,
-[role='button']:not([aria-disabled='true']):active,
-.ms-menu__item:active:not(:disabled),
-.ms-palette__opt:active:not(:disabled),
-.ms-lighting-option:active,
-.ms-bg-btn:active {
-  transform: scale(0.97);
-}
-
 @media (prefers-reduced-motion: reduce) {
   /* Keep colour/opacity feedback, remove movement and looping animation. */
   *,
@@ -175,15 +186,6 @@ button:not(:disabled):active,
     transition-property: opacity, color, background-color, border-color,
       outline-color !important;
     scroll-behavior: auto !important;
-  }
-
-  button:not(:disabled):active,
-  [role='button']:not([aria-disabled='true']):active,
-  .ms-menu__item:active:not(:disabled),
-  .ms-palette__opt:active:not(:disabled),
-  .ms-lighting-option:active,
-  .ms-bg-btn:active {
-    transform: none;
   }
 }
 
@@ -285,6 +287,8 @@ button:not(:disabled):active,
     min-height: 40px;
   }
 
+  /* Touch targets stay 40×40; ObjectPanel.css wraps the letter strip onto its
+   * own row under the object name so every letter keeps a full target. */
   .ms-app .ms-outliner__letter {
     width: 40px;
     height: 40px;
@@ -322,13 +326,9 @@ button:not(:disabled):active,
 }
 
 
-/* Keep scrollbar width reserved so lists and panels do not shift. */
+/* Keep scrollbar width reserved so persistent panels do not shift. */
 .ms-right__body,
 .ms-tool-panel__body,
-.ms-more-list,
-.ms-palette__list,
-.ms-cmd__pop,
-.ms-popover,
-.ms-modal__body {
+.ms-more-list {
   scrollbar-gutter: stable;
 }

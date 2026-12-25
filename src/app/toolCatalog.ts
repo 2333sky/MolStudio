@@ -200,7 +200,7 @@ export const RAIL_TOOLS: ToolMeta[] = [
     toolId: 'more',
     label: 'More',
     hint: 'All tools and extensions',
-    description: 'Searchable catalogue of available, planned and not-yet-implemented tools.',
+    description: 'Searchable catalogue of available tools and planned roadmap items.',
     icon: Ellipsis,
     phase: 'P0',
     availability: 'available',
@@ -213,7 +213,7 @@ export const RAIL_TOOLS: ToolMeta[] = [
 
 export const TOOL_BY_ID = new Map<string, ToolMeta>(RAIL_TOOLS.map((tool) => [tool.id, tool]));
 
-/** Additional P2/P3 catalogue entries shown in More and the command palette. */
+/** Additional P2/P3 roadmap catalogue entries shown in More. */
 export const PLANNED_TOOLS: ToolMeta[] = [
   {
     id: 'sasa',
@@ -311,19 +311,38 @@ export const PLANNED_TOOLS: ToolMeta[] = [
 export const MORE_CATALOG: ToolMeta[] = [...RAIL_TOOLS, ...PLANNED_TOOLS];
 
 /**
- * More groups only list what the rail does NOT already offer: the planned
- * P2/P3 catalogue. Rail tools stay reachable through More's search and the
- * command palette, but are not duplicated as groups (they live on the rail).
+ * More lists implemented tools grouped by task, and keeps unimplemented P2/P3
+ * items in a separate Roadmap group rather than phase-named "Planned" buckets.
  */
+const MORE_GROUP_TITLES: Partial<Record<RailGroup, string>> = {
+  select: 'Selection',
+  analyze: 'Analysis',
+  view: 'View',
+  recipe: 'Workflows',
+};
+
+export const MORE_AVAILABLE_GROUPS: Array<{ title: string; items: ToolMeta[] }> = (
+  ['select', 'analyze', 'view', 'recipe'] as const
+)
+  .map((group) => ({
+    title: MORE_GROUP_TITLES[group]!,
+    items: RAIL_TOOLS.filter(
+      (tool) =>
+        tool.availability === 'available' &&
+        tool.action !== 'more' &&
+        tool.railGroup === group,
+    ),
+  }))
+  .filter((group) => group.items.length > 0);
+
+export const MORE_ROADMAP_GROUP: { title: string; items: ToolMeta[] } = {
+  title: 'Roadmap',
+  items: PLANNED_TOOLS.filter((tool) => tool.availability !== 'available'),
+};
+
 export const MORE_GROUPS: Array<{ title: string; items: ToolMeta[] }> = [
-  {
-    title: 'Planned',
-    items: MORE_CATALOG.filter((tool) => tool.phase === 'P2'),
-  },
-  {
-    title: 'Backlog',
-    items: MORE_CATALOG.filter((tool) => tool.phase === 'P3'),
-  },
+  ...MORE_AVAILABLE_GROUPS,
+  MORE_ROADMAP_GROUP,
 ].filter((group) => group.items.length > 0);
 
 /** Tools that paint their own overlay category (rail active dot). */
