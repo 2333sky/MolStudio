@@ -1,0 +1,19 @@
+name: Preview Lifecycle
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, closed, reopened]
+
+# Do not use pull_request_target: public repositories restrict it by default.
+# No PR checkout, secrets, or privileged token here. The default-branch
+# reconciliation workflow reads live PR state after this signal completes.
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Reconcile the latest preview lifecycle state"

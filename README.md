@@ -41,8 +41,6 @@ npm run preview     # 预览 dist/
 
 ### 交互参考
 
-Pick 是持续选择模式，暂时禁用 Modern 的 Mol* 原生点击聚焦；选择 Atom / Residue / Chain / Object 或关闭设置面板后，仍可继续选择。再次点击 Pick 图标可重新打开设置；按 S、点击视口的 Pick 退出按钮，或在设置面板已关闭时按 Esc，回到原生聚焦，现有选区不会被清空。原子模式的持续选区按精确原子集合标记；Sticks / Spheres 提供原子级几何，Cartoon 主要以残基级几何显示：对没有独立原子表示的部分残基选区，额外使用 Mol* 原生球体形状在所选原子的真实坐标绘制小球，不参与拾取或改变选区。隐藏结构、清空选区或显示该原子的 Sticks / Spheres 等表示时，小球自动移除；完整残基选区仍沿用原生高亮。
-
 序列栏操作语义：
 
 | 操作 | 行为 |
@@ -214,6 +212,6 @@ CI 状态以实际 workflow 运行记录为准；如需强制禁止红灯合并�
 - 同仓库 PR：`https://2333sky.github.io/MolStudio/pr<number>/`，PR 评论自动给出链接与实际已测试 SHA。
 - CI 对 PR 的 GitHub 合并测试提交构建带相应 base 的静态产物；所有 CI job 成功后才允许部署。主站只允许当前 main push 的绿色产物更新。
 - 新提交 CI 中或失败时保留上次成功的预览与主站，而非删除或回滚；`deployment.json` 显示 current / last-good / pending / legacy-unverified。旧站点若没有可验证 CI 记录，明确标注 legacy-unverified。
-- PR 关闭或合并后，预览目录自动移除；重新打开后按 CI 状态恢复。发布任务串行重整全站，每 6 小时补偿一次遗漏事件，也可手动触发。
+- PR 关闭或合并后，预览目录自动移除；重新打开后按 CI 状态恢复。只读 Preview Lifecycle 工作流通知发布任务（避免启用公开仓库的 pull_request_target）；发布任务串行重整全站，每 6 小时补偿一次遗漏事件，也可手动触发。
 - 构建仅发生在非特权 CI 中，发布任务不会执行下载的 PR 代码。只允许同仓库 PR（预览共享主站 origin，不能给不受信任的贡献者写权限）。产物保留 30 天；已发布内容缓存在 gh-pages，不因产物过期而消失。
 - 首次启用：Settings → Pages → Build and deployment → Source 选择 **GitHub Actions**，保留现有 gh-pages 分支作为上次成功发布的静态快照。必须允许 github-pages 环境从 main 发布。切换后手动运行 Deploy Demo (GitHub Pages) 进行核验。
