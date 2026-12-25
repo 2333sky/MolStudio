@@ -1766,6 +1766,7 @@ export class StudioSession implements StudioApi {
       v.setMousePreset(this.profile.mousePreset);
       v.setFocusInteractionTypes?.(this.profile.focusInteractionTypes);
       v.setPointerIntent(this.pointerIntent());
+      v.setPickGranularity?.(this.pickGranularity);
     } catch (error) {
       this.reportViewerError(errorMessage(error));
     }
@@ -3222,6 +3223,7 @@ export class StudioSession implements StudioApi {
     if (!PICK_GRANULARITIES.includes(granularity)) return;
     this.commitPendingPyMolClick();
     this.pickGranularity = granularity;
+    this.viewer?.setPickGranularity?.(granularity);
     this.publish();
   }
 

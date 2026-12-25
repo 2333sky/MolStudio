@@ -207,6 +207,50 @@ describe('MolstarAdapter interaction mapping', () => {
     expect(selected).toEqual([{ entry: { loci }, applyGranularity: false }]);
   });
 
+  it('syncs Mol* interactivity granularity to element in Pick Atom mode and suppresses whole-residue cartoon tint', () => {
+    const { adapter, plugin } = makeAdapterFixture();
+    const granularities: string[] = [];
+    (plugin.managers.interactivity as any).setProps = (p: { granularity?: string }) => {
+      if (p.granularity) granularities.push(p.granularity);
+    };
+    adapter.setPointerIntent('tool');
+    adapter.setPickGranularity('atom');
+    adapter.setPickGranularity('chain');
+    adapter.setPickGranularity('object');
+    adapter.setPointerIntent('navigate');
+    expect(granularities).toEqual(['residue', 'element', 'chain', 'structure', 'residue']);
+
+    // Partial-residue selection on a cartoon-only object is represented by the
+    // subtle 0.25 Å dot without lighting up the whole residue's cartoon ribbon.
+    const structure = {};
+    const ca = atom('A:1:ALA:CA', '1', 0, 0, 0);
+    const cb = atom('A:1:ALA:CB', '1', 1, 0, 0);
+    addRecord(adapter, 'obj', [ca, cb], { structure });
+    (adapter as any).latestProjection = {
+      objects: [
+        {
+          objectId: 'obj',
+          visible: true,
+          masks: {
+            cartoon: new Set([ca.key, cb.key]),
+            sticks: new Set(),
+            spheres: new Set(),
+            lines: new Set(),
+            surface: new Set(),
+            ribbon: new Set(),
+            labels: new Set(),
+            dots: new Set(),
+            mesh: new Set(),
+          },
+        },
+      ],
+    };
+    const selected: any[] = [];
+    plugin.managers.interactivity.lociSelects.select = (entry: any) => selected.push(entry);
+    adapter.setSelection(new Map([['obj', new Set([ca.key])]]));
+    expect(selected).toHaveLength(0);
+  });
+
   it('does not run Modern highlight for PyMOL, tool intent, modifier keys, or non-primary buttons', () => {
     const { adapter, calls } = makeAdapterFixture();
     const clicked: any[] = [];

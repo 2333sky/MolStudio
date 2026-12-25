@@ -1003,6 +1003,7 @@ export class MolstarAdapter implements ViewerPort {
   setMousePreset(preset: MousePreset): void {
     this.mousePreset = preset;
     this.syncFocusBehavior();
+    this.syncInteractivityGranularity();
   }
 
   /**
@@ -1068,15 +1069,48 @@ export class MolstarAdapter implements ViewerPort {
       });
   }
 
+  private pickGranularity: 'atom' | 'residue' | 'chain' | 'object' = 'residue';
+
   setPointerIntent(intent: ViewerPointerIntent): void {
     this.pointerIntent = intent;
     this.syncFocusBehavior();
+    this.syncInteractivityGranularity();
+  }
+
+  setPickGranularity(granularity: 'atom' | 'residue' | 'chain' | 'object'): void {
+    this.pickGranularity = granularity;
+    this.syncInteractivityGranularity();
+  }
+
+  private syncInteractivityGranularity(): void {
+    const interactivity: any = this.plugin?.managers?.interactivity;
+    if (!interactivity || typeof interactivity.setProps !== 'function') return;
+    const usePick = this.pointerIntent === 'tool' || this.mousePreset === 'pymol';
+    const molstarGranularity = !usePick
+      ? 'residue'
+      : this.pickGranularity === 'atom'
+        ? 'element'
+        : this.pickGranularity === 'chain'
+          ? 'chain'
+          : this.pickGranularity === 'object'
+            ? 'structure'
+            : 'residue';
+    try {
+      interactivity.setProps({ granularity: molstarGranularity });
+    } catch {
+      // ignore on minimal test stubs
+    }
   }
 
   /**
    * Pushes the domain (sele) into Mol*'s native selection manager. The native
    * SelectLoci behavior marks it on every representation (and re-marks rebuilt
    * representations), so the selection stays visible in both mouse presets.
+   *
+   * For partial-residue selections on cartoon-only atoms, `cartoonAtomMarkers`
+   * renders a subtle PyMOL-style atom dot instead; excluding those keys here
+   * prevents Mol*'s per-residue cartoon ribbon from lighting up the entire
+   * residue when only a single atom is selected.
    */
   setSelection(selection: Map<string, Set<string>> | null): void {
     const plugin = this.plugin;
@@ -1089,12 +1123,23 @@ export class MolstarAdapter implements ViewerPort {
       for (const [objId, keys] of selection) {
         const record = this.records.get(objId);
         if (!record || keys.size === 0) continue;
-        const loci = this.lociForStructure(record.structure, keys);
+        let markKeys: ReadonlySet<string> = keys;
+        const projObj = this.latestProjection?.objects.find((o) => o.objectId === objId);
+        if (projObj) {
+          const dotMarkers = cartoonAtomMarkers(projObj, record.atoms, keys);
+          if (dotMarkers.length > 0) {
+            const dotKeys = new Set(dotMarkers.map((m) => m.label).filter((l): l is string => Boolean(l)));
+            const filtered = new Set<string>();
+            for (const k of keys) {
+              if (!dotKeys.has(k)) filtered.add(k);
+            }
+            markKeys = filtered;
+          }
+        }
+        if (markKeys.size === 0) continue;
+        const loci = this.lociForStructure(record.structure, markKeys);
         // The session has already resolved Atom / Residue / Chain / Object
-        // into exact keys. Mol* defaults to residue granularity, so allowing
-        // its selection manager to expand again would tint the whole residue
-        // even for a single atom. Do not change the global picking granularity:
-        // native hover/focus behavior is independent of the persistent selection.
+        // into exact keys; disable Mol*'s extra granularity expansion here.
         if (loci && !Loci.isEmpty(loci)) selects.select({ loci }, false);
       }
     } catch (err) {
@@ -3418,9 +3463,9 @@ export class MolstarAdapter implements ViewerPort {
         parentRef: record.rootRef,
         signature: JSON.stringify(markers),
         nonPickable: true,
-        // Radius in structure/world units (Å), so the sphere follows the atom
-        // through camera, clipping, screenshots and all coordinate changes.
-        shapes: [{ suffix: 'atoms', shape, params: { sizeFactor: 0.65 } }],
+        // Subtle PyMOL-style selection dot (0.25 Å) rather than an oversized sphere,
+        // following the atom through camera, clipping, screenshots and transforms.
+        shapes: [{ suffix: 'atoms', shape, params: { sizeFactor: 0.25 } }],
       });
     }
 
