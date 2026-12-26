@@ -9,6 +9,8 @@ import {
   LoaderCircle,
   ScrollText,
 } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { studioApi } from '@/stores/studioStore';
 import { useUiStore } from '@/app/uiStore';
 import { downloadText, readFileText } from '@/app/fileIo';
@@ -75,9 +77,8 @@ export function OpenMenuContent({
     }
   };
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    const id = query.trim();
+  const fetchStructureById = async (rawId: string) => {
+    const id = rawId.trim();
     if (!/^[A-Za-z0-9]{2,12}$/.test(id)) {
       setError('Enter a PDB ID such as 1hsg.');
       return;
@@ -98,40 +99,50 @@ export function OpenMenuContent({
     }
   };
 
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    await fetchStructureById(query);
+  };
+
   return (
     <div className="ms-open-menu">
       <form className="ms-pop-form ms-open-menu__fetch" onSubmit={handleSubmit}>
         <div className="ms-pop-form__row">
-          <input
-            className="ms-input ms-input--mono"
+          <TextInput
+            label="PDB ID"
+            isLabelHidden
+            size="sm"
+            containerClassName="ms-open-menu__pdb-field"
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
+            onChange={(next) => {
+              setQuery(next);
               if (error) setError(null);
             }}
             placeholder="PDB ID"
-            aria-label="PDB ID"
-            data-autofocus
-            disabled={pending}
-            spellCheck={false}
+            hasAutoFocus
+            isDisabled={pending}
+            hasSpellCheck={false}
             autoComplete="off"
           />
-          <button type="submit" className="ms-btn ms-btn--primary" disabled={pending}>
-            {pending ? <LoaderCircle size={16} className="ms-spin-icon" /> : null}
-            {pending ? 'Fetching' : 'Fetch'}
-          </button>
+          <Button
+            type="submit"
+            label={pending ? 'Fetching' : 'Fetch'}
+            variant="primary"
+            size="sm"
+            isDisabled={pending}
+            isLoading={pending}
+          />
         </div>
         <div className="ms-open-menu__examples">
+          <span className="ms-open-menu__examples-label">Try</span>
           {EXAMPLE_IDS.map((id) => (
             <button
               key={id}
               type="button"
               className="ms-open-menu__example"
-              onClick={() => {
-                setQuery(id);
-                setError(null);
-              }}
+              onClick={() => void fetchStructureById(id)}
               disabled={pending}
+              title={`Fetch ${id} from RCSB`}
             >
               {id}
             </button>
@@ -147,8 +158,9 @@ export function OpenMenuContent({
       <hr className="ms-menu__divider" />
 
       <div className="ms-menu" role="group" aria-label="Files">
+        <div className="ms-menu__heading">Files</div>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickStructureFile}>
-          <span className="ms-menu__icon">
+          <span className="ms-menu__icon" aria-hidden="true">
             <FileUp size={16} />
           </span>
           <span className="ms-menu__label">Open structure…</span>
@@ -157,7 +169,7 @@ export function OpenMenuContent({
           </span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickProjectFile}>
-          <span className="ms-menu__icon">
+          <span className="ms-menu__icon" aria-hidden="true">
             <FolderOpen size={16} />
           </span>
           <span className="ms-menu__label">Open project…</span>
@@ -166,7 +178,7 @@ export function OpenMenuContent({
           </span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onNewProject}>
-          <span className="ms-menu__icon">
+          <span className="ms-menu__icon" aria-hidden="true">
             <FilePlus2 size={16} />
           </span>
           <span className="ms-menu__label">New project</span>
@@ -176,8 +188,9 @@ export function OpenMenuContent({
       <hr className="ms-menu__divider" />
 
       <div className="ms-menu" role="group" aria-label="Export and import">
+        <div className="ms-menu__heading">Session scripts</div>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportPml}>
-          <span className="ms-menu__icon">
+          <span className="ms-menu__icon" aria-hidden="true">
             <FileDown size={16} />
           </span>
           <span className="ms-menu__label">Export PML</span>
@@ -186,7 +199,7 @@ export function OpenMenuContent({
           </span>
         </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportLog}>
-          <span className="ms-menu__icon">
+          <span className="ms-menu__icon" aria-hidden="true">
             <ScrollText size={16} />
           </span>
           <span className="ms-menu__label">Export event log</span>
@@ -202,7 +215,7 @@ export function OpenMenuContent({
           title="Runs safe PML commands only"
           onClick={() => pmlInputRef.current?.click()}
         >
-          <span className="ms-menu__icon">
+          <span className="ms-menu__icon" aria-hidden="true">
             {importing ? <LoaderCircle size={16} className="ms-spin-icon" /> : <FileText size={16} />}
           </span>
           <span className="ms-menu__label">{importing ? 'Importing…' : 'Import PML…'}</span>

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FocusEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { CircleHelp, History, Play, X } from 'lucide-react';
 import {
   applyCompletion,
@@ -138,6 +138,8 @@ export function CommandBar() {
   const inlineError = useUiStore((s) => s.inlineError);
   const commandFocusToken = useUiStore((s) => s.commandFocusToken);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const [fieldLeft, setFieldLeft] = useState(64);
   const historyBtnRef = useRef<HTMLButtonElement>(null);
   const referenceBtnRef = useRef<HTMLButtonElement>(null);
   const [cursor, setCursor] = useState(draft.length);
@@ -179,6 +181,16 @@ export function CommandBar() {
   }, [open, completion.items, selectedIndex, draft, cursor]);
 
   const popVisible = open && (showCompletions || help !== null);
+
+  useLayoutEffect(() => {
+    if (!popVisible) return;
+    const measure = () => {
+      if (fieldRef.current) setFieldLeft(Math.round(fieldRef.current.offsetLeft));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [popVisible]);
 
   useEffect(() => {
     setSelectedIndex((index) => Math.min(index, Math.max(0, completion.items.length - 1)));
@@ -355,7 +367,7 @@ export function CommandBar() {
         <label className='ms-cmd__prompt' htmlFor='ms-cmd-input'>
           PyMOL&gt;
         </label>
-        <div className='ms-cmd__field'>
+        <div className='ms-cmd__field' ref={fieldRef}>
           <input
             ref={inputRef}
             id='ms-cmd-input'
@@ -457,7 +469,11 @@ export function CommandBar() {
       </div>
 
       {popVisible && (
-        <div className='ms-cmd__pop' id='ms-cmd-pop'>
+        <div
+          className='ms-cmd__pop'
+          id='ms-cmd-pop'
+          style={{ '--ms-cmd-field-left': `${fieldLeft}px` } as CSSProperties}
+        >
           {help && (
             <div className='ms-cmd__hint' data-testid='command-hint'>
               <p className='ms-cmd__hint-syntax'>
@@ -519,9 +535,16 @@ export function CommandBar() {
             </ul>
           )}
           <div className='ms-cmd__pop-foot'>
-            <span>Tab accept</span>
-            <span>↑↓ move</span>
-            <span>Esc close</span>
+            <span>
+              <kbd className='ms-kbd'>Tab</kbd> accept
+            </span>
+            <span>
+              <kbd className='ms-kbd'>↑</kbd>
+              <kbd className='ms-kbd'>↓</kbd> move
+            </span>
+            <span>
+              <kbd className='ms-kbd'>Esc</kbd> close
+            </span>
           </div>
         </div>
       )}

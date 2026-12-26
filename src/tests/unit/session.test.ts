@@ -515,6 +515,31 @@ describe('StudioSession core', () => {
     expect(session.getView().selection.atomCount).toBe(0);
   });
 
+  it('dismisses the context menu synchronously before the action settles', async () => {
+    const viewer = new FakeViewer();
+    const session = new StudioSession({ createViewer: async () => viewer });
+    await session.mountViewer({} as HTMLElement);
+    await session.openPdbText(PDB, '1hsg');
+    await settle();
+
+    viewer.callbacks!.onContextMenu(
+      pointerInfo({ cssX: 100, cssY: 120, hit: hitFor('1hsg', 'B:1:MK1:C1') }),
+    );
+    expect(session.getView().contextMenu).not.toBeNull();
+
+    let nullMenuPublishes = 0;
+    const unsubscribe = session.subscribe(() => {
+      if (session.getView().contextMenu === null) nullMenuPublishes += 1;
+    });
+    const pending = session.runContextAction('select-pocket');
+    expect(session.getView().contextMenu).toBeNull();
+    expect(nullMenuPublishes).toBeGreaterThanOrEqual(1);
+    unsubscribe();
+
+    await pending;
+    expect(session.getView().contextMenu).toBeNull();
+  });
+
   it('computes magnetic CA snap and X-Ray sidechain peek when the opt-in magnet is on', async () => {
     const viewer = new FakeViewer();
     viewer.findResult = {
@@ -1155,7 +1180,7 @@ describe('StudioSession core', () => {
       residueCount: 0,
       objectCount: 0,
     });
-    expect(() => session.getSelectionPreview('bymolecule resi 1')).toThrow(SelectionError);
+    expect(() => session.getSelectionPreview('byring 1')).toThrow(SelectionError);
     expect(session.getSelectionPreview('resn MK1')).toEqual({
       atomCount: 3,
       residueCount: 1,

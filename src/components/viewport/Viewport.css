@@ -30,7 +30,6 @@
 .ms-measure-strip,
 .ms-pick-strip,
 .ms-busy,
-.ms-vp-btn,
 .ms-peek-chip,
 .ms-snap {
   border-radius: var(--ms-radius-md);
@@ -408,7 +407,7 @@
 }
 
 /* Bottom-right view controls ---------------------------------------------- */
-/* A matched pair of square icon buttons: same size, no labels. */
+/* One segmented floating bar holding three flat icon buttons. */
 .ms-viewport__controls {
   position: absolute;
   right: var(--ms-space-3);
@@ -417,7 +416,11 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: var(--ms-space-1);
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-float);
 }
 
 .ms-vp-btn {
@@ -428,6 +431,7 @@
   width: var(--ms-row-h);
   height: var(--ms-row-h);
   padding: 0;
+  border-radius: var(--ms-radius-sm);
   color: var(--ms-text-2);
   transition:
     background var(--ms-dur-fast) var(--ms-ease),
@@ -457,21 +461,60 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--ms-space-2);
-  padding: var(--ms-space-2) var(--ms-space-3) var(--ms-space-1);
+  flex: none;
+  padding: 8px 14px 6px;
+  border-bottom: 1px solid var(--ms-border-1);
 }
 
 .ms-nci-menu__header .ms-menu__heading {
   padding: 0;
 }
 
+.ms-nci-menu__body {
+  padding: 6px;
+}
+
+/* Multi-select / radio rows show selection with the check glyph, not a blue
+ * fill that fights the interaction color swatch. */
+.ms-nci-menu__body .ms-menu__item.is-active {
+  background: transparent;
+  color: var(--ms-text-1);
+}
+
+.ms-nci-menu__body .ms-menu__item.is-active .ms-menu__check {
+  color: var(--ms-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-nci-menu__body .ms-menu__item.is-active:hover {
+    background: var(--ms-bg-hover);
+  }
+}
+
+.ms-nci-menu__item {
+  align-items: center;
+}
+
+.ms-nci-menu__item .ms-menu__check {
+  margin-top: 0;
+}
+
+.ms-menu__item[role='menuitemradio'] {
+  align-items: center;
+}
+
+.ms-menu__item[role='menuitemradio'] .ms-menu__check {
+  margin-top: 0;
+}
+
 .ms-nci-menu__actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--ms-space-1);
+  gap: 2px;
 }
 
 .ms-nci-menu__action {
-  padding: 1px var(--ms-space-1);
+  padding: 3px 7px;
   border-radius: var(--ms-radius-xs);
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
@@ -494,14 +537,12 @@
 
 .ms-nci-menu__swatch {
   flex: none;
-  width: 12px;
-  height: var(--ms-tick);
-  border-radius: 1px;
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 3px;
   background: var(--ms-text-3);
-}
-
-.ms-nci-menu__item:not(.is-active) .ms-nci-menu__swatch {
-  opacity: 0.35;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16);
 }
 
 /* Context menu (portalled to body) ---------------------------------------- */
@@ -509,23 +550,28 @@
 .ms-context-menu {
   position: fixed;
   z-index: var(--ms-z-popover);
+  display: flex;
+  flex-direction: column;
   width: 248px;
   max-width: calc(100vw - var(--ms-space-4));
+  max-height: min(calc(100vh - 16px), 560px);
   padding: 6px;
   border-radius: var(--ms-radius-lg);
   background: var(--ms-surface-float);
   box-shadow: var(--ms-shadow-pop);
+  overflow: hidden;
   transform-origin: var(--ms-menu-origin, top left);
   animation: ms-pop-in var(--ms-dur-fast) var(--ms-ease);
 }
 
 .ms-context-menu__header {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ms-space-1) var(--ms-space-2);
-  padding: var(--ms-space-1) var(--ms-space-2) var(--ms-space-2);
-  margin-bottom: var(--ms-space-1);
+  padding: 4px 8px 8px;
+  margin-bottom: 4px;
   border-bottom: 1px solid var(--ms-border-1);
 }
 
@@ -568,9 +614,8 @@
 }
 
 .ms-context-menu__items {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* Responsive -------------------------------------------------------------- */

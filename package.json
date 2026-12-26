@@ -12,20 +12,24 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "postinstall": "node scripts/patch-molstar-pick.mjs"
   },
   "dependencies": {
+    "@astryxdesign/core": "0.7.35",
+    "@astryxdesign/theme-neutral": "0.7.35",
+    "@stylexjs/stylex": "0.19.2",
     "lucide-react": "^0.469.0",
-    "molstar": "5.0.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "molstar": "5.14.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zustand": "^5.0.3"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
     "@testing-library/react": "^16.1.0",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.3.4",
     "esbuild": "0.25.12",
     "jsdom": "^25.0.1",

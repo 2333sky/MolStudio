@@ -10,6 +10,7 @@
  */
 
 import { downloadBlob, readFileText } from '../app/fileIo';
+import { clearAutosaveDraft } from '../persistence/autosave';
 import {
   cloneSelection,
   emptySelection,
@@ -355,9 +356,10 @@ function slugifyName(value: string): string {
   return slug || 'molstudio';
 }
 
+import { safeCsvCell } from '../tools/csv';
+
 function csvEscape(value: string | number | undefined): string {
-  const text = value === undefined || value === null ? '' : String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  return safeCsvCell(value);
 }
 
 
@@ -760,7 +762,7 @@ export class StudioSession implements StudioApi {
     undoable = true,
   ): boolean {
     this.commitPendingPyMolClick();
-    const before = cloneDomain(this.domain);
+    const before = this.domain;
     const work = cloneDomain(this.domain);
     if (!fn(work)) return false;
     if (undoable) {
@@ -803,7 +805,7 @@ export class StudioSession implements StudioApi {
     // is a separate mutation: commit the pending click before it starts.
     this.commitPendingPyMolClick();
     const outcomes: CommandOutcomeView[] = [];
-    let before = cloneDomain(this.domain);
+    let before = this.domain;
     let work = cloneDomain(this.domain);
     /** Commit epoch this batch was cloned from; the batch is stale once it moves. */
     let batchEpoch = this.commitEpoch;
@@ -854,7 +856,7 @@ export class StudioSession implements StudioApi {
       if (this.activeResultId !== null && !this.domain.results.some((r) => r.id === this.activeResultId)) {
         this.activeResultId = null;
       }
-      before = cloneDomain(this.domain);
+      before = this.domain;
       work = cloneDomain(this.domain);
       changed = false;
     };
@@ -1338,7 +1340,36 @@ export class StudioSession implements StudioApi {
       return created;
     }
     if (!canUseViewer) {
-      throw new Error('Loading mmCIF structures requires the 3D viewer to be mounted.');
+      const core = await import('../engine/molstarCore');
+      const headless = await core.loadHeadlessStructure(params.objectId, 'mmcif', params.sourceText);
+      const hasLigand = headless.table.atoms.some((atom) => atom.isOrganic);
+      const hasPlddt =
+        /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000)) ||
+        /_ma_qa_metric_local\./.test(params.sourceText);
+      const warnings: string[] = [];
+      if ((await detectMmcifModelCountAsync(params.sourceText)) > 1) warnings.push(MULTI_MODEL_WARNING);
+      const created = createDomainObject({
+        id: params.objectId,
+        name: params.name,
+        format: 'mmcif',
+        sourceText: params.sourceText,
+        sourceUrl: params.sourceUrl,
+        sourceHash: params.sourceHash,
+        revision: params.revision,
+        info: {
+          table: headless.table,
+          warnings,
+          hasLigand,
+          hasPlddt,
+        },
+      });
+      if (!probe) {
+        this.headlessStructures.set(params.objectId, {
+          signature: `${params.sourceHash ?? ''}:${params.revision ?? 0}`,
+          promise: Promise.resolve(headless),
+        });
+      }
+      return created;
     }
     const loaded = await v!.loadObject(loadId, {
       name: params.name,
@@ -1351,7 +1382,9 @@ export class StudioSession implements StudioApi {
     }
     const table = finalizeAtoms(params.objectId, loaded.rawAtoms, loaded.bonds ?? []);
     const hasLigand = table.atoms.some((atom) => atom.isOrganic);
-    const hasPlddt = /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000));
+    const hasPlddt =
+      /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000)) ||
+      /_ma_qa_metric_local\./.test(params.sourceText);
     const warnings: string[] = [];
     if ((await detectMmcifModelCountAsync(params.sourceText)) > 1) warnings.push(MULTI_MODEL_WARNING);
     const created = createDomainObject({
@@ -1468,6 +1501,7 @@ export class StudioSession implements StudioApi {
     const entry = this.undoStack.pop();
     if (!entry) return false;
     this.redoStack.push({ domain: this.domain, activeResultId: this.activeResultId });
+    if (this.redoStack.length > HISTORY_LIMIT) this.redoStack.shift();
     this.commitDomain(entry.domain);
     this.activeResultId =
       entry.activeResultId !== null && this.domain.results.some((r) => r.id === entry.activeResultId)
@@ -1732,6 +1766,7 @@ export class StudioSession implements StudioApi {
       v.setMousePreset(this.profile.mousePreset);
       v.setFocusInteractionTypes?.(this.profile.focusInteractionTypes);
       v.setPointerIntent(this.pointerIntent());
+      v.setPickGranularity?.(this.pickGranularity);
     } catch (error) {
       this.reportViewerError(errorMessage(error));
     }
@@ -2256,6 +2291,7 @@ export class StudioSession implements StudioApi {
       return;
     }
     this.contextMenu = null;
+    this.publish();
     try {
       await this.executeContextAction(actionId, target);
     } finally {
@@ -2424,7 +2460,7 @@ export class StudioSession implements StudioApi {
   private async loadTextInternal(text: string, rawName: string, hint?: string): Promise<CommandOutcomeView> {
     this.commitPendingPyMolClick();
     const baseName = rawName.trim().replace(/\.(pdb|ent|cif|mmcif)$/i, '') || 'structure';
-    const before = cloneDomain(this.domain);
+    const before = this.domain;
     const work = cloneDomain(this.domain);
     const existingIds = new Set(work.objects.map((obj) => obj.id));
     const objectId = makeObjectId(baseName, existingIds);
@@ -2532,9 +2568,20 @@ export class StudioSession implements StudioApi {
 
   async openProjectFile(file: File): Promise<void> {
     let text: string;
-    let project: ProjectFile;
     try {
       text = await readFileText(file);
+    } catch (error) {
+      const message = errorMessage(error);
+      this.log('error', message);
+      this.publish();
+      throw error instanceof Error ? error : new Error(message);
+    }
+    return this.openProjectText(text);
+  }
+
+  async openProjectText(text: string): Promise<void> {
+    let project: ProjectFile;
+    try {
       project = parseProjectJson(text);
     } catch (error) {
       const message = errorMessage(error);
@@ -2609,7 +2656,7 @@ export class StudioSession implements StudioApi {
         tab: isDrawerTab(uiDrawer?.tab) ? uiDrawer.tab : 'console',
       };
       this.rightCollapsed = project.ui?.rightCollapsed === true;
-      this.sequenceVisible = project.ui?.sequenceVisible === true;
+      this.sequenceVisible = project.ui?.sequenceVisible !== false;
       const activeTool = project.ui?.activeTool;
       this.activeTool = isToolId(activeTool) ? activeTool : null;
       this.profile = sanitizeProfile(project.profile);
@@ -2665,8 +2712,7 @@ export class StudioSession implements StudioApi {
     }
   }
 
-  async saveProject(): Promise<void> {
-    this.commitPendingPyMolClick();
+  serializeCurrentProjectJson(): { projectName: string; json: string } {
     let camera: unknown;
     if (this.viewer) {
       try {
@@ -2686,11 +2732,20 @@ export class StudioSession implements StudioApi {
         activeTool: this.activeTool,
       },
     });
-    const json = JSON.stringify(data, null, 2);
-    downloadBlob(`${slugifyName(data.projectName || 'molstudio-project')}.molstudio.json`, new Blob([json], {
+    return {
+      projectName: data.projectName || 'molstudio-project',
+      json: JSON.stringify(data, null, 2),
+    };
+  }
+
+  async saveProject(): Promise<void> {
+    this.commitPendingPyMolClick();
+    const { projectName, json } = this.serializeCurrentProjectJson();
+    downloadBlob(`${slugifyName(projectName)}.molstudio.json`, new Blob([json], {
       type: 'application/json',
     }));
     this.dirty = false;
+    void clearAutosaveDraft();
     this.showToast('success', 'Project saved.');
   }
 
@@ -2700,6 +2755,7 @@ export class StudioSession implements StudioApi {
     this.undoStack = [];
     this.redoStack = [];
     this.activeResultId = null;
+    void clearAutosaveDraft();
     this.scriptLines = [];
     this.events = [];
     this.eventSeq = 0;
@@ -3168,6 +3224,7 @@ export class StudioSession implements StudioApi {
     if (!PICK_GRANULARITIES.includes(granularity)) return;
     this.commitPendingPyMolClick();
     this.pickGranularity = granularity;
+    this.viewer?.setPickGranularity?.(granularity);
     this.publish();
   }
 

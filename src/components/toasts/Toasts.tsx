@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { CheckCircle2, Info, TriangleAlert, X, XCircle } from 'lucide-react';
 import { classNames } from '@/app/format';
 import { useUiStore } from '@/app/uiStore';
@@ -16,7 +15,7 @@ const TOAST_ICONS: Record<ToastTone, typeof Info> = {
   warning: TriangleAlert,
 };
 
-/** Sonner stacking: three cards on screen, the rest wait their turn. */
+/** At most three cards on screen at once, stacked without overlap. */
 const MAX_VISIBLE = 3;
 /** Matches --ms-dur-toast: a card fades out before it unmounts. */
 const EXIT_MS = 180;
@@ -36,7 +35,7 @@ interface RenderedToast extends ToastView {
   state: ToastState;
 }
 
-function ToastCard({ item, depth }: { item: RenderedToast; depth: number }) {
+function ToastCard({ item }: { item: RenderedToast }) {
   const Icon = TOAST_ICONS[item.tone];
   // A card that is only fading out must not shadow the live one for
   // assistive tech or for tests that address toasts by test id.
@@ -48,7 +47,6 @@ function ToastCard({ item, depth }: { item: RenderedToast; depth: number }) {
       data-testid={leaving ? undefined : item.testId}
       data-state={item.state}
       aria-hidden={leaving || undefined}
-      style={{ '--ms-toast-index': depth } as CSSProperties}
     >
       <Icon size={16} className="ms-toast__icon" aria-hidden="true" />
       <span className="ms-toast__message">{item.message}</span>
@@ -119,8 +117,8 @@ export function Toasts() {
     return next;
   }, [notice, toast, clearNotice]);
 
-  // Sync the stack with both sources: new cards enter at the back of the DOM
-  // order (front of the deck), vanished cards stay mounted as `leaving`.
+  // Sync the stack with both sources: new cards append to the end of the DOM
+  // order (bottom of the stack), vanished cards stay mounted as `leaving`.
   useEffect(() => {
     setRendered((previous) => {
       const pending = new Map(live.map((item) => [item.key, item]));
@@ -165,14 +163,14 @@ export function Toasts() {
     return () => window.clearTimeout(timer);
   }, [rendered]);
 
-  // The front card is the last one in DOM order, so it paints on top.
+  // Newest card is last in DOM order (bottom of the stack, next to PyMOL>).
   const visible = rendered.slice(-MAX_VISIBLE);
   if (visible.length === 0) return null;
 
   return (
     <div className="ms-toasts" data-testid="toasts" aria-live="polite">
-      {visible.map((item, index) => (
-        <ToastCard key={item.key} item={item} depth={visible.length - 1 - index} />
+      {visible.map((item) => (
+        <ToastCard key={item.key} item={item} />
       ))}
     </div>
   );

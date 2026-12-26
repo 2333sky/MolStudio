@@ -48,18 +48,41 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
+_cors_origins = [o.strip() for o in os.getenv("TMOL_CORS_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins:
+    from fastapi.middleware.cors import CORSMiddleware
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    )
 
 app.include_router(router)
 
 
 @app.middleware("http")
 async def authenticate(request, call_next):
+    if request.method == "OPTIONS" or request.url.path == "/healthz":
+        return await call_next(request)
     supplied = request.headers.get("authorization", "").encode()
     if not hmac.compare_digest(supplied, app.state.auth):
         return JSONResponse({"detail": "Unauthorized"}, 401, headers={"WWW-Authenticate": "Bearer"})
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.get("/healthz")
+async def healthz():
+    workers = getattr(app.state, "workers", [])
+    loops = getattr(app.state, "loops", [])
+    ready = bool(workers) and all(
+        w.info and w.proc and w.proc.returncode is None and not task.done() and not w.fault
+        for w, task in zip(workers, loops)
+    )
+    return JSONResponse({"status": "ok" if ready else "degraded", "ready": ready}, status_code=200 if ready else 503)
 
 
 @app.get("/v1/capabilities")

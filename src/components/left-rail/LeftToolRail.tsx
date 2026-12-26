@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import {
@@ -45,6 +45,7 @@ export function LeftToolRail() {
   const extensionGroups = useRailExtensionGroups();
 
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
   const tooltipTimer = useRef<number | null>(null);
   const lastShownAt = useRef(0);
   // Touch taps must not leave a hover/focus tooltip behind: only click pins the panel.
@@ -86,6 +87,17 @@ export function LeftToolRail() {
     if (tooltipTimer.current) window.clearTimeout(tooltipTimer.current);
     setTooltip(null);
   }, [toolPanel]);
+
+  useLayoutEffect(() => {
+    const el = tooltipRef.current;
+    if (!tooltip || !el) return;
+    const { offsetWidth: w, offsetHeight: h } = el;
+    const half = h / 2;
+    const top = Math.min(Math.max(tooltip.top, 8 + half), Math.max(8 + half, window.innerHeight - 8 - half));
+    const left = Math.min(tooltip.left, Math.max(8, window.innerWidth - 8 - w));
+    el.style.top = `${Math.round(top)}px`;
+    el.style.left = `${Math.round(left)}px`;
+  }, [tooltip]);
 
   const hideTooltip = (immediate = false) => {
     if (tooltipTimer.current) window.clearTimeout(tooltipTimer.current);
@@ -276,6 +288,7 @@ export function LeftToolRail() {
       {tooltip
         ? createPortal(
             <div
+              ref={tooltipRef}
               className="ms-tooltip"
               role="tooltip"
               data-instant={tooltip.instant ? 'true' : undefined}

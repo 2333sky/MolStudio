@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { StudioSession } from '@/stores/session';
 import { stripHydrogensFromSource } from '@/domain/sourceTransform';
-import { MORE_CATALOG, MORE_GROUPS, RAIL_TOOLS } from '@/app/toolCatalog';
+import { MORE_AVAILABLE_GROUPS, MORE_CATALOG, MORE_GROUPS, MORE_ROADMAP_GROUP } from '@/app/toolCatalog';
 import { COLOR_MAP, PYMOL_COLOR_GROUPS, PYMOL_COLOR_SWATCHES } from '@/domain/constants';
 import { cloneDomain, type DomainState } from '@/domain/state';
 import { colorDeepHandler } from '@/commands/handlers/display';
@@ -259,20 +259,31 @@ describe('label command extended fields', () => {
 // More panel dedupe
 // ---------------------------------------------------------------------------
 
-describe('More panel catalog dedupe', () => {
-  it('default More groups only list planned tools, never rail duplicates', () => {
-    const railIds = new Set(RAIL_TOOLS.map((tool) => tool.id));
+describe('More panel catalog groups', () => {
+  it('groups implemented tools separately from Roadmap with no duplicates or More self-entry', () => {
+    const expectedIds = MORE_CATALOG.filter((tool) => tool.action !== 'more').map((tool) => tool.id);
     const grouped = MORE_GROUPS.flatMap((group) => group.items);
-    expect(grouped.length).toBeGreaterThan(0);
-    for (const tool of grouped) {
-      expect(railIds.has(tool.id)).toBe(false);
+
+    expect(MORE_GROUPS.map((group) => group.title)).toEqual([
+      ...MORE_AVAILABLE_GROUPS.map((group) => group.title),
+      'Roadmap',
+    ]);
+    expect(MORE_AVAILABLE_GROUPS.length).toBeGreaterThan(0);
+    for (const group of MORE_AVAILABLE_GROUPS) {
+      for (const tool of group.items) {
+        expect(tool.availability).toBe('available');
+        expect(tool.action).not.toBe('more');
+      }
+    }
+    expect(MORE_ROADMAP_GROUP.items.length).toBeGreaterThan(0);
+    for (const tool of MORE_ROADMAP_GROUP.items) {
       expect(tool.availability).not.toBe('available');
+      expect(tool.phase).toMatch(/^P[23]$/);
     }
-    // Search still reaches the full catalog including rail tools.
-    expect(MORE_CATALOG.length).toBeGreaterThan(grouped.length);
-    for (const id of railIds) {
-      expect(MORE_CATALOG.some((tool) => tool.id === id)).toBe(true);
-    }
+
+    // Partition check: union equals catalog minus `more`, with no duplicates.
+    expect(new Set(grouped.map((tool) => tool.id)).size).toBe(grouped.length);
+    expect(grouped.map((tool) => tool.id).sort()).toEqual([...expectedIds].sort());
   });
 });
 

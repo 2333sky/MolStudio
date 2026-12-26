@@ -847,7 +847,7 @@ export function parseProjectJson(text: string): ProjectFile {
               }
             : undefined,
           rightCollapsed: raw.ui.rightCollapsed === true,
-          sequenceVisible: raw.ui.sequenceVisible === true,
+          sequenceVisible: raw.ui.sequenceVisible !== false,
           activeTool: typeof raw.ui.activeTool === 'string' ? raw.ui.activeTool : null,
         }
       : undefined,

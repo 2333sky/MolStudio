@@ -60,7 +60,7 @@ export function RecipesPanel() {
                 title={recipe.description}
               >
                 <span className="ms-recipe__icon" aria-hidden="true">
-                  <CategoryIcon size={16} strokeWidth={1.5} />
+                  <CategoryIcon size={15} strokeWidth={1.5} />
                 </span>
                 <div className="ms-recipe__titles">
                   <h3 className="ms-recipe__title">{recipe.title}</h3>
@@ -75,15 +75,15 @@ export function RecipesPanel() {
                     onClick={() => void run(recipe)}
                   >
                     {isRunning ? (
-                      <LoaderCircle size={16} className="ms-spin-icon" />
+                      <LoaderCircle size={14} className="ms-spin-icon" />
                     ) : (
-                      <Play size={16} />
+                      <Play size={13} />
                     )}
                     {isRunning ? 'Running…' : 'Run'}
                   </button>
                 ) : (
                   <p className="ms-recipe__reason">
-                    <CircleAlert size={16} />
+                    <CircleAlert size={14} />
                     <span>{recipe.reason ?? 'Needs more data'}</span>
                   </p>
                 )}

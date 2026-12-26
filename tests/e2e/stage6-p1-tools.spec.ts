@@ -444,8 +444,16 @@ test.describe('Stage 6 P1 tools', () => {
     expect(pml).toContain('distance d1,');
     expect(pml).toContain('color red, site');
 
-    // Fresh session: reload, reload the same fixture, import the exported PML.
+    // Fresh session: let the 2 s debounced autosave finish, clear its IndexedDB
+    // draft, then reload so "Recover unsaved session?" cannot cover the Open menu.
+    await page.waitForTimeout(2300);
+    await page.evaluate(async () => {
+      const autosaveUrl = '/src/persistence/autosave.ts';
+      const mod = await import(/* @vite-ignore */ autosaveUrl);
+      await mod.clearAutosaveDraft();
+    });
     await openApp(page);
+    await expect(page.getByTestId('autosave-recovery-modal')).toHaveCount(0);
     await loadStructure(page);
     await page.getByRole('button', { name: /^Open/ }).click();
     await page.getByLabel('Import PML file').setInputFiles({

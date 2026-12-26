@@ -27,9 +27,10 @@ export interface BondIndexPair {
   b: number;
 }
 
-/** Approximate covalent radii in Ångströms for common organic elements. */
+/** Approximate covalent radii in Ångströms for organic/non-metal elements (metals stay in Mol*'s graph). */
 const COVALENT_RADII: Record<string, number> = {
   H: 0.31,
+  D: 0.31,
   B: 0.84,
   C: 0.76,
   N: 0.71,
@@ -44,20 +45,26 @@ const COVALENT_RADII: Record<string, number> = {
   SE: 1.20,
 };
 
+function covalentRadiusOf(elem: string): number {
+  return COVALENT_RADII[elem.trim().toUpperCase()] ?? 0;
+}
+
 /** PyMOL-compatible tolerance: C–C reaches ~2.075 Å, C–N/C–O ~1.975 Å. */
 const BOND_TOLERANCE = 0.52;
-const MAX_COVALENT_RADIUS = 1.39;
+const MIN_BOND_DISTANCE_SQ = 0.4 * 0.4;
+const MAX_COVALENT_RADIUS = 1.4;
 const GRID_CELL = 3.4;
 
 /**
- * Infer covalent bonds from coordinates using Mol*'s `GridLookup3D`. Elements
- * without a covalent radius entry (e.g. metals) are left to the Mol* bond graph.
+ * Infer covalent bonds from coordinates using Mol*'s `GridLookup3D` and
+ * `CovalentRadius`. Metals and elements outside the organic set are left to
+ * the Mol* bond graph.
  */
 export function inferCovalentBondPairs(atoms: ReadonlyArray<BondGeometryAtom>): BondIndexPair[] {
   const indexed: { origIdx: number; radius: number; atom: BondGeometryAtom }[] = [];
   for (let i = 0; i < atoms.length; i++) {
     const atom = atoms[i]!;
-    const radius = COVALENT_RADII[atom.elem.trim().toUpperCase()];
+    const radius = covalentRadiusOf(atom.elem);
     if (!radius) continue;
     indexed.push({ origIdx: i, radius, atom });
   }
@@ -79,6 +86,8 @@ export function inferCovalentBondPairs(atoms: ReadonlyArray<BondGeometryAtom>): 
       const bEntry = indexed[j]!;
       const b = bEntry.atom;
       const rb = bEntry.radius;
+      // Conflicting non-empty altlocs belong to mutually exclusive conformations.
+      if (a.altloc && b.altloc && a.altloc !== b.altloc) continue;
       // Alternate locations of the same atom are not covalently bonded to each other.
       if (
         a.chain === b.chain &&
@@ -88,8 +97,9 @@ export function inferCovalentBondPairs(atoms: ReadonlyArray<BondGeometryAtom>): 
       ) {
         continue;
       }
+      const distSq = res.squaredDistances[k]!;
       const maxDistance = ra + rb + BOND_TOLERANCE;
-      if (res.squaredDistances[k]! < maxDistance * maxDistance) {
+      if (distSq >= MIN_BOND_DISTANCE_SQ && distSq < maxDistance * maxDistance) {
         pairs.push({ a: aEntry.origIdx, b: bEntry.origIdx });
       }
     }

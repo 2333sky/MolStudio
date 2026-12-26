@@ -102,9 +102,13 @@ export function buildInteractionProviders(
     }
     const paramDef = (ContactProviderParams as Record<string, any>)[key];
     const onParams = paramDef.map('on').defaultValue as Record<string, unknown>;
+    const defaultMax =
+      typeof onParams.distanceMax === 'number' && Number.isFinite(onParams.distanceMax)
+        ? onParams.distanceMax
+        : cutoff;
     providers[key] = {
       name: 'on',
-      params: { ...onParams, distanceMax: key === 'hydrogen-bonds' ? Math.min(cutoff, 3.5) : cutoff },
+      params: { ...onParams, distanceMax: Math.min(cutoff, defaultMax) },
     };
   }
   return providers;

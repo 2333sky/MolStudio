@@ -250,6 +250,8 @@ export interface ViewerPort {
   setFocusInteractionTypes?(types: readonly FocusInteractionType[]): void;
   /** 'tool' temporarily disables native click-to-focus while Pick/Measure is active. */
   setPointerIntent(intent: ViewerPointerIntent): void;
+  /** Sync Pick granularity ('atom' | 'residue' | 'chain' | 'object') to Mol* interactivity hover/picking. */
+  setPickGranularity?(granularity: 'atom' | 'residue' | 'chain' | 'object'): void;
   capturePng(options?: ViewerCaptureOptions): Promise<void>;
   setXRay(selection: Map<string, Set<string>> | null): void;
   /**

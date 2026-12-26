@@ -492,7 +492,7 @@ function addPdbHydrogens(sourceText: string, hydrogens: ReadonlyArray<SourceHydr
   let serial = maxSerial;
   for (const h of hydrogens) {
     serial++;
-    const record = h.polymer || h.solvent ? 'ATOM  ' : 'HETATM';
+    const record = h.polymer ? 'ATOM  ' : 'HETATM';
     const name = h.name.length >= 4 ? h.name.slice(0, 4) : ` ${h.name.padEnd(3)}`;
     const resn = h.resn.slice(0, 3).padStart(3);
     const chain = (h.chain || ' ').slice(0, 1);

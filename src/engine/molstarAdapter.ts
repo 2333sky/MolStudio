@@ -127,8 +127,12 @@ const REP_TRANSFORM: Record<Exclude<RepKind, 'labels'>, string> = {
 
 /** Per-kind representation params layered over the provider defaults. */
 const REP_TYPE_PARAMS: Partial<Record<Exclude<RepKind, 'labels'>, Record<string, unknown>>> = {
-  ribbon: { visuals: ['polymer-backbone-cylinder'] },
-  mesh: { visuals: ['molecular-surface-wireframe'] },
+  // Mol* 5.14 enables `solidInterior` (stencil mark/fill cap passes with depth test
+  // disabled near the camera plane) by default on surface/backbone meshes. MolStudio
+  // does not use those caps, and the extra passes are costly on software GL.
+  ribbon: { visuals: ['polymer-backbone-cylinder'], solidInterior: false },
+  surface: { solidInterior: false },
+  mesh: { visuals: ['molecular-surface-wireframe'], solidInterior: false },
 };
 
 /** Surface-like reps are computed on the full structure and masked afterwards. */
@@ -608,12 +612,33 @@ export class MolstarAdapter implements ViewerPort {
     try {
       this.plugin.canvas3d?.setProps({
         renderer: {
+          colorMarker: true,
           selectColor: Color.fromNormalizedRgb(1.0, 0.4, 0.6),
           selectStrength: 0.25,
         },
       } as any);
     } catch {
       // ignore; only affects selection tint
+    }
+    // Mol* 5.14 draws marking in a separate multi-sampled overlay pass that
+    // re-renders full-scene depth and mask geometry for every sample whenever
+    // anything is marked. With `colorMarker` on and `marking` off, Mol* tints
+    // highlighted/selected objects directly in the scene material shader with
+    // the same colors above and no extra geometry passes.
+    try {
+      this.plugin.canvas3d?.setProps({ marking: { enabled: false } } as any);
+    } catch {
+      // ignore; material color marker still falls back gracefully
+    }
+    // Mol* 5.14 removed the fence-sync GPU throttle and defaults to temporal
+    // multi-sampling, so a single state change queues 5 full-scene renders
+    // back-to-back (restarting on any mark/camera change). Under software GL
+    // that floods the command queue and blocks the main thread for tens of
+    // seconds. SMAA postprocessing antialiasing remains active for smooth edges.
+    try {
+      this.plugin.canvas3d?.setProps({ multiSample: { mode: 'off' } } as any);
+    } catch {
+      // ignore; postprocessing antialiasing still applies
     }
     // Mol* ships a corner orientation gizmo by default; the studio UI does not
     // use it, so keep the viewport free of the RGB axes helper.
@@ -753,14 +778,13 @@ export class MolstarAdapter implements ViewerPort {
     const rect = container.getBoundingClientRect();
     const cssX = ev.clientX - rect.left;
     const cssY = ev.clientY - rect.top;
-    // Tool modes (pick/measure) must report the atom actually under the
-    // cursor: Mol*'s own GPU pick resolves exactly the rendered atom, while the
-    // screen-space fallback ignores occlusion and can land on a hidden atom
-    // behind the one the user points at.
-    const hit =
-      this.pointerIntent === 'tool'
-        ? this.identifyHit(ev.clientX, ev.clientY, cssX, cssY)
-        : this.pickAtomAt(cssX, cssY);
+    // Use Mol*'s GPU pick (`canvas3d.identify`) whenever the 3D canvas is live:
+    // it is O(1), respects 3D occlusion, and avoids O(N) CPU projection on every
+    // pointermove. Fall back to screen-space picking only in headless/mock tests.
+    const hasGpuPick = typeof this.plugin?.canvas3d?.identify === 'function';
+    const hit = hasGpuPick
+      ? this.identifyHit(ev.clientX, ev.clientY, cssX, cssY)
+      : this.pickAtomAt(cssX, cssY);
     return {
       cssX,
       cssY,
@@ -907,6 +931,19 @@ export class MolstarAdapter implements ViewerPort {
     this.addListener(container, 'pointerup', onPointerUp, true);
     this.addListener(container, 'pointerleave', onPointerLeave);
     this.addListener(container, 'contextmenu', onContextMenu);
+    const canvas = container.querySelector('canvas');
+    if (canvas) {
+      this.addListener(canvas, 'webglcontextlost', (raw) => {
+        raw.preventDefault();
+      });
+      this.addListener(canvas, 'webglcontextrestored', () => {
+        try {
+          this.plugin?.canvas3d?.requestDraw();
+        } catch {
+          // ignore
+        }
+      });
+    }
   }
 
   /** Centroid of the picked atom's residue, or the atom itself when it has none. */
@@ -991,6 +1028,7 @@ export class MolstarAdapter implements ViewerPort {
   setMousePreset(preset: MousePreset): void {
     this.mousePreset = preset;
     this.syncFocusBehavior();
+    this.syncInteractivityGranularity();
   }
 
   /**
@@ -1056,15 +1094,48 @@ export class MolstarAdapter implements ViewerPort {
       });
   }
 
+  private pickGranularity: 'atom' | 'residue' | 'chain' | 'object' = 'residue';
+
   setPointerIntent(intent: ViewerPointerIntent): void {
     this.pointerIntent = intent;
     this.syncFocusBehavior();
+    this.syncInteractivityGranularity();
+  }
+
+  setPickGranularity(granularity: 'atom' | 'residue' | 'chain' | 'object'): void {
+    this.pickGranularity = granularity;
+    this.syncInteractivityGranularity();
+  }
+
+  private syncInteractivityGranularity(): void {
+    const interactivity: any = this.plugin?.managers?.interactivity;
+    if (!interactivity || typeof interactivity.setProps !== 'function') return;
+    const usePick = this.pointerIntent === 'tool' || this.mousePreset === 'pymol';
+    const molstarGranularity = !usePick
+      ? 'residue'
+      : this.pickGranularity === 'atom'
+        ? 'element'
+        : this.pickGranularity === 'chain'
+          ? 'chain'
+          : this.pickGranularity === 'object'
+            ? 'structure'
+            : 'residue';
+    try {
+      interactivity.setProps({ granularity: molstarGranularity });
+    } catch {
+      // ignore on minimal test stubs
+    }
   }
 
   /**
    * Pushes the domain (sele) into Mol*'s native selection manager. The native
    * SelectLoci behavior marks it on every representation (and re-marks rebuilt
    * representations), so the selection stays visible in both mouse presets.
+   *
+   * For partial-residue selections on cartoon-only atoms, `cartoonAtomMarkers`
+   * renders a subtle PyMOL-style atom dot instead; excluding those keys here
+   * prevents Mol*'s per-residue cartoon ribbon from lighting up the entire
+   * residue when only a single atom is selected.
    */
   setSelection(selection: Map<string, Set<string>> | null): void {
     const plugin = this.plugin;
@@ -1077,12 +1148,23 @@ export class MolstarAdapter implements ViewerPort {
       for (const [objId, keys] of selection) {
         const record = this.records.get(objId);
         if (!record || keys.size === 0) continue;
-        const loci = this.lociForStructure(record.structure, keys);
+        let markKeys: ReadonlySet<string> = keys;
+        const projObj = this.latestProjection?.objects.find((o) => o.objectId === objId);
+        if (projObj) {
+          const dotMarkers = cartoonAtomMarkers(projObj, record.atoms, keys);
+          if (dotMarkers.length > 0) {
+            const dotKeys = new Set(dotMarkers.map((m) => m.label).filter((l): l is string => Boolean(l)));
+            const filtered = new Set<string>();
+            for (const k of keys) {
+              if (!dotKeys.has(k)) filtered.add(k);
+            }
+            markKeys = filtered;
+          }
+        }
+        if (markKeys.size === 0) continue;
+        const loci = this.lociForStructure(record.structure, markKeys);
         // The session has already resolved Atom / Residue / Chain / Object
-        // into exact keys. Mol* defaults to residue granularity, so allowing
-        // its selection manager to expand again would tint the whole residue
-        // even for a single atom. Do not change the global picking granularity:
-        // native hover/focus behavior is independent of the persistent selection.
+        // into exact keys; disable Mol*'s extra granularity expansion here.
         if (loci && !Loci.isEmpty(loci)) selects.select({ loci }, false);
       }
     } catch (err) {
@@ -1999,6 +2081,11 @@ export class MolstarAdapter implements ViewerPort {
             draft.renderer.interiorDarkening = 0.5;
             draft.renderer.ambientIntensity = 0.4;
           }
+          // Mol* 5.14 renders bloom by default and its `isTransparentDepthRequired`
+          // includes `BloomPass.isEnabled` without checking for emissive objects.
+          // MolStudio uses no emissive materials, so leaving bloom on only adds a
+          // full transparent depth pass per frame on translucent surfaces.
+          draft.postprocessing.bloom = { name: 'off', params: {} };
         });
       } catch (err) {
         this.reportError(`Failed to apply background or lighting preset: ${errMessage(err)}`);
@@ -2234,7 +2321,17 @@ export class MolstarAdapter implements ViewerPort {
     this.flushPendingCamera();
   }
 
-  private projectPoint(x: number, y: number, z: number): { x: number; y: number; depth: number } | undefined {
+  private getProjectionFrame():
+    | {
+        cam: any;
+        vp: { x: number; y: number; width: number; height: number };
+        sx: number;
+        sy: number;
+        offsetX: number;
+        offsetY: number;
+        canvasHeight: number;
+      }
+    | undefined {
     const plugin = this.plugin;
     const container = this.container;
     const camera = plugin?.canvas3d?.camera;
@@ -2242,22 +2339,43 @@ export class MolstarAdapter implements ViewerPort {
     const canvas = container.querySelector('canvas') as HTMLCanvasElement | null;
     if (!canvas) return undefined;
     const cam: any = camera;
-    const out: any = [0, 0, 0, 0];
-    try {
-      cam.project(out, [x, y, z]);
-    } catch {
-      return undefined;
-    }
-    if (!out || out[3] <= 0) return undefined;
     const vp = cam.viewport as { x: number; y: number; width: number; height: number };
     if (!vp || vp.width <= 0 || vp.height <= 0) return undefined;
     const canvasRect = canvas.getBoundingClientRect();
     const containerRect = container.getBoundingClientRect();
-    const sx = canvasRect.width / vp.width;
-    const sy = canvasRect.height / vp.height;
-    const cssX = canvasRect.left - containerRect.left + (out[0] - vp.x) * sx;
-    const cssY = canvasRect.top - containerRect.top + canvasRect.height - (out[1] - vp.y) * sy;
+    return {
+      cam,
+      vp,
+      sx: canvasRect.width / vp.width,
+      sy: canvasRect.height / vp.height,
+      offsetX: canvasRect.left - containerRect.left,
+      offsetY: canvasRect.top - containerRect.top,
+      canvasHeight: canvasRect.height,
+    };
+  }
+
+  private projectPointWithFrame(
+    frame: NonNullable<ReturnType<MolstarAdapter['getProjectionFrame']>>,
+    x: number,
+    y: number,
+    z: number,
+  ): { x: number; y: number; depth: number } | undefined {
+    const out: any = [0, 0, 0, 0];
+    try {
+      frame.cam.project(out, [x, y, z]);
+    } catch {
+      return undefined;
+    }
+    if (!out || out[3] <= 0) return undefined;
+    const cssX = frame.offsetX + (out[0] - frame.vp.x) * frame.sx;
+    const cssY = frame.offsetY + frame.canvasHeight - (out[1] - frame.vp.y) * frame.sy;
     return { x: cssX, y: cssY, depth: out[2] };
+  }
+
+  private projectPoint(x: number, y: number, z: number): { x: number; y: number; depth: number } | undefined {
+    const frame = this.getProjectionFrame();
+    if (!frame) return undefined;
+    return this.projectPointWithFrame(frame, x, y, z);
   }
 
   private visibleKeySet(objectId: string): Set<string> | undefined {
@@ -2278,6 +2396,7 @@ export class MolstarAdapter implements ViewerPort {
     maxDistance: number,
     predicate?: (atom: AtomRecord) => boolean,
   ): ViewerFoundAtom | undefined {
+    const frame = this.getProjectionFrame();
     let best: { hit: ViewerAtomHit; atom: AtomRecord; distance: number; depth: number } | undefined;
     for (const record of this.records.values()) {
       if (this.objectVisible.get(record.objectId) === false) continue;
@@ -2288,7 +2407,9 @@ export class MolstarAdapter implements ViewerPort {
       for (const atom of record.atoms) {
         if (predicate && !predicate(atom)) continue;
         if (visible && !visible.has(stripDuplicateSuffix(atom.key))) continue;
-        const proj = this.projectPoint(atom.x, atom.y, atom.z);
+        const proj = frame
+          ? this.projectPointWithFrame(frame, atom.x, atom.y, atom.z)
+          : this.projectPoint(atom.x, atom.y, atom.z);
         if (!proj) continue;
         const dist = Math.hypot(proj.x - cssX, proj.y - cssY);
         if (dist > maxDistance) continue;
@@ -3013,6 +3134,11 @@ export class MolstarAdapter implements ViewerPort {
     clearInteractionTypes('focus');
   }
 
+  private readonly focusInteractionsCache = new WeakMap<
+    object,
+    { propsKey: string; graph: RawInteractionsGraph }
+  >();
+
   /**
    * Contacts the native focus representation draws for `target`: every contact
    * with at least one atom in the focused selection, in either direction.
@@ -3023,21 +3149,35 @@ export class MolstarAdapter implements ViewerPort {
   ): Promise<FocusContact[]> {
     const record = this.records.get(target.objectId);
     if (!record || target.keys.size === 0) return [];
-    const interactions = await plugin.runTask(
-      Task.create('molstudio-focus-interactions', (runtime) =>
-        computeInteractions(
-          { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
-          record.structure,
-          focusInteractionProps(record.structure),
+    const props = focusInteractionProps(record.structure);
+    let propsKey = '';
+    try {
+      propsKey = JSON.stringify(props);
+    } catch {
+      propsKey = String(Date.now());
+    }
+    const cached = this.focusInteractionsCache.get(record.structure);
+    let interactions: RawInteractionsGraph;
+    if (cached && cached.propsKey === propsKey) {
+      interactions = cached.graph;
+    } else {
+      interactions = (await plugin.runTask(
+        Task.create('molstudio-focus-interactions', (runtime) =>
+          computeInteractions(
+            { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
+            record.structure,
+            props,
+          ),
         ),
-      ),
-    );
+      )) as RawInteractionsGraph;
+      this.focusInteractionsCache.set(record.structure, { propsKey, graph: interactions });
+    }
     const units: Unit[] = (record.structure as any)?.units ?? [];
     return collectFocusInteractions(
       units,
       record.atomsByUnit,
       record.posByKey,
-      interactions as RawInteractionsGraph,
+      interactions,
       target.keys,
     );
   }
@@ -3353,9 +3493,9 @@ export class MolstarAdapter implements ViewerPort {
         parentRef: record.rootRef,
         signature: JSON.stringify(markers),
         nonPickable: true,
-        // Radius in structure/world units (Å), so the sphere follows the atom
-        // through camera, clipping, screenshots and all coordinate changes.
-        shapes: [{ suffix: 'atoms', shape, params: { sizeFactor: 0.65 } }],
+        // Subtle PyMOL-style selection dot (0.25 Å) rather than an oversized sphere,
+        // following the atom through camera, clipping, screenshots and transforms.
+        shapes: [{ suffix: 'atoms', shape, params: { sizeFactor: 0.25 } }],
       });
     }
 

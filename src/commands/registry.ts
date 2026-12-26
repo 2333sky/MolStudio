@@ -46,6 +46,15 @@ import {
   unsetHandler,
 } from './handlers/p1';
 import { moveHandler, orientHandler, turnHandler } from './handlers/camera';
+import {
+  alignHandler,
+  clashesHandler,
+  createHandler,
+  extractHandler,
+  getAreaHandler,
+  removeHandler,
+  saveHandler,
+} from './handlers/pymolOps';
 import { tmolCommandSpec } from './handlers/tmol';
 
 function unsupportedHandler(name: string): CommandHandler {
@@ -431,13 +440,67 @@ export const COMMAND_SPECS: CommandSpec[] = [
     phase: 'extension',
     handler: superposeHandler,
   },
+  {
+    name: 'align',
+    usage: 'align <mobile>, <target>[, cycles=5][, cutoff=2.0][, fit=backbone|ca]',
+    summary: 'Sequence alignment (BLOSUM62) followed by iterative Horn-Kabsch rigid fit with outlier rejection.',
+    compatibility: 'approximate',
+    phase: 'p1',
+    handler: alignHandler,
+  },
+  {
+    name: 'remove',
+    usage: 'remove <selection>',
+    summary: 'Delete selected atoms from their owning objects (e.g. remove solvent, remove hetatm).',
+    compatibility: 'approximate',
+    phase: 'p1',
+    handler: removeHandler,
+  },
+  {
+    name: 'create',
+    usage: 'create <name>, <selection>',
+    summary: 'Copy selected atoms into a new structure object.',
+    compatibility: 'approximate',
+    phase: 'p1',
+    handler: createHandler,
+  },
+  {
+    name: 'extract',
+    usage: 'extract <name>, <selection>',
+    summary: 'Move selected atoms into a new structure object and remove them from their source objects.',
+    compatibility: 'approximate',
+    phase: 'p1',
+    handler: extractHandler,
+  },
+  {
+    name: 'save',
+    usage: 'save <filename.pdb>[, <selection>]',
+    summary: 'Download selected atoms (default all) as a PDB file in their current coordinate frame.',
+    compatibility: 'approximate',
+    phase: 'p1',
+    handler: saveHandler,
+  },
+  {
+    name: 'get_area',
+    usage: 'get_area [selection][, solvent|molecular]',
+    summary: 'Compute Shrake–Rupley surface area in Å² (default solvent-accessible, 1.4 Å probe) with polar/apolar breakdown.',
+    compatibility: 'approximate',
+    phase: 'p1',
+    handler: getAreaHandler,
+  },
+  {
+    name: 'clashes',
+    usage: 'clashes [selection][, cutoff=2.2]',
+    summary: 'Detect non-bonded heavy-atom steric clashes within cutoff Å (excluding 1–2 and 1–3 bonded pairs).',
+    compatibility: 'extension',
+    phase: 'extension',
+    handler: clashesHandler,
+  },
   tmolCommandSpec,
   // P1 commands that stay explicitly unsupported in this build.
   ...(
     [
       ['view', 'view <alignment|store|recall|reset>[, args]'],
-      ['save', 'save <path>'],
-      ['align', 'align <mobile>, <target>'],
     ] as [string, string][]
   ).map(
     ([name, usage]): CommandSpec => ({

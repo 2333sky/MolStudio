@@ -2,10 +2,9 @@
  * Template + valence protonation engine (PyMOL-style `h_add`).
  *
  * Standard amino acids at pH 7 use fixed protonation templates (charged
- * LYS/ARG, neutral ASP/GLU, HIS protonated on NE2); water gets two hydrogens.
- * Everything else (ligands, ions with covalent chemistry) falls back to a
- * valence rule with distance-estimated bond orders. Metals and elements
- * without a reliable valence are skipped.
+ * LYS/ARG, deprotonated ASP/GLU, HIS protonated on NE2); water gets two
+ * hydrogens. Everything else (ligands, modified polymers, nucleic acids) falls
+ * back to Mol*'s ValenceModel or valence rules with formal/distance bond orders.
  *
  * Geometry: sp/sp2/sp3 hybridization is inferred from bond orders and
  * coordination; new N–H/C–H/O–H/S–H bonds use standard lengths and ideal
@@ -49,12 +48,12 @@ const AA_TEMPLATE: Record<string, Record<string, number>> = {
   LEU: { N: 1, CA: 1, CB: 2, CG: 1, CD1: 3, CD2: 3 },
   LYS: { N: 1, CA: 1, CB: 2, CG: 2, CD: 2, CE: 2, NZ: 3 },
   MET: { N: 1, CA: 1, CB: 2, CG: 2, CE: 3 },
-  PHE: { N: 1, CA: 1, CB: 2, CG: 1, CD1: 1, CD2: 1, CE1: 1, CE2: 1, CZ: 1 },
+  PHE: { N: 1, CA: 1, CB: 2, CD1: 1, CD2: 1, CE1: 1, CE2: 1, CZ: 1 },
   PRO: { N: 0, CA: 1, CB: 2, CG: 2, CD: 2 },
   SER: { N: 1, CA: 1, CB: 2, OG: 1 },
   THR: { N: 1, CA: 1, CB: 1, OG1: 1, CG2: 3 },
   TRP: { N: 1, CA: 1, CB: 2, CD1: 1, NE1: 1, CE3: 1, CZ2: 1, CZ3: 1, CH2: 1 },
-  TYR: { N: 1, CA: 1, CB: 2, CG: 1, CD1: 1, CD2: 1, CE1: 1, CE2: 1, OH: 1 },
+  TYR: { N: 1, CA: 1, CB: 2, CD1: 1, CD2: 1, CE1: 1, CE2: 1, OH: 1 },
   VAL: { N: 1, CA: 1, CB: 1, CG1: 3, CG2: 3 },
 };
 
@@ -225,8 +224,16 @@ function hydrogenNames(parent: AtomRecord, k: number, terminal: boolean, used: S
     return out;
   }
   const base = 'H' + parent.name.replace(/^\d+/, '').slice(1);
+  const isAmideOrGuanidinium =
+    parent.isPolymer &&
+    ((parent.resn === 'ASN' && parent.name === 'ND2') ||
+      (parent.resn === 'GLN' && parent.name === 'NE2') ||
+      (parent.resn === 'ARG' && (parent.name === 'NH1' || parent.name === 'NH2')));
   if (k === 1) out.push(claim(base));
-  else if (k === 2) {
+  else if (k === 2 && isAmideOrGuanidinium) {
+    out.push(claim(`${base}1`));
+    out.push(claim(`${base}2`));
+  } else if (k === 2) {
     out.push(claim(`${base}2`));
     out.push(claim(`${base}3`));
   } else {
@@ -252,7 +259,8 @@ export interface AtomValenceHint {
  * Uses Mol*'s formal bond orders and aromaticity flags when present on `bonds`
  * (falling back to distance-estimated bond orders otherwise). When
  * `valenceHints` from Mol*'s `ValenceModelProvider` are supplied, non-polymer
- * ligands reuse Mol*'s chemical `implicitH` and `idealGeometry` directly.
+ * ligands and modified/non-standard polymer residues reuse Mol*'s chemical
+ * `implicitH` and `idealGeometry` directly.
  * When `filter` is given only those heavy atoms are protonated.
  */
 export function computeHydrogens(
@@ -309,17 +317,19 @@ export function computeHydrogens(
       }
       if (atom.resn === 'LYS' && atom.name === 'NZ') valence = 4;
       k = Math.min(target, Math.max(0, valence - heavy.length));
+    } else if (template) {
+      // Known canonical amino acid atom intentionally unprotonated (e.g. C, O, CG of PHE/TYR/TRP/ASP/ASN/HIS).
+      continue;
     } else if (atom.isSolvent && SOLVENT_RESN.has(atom.resn) && elem === 'O') {
       k = Math.max(0, 2 - heavy.length);
-    } else if (!atom.isPolymer && hint && hint.implicitH >= 0) {
-      // Mol*'s ValenceModel already accounts for existing explicit H and formal charge.
+    } else if (hint && hint.implicitH >= 0) {
+      // Mol*'s ValenceModel already accounts for existing explicit H and formal charge
+      // for ligands, modified residues, and nucleic acids.
       k = Math.max(0, Math.min(4, hint.implicitH));
       usedValenceHint = true;
-    } else if (!atom.isPolymer) {
+    } else {
       const orderSum = orders.reduce((s, o) => s + o, 0);
       k = Math.max(0, VALENCE[elem] - Math.round(orderSum));
-    } else {
-      continue; // non-standard polymer atom without a template
     }
     if (!usedValenceHint) {
       k = Math.max(0, Math.min(4, k - existingH));

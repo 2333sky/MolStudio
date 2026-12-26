@@ -176,37 +176,58 @@
 .ms-open-menu {
   display: flex;
   flex-direction: column;
+  padding-bottom: 6px;
 }
 
 .ms-open-menu .ms-open-menu__fetch {
   width: 100%;
-  padding: var(--ms-space-2) var(--ms-space-2) var(--ms-space-1);
+  gap: 6px;
+  padding: 8px 8px 4px;
+}
+
+.ms-open-menu__pdb-field {
+  flex: 1;
+  min-width: 0;
 }
 
 .ms-open-menu__examples {
   display: flex;
   align-items: center;
-  gap: var(--ms-space-1);
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-/* Example ids are plain mono text, not chips: no border, no fill. */
-.ms-open-menu__example {
-  height: 20px;
-  padding: 0 var(--ms-space-1);
-  border-radius: var(--ms-radius-xs);
+.ms-open-menu__examples-label {
+  margin-right: 2px;
   color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+}
+
+.ms-open-menu .ms-menu__divider {
+  margin: 4px 8px;
+}
+
+/* Example ids read as compact preset chips that fill the PDB input on click. */
+.ms-open-menu__example {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-3);
+  color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
   line-height: 1;
   transition:
     background var(--ms-dur-fast) var(--ms-ease),
+    border-color var(--ms-dur-fast) var(--ms-ease),
     color var(--ms-dur-fast) var(--ms-ease);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .ms-open-menu__example:hover:not(:disabled) {
-    background: var(--ms-bg-hover);
+    border-color: var(--ms-border-2);
+    background: var(--ms-bg-4);
     color: var(--ms-text-1);
   }
 }
@@ -270,11 +291,22 @@
   }
 
   .ms-header__search {
-    flex: 0 0 var(--ms-space-8);
-    min-width: var(--ms-space-8);
-    width: var(--ms-space-8);
+    flex: 0 0 var(--ms-control-h);
+    min-width: var(--ms-control-h);
+    width: var(--ms-control-h);
+    height: var(--ms-control-h);
     padding: 0;
     justify-content: center;
+    border-color: transparent;
+    background: transparent;
+    color: var(--ms-text-2);
+    box-shadow: none;
+  }
+
+  .ms-header__search:hover {
+    border-color: transparent;
+    background: var(--ms-bg-hover);
+    color: var(--ms-text-1);
   }
 
   .ms-header__search-label,

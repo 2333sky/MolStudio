@@ -5,6 +5,7 @@ import {
   type AtomSelection,
 } from '../domain/atoms';
 import type { DomainState } from '../domain/state';
+import { inferCovalentBondPairs } from '../domain/bonds';
 import { buildSpatialGrid } from '../domain/spatialGrid';
 import type { ResiPoint, SelectionExpr, ResiTerm } from './expression';
 import { parseSelection } from './expression';
@@ -234,6 +235,74 @@ function byObject(selected: AtomSelection, ctx: EvalContext): AtomSelection {
   return out;
 }
 
+const PROTEIN_BACKBONE_ATOMS = new Set(['N', 'CA', 'C', 'O', 'OXT']);
+const NUCLEIC_BACKBONE_ATOMS = new Set([
+  'P', 'OP1', 'OP2', 'O1P', 'O2P', "O5'", "C5'", "C4'", "C3'", "O3'", "O4'", "C1'", "C2'", "O2'",
+]);
+const DNA_RESN = new Set(['DA', 'DC', 'DG', 'DT', 'DI', 'DU']);
+const RNA_RESN = new Set(['A', 'C', 'G', 'U', 'I', 'ADE', 'CYT', 'GUA', 'URA']);
+const METAL_ELEMENTS = new Set([
+  'LI', 'NA', 'K', 'RB', 'CS', 'BE', 'MG', 'CA', 'SR', 'BA',
+  'SC', 'TI', 'V', 'CR', 'MN', 'FE', 'CO', 'NI', 'CU', 'ZN',
+  'Y', 'ZR', 'NB', 'MO', 'TC', 'RU', 'RH', 'PD', 'AG', 'CD',
+  'AL', 'GA', 'IN', 'SN', 'TL', 'PB', 'BI',
+  'LA', 'CE', 'PR', 'ND', 'SM', 'EU', 'GD', 'TB', 'DY', 'HO', 'ER', 'TM', 'YB', 'LU',
+  'HF', 'TA', 'W', 'RE', 'OS', 'IR', 'PT', 'AU', 'HG', 'U',
+]);
+
+function isBackboneAtom(a: AtomRecord): boolean {
+  if (!a.isPolymer) return false;
+  if (DNA_RESN.has(a.resn) || RNA_RESN.has(a.resn)) return NUCLEIC_BACKBONE_ATOMS.has(a.name);
+  return PROTEIN_BACKBONE_ATOMS.has(a.name);
+}
+
+function byMolecule(selection: AtomSelection, ctx: EvalContext): AtomSelection {
+  const out: AtomSelection = new Map();
+  for (const obj of ctx.objects) {
+    const seed = selection.get(obj.id);
+    if (!seed || seed.size === 0) continue;
+    let graph = obj.bondNeighbors;
+    if (!graph) {
+      // Infer geometric covalent bonds on-the-fly for bondless fixtures so
+      // `bymolecule` does not silently degrade to the raw seed selection.
+      const inferred = inferCovalentBondPairs(obj.atoms);
+      const built = new Map<string, Set<string>>();
+      for (const pair of inferred) {
+        const a = obj.atoms[pair.a]!;
+        const b = obj.atoms[pair.b]!;
+        let sa = built.get(a.key);
+        if (!sa) {
+          sa = new Set();
+          built.set(a.key, sa);
+        }
+        sa.add(b.key);
+        let sb = built.get(b.key);
+        if (!sb) {
+          sb = new Set();
+          built.set(b.key, sb);
+        }
+        sb.add(a.key);
+      }
+      graph = built;
+    }
+    const visited = new Set<string>(seed);
+    const queue: string[] = [...seed];
+    while (queue.length > 0) {
+      const curr = queue.pop()!;
+      const neighbors = graph.get(curr);
+      if (!neighbors) continue;
+      for (const next of neighbors) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    if (visited.size > 0) out.set(obj.id, visited);
+  }
+  return out;
+}
+
 function evaluate(expr: SelectionExpr, ctx: EvalContext): AtomSelection {
   switch (expr.kind) {
     case 'all':
@@ -257,8 +326,26 @@ function evaluate(expr: SelectionExpr, ctx: EvalContext): AtomSelection {
       }
       return out;
     }
+    case 'nucleic':
+      return allAtoms(ctx.objects, (a) => a.isPolymer && (DNA_RESN.has(a.resn) || RNA_RESN.has(a.resn)));
+    case 'dna':
+      return allAtoms(ctx.objects, (a) => a.isPolymer && DNA_RESN.has(a.resn));
+    case 'rna':
+      return allAtoms(ctx.objects, (a) => a.isPolymer && RNA_RESN.has(a.resn));
+    case 'backbone':
+      return allAtoms(ctx.objects, isBackboneAtom);
+    case 'sidechain':
+      return allAtoms(ctx.objects, (a) => a.isPolymer && !isBackboneAtom(a));
     case 'organic':
       return allAtoms(ctx.objects, (a) => a.isOrganic);
+    case 'inorganic':
+      return allAtoms(ctx.objects, (a) => !a.isPolymer && !a.isSolvent && !a.isOrganic);
+    case 'metals':
+      return allAtoms(ctx.objects, (a) => METAL_ELEMENTS.has(a.elem.toUpperCase()));
+    case 'hetatm':
+      return allAtoms(ctx.objects, (a) => !a.isPolymer);
+    case 'hydro':
+      return allAtoms(ctx.objects, (a) => a.isHydrogen);
     case 'solvent':
       return allAtoms(ctx.objects, (a) => a.isSolvent);
     case 'chain': {
@@ -362,6 +449,8 @@ function evaluate(expr: SelectionExpr, ctx: EvalContext): AtomSelection {
       return byChain(evaluate(expr.expr, ctx), ctx);
     case 'byobject':
       return byObject(evaluate(expr.expr, ctx), ctx);
+    case 'bymolecule':
+      return byMolecule(evaluate(expr.expr, ctx), ctx);
     case 'around': {
       const target = evaluate(expr.expr, ctx);
       const near = filterWithin(allAtoms(ctx.objects, () => true), target, expr.distance, ctx);
@@ -429,11 +518,15 @@ export function selectionEmpty(): AtomSelection {
   return emptySelection();
 }
 
+const bondGraphCache = new WeakMap<AtomRecord[], Map<string, Set<string>>>();
+
 function buildBondGraph(
   atoms: AtomRecord[],
   bonds: ReadonlyArray<AtomBond> | undefined,
 ): Map<string, Set<string>> | undefined {
   if (!bonds) return undefined;
+  const cached = bondGraphCache.get(atoms);
+  if (cached) return cached;
   const known = new Set(atoms.map((a) => a.key));
   const graph = new Map<string, Set<string>>();
   for (const bond of bonds) {
@@ -451,6 +544,7 @@ function buildBondGraph(
     }
     b.add(bond.a);
   }
+  bondGraphCache.set(atoms, graph);
   return graph;
 }
 

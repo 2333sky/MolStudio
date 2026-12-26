@@ -237,7 +237,7 @@ function plddtColor(bfactor: number): string {
 function ssColor(ss: string | undefined): string {
   const code = (ss ?? '').trim().toUpperCase();
   if (code.startsWith('H')) return '#e11d48';
-  if (code.startsWith('E') || code.startsWith('B')) return '#f59e0b';
+  if (code.startsWith('S') || code.startsWith('E') || code.startsWith('B')) return '#f59e0b';
   return '#94a3b8';
 }
 
