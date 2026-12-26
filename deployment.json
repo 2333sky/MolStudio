@@ -8,11 +8,11 @@
     "status": "current"
   },
   "pr21": {
-    "head": "646590e1aa83d9848ade6a986d5a4b350211a315",
+    "head": "b70f115ee4f0e69beda37bf189643a362d5cda9c",
     "requested_head": "b70f115ee4f0e69beda37bf189643a362d5cda9c",
     "requested_sha": "f89c68d1e9032ccdf6b3d17c4bc7fc9f215e8d12",
-    "run_id": 51715445361,
-    "sha": "5e2287f15dc7372b4a256bd4f532e2bdad726e24",
-    "status": "last-good"
+    "run_id": 51899847183,
+    "sha": "f89c68d1e9032ccdf6b3d17c4bc7fc9f215e8d12",
+    "status": "current"
   }
 }
