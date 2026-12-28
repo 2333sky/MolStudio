@@ -266,7 +266,20 @@ describe('P0 scientific & security regression fixes', () => {
 describe('PDB serial/resSeq limits and mmCIF export (P2-4)', () => {
   it('refuses serials >99999 and out-of-range resSeq with an explicit mmCIF hint instead of wrapping/truncating', () => {
     const base = mkAtom({ name: 'CA', elem: 'C', x: 1, y: 2, z: 3 });
-    const mkMany = (n: number) => Array.from({ length: n }, (_, i) => ({ ...base, key: `K${i}`, id: i + 1 }));
+    // Distinct projected PDB identities (chain x resSeq) so uniqueness check does not reject them.
+    const mkMany = (n: number) =>
+      Array.from({ length: n }, (_, i) => {
+        const resSeq = (i % 1100) - 500;
+        return {
+          ...base,
+          key: `K${i}`,
+          id: i + 1,
+          chain: String.fromCharCode(33 + Math.floor(i / 1100)),
+          resSeq,
+          resi: String(resSeq),
+          residueKey: `${String.fromCharCode(33 + Math.floor(i / 1100))}|${resSeq}`,
+        };
+      });
 
     expect(canSerializeToPdb(mkMany(99999))).toBe(true);
     const okLines = serializeAtomsToPdb(mkMany(99999)).split('\n').filter((l) => l.startsWith('ATOM  '));
