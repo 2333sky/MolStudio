@@ -19,10 +19,14 @@ export function mergePreservedBonds(
     const [lo, hi] = bond.a < bond.b ? [bond.a, bond.b] : [bond.b, bond.a];
     const k = `${lo}|${hi}`;
     const existing = byPair.get(k);
+    const kind = (bond as AtomBond & { kind?: string }).kind;
     if (existing) {
       if (bond.aromatic && !existing.aromatic) existing.aromatic = true;
       if (bond.order !== undefined && (existing.order === undefined || bond.order > existing.order)) {
         existing.order = bond.order;
+      }
+      if (kind && !(existing as AtomBond & { kind?: string }).kind) {
+        (existing as AtomBond & { kind?: string }).kind = kind;
       }
     } else {
       byPair.set(k, {
@@ -30,7 +34,8 @@ export function mergePreservedBonds(
         b: hi,
         ...(bond.order !== undefined ? { order: bond.order } : {}),
         ...(bond.aromatic ? { aromatic: true } : {}),
-      });
+        ...(kind ? { kind } : {}),
+      } as AtomBond);
     }
   }
   return [...byPair.values()];

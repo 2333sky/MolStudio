@@ -244,6 +244,8 @@ export interface CommandOutcomeView {
   compatibility: Compatibility;
   message: string;
   warnings: string[];
+  /** Per-residue protonation microstate report emitted by `h_add` (#27). */
+  protonationReport?: import('../tools/protonation').ProtonationDecision[];
   /** 1-based script line / column where a script or parse error occurred. */
   line?: number;
   column?: number;

@@ -1,6 +1,7 @@
 import type { AtomSelection } from '../domain/atoms';
 import type { DomainObject, DomainState } from '../domain/state';
 import type { CommandSource, Compatibility, DrawerTab } from '../domain/types';
+import type { ProtonationDecision } from '../tools/protonation';
 
 export interface ParsedStructureParams {
   objectId: string;
@@ -18,6 +19,8 @@ export interface CommandRunResult {
   status: 'ok' | 'noop';
   message: string;
   warnings?: string[];
+  /** Structured per-residue protonation decisions (populated by `h_add`). */
+  protonationReport?: ProtonationDecision[];
 }
 
 export interface CommandContext {
