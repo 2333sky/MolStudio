@@ -8,6 +8,7 @@
 
 export * from './types';
 export {
+  LONG_POLL_MARGIN_MS,
   TmolClient,
   TmolBlockedError,
   TmolCancelUnconfirmedError,

@@ -1,9 +1,14 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  LONG_POLL_MARGIN_MS,
   TmolBlockedError,
   TmolCancelUnconfirmedError,
   TmolCancelledError,
   TmolClient,
+  TmolError,
   TmolHttpError,
   TmolIntegrityError,
   TmolJobError,
@@ -1008,4 +1013,329 @@ it('stops without cancelling when the recovery retry is refused as stale', async
     client.execute(TASK, { signal: controller.signal, idempotencyKey: 'request-1' }),
   ).rejects.toBeInstanceOf(TmolCancelledError);
   expect(calls.some((call) => call.url.includes('/cancel'))).toBe(false);
+});
+
+/**
+ * Response body stalls like a backend that flushed headers (`flushHeaders()`)
+ * and never finished sending the body: `text()` only settles on abort.
+ */
+function stallingTextResponse(
+  init?: TmolRequestInit,
+  overrides: Partial<TmolResponseLike> = {},
+): TmolResponseLike {
+  return {
+    ok: true,
+    status: 200,
+    ...overrides,
+    text: () =>
+      new Promise<string>((_resolve, reject) => {
+        const fail = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+        if (init?.signal?.aborted) {
+          fail();
+          return;
+        }
+        init?.signal?.addEventListener('abort', fail, { once: true });
+      }),
+  };
+}
+
+describe('TmolClient request body timeout, cancellation and long-poll margin', () => {
+  afterEach(() => {
+    bindWorkspace(undefined);
+  });
+
+  it('times out when the response body stalls after headers (not unreachable, not cancelled)', async () => {
+    const fetchImpl: TmolFetch = async (_url, init) => stallingTextResponse(init);
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl, timeoutMs: 30 });
+
+    const start = Date.now();
+    const error = await client.capabilities().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TmolError);
+    expect(error).not.toBeInstanceOf(TmolCancelledError);
+    expect((error as Error).message).toMatch(/timed out after 30 ms/);
+    expect((error as Error).message).not.toContain('is unreachable');
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
+  it('aborts a body read that stalls after headers when the external signal fires and clears its timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const external = new AbortController();
+      const removeListener = vi.spyOn(external.signal, 'removeEventListener');
+      let textStarted = false;
+      const fetchImpl: TmolFetch = async (_url, init) => ({
+        ok: true,
+        status: 200,
+        text: () =>
+          new Promise<string>((_resolve, reject) => {
+            textStarted = true;
+            const fail = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+            if (init?.signal?.aborted) {
+              fail();
+              return;
+            }
+            init?.signal?.addEventListener('abort', fail, { once: true });
+          }),
+      });
+      const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl, timeoutMs: 10_000 });
+
+      const pending = client.request('/v1/capabilities', 'GET', undefined, undefined, external.signal);
+      const assertion = expect(pending).rejects.toBeInstanceOf(TmolCancelledError);
+      // Flush microtasks so fetch resolved and text() has started.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(textStarted).toBe(true);
+      // The timeout timer is still armed while the body is being read.
+      expect(vi.getTimerCount()).toBe(1);
+
+      external.abort();
+      await assertion;
+      expect(vi.getTimerCount()).toBe(0);
+      expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps HTTP 409 bodies readable as TmolHttpError and still detects stale revisions', async () => {
+    // Slow (20 ms) JSON 409 body read while timeout is generous.
+    const fetchImpl: TmolFetch = async (_url, init) => ({
+      ok: false,
+      status: 409,
+      statusText: 'Conflict',
+      text: () =>
+        new Promise<string>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(JSON.stringify({ detail: 'stale_revision', revision: 5 })), 20);
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            },
+            { once: true },
+          );
+        }),
+    });
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl, timeoutMs: 1_000 });
+    const httpError = await client.request('/v1/projects/p/structures/abc/score', 'POST', {}).catch((e: unknown) => e);
+    expect(httpError).toBeInstanceOf(TmolHttpError);
+    expect((httpError as TmolHttpError).status).toBe(409);
+    expect((httpError as TmolHttpError).body).toEqual({ detail: 'stale_revision', revision: 5 });
+    expect((httpError as Error).message).toBe('stale_revision');
+
+    // Downstream staleRevisionFrom in submit's workspace score path still works
+    // even though the 409 body was read under the timer.
+    const sha = await sha256Hex(TASK.structure);
+    bindWorkspace({ project: 'p', sha, provider: 'http://tmol.test', origin: 'view', flush: async () => 4 });
+    try {
+      const staleError = await client.submit(TASK, 'request-1').catch((e: unknown) => e);
+      expect(staleError).toBeInstanceOf(TmolStaleRevisionError);
+      expect((staleError as TmolStaleRevisionError).currentRevision).toBe(5);
+      expect((staleError as TmolStaleRevisionError).submittedRevision).toBe(4);
+    } finally {
+      bindWorkspace(undefined);
+    }
+
+    // A non-2xx body that itself stalls is also under the timeout clock.
+    const stalledErrorClient = new TmolClient({
+      baseUrl: 'http://tmol.test',
+      timeoutMs: 25,
+      fetch: async (_url, init) => stallingTextResponse(init, { ok: false, status: 503, statusText: 'Unavailable' }),
+    });
+    const stalledError = await stalledErrorClient.request('/v1/jobs').catch((e: unknown) => e);
+    expect(stalledError).toBeInstanceOf(TmolError);
+    expect(stalledError).not.toBeInstanceOf(TmolHttpError);
+    expect((stalledError as Error).message).toMatch(/timed out after 25 ms/);
+  });
+
+  it('preserves decoding parity for JSON, empty and non-JSON bodies and non-JSON HTTP errors', async () => {
+    const bodies = ['{"job_id":"job-1"}', '', '   ', 'plain text reply'];
+    const texts = [...bodies];
+    const fetchImpl: TmolFetch = async (url) => {
+      if (url.includes('/status-mismatch')) {
+        return { ok: false, status: 502, statusText: 'Bad Gateway', text: async () => 'upstream exploded' };
+      }
+      return { ok: true, status: 200, text: async () => texts.shift()! };
+    };
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+
+    await expect(client.request('/a')).resolves.toEqual({ job_id: 'job-1' });
+    await expect(client.request('/b')).resolves.toBeNull();
+    await expect(client.request('/c')).resolves.toBeNull();
+    await expect(client.request('/d')).resolves.toBe('plain text reply');
+
+    const badGateway = await client.request('/status-mismatch').catch((e: unknown) => e);
+    expect(badGateway).toBeInstanceOf(TmolHttpError);
+    expect((badGateway as TmolHttpError).status).toBe(502);
+    expect((badGateway as TmolHttpError).body).toBe('upstream exploded');
+    expect((badGateway as Error).message).toBe('TMol backend returned HTTP 502 Bad Gateway.');
+  });
+
+  it('still reports network-layer rejections as unreachable TmolError (not cancellation)', async () => {
+    const fetchImpl: TmolFetch = async () => {
+      throw new Error('ECONNREFUSED');
+    };
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+    const error = await client.request('/v1/capabilities').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TmolError);
+    expect(error).not.toBeInstanceOf(TmolCancelledError);
+    expect((error as Error).message).toBe('TMol backend http://tmol.test is unreachable: ECONNREFUSED');
+  });
+
+  it('rejects with TmolCancelledError before calling fetch when the signal is already aborted', async () => {
+    const fetchImpl = vi.fn();
+    const client = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl, timeoutMs: 1_000 });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      client.request('/v1/capabilities', 'GET', undefined, undefined, controller.signal),
+    ).rejects.toBeInstanceOf(TmolCancelledError);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('adds LONG_POLL_MARGIN_MS for default-timeout status() long polls but never enlarges explicit timeoutMs', async () => {
+    expect(LONG_POLL_MARGIN_MS).toBe(5_000);
+
+    // Default timeout (not passed to constructor): wait_s=30 gets 35_000 ms so a
+    // server that holds the full 30 s window still returns cleanly.
+    vi.useFakeTimers();
+    try {
+      const urls: string[] = [];
+      const fetchImpl: TmolFetch = async (url, init) => ({
+        ok: true,
+        status: 200,
+        text: () =>
+          new Promise<string>((resolve, reject) => {
+            const timer = setTimeout(() => resolve(JSON.stringify(statusBody('queued'))), 30_500);
+            init?.signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer);
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              },
+              { once: true },
+            );
+          }).then((text) => {
+            urls.push(url);
+            return text;
+          }),
+      });
+      const defaultClient = new TmolClient({ baseUrl: 'http://tmol.test', fetch: fetchImpl });
+
+      let settled = false;
+      const longPoll = defaultClient.status('job-1', 30).then(
+        (value) => {
+          settled = true;
+          return value;
+        },
+        (error: unknown) => {
+          settled = true;
+          throw error;
+        },
+      );
+      const assertion = expect(longPoll).resolves.toMatchObject({ jobId: 'job-1', state: 'queued' });
+      await vi.advanceTimersByTimeAsync(30_100);
+      // Past 30_000 ms the old default timeout would already have fired.
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await assertion;
+      expect(settled).toBe(true);
+      expect(urls[0]).toContain('wait_s=30');
+
+      // Clamp [0, 30] is unchanged; wait_s=0 keeps the plain 30_000 ms default timeout.
+      const shortUrls: string[] = [];
+      const shortPollClient = new TmolClient({
+        baseUrl: 'http://tmol.test',
+        fetch: async (url, init) => {
+          shortUrls.push(url);
+          if (url.includes('wait_s=0')) return stallingTextResponse(init);
+          return jsonResponse(statusBody('queued'));
+        },
+      });
+      const zeroWait = shortPollClient.status('job-1', -3);
+      const zeroAssertion = expect(zeroWait).rejects.toThrow(/timed out after 30000 ms/);
+      await vi.advanceTimersByTimeAsync(29_000);
+      // Still pending before 30_000 ms; times out shortly after.
+      await vi.advanceTimersByTimeAsync(2_000);
+      await zeroAssertion;
+      await shortPollClient.status('job-1', 99);
+      expect(shortUrls.map((url) => new URL(url).searchParams.get('wait_s'))).toEqual(['0', '30']);
+
+      // External signal abort during a long poll reports cancellation first.
+      const external = new AbortController();
+      const stallingClient = new TmolClient({
+        baseUrl: 'http://tmol.test',
+        fetch: async (_url, init) => stallingTextResponse(init),
+      });
+      const cancelling = stallingClient.status('job-1', 30, external.signal);
+      const cancelAssertion = expect(cancelling).rejects.toBeInstanceOf(TmolCancelledError);
+      await vi.advanceTimersByTimeAsync(50);
+      external.abort();
+      await cancelAssertion;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Explicit timeoutMs (e.g. 50 ms) is NEVER enlarged by waitSeconds=30.
+    const explicitFetch: TmolFetch = async (_url, init) => stallingTextResponse(init);
+    const explicitClient = new TmolClient({ baseUrl: 'http://tmol.test', fetch: explicitFetch, timeoutMs: 50 });
+    const start = Date.now();
+    const error = await explicitClient.status('job-1', 30).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TmolError);
+    expect(error).not.toBeInstanceOf(TmolCancelledError);
+    expect((error as Error).message).toMatch(/timed out after 50 ms/);
+    expect(Date.now() - start).toBeLessThan(1_000);
+  });
+
+  it('keeps timeout and external abort working on real HTTP hanging bodies without leaking server handles', async () => {
+    const sockets = new Set<Socket>();
+    const server = createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"job_id":');
+      res.flushHeaders();
+      // Intentionally never end the response body.
+    });
+    server.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const baseUrl = `http://127.0.0.1:${port}`;
+
+      const timeoutClient = new TmolClient({ baseUrl, timeoutMs: 40 });
+      const timeoutStart = Date.now();
+      const timeoutError = await timeoutClient.capabilities().catch((e: unknown) => e);
+      expect(timeoutError).toBeInstanceOf(TmolError);
+      expect(timeoutError).not.toBeInstanceOf(TmolCancelledError);
+      expect((timeoutError as Error).message).toMatch(/timed out after 40 ms/);
+      expect((timeoutError as Error).message).not.toContain('is unreachable');
+      expect(Date.now() - timeoutStart).toBeLessThan(2_000);
+
+      const controller = new AbortController();
+      const abortClient = new TmolClient({ baseUrl, timeoutMs: 10_000 });
+      const abortStart = Date.now();
+      const pending = abortClient.status('job-real', 2, controller.signal);
+      const assertion = expect(pending).rejects.toBeInstanceOf(TmolCancelledError);
+      setTimeout(() => controller.abort(), 50);
+      await assertion;
+      expect(Date.now() - abortStart).toBeLessThan(2_000);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+        server.closeAllConnections();
+      });
+    }
+  });
 });
