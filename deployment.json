@@ -24,11 +24,11 @@
     "status": "pending"
   },
   "pr56": {
-    "head": null,
+    "head": "6137de21b220b0f384cffc785416d5ba36369995",
     "requested_head": "6137de21b220b0f384cffc785416d5ba36369995",
     "requested_sha": "0e13bfb2a66c353d8dd9efb178df16bb1eca45a7",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52381301628,
+    "sha": "0e13bfb2a66c353d8dd9efb178df16bb1eca45a7",
+    "status": "current"
   }
 }
