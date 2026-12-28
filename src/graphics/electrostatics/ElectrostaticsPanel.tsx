@@ -88,6 +88,7 @@ export function ElectrostaticsLegend({
     <section
       className="es-legend"
       data-testid="electrostatics-legend"
+      data-job-id={applied.jobId ?? ''}
       data-cache-key={grid.cacheKey}
       data-units={grid.units}
       data-range-r={String(applied.rangeR)}

@@ -628,7 +628,7 @@ export function prepareExternalDxImport(
     const grid = parseDxGrid(text, {
       lengthUnits: 'angstrom',
       structureFingerprint: info.fingerprint,
-      prepParams: { forcefield: s.forcefield, ph: s.ph, dropWater: s.dropWater },
+      prepParams: buildPrepInput(s) as Record<string, string | number | boolean>,
       solverVersion: 'not-asserted',
       solverParameters: {},
       provenance: {
@@ -680,6 +680,8 @@ export async function applyExternalDxImport(
     applied.apbsVersion = null;
     applied.pdb2pqrVersion = null;
     applied.requestKey = null;
+    applied.requestedPrep = { ...(buildPrepInput(getStore()) as Record<string, string | number | boolean>) };
+    applied.requestedSolver = { ...(buildSolverInput(getStore()) as Record<string, unknown>) };
     useElectrostaticsStore.setState({
       applied,
       themeAttached: true,
