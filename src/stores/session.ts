@@ -1254,6 +1254,7 @@ export class StudioSession implements StudioApi {
           revision: params.revision,
           info: {
             table: parsed.table,
+            bondTopologyStatus: 'inferred',
             warnings: [...precheck.warnings, ...parsed.warnings.filter((w) => !precheck.warnings.includes(w))],
             title: precheck.title ?? parsed.title,
             hasLigand: precheck.hasLigand || parsed.hasLigand,
@@ -1283,6 +1284,7 @@ export class StudioSession implements StudioApi {
         revision: params.revision,
         info: {
           table,
+          bondTopologyStatus: 'authoritative',
           warnings: precheck.warnings,
           title: precheck.title ?? loaded.title,
           hasLigand,
@@ -1308,6 +1310,7 @@ export class StudioSession implements StudioApi {
         revision: params.revision,
         info: {
           table,
+          bondTopologyStatus: 'authoritative',
           warnings,
           hasLigand,
           hasPlddt,
@@ -1341,6 +1344,7 @@ export class StudioSession implements StudioApi {
       revision: params.revision,
       info: {
         table,
+        bondTopologyStatus: 'authoritative',
         warnings,
         title: loaded.title,
         hasLigand,

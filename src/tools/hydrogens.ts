@@ -30,7 +30,7 @@
  * rebuilds overridden residues' H in the stored source so state switches never
  * leave stale hydrogens behind.
  */
-import type { AtomBond, AtomRecord } from '../domain/atoms';
+import type { AtomBond, AtomRecord, BondKind } from '../domain/atoms';
 import { SOLVENT_RESN } from '../domain/atoms';
 import type { Vec3 } from '../domain/rigid';
 import { buildSpatialGrid, type SpatialGrid } from '../domain/spatialGrid';
@@ -466,12 +466,12 @@ export function computeHydrogens(
   }
   const emittedNTermWarnings = new Set<string>();
   const byKey = new Map(atoms.map((a) => [a.key, a]));
-  const neighbors = new Map<string, { atom: AtomRecord; order?: number; aromatic?: boolean; kind?: string }[]>();
+  const neighbors = new Map<string, { atom: AtomRecord; order?: number; aromatic?: boolean; kind?: BondKind }[]>();
   for (const bond of bonds) {
     const a = byKey.get(bond.a);
     const b = byKey.get(bond.b);
     if (!a || !b) continue;
-    const kind = (bond as AtomBond & { kind?: string }).kind;
+    const kind = bond.kind;
     const entryKind = kind ? { kind } : {};
     if (!neighbors.has(a.key)) neighbors.set(a.key, []);
     if (!neighbors.has(b.key)) neighbors.set(b.key, []);
