@@ -1,0 +1,391 @@
+{
+  "schema_version": 1,
+  "description": "Trimmed offline probe fixtures and provenance for the MolStudio #26 Phase 0 heterogeneous TMol CPU spike. Generated from RCSB mmCIF/PDB downloads and MolStudio repo fixtures by deterministic stdlib-only filtering; no coordinates were modified.",
+  "generated_for": "issue #26 phase 0 (PR-F0)",
+  "coordinate_modifications": "none (verbatim atom_site rows; only subsetting of rows and non-essential categories; PDB CONECT kept only when all referenced serials are kept in make_candidates.py variants)",
+  "altloc_policy": "CIF probes keep label_alt_id missing (.) rows except where noted; runtime-derived 193L PDB probe keeps blank PDB altloc (column 17 space) and complete N,CA,C,O protein backbones; some committed PDB variants from make_candidates.py allow blank/A altloc as recorded in method.",
+  "committed_total_bytes": 259780,
+  "original_sources": {
+    "1ATP.cif": {
+      "pdb_id": "1ATP",
+      "url": "https://files.rcsb.org/download/1ATP.cif",
+      "sha256": "66a0587c6a3b95e73a87e3e9d764eb3318ec13f8514b22242af682097babb4f2",
+      "bytes": 391464
+    },
+    "1ATP.pdb": {
+      "pdb_id": "1ATP",
+      "url": "https://files.rcsb.org/download/1ATP.pdb",
+      "sha256": "5ee1528569a18ad723092ec8b1cd7776af23fd3c5028f0e4074546d4a91e36a2",
+      "bytes": 299538
+    },
+    "1BNA.cif": {
+      "pdb_id": "1BNA",
+      "url": "https://files.rcsb.org/download/1BNA.cif",
+      "sha256": "76d550f32963de46f4f3c63caacb530f91a24f333fbc4312766d240b14e8cf30",
+      "bytes": 100712
+    },
+    "1BNA.pdb": {
+      "pdb_id": "1BNA",
+      "url": "https://files.rcsb.org/download/1BNA.pdb",
+      "sha256": "df42f1506792f191b957227b061360652adcf6f813eb69d9ec553067ea584670",
+      "bytes": 76464
+    },
+    "1CA2.cif": {
+      "pdb_id": "1CA2",
+      "url": "https://files.rcsb.org/download/1CA2.cif",
+      "sha256": "8e6392a25c03fe10addfd11baabc0c4190129ab2f005e62d05fe768b2f8f3280",
+      "bytes": 279033
+    },
+    "1DPL.cif": {
+      "pdb_id": "1DPL",
+      "url": "https://files.rcsb.org/download/1DPL.cif",
+      "sha256": "2204be376d6f30fe6b7fb2686aced4a7d0a167377f55570357742e092b87ff21",
+      "bytes": 177063
+    },
+    "3AJ4.cif": {
+      "pdb_id": "3AJ4",
+      "url": "https://files.rcsb.org/download/3AJ4.cif",
+      "sha256": "b34599329de6fca1dcf6a8cda34f7be12dd4b6149a078fdcb50283b14a23f021",
+      "bytes": 879930
+    },
+    "3S6E.cif": {
+      "pdb_id": "3S6E",
+      "url": "https://files.rcsb.org/download/3S6E.cif",
+      "sha256": "6bd70789b1a7d123a4b4e7572e61c535c90f5a83ce65037b479e361a4ef8a631",
+      "bytes": 516243
+    },
+    "3S6E.pdb": {
+      "pdb_id": "3S6E",
+      "url": "https://files.rcsb.org/download/3S6E.pdb",
+      "sha256": "a316fb67bace417430e1e7c7f7da1781afde45b314e305b5a31c5c70ab6b5a10",
+      "bytes": 440316
+    },
+    "4HHB.cif": {
+      "pdb_id": "4HHB",
+      "url": "https://files.rcsb.org/download/4HHB.cif",
+      "sha256": "2d3ca1bf21ddff35af2e2bc5d331720f7bfc46a16c4829ea3ec1b41062d5f5a6",
+      "bytes": 772198
+    },
+    "4HHB.pdb": {
+      "pdb_id": "4HHB",
+      "url": "https://files.rcsb.org/download/4HHB.pdb",
+      "sha256": "abf382e0fd84b53bd4c08b373d37c0d7fe9fbe1a9a9c3851b2f5f2fbbe627101",
+      "bytes": 473850
+    },
+    "4ICB.cif": {
+      "pdb_id": "4ICB",
+      "url": "https://files.rcsb.org/download/4ICB.cif",
+      "sha256": "8fcfe2a8e3607215a2c175b757141f66149f97b2d9dcf9cffaf35789c0849540",
+      "bytes": 123642
+    },
+    "4ICB.pdb": {
+      "pdb_id": "4ICB",
+      "url": "https://files.rcsb.org/download/4ICB.pdb",
+      "sha256": "c11372dfebdf6f6fe13adeefcee59170df4e2846b3ca81f9ede78fe0c3adb716",
+      "bytes": 90477
+    },
+    "6S14.cif": {
+      "pdb_id": "6S14",
+      "url": "https://files.rcsb.org/download/6S14.cif",
+      "sha256": "b8ec6085d50ee379a68d29600729ef6c16ff37129e187438205ba01391f547b7",
+      "bytes": 927080
+    },
+    "6S14.pdb": {
+      "pdb_id": "6S14",
+      "url": "https://files.rcsb.org/download/6S14.pdb",
+      "sha256": "976a6216d38a8829e75be4112dde0078f852c2f27be5c394b6273cd264e576bc",
+      "bytes": 780030
+    },
+    "repo_1ca2.pdb": {
+      "pdb_id": "1CA2",
+      "url": "https://files.rcsb.org/download/1CA2.pdb",
+      "repo_path": "tests/fixtures/scientific/1ca2.pdb",
+      "sha256": "b2bcf8ff9c56d33f5285af13f34a011840b953b2d184af6b6222d532d3f60b17",
+      "bytes": 215865
+    }
+  },
+  "repo_input_fixtures": {
+    "tests/e2e/fixtures/1hsg.cif": {
+      "pdb_id": "1HSG",
+      "url": "https://files.rcsb.org/download/1HSG.cif",
+      "sha256": "d2ba73b5c4be05c45275571bbb4dd042347927f91c6c05038c0df5d1ce23c268",
+      "bytes": 212124,
+      "role": "protein-ligand (MK1) and waters; source of runtime-derived ligand/water probes and full-context pose probe"
+    },
+    "tests/e2e/fixtures/1hsg.pdb": {
+      "pdb_id": "1HSG",
+      "url": "https://files.rcsb.org/download/1HSG.pdb",
+      "sha256": "d430675c358060808ef614002cfdcfcfa824714d89f1240adf5749d2ba60fed2",
+      "bytes": 168075,
+      "role": "PDB counterpart of 1HSG; source of runtime-derived ligand/water PDB probes and full-context probe"
+    },
+    "tests/fixtures/scientific/1ca2.pdb": {
+      "pdb_id": "1CA2",
+      "url": "https://files.rcsb.org/download/1CA2.pdb",
+      "sha256": "b2bcf8ff9c56d33f5285af13f34a011840b953b2d184af6b6222d532d3f60b17",
+      "bytes": 215865,
+      "role": "metalloprotein with ZN; source of ZN PDB context and full-context PDB probe"
+    },
+    "tests/fixtures/scientific/193l.pdb": {
+      "pdb_id": "193L",
+      "url": "https://files.rcsb.org/download/193L.pdb",
+      "sha256": "700b87f87f765d5c453dfe3972d24dade3fc1bc4c28ac3ad6ccefd7426fb0b0a",
+      "bytes": 126279,
+      "role": "lysozyme with NA/CL ions; source of runtime-derived NA/CL probe"
+    },
+    "services/tmol/fixtures/1crn.cif": {
+      "pdb_id": "1CRN",
+      "url": "https://files.rcsb.org/download/1CRN.cif",
+      "sha256": "23787562c427d7c1abe5420e86d5f1d0a6c7007dec1e8ce85645a6d69c32e8ba",
+      "bytes": 69506,
+      "role": "standard amino acid protein positive control (crambin)"
+    }
+  },
+  "committed_fixtures": [
+    {
+      "name": "1atp_atp_context",
+      "file": "services/tmol/fixtures/spike/1atp_atp_context.cif",
+      "format": "cif",
+      "source_pdb_id": "1ATP",
+      "sha256": "6bcdfeeb8189e81e154d74ca895bac6ebd1b9af3a0eee9188603c39e99580174",
+      "bytes": 14356,
+      "method": "poly label_asym=A label_seq 160..176 + ATP",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1ATP.cif"
+    },
+    {
+      "name": "1atp_sep",
+      "file": "services/tmol/fixtures/spike/1atp_sep.cif",
+      "format": "cif",
+      "source_pdb_id": "1ATP",
+      "sha256": "cae27d12f9eb082e79f59a57b3eb05287358e15bd23356f5ddb217748302bab8",
+      "bytes": 9402,
+      "method": "label_asym=A label_seq 333..343 (includes SEP)",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1ATP.cif"
+    },
+    {
+      "name": "1atp_sep",
+      "file": "services/tmol/fixtures/spike/1atp_sep.pdb",
+      "format": "pdb",
+      "source_pdb_id": "1ATP",
+      "sha256": "5cf95fc37494cee1efc50d0e4cd63cb286d2c6d2b5b5232231004d304cdf7096",
+      "bytes": 8590,
+      "method": "matching PDB auth keys",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1ATP.pdb"
+    },
+    {
+      "name": "1bna_dna",
+      "file": "services/tmol/fixtures/spike/1bna_dna.cif",
+      "format": "cif",
+      "source_pdb_id": "1BNA",
+      "sha256": "eff73de2c35e951643e1e75d07f555b12c23e34abc3d3097d0563beeb16c9b8d",
+      "bytes": 41149,
+      "method": "group_PDB=ATOM only (24 DNA nucleotides, waters removed)",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1BNA.cif"
+    },
+    {
+      "name": "1bna_dna",
+      "file": "services/tmol/fixtures/spike/1bna_dna.pdb",
+      "format": "pdb",
+      "source_pdb_id": "1BNA",
+      "sha256": "78cbd96c93ef3734358c3727ba4e161b319eea7204db50c5ffbcb84be713ee7c",
+      "bytes": 39370,
+      "method": "PDB ATOM lines only (altloc blank/A, waters dropped)",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1BNA.pdb"
+    },
+    {
+      "name": "1ca2_zn_context",
+      "file": "services/tmol/fixtures/spike/1ca2_zn_context.cif",
+      "format": "cif",
+      "source_pdb_id": "1CA2",
+      "sha256": "27c079b2361f54d113980bba7e929e4c4d26773b15cecfd281bab9dcc25c764c",
+      "bytes": 13776,
+      "method": "label_asym=A label_seq 110..126 + ZN (clean label_alt_id)",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1CA2.cif"
+    },
+    {
+      "name": "1ca2_zn_context",
+      "file": "services/tmol/fixtures/spike/1ca2_zn_context.pdb",
+      "format": "pdb",
+      "source_pdb_id": "1CA2",
+      "sha256": "8c9c548f941d351b096524ae3d601ed5a52a2dc84070e8381293a3caecb5c312",
+      "bytes": 12316,
+      "method": "matching PDB auth keys from repo 1ca2.pdb, altloc strictly blank",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1CA2.pdb"
+    },
+    {
+      "name": "1dpl_mg_context",
+      "file": "services/tmol/fixtures/spike/1dpl_mg_context.cif",
+      "format": "cif",
+      "source_pdb_id": "1DPL",
+      "sha256": "92ac183a06bc1342efc92cd6584de23dc5fbef50f5f82ce481550f6548366642",
+      "bytes": 9096,
+      "method": "DNA standard bases on label_asym=A label_seq -2..8 (altloc .) + MG auth_seq 301",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/1DPL.cif"
+    },
+    {
+      "name": "3s6e_mse",
+      "file": "services/tmol/fixtures/spike/3s6e_mse.cif",
+      "format": "cif",
+      "source_pdb_id": "3S6E",
+      "sha256": "f8baa3628bb6ac0acfb91ec95f172fa17a9cc91558b47bd6b67ced7267b8dede",
+      "bytes": 9303,
+      "method": "label_asym=A label_seq 10..20 (includes MSE)",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/3S6E.cif"
+    },
+    {
+      "name": "3s6e_mse",
+      "file": "services/tmol/fixtures/spike/3s6e_mse.pdb",
+      "format": "pdb",
+      "source_pdb_id": "3S6E",
+      "sha256": "1f0fe1dada2f0959ba36ebba9dd00add4c6a596f3141c5cea94e85c9c75fbb04",
+      "bytes": 8104,
+      "method": "matching PDB auth keys",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/3S6E.pdb"
+    },
+    {
+      "name": "4hhb_hem_context",
+      "file": "services/tmol/fixtures/spike/4hhb_hem_context.cif",
+      "format": "cif",
+      "source_pdb_id": "4HHB",
+      "sha256": "9d7119fe8bf22a9099e332bafcc4143ab3c3c5d33f17875fd6aecbc0ce6d1036",
+      "bytes": 16264,
+      "method": "poly label_asym=A label_seq 78..96 + HEM label_asym=E",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/4HHB.cif"
+    },
+    {
+      "name": "4hhb_hem_context",
+      "file": "services/tmol/fixtures/spike/4hhb_hem_context.pdb",
+      "format": "pdb",
+      "source_pdb_id": "4HHB",
+      "sha256": "38b54842a4f5b3247c5eda6f7b9005681ba3d957def53c6abee0979d58190644",
+      "bytes": 18796,
+      "method": "matching PDB auth keys",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/4HHB.pdb"
+    },
+    {
+      "name": "4icb_ca_context",
+      "file": "services/tmol/fixtures/spike/4icb_ca_context.cif",
+      "format": "cif",
+      "source_pdb_id": "4ICB",
+      "sha256": "b7ef8013a4211657af9a2e8d010f8201d4c2e8e824abffca131c90e4579d9e13",
+      "bytes": 12596,
+      "method": "label_asym=A label_seq 12..28 + CA",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/4ICB.cif"
+    },
+    {
+      "name": "4icb_ca_context",
+      "file": "services/tmol/fixtures/spike/4icb_ca_context.pdb",
+      "format": "pdb",
+      "source_pdb_id": "4ICB",
+      "sha256": "9a63e2b5df9b82a68c382b843daffa9cc2ebc1806c82125b33ad996c023dbe56",
+      "bytes": 11668,
+      "method": "matching PDB auth keys",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/4ICB.pdb"
+    },
+    {
+      "name": "6s14_ptr",
+      "file": "services/tmol/fixtures/spike/6s14_ptr.cif",
+      "format": "cif",
+      "source_pdb_id": "6S14",
+      "sha256": "b3d6ff6bca0455e2590490f18add4ace5e2707ef8a65e769806a00e9f82f281a",
+      "bytes": 17980,
+      "method": "label_asym=A label_seq 192..202 (includes PTR)",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/6S14.cif"
+    },
+    {
+      "name": "6s14_ptr",
+      "file": "services/tmol/fixtures/spike/6s14_ptr.pdb",
+      "format": "pdb",
+      "source_pdb_id": "6S14",
+      "sha256": "9034ed22afa7b4fdc70662fc09b8a5a69b33c4aec6ec1769b8576ca5bfa60e28",
+      "bytes": 17014,
+      "method": "matching PDB auth keys",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "url": "https://files.rcsb.org/download/6S14.pdb"
+    }
+  ],
+  "runtime_derived_probes": [
+    {
+      "name": "193l_na_cl_context",
+      "file": "193l_na_cl_context.pdb",
+      "format": "pdb",
+      "source_pdb_id": "193L",
+      "sha256": "ffe745f369de301d7cde4032db4dbf0cb98c45886b7f9e7853b59934582503f7",
+      "bytes": 21887,
+      "method": "repo 193l.pdb blank-altloc protein residues within 8A of NA/CL with complete N,CA,C,O + NA A131, CL A130",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "derived_from": "tests/fixtures/scientific/193l.pdb"
+    },
+    {
+      "name": "1hsg_chainA_mk1",
+      "file": "1hsg_chainA_mk1.cif",
+      "format": "cif",
+      "source_pdb_id": "1HSG",
+      "sha256": "318c552676f15c0c8231bf13a85843bf1b390120dfeebc3a46a19e88c841a8a1",
+      "bytes": 61441,
+      "method": "repo 1hsg.cif filter: group_PDB=ATOM auth_asym=A or label_comp_id=MK1",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "derived_from": "repo 1hsg.cif / 1hsg.pdb"
+    },
+    {
+      "name": "1hsg_chainA_mk1",
+      "file": "1hsg_chainA_mk1.pdb",
+      "format": "pdb",
+      "source_pdb_id": "1HSG",
+      "sha256": "3013eb47add0fbe09163c31e56f43e494a8cf206b46d8d3ebd44dfd3d594caf3",
+      "bytes": 68611,
+      "method": "repo 1hsg.pdb filter chain A ATOM or MK1 HETATM",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "derived_from": "repo 1hsg.cif / 1hsg.pdb"
+    },
+    {
+      "name": "1hsg_chainA_water10",
+      "file": "1hsg_chainA_water10.cif",
+      "format": "cif",
+      "source_pdb_id": "1HSG",
+      "sha256": "cf0e62a03c7ec8919bcd4764e70c785576e65ec23409ab063551e03b7a8c0bc5",
+      "bytes": 58610,
+      "method": "chain A ATOM + 10 nearest HOH auth_seq ['324', '332', '341', '342', '401', '406', '468', '501', '572', '575']",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "derived_from": "repo 1hsg.cif / 1hsg.pdb"
+    },
+    {
+      "name": "1hsg_chainA_water10",
+      "file": "1hsg_chainA_water10.pdb",
+      "format": "pdb",
+      "source_pdb_id": "1HSG",
+      "sha256": "eda5d9ace1baef854004534784b235760ffa5e72cfb8f63febb1204412d9bb45",
+      "bytes": 62131,
+      "method": "chain A ATOM + 10 nearest HOH",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "derived_from": "repo 1hsg.cif / 1hsg.pdb"
+    },
+    {
+      "name": "1hsg_water10_only",
+      "file": "1hsg_water10_only.cif",
+      "format": "cif",
+      "source_pdb_id": "1HSG",
+      "sha256": "6cd62b9a20f222c074350dada00e98b9a0fbc9b59b4bafad4d6d38299b9c06a0",
+      "bytes": 1282,
+      "method": "10 HOH only, no protein",
+      "minimal_cif_filter": "only first data_ block keyword, filtered _atom_site loop (original tags and cells) and _struct_conn rows whose non-text partner (auth_asym_id, auth_seq_id) pairs are both kept",
+      "derived_from": "repo 1hsg.cif / 1hsg.pdb"
+    }
+  ],
+  "committed_total_bytes_with_provenance_estimate": 276675
+}

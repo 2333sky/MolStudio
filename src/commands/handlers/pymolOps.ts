@@ -15,6 +15,7 @@ import { hashText } from '../../domain/hash';
 import { mergePreservedBonds } from '../../domain/bondMerge';
 import { buildSpatialGrid } from '../../domain/spatialGrid';
 import {
+  addInterObjectCovalentLink,
   addResult,
   ensureMask,
   findObject,
@@ -22,9 +23,11 @@ import {
   makeOverlay,
   makeResult,
   markStructureChanged,
+  pruneInvalidInterObjectLinks,
   removeObject,
   type DomainObject,
   type DomainState,
+  type InterObjectCovalentLink,
 } from '../../domain/state';
 import {
   applyTransformToAtoms,
@@ -609,6 +612,11 @@ function commitAtomRemovals(
       }
     }
   }
+  // Drop cross-object links whose endpoints no longer exist after atom removal
+  // (e.g. `remove` of a linked atom or partial source-atom removal).
+  if (state.interObjectBonds) {
+    state.interObjectBonds = pruneInvalidInterObjectLinks(state.interObjectBonds, state.objects);
+  }
   return { removedAtoms, removedObjects, updatedObjects };
 }
 
@@ -646,11 +654,18 @@ function nextFreeChain(used: Set<string>): string {
 function collectSelectionWithBonds(
   objects: ReadonlyArray<DomainObject>,
   selection: AtomSelection,
-): { atoms: AtomRecord[]; bonds: AtomBond[]; warnings: string[] } {
+): {
+  atoms: AtomRecord[];
+  bonds: AtomBond[];
+  warnings: string[];
+  /** Per-source-object exact old atom key -> new atom key mapping. */
+  keyMapsByObject: Map<string, Map<string, string>>;
+} {
   const atoms: AtomRecord[] = [];
   const bonds: AtomBond[] = [];
   const warnings: string[] = [];
   const usedChains = new Set<string>();
+  const keyMapsByObject = new Map<string, Map<string, string>>();
 
   for (const obj of objects) {
     const keys = selection.get(obj.id);
@@ -680,6 +695,7 @@ function collectSelectionWithBonds(
           ? atom.key
           : `${mappedChain}:${atom.resi}:${atom.resn}:${atom.name}${atom.altloc ? `:${atom.altloc}` : ''}`;
       oldToNewKey.set(atom.key, newKey);
+      keyMapsByObject.set(obj.id, oldToNewKey);
       atoms.push(
         mappedChain === atom.chain
           ? atom
@@ -706,7 +722,58 @@ function collectSelectionWithBonds(
       }
     }
   }
-  return { atoms, bonds, warnings };
+  return { atoms, bonds, warnings, keyMapsByObject };
+}
+
+/**
+ * Compute cross-boundary covalent links severed by an `extract` move.
+ * Uses the exact per-source `oldToNewKey` mapping from
+ * `collectSelectionWithBonds` (never guesses key remaps) and only considers
+ * covalent edges (`bond.kind !== 'metal-coordination'`).
+ */
+function collectCutBondLinks(
+  sourceObjects: ReadonlyArray<DomainObject>,
+  selection: AtomSelection,
+  keyMapsByObject: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  removalPlan: ReadonlyArray<PreparedObjectRemoval>,
+  newObjectId: string,
+): InterObjectCovalentLink[] {
+  const links: InterObjectCovalentLink[] = [];
+  for (const obj of sourceObjects) {
+    const oldToNewKey = keyMapsByObject.get(obj.id);
+    const dropped = selection.get(obj.id);
+    if (!oldToNewKey || !dropped || dropped.size === 0) continue;
+    const step = removalPlan.find((p) => p.objectId === obj.id);
+    // If the whole source object disappears, no coexisting source endpoint remains.
+    if (!step || !step.replacement) continue;
+    const survivingKeys = new Set(
+      obj.atoms
+        .map((a) => a.key)
+        .filter((k) => !dropped.has(k) && step.replacement!.byKey.has(k)),
+    );
+    for (const bond of obj.bonds) {
+      if (!isCovalentBond(bond)) continue;
+      const aNew = oldToNewKey.get(bond.a);
+      const bNew = oldToNewKey.get(bond.b);
+      const orderPart = bond.order !== undefined ? { order: bond.order } : {};
+      if (aNew && survivingKeys.has(bond.b)) {
+        links.push({
+          a: { objectId: newObjectId, atomKey: aNew },
+          b: { objectId: obj.id, atomKey: bond.b },
+          source: 'cut-bond',
+          ...orderPart,
+        });
+      } else if (bNew && survivingKeys.has(bond.a)) {
+        links.push({
+          a: { objectId: newObjectId, atomKey: bNew },
+          b: { objectId: obj.id, atomKey: bond.a },
+          source: 'cut-bond',
+          ...orderPart,
+        });
+      }
+    }
+  }
+  return links;
 }
 
 async function createObjectFromSelection(
@@ -718,7 +785,12 @@ async function createObjectFromSelection(
   const name = rawName.trim();
   if (!name) throw new Error(`Usage: ${extractFromSource ? 'extract' : 'create'} <name>, <selection>`);
   const selection = evaluateSelectionText(expr, createSelectionEvalContext(ctx.state));
-  const { atoms: picked, bonds: pickedBonds, warnings } = collectSelectionWithBonds(ctx.state.objects, selection);
+  const {
+    atoms: picked,
+    bonds: pickedBonds,
+    warnings,
+    keyMapsByObject,
+  } = collectSelectionWithBonds(ctx.state.objects, selection);
   if (picked.length === 0) {
     throw new Error(`${extractFromSource ? 'extract' : 'create'}: selection '${expr}' matched 0 atoms.`);
   }
@@ -741,6 +813,20 @@ async function createObjectFromSelection(
   };
 
   const removalPlan = extractFromSource ? await prepareAtomRemovals(ctx, selection) : [];
+  // Policy: `extract` moves atoms out of a coexisting source object, so explicit
+  // covalent bonds severed by that move are recorded as `cut-bond` links between
+  // the two surviving objects. `create` copies a subset into an independent copy
+  // while leaving the source (and its intra-object covalent bond) intact, so
+  // `create` deliberately does NOT create copy-to-source covalent links.
+  const cutLinks = extractFromSource
+    ? collectCutBondLinks(
+        ctx.state.objects,
+        selection,
+        keyMapsByObject,
+        removalPlan,
+        newObject.id,
+      )
+    : [];
 
   // Atomic commit phase: all parses succeeded; mutate state synchronously.
   ctx.state.objects.push(newObject);
@@ -753,6 +839,7 @@ async function createObjectFromSelection(
   if (extractFromSource && removalPlan.length > 0) {
     commitAtomRemovals(ctx.state, removalPlan);
   }
+  for (const link of cutLinks) addInterObjectCovalentLink(ctx.state, link);
   ctx.markChanged();
   return {
     status: 'ok',
@@ -865,32 +952,45 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
   // Build global heavy-atom index across all loaded objects so inter-object
   // clashes (e.g. protein in Object A + docked ligand in Object B) are detected.
   const entries: { obj: DomainObject; atom: AtomRecord; x: number; y: number; z: number }[] = [];
-  const adjByObj = new Map<string, Map<string, Set<string>>>();
+  // Unified COVALENT adjacency over composite `${objectId}\0${atomKey}` nodes:
+  // per-object covalent `obj.bonds` (excluding metal-coordination edges) plus
+  // valid recorded inter-object covalent links. Cross-object proximity is NEVER
+  // used to infer bonds here (AC4).
+  const nodeId = (objId: string, atomKey: string): string => `${objId}\u0000${atomKey}`;
+  const covAdj = new Map<string, Set<string>>();
+  const linkEdge = (na: string, nb: string): void => {
+    if (na === nb) return;
+    if (!covAdj.has(na)) covAdj.set(na, new Set());
+    if (!covAdj.has(nb)) covAdj.set(nb, new Set());
+    covAdj.get(na)!.add(nb);
+    covAdj.get(nb)!.add(na);
+  };
   for (const obj of ctx.state.objects) {
-    const adj = new Map<string, Set<string>>();
     for (const b of obj.bonds) {
       // Only covalent bonds exclude 1-2/1-3 contacts; a metal coordination bridge
       // must not mask clashes between two coordinating donors (#31 AC4).
       if (!isCovalentBond(b)) continue;
-      if (!adj.has(b.a)) adj.set(b.a, new Set());
-      if (!adj.has(b.b)) adj.set(b.b, new Set());
-      adj.get(b.a)!.add(b.b);
-      adj.get(b.b)!.add(b.a);
+      if (!obj.byKey.has(b.a) || !obj.byKey.has(b.b)) continue;
+      linkEdge(nodeId(obj.id, b.a), nodeId(obj.id, b.b));
     }
-    adjByObj.set(obj.id, adj);
     for (const atom of obj.atoms) {
       if (!atom.isHydrogen) entries.push({ obj, atom, x: atom.x, y: atom.y, z: atom.z });
     }
   }
+  const rawLinkCount = ctx.state.interObjectBonds?.length ?? 0;
+  const validLinks = pruneInvalidInterObjectLinks(ctx.state.interObjectBonds, ctx.state.objects);
+  for (const l of validLinks) {
+    linkEdge(nodeId(l.a.objectId, l.a.atomKey), nodeId(l.b.objectId, l.b.atomKey));
+  }
 
-  const is12Or13 = (objId: string, k1: string, k2: string): boolean => {
-    const adj = adjByObj.get(objId);
-    if (!adj) return false;
-    const n1 = adj.get(k1);
+  // 1-2 (1 covalent hop) or 1-3 (2 covalent hops), regardless of how those
+  // hops are split between intra-object bonds and recorded inter-object links.
+  const is12Or13Global = (nodeA: string, nodeB: string): boolean => {
+    const n1 = covAdj.get(nodeA);
     if (!n1) return false;
-    if (n1.has(k2)) return true;
+    if (n1.has(nodeB)) return true;
     for (const mid of n1) {
-      if (adj.get(mid)?.has(k2)) return true;
+      if (covAdj.get(mid)?.has(nodeB)) return true;
     }
     return false;
   };
@@ -925,6 +1025,8 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
         seen.add(pairKey);
 
         if (ea.obj.id === eb.obj.id) {
+          // Preserve existing intra-object altloc / same-residue-name exclusions
+          // unchanged (cross-object altloc/name handling is not altered here).
           if (ea.atom.altloc && eb.atom.altloc && ea.atom.altloc !== eb.atom.altloc) continue;
           if (
             ea.atom.chain === eb.atom.chain &&
@@ -933,7 +1035,9 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
           ) {
             continue;
           }
-          if (is12Or13(ea.obj.id, ea.atom.key, eb.atom.key)) continue;
+        }
+        if (is12Or13Global(nodeId(ea.obj.id, ea.atom.key), nodeId(eb.obj.id, eb.atom.key))) {
+          continue;
         }
         const d = Math.sqrt(res.squaredDistances[k]!);
         const vdwSum = vdwRadiusOf(ea.atom.elem) + vdwRadiusOf(eb.atom.elem);
@@ -969,15 +1073,28 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
     showLabels: true,
     engine: 'geometric',
   });
+  const resultWarnings: string[] = [];
+  if (rows.length > 200) resultWarnings.push(`Showing 200 closest clashes out of ${rows.length}.`);
+  if (multiObj && validLinks.length === 0) {
+    resultWarnings.push(
+      'clashes: cross-object 1–2/1–3 exclusion applies only to recorded inter-object covalent links (from extract or explicit registration); proximity alone is never used to infer covalent bonds between separate objects.',
+    );
+  }
+  const ignoredLinkCount = rawLinkCount - validLinks.length;
+  if (ignoredLinkCount > 0) {
+    resultWarnings.push(
+      `clashes: ignored ${ignoredLinkCount} invalid inter-object covalent link${ignoredLinkCount === 1 ? '' : 's'} referencing missing objects or atoms.`,
+    );
+  }
   const result = makeResult(ctx.state, {
     tool: 'interactions',
     title: `Clashes ≤ ${cutoff} Å (${expr})`,
     subtitle:
       rows.length === 0
         ? `No non-bonded heavy-atom clashes within ${cutoff} Å.`
-        : `${rows.length} non-bonded heavy-atom clash${rows.length === 1 ? '' : 'es'} within ${cutoff} Å (intra- and inter-object, excluding 1–2/1–3 bonded pairs).`,
+        : `${rows.length} non-bonded heavy-atom clash${rows.length === 1 ? '' : 'es'} within ${cutoff} Å (intra- and inter-object; excluding covalent 1–2/1–3 pairs over object covalent bonds and ${validLinks.length} recorded inter-object covalent link${validLinks.length === 1 ? '' : 's'}).`,
     parameters: { engine: 'clash-screen', selection: expr, cutoff },
-    warnings: rows.length > 200 ? [`Showing 200 closest clashes out of ${rows.length}.`] : [],
+    warnings: resultWarnings,
     columns: [
       { key: 'atomA', label: 'Atom A' },
       { key: 'atomB', label: 'Atom B' },

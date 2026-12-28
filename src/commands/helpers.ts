@@ -3,6 +3,13 @@ import type { RepKind } from '../domain/types';
 import { unquote } from './lexer';
 import type { CommandContext } from './context';
 
+/**
+ * Canonical `h_add` usage string shared by the command registry, UI command
+ * catalogue and handler usage errors. `n_terminus` policy is one of `auto`,
+ * `force-terminal`, or `non-terminal`.
+ */
+export const H_ADD_USAGE = 'h_add [selection][, protonation=<rules>][, n_terminus=<policy>]';
+
 /** Trim and remove one layer of outer quotes. */
 export function argText(raw: string): string {
   return unquote(raw.trim());

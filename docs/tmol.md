@@ -245,6 +245,8 @@ TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单�
 - 第二视口只显示被固定的修订，不参与选择、命令与 Undo/Redo；方法不同的比较在表与视口里都被拒绝，`mode=controlled` 拒绝得更多（见 §8）。
 - **任务运行期间场景被改动**：命令事务的 `ctx.state` 是提交前克隆的私有工作副本，看不到并发提交（另一个命令、PyMOL 点击、载入）。会话因此维护提交纪元（commit epoch，每次写入 `domain` 都自增）：任务结束后命令层先用 `ctx.isStale()` 快速失败（“the scene changed while the job ran; nothing was changed”，不下载构件、不写回），会话层的 `flush()` 也会拒绝写入被超越的工作副本——宁可丢掉该批次的部分改动，也不覆盖已提交的状态。
 
+非蛋白/异质组分（配体、水、离子、辅因子、修饰残基、核酸）的当前拒绝边界与上游 TMol 1.1.0 CPU 实测支持矩阵见 [TMol 组分支持矩阵](tmol-component-support.md)（#26 Phase 0 / F0）。
+
 ## 12. 测试
 
 ```bash
