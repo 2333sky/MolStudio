@@ -3163,6 +3163,16 @@ export class StudioSession implements StudioApi {
           cache: this.hydrophobMapCache,
           restrictKeys: surface,
         });
+        const maskBase = new Set([...surface].map((k) => k.replace(/#\d+$/, '')));
+        const seen = new Set<string>();
+        let mappedCount = 0;
+        for (const atom of atoms) {
+          const base = atom.key.replace(/#\d+$/, '');
+          if (!surface.has(atom.key) && !maskBase.has(base)) continue;
+          if (seen.has(atom.residueKey)) continue;
+          seen.add(atom.residueKey);
+          if (groups.map.residues.get(atom.residueKey)?.mapped) mappedCount += 1;
+        }
         return {
           objectId: obj.id,
           structureFingerprint: fingerprint,
@@ -3170,9 +3180,9 @@ export class StudioSession implements StudioApi {
           cacheHit: groups.cacheHit,
           surfaceRepPresent: false,
           smoothColors: 'off',
-          residueCount: groups.map.residueCount,
-          mappedResidueCount: groups.map.mappedResidueCount,
-          unmappedResidueCount: groups.map.unmappedResidueCount,
+          residueCount: seen.size,
+          mappedResidueCount: mappedCount,
+          unmappedResidueCount: Math.max(0, seen.size - mappedCount),
           colorLayerCount: groups.layerColors.length,
           layerColors: groups.layerColors,
           overpaintRef: null,

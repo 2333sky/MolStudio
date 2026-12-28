@@ -388,7 +388,7 @@ export class MolstarAdapter implements ViewerPort {
   private hydrophobLastAppliedSig = new Map<string, string>();
   private hydrophobObjectStats = new Map<string, HydrophobicityObjectSurfaceStats>();
   private hydrophobCache = new HydrophobicityMapCache(64);
-  private hydrophobFingerprintCache = new WeakMap<Structure, string>();
+  private hydrophobFingerprintCache = new WeakMap<readonly AtomRecord[], string>();
   private hydrophobLastStatus: HydrophobicitySurfaceStatus = idleHydrophobicityStatus();
   private hydrophobGeneration = 0;
   private hydrophobAppliedGeneration = 0;
@@ -4203,10 +4203,10 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   private hydrophobFingerprintFor(record: AdapterRecord): string {
-    const cached = this.hydrophobFingerprintCache.get(record.structure);
+    const cached = this.hydrophobFingerprintCache.get(record.atoms);
     if (cached) return cached;
     const fp = hydrophobicityStructureFingerprint(record.atoms);
-    this.hydrophobFingerprintCache.set(record.structure, fp);
+    this.hydrophobFingerprintCache.set(record.atoms, fp);
     return fp;
   }
 
@@ -4258,7 +4258,8 @@ export class MolstarAdapter implements ViewerPort {
     maskKeys: ReadonlySet<string> | undefined,
   ): HydrophobicityObjectSurfaceStats {
     const options = this.hydrophobOptions!;
-    const mask = maskKeys ?? new Set<string>();
+    const mask =
+      maskKeys ?? new Set(record.atoms.filter((atom) => !atom.isSolvent).map((atom) => atom.key));
     const spec = this.hydrophobicityLayerSpec(record, mask);
     const maskBase = new Set([...mask].map(stripDuplicateSuffix));
     const seenResidues = new Set<string>();
