@@ -14,6 +14,7 @@
     "pretest": "node scripts/patch-molstar-pick.mjs --verify",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:prod": "npm run build -- --base=/ && playwright test --config=playwright.prod.config.ts",
     "postinstall": "node scripts/patch-molstar-pick.mjs"
   },
   "dependencies": {
