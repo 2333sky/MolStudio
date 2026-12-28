@@ -139,6 +139,7 @@ npm run test:e2e:prod        # 生产构建 smoke（vite build --base=/ + vite p
 | [`docs/workspace-pi-science.md`](docs/workspace-pi-science.md) | 工作区共享、Agent 工具与 pi-science 接入 |
 | [`docs/rail-extensions.md`](docs/rail-extensions.md) | 左栏工具扩展注册表 |
 | [`docs/graphics/electrostatics.md`](docs/graphics/electrostatics.md) | Electrostatic potential surface (PDB2PQR + APBS) deployment, parameters, units, legend and limitations |
+| [`docs/graphics-hydrophobicity.md`](docs/graphics-hydrophobicity.md) | Kyte–Doolittle 疏水性表面着色（刻度、未映射规则、缓存与颜色恢复） |
 | [`docs/verification.md`](docs/verification.md) | 历次验证记录、命令与耗时 |
 | [`docs/molstar-pick-patch.md`](docs/molstar-pick-patch.md) | Mol* PickHelper 私有补丁根因、升级核对清单与上游跟踪 |
 | [`docs/screenshots/README.md`](docs/screenshots/README.md) | 集成截图说明 |

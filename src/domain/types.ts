@@ -436,6 +436,12 @@ export interface StudioApi {
   setColor(target: TargetRef, color: string): Promise<void>;
   colorRep(target: TargetRef, kind: RepKind, color: string): Promise<void>;
   clearRepColor(target: TargetRef, kind: RepKind): Promise<void>;
+  /** Kyte–Doolittle hydrophobicity surface coloring (non-destructive overlay; restores prior state). */
+  setHydrophobicitySurface?(
+    request?: import('./hydrophobicityScales').HydrophobicitySurfaceRequest,
+  ): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
+  clearHydrophobicitySurface?(): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
+  getHydrophobicitySurface?(): import('./hydrophobicityScales').HydrophobicitySurfaceStatus;
   /** PyMOL object-level color (`set_object_color`): uncolored atoms inherit it. */
   setObjectColor(objectId: ObjectId, color: string): Promise<void>;
   /** Drop the object-level color so uncolored atoms follow the representation default. */
