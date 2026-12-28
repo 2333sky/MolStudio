@@ -28,8 +28,6 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Verify Mol* pick patch (ESM and CJS)
-        run: node scripts/patch-molstar-pick.mjs --verify
       - run: npm run typecheck
       - run: npm test
       - name: Test Pages reconciliation
@@ -68,8 +66,6 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Verify Mol* pick patch (ESM and CJS)
-        run: node scripts/patch-molstar-pick.mjs --verify
       - run: npx --no-install playwright install --with-deps chromium
       - name: Run browser suite (without TMol provider)
         env:
@@ -153,8 +149,6 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Verify Mol* pick patch (ESM and CJS)
-        run: node scripts/patch-molstar-pick.mjs --verify
       - run: npx --no-install playwright install --with-deps chromium
       - name: Browser E2E against real CPU provider
         env:

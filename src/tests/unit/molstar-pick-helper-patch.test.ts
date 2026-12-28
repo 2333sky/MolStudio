@@ -73,10 +73,17 @@ describe('Mol* PickHelper sync identify while async PBO read is pending (postins
   });
 
   it('--verify passes on installed ESM and CJS Mol* builds and matches pinned Mol* version', () => {
-    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'node_modules/molstar/package.json'), 'utf8')) as {
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    // CI runs `npm ci` (postinstall enforces patch + version) and `npm test` (pretest verifies ESM+CJS).
+    expect(pkg.scripts.postinstall).toBe('node scripts/patch-molstar-pick.mjs');
+    expect(pkg.scripts.pretest).toBe('node scripts/patch-molstar-pick.mjs --verify');
+
+    const molstarPkg = JSON.parse(readFileSync(resolve(process.cwd(), 'node_modules/molstar/package.json'), 'utf8')) as {
       version: string;
     };
-    expect(pkg.version).toBe('5.14.0');
+    expect(molstarPkg.version).toBe('5.14.0');
     expect(() =>
       execFileSync(process.execPath, ['scripts/patch-molstar-pick.mjs', '--verify'], {
         cwd: process.cwd(),

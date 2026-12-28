@@ -11,6 +11,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "pretest": "node scripts/patch-molstar-pick.mjs --verify",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "postinstall": "node scripts/patch-molstar-pick.mjs"
