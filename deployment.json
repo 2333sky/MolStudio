@@ -30,5 +30,13 @@
     "run_id": null,
     "sha": null,
     "status": "pending"
+  },
+  "pr48": {
+    "head": null,
+    "requested_head": "c1ea1be57e67a89db751a9f7649dd7ed58e352bf",
+    "requested_sha": "bf504e0b5fff826f9635b94b0ee4cd11c5bbec1a",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
   }
 }
