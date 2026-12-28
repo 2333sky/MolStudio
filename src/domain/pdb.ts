@@ -6,6 +6,7 @@ import {
   type SecondaryStructureCode,
 } from './atoms';
 import { MULTI_MODEL_WARNING } from './constants';
+import type { BondTopologyStatus } from './state';
 
 /**
  * PDB files are parsed into atoms by Mol* (Option A: one extraction source for
@@ -19,6 +20,8 @@ export interface ParsedStructure {
   title?: string;
   hasLigand: boolean;
   hasPlddt: boolean;
+  /** Provenance of `table.bonds` (pure fallback marks `'inferred'`). */
+  bondTopologyStatus?: BondTopologyStatus;
   /** True only for the pure no-viewer fallback (never used by the app path). */
   unverified?: boolean;
 }
@@ -346,6 +349,7 @@ export function parsePdbStructureFallback(text: string, objectId: string): Parse
     title: scan.title,
     hasLigand: scan.hasLigand || table.atoms.some((a) => a.isOrganic),
     hasPlddt: scan.hasPlddt,
+    bondTopologyStatus: 'inferred',
     unverified: true,
   };
 }
