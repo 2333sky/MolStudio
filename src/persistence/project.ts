@@ -48,6 +48,9 @@ import type {
 } from '../domain/types';
 
 export const PROJECT_FORMAT = 'molstudio-project';
+// Schema v1 does not serialize runtime bond topology (`DomainObject.bonds` or
+// `DomainState.interObjectBonds`): both are rebuilt from `sourceText` on reopen,
+// so inter-object links from `extract` or explicit registration are runtime-only.
 export const PROJECT_SCHEMA_VERSION = 1;
 
 export interface SerializedSelectionEntry {

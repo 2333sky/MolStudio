@@ -2,6 +2,7 @@ import type { AtomSelection } from '../domain/atoms';
 import type { DomainObject, DomainState } from '../domain/state';
 import type { CommandSource, Compatibility, DrawerTab } from '../domain/types';
 import type { ProtonationDecision } from '../tools/protonation';
+import type { NTerminusDecision } from '../tools/hydrogens';
 
 export interface ParsedStructureParams {
   objectId: string;
@@ -21,6 +22,8 @@ export interface CommandRunResult {
   warnings?: string[];
   /** Structured per-residue protonation decisions (populated by `h_add`). */
   protonationReport?: ProtonationDecision[];
+  /** Structured per-backbone-N N-terminal policy decisions (populated by `h_add`). */
+  nTerminusReport?: NTerminusDecision[];
 }
 
 export interface CommandContext {

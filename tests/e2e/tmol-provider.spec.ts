@@ -222,7 +222,13 @@ test.beforeAll(async ({}, testInfo) => {
     {
       cwd: ROOT,
       detached: true,
-      env: { ...ambient, TMOL_DEV_PROXY: '1', TMOL_TOKEN: TOKEN },
+      env: {
+        ...ambient,
+        TMOL_DEV_PROXY: '1',
+        TMOL_TOKEN: TOKEN,
+        TMOL_UPSTREAM_URL: PROVIDER_URL,
+        TMOL_PROXY_TARGET: PROVIDER_URL,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );

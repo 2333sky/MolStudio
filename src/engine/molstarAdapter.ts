@@ -256,6 +256,16 @@ function stripDuplicateSuffix(key: string): string {
   return key.replace(/#\d+$/, '');
 }
 
+/** Screen-space grid cell size in CSS px for CPU picking (larger than max query radius 48px). */
+const PICK_CACHE_CELL = 64;
+
+interface PickProjectionCacheEntry {
+  atomsRef: readonly AtomRecord[];
+  camKey: string;
+  proj: Array<{ x: number; y: number; depth: number } | null>;
+  cells: Map<string, number[]>;
+}
+
 function domButtonFromFlag(flag: number): number {
   if (flag === ButtonsType.Flag.Primary) return 0;
   if (flag === ButtonsType.Flag.Auxilary) return 1;
@@ -1364,7 +1374,7 @@ export class MolstarAdapter implements ViewerPort {
           attachStructureSecondaryStructure(structure, runtime, plugin.managers.asset),
         ),
       );
-      const { rawAtoms, bonds, unitRanges } = this.extractRawAtoms(structure);
+      const { rawAtoms, bonds, unitRanges } = this.extractRawAtoms(structure, params.format);
       if (!rawAtoms.length) throw new Error('No atoms were found in the structure.');
       const table = finalizeAtoms(objectId, rawAtoms, bonds);
       const posByKey = new Map<string, { x: number; y: number; z: number }>();
@@ -1436,12 +1446,12 @@ export class MolstarAdapter implements ViewerPort {
     }
   }
 
-  private extractRawAtoms(structure: Structure): {
+  private extractRawAtoms(structure: Structure, format?: 'pdb' | 'mmcif'): {
     rawAtoms: RawAtom[];
     bonds: RawBond[];
     unitRanges: { unit: Unit; start: number; length: number }[];
   } {
-    return extractStructureData(structure);
+    return extractStructureData(structure, format);
   }
 
   async removeObject(objectId: string): Promise<void> {
@@ -2378,6 +2388,16 @@ export class MolstarAdapter implements ViewerPort {
     return this.projectPointWithFrame(frame, x, y, z);
   }
 
+  /**
+   * Per-record screen projection cache + spatial grid for CPU picking.
+   * Keyed weakly by record object so replaced/reloaded/deleted records never
+   * retain stale cache entries. At most one camera projection is retained per
+   * live record (replaced wholesale when `camKey` or `record.atoms` changes).
+   */
+  private pickCache = new WeakMap<object, PickProjectionCacheEntry>();
+  /** Camera key seen by the previous CPU pick call; used to detect active camera motion. */
+  private lastPickCamKey: string | null = null;
+
   private visibleKeySet(objectId: string): Set<string> | undefined {
     const proj = this.latestProjection;
     if (!proj) return undefined;
@@ -2390,6 +2410,80 @@ export class MolstarAdapter implements ViewerPort {
     return union;
   }
 
+  /**
+   * Numeric camera + CSS viewport key for projection caching. Mol* Camera mutates
+   * `projectionView` in place (same object reference across camera moves), so
+   * reference equality is never sufficient. Returns undefined when numeric
+   * matrices are unavailable, in which case callers use the uncached path.
+   */
+  private pickCameraKey(frame: NonNullable<ReturnType<MolstarAdapter['getProjectionFrame']>>): string | undefined {
+    const read16 = (source: unknown): number[] | undefined => {
+      if (!source || typeof source !== 'object') return undefined;
+      const arr = source as ArrayLike<unknown>;
+      if (typeof arr.length !== 'number' || arr.length < 16) return undefined;
+      const out: number[] = [];
+      for (let i = 0; i < 16; i++) {
+        const v = arr[i];
+        if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
+        out.push(v === 0 ? 0 : v); // normalize -0
+      }
+      return out;
+    };
+    const pv = read16(frame.cam?.projectionView);
+    let matrixValues: number[];
+    if (pv) {
+      matrixValues = pv;
+    } else {
+      const proj = read16(frame.cam?.projection);
+      const view = read16(frame.cam?.view);
+      if (!proj || !view) return undefined;
+      matrixValues = [...proj, ...view];
+    }
+    const scalars = [
+      frame.vp.x,
+      frame.vp.y,
+      frame.vp.width,
+      frame.vp.height,
+      frame.sx,
+      frame.sy,
+      frame.offsetX,
+      frame.offsetY,
+      frame.canvasHeight,
+    ];
+    for (const v of scalars) if (!Number.isFinite(v)) return undefined;
+    return [...matrixValues, ...scalars.map((v) => (v === 0 ? 0 : v))].join(',');
+  }
+
+  private getPickProjectionEntry(
+    record: AdapterRecord,
+    frame: NonNullable<ReturnType<MolstarAdapter['getProjectionFrame']>>,
+    camKey: string,
+  ): PickProjectionCacheEntry {
+    const cached = this.pickCache.get(record);
+    if (cached && cached.atomsRef === record.atoms && cached.camKey === camKey) return cached;
+    const atoms = record.atoms;
+    const proj = new Array<{ x: number; y: number; depth: number } | null>(atoms.length);
+    const cells = new Map<string, number[]>();
+    for (let i = 0; i < atoms.length; i++) {
+      const atom = atoms[i]!;
+      const p = this.projectPointWithFrame(frame, atom.x, atom.y, atom.z);
+      if (!p) {
+        proj[i] = null;
+        continue;
+      }
+      proj[i] = { x: p.x, y: p.y, depth: p.depth };
+      const cx = Math.floor(p.x / PICK_CACHE_CELL);
+      const cy = Math.floor(p.y / PICK_CACHE_CELL);
+      const key = `${cx}:${cy}`;
+      const bucket = cells.get(key);
+      if (bucket) bucket.push(i);
+      else cells.set(key, [i]);
+    }
+    const entry: PickProjectionCacheEntry = { atomsRef: atoms, camKey, proj, cells };
+    this.pickCache.set(record, entry);
+    return entry;
+  }
+
   private pickInternal(
     cssX: number,
     cssY: number,
@@ -2397,19 +2491,105 @@ export class MolstarAdapter implements ViewerPort {
     predicate?: (atom: AtomRecord) => boolean,
   ): ViewerFoundAtom | undefined {
     const frame = this.getProjectionFrame();
+    const camKey =
+      frame && maxDistance >= 0 && Number.isFinite(maxDistance) && Number.isFinite(cssX) && Number.isFinite(cssY)
+        ? this.pickCameraKey(frame)
+        : undefined;
+    // During continuous camera motion, rebuilding an all-atom screen grid every
+    // frame is wasted work (especially for selective predicates like CA-only
+    // magnet searches that would otherwise project only CA atoms). Serve those
+    // moving frames from the uncached O(N) loop instead, and build/refresh the
+    // cache once the camera holds still (or on cold start). Cached coordinates
+    // are never served for a different camera key.
+    const cameraMoving = camKey !== undefined && this.lastPickCamKey !== null && this.lastPickCamKey !== camKey;
+    this.lastPickCamKey = camKey ?? null;
     let best: { hit: ViewerAtomHit; atom: AtomRecord; distance: number; depth: number } | undefined;
+
+    if (!frame || !camKey || cameraMoving) {
+      // Uncached path (no live projection frame, non-matrix camera mock, or
+      // in-flight camera motion): keep
+      // original per-atom projectPoint / projectPointWithFrame behavior verbatim.
+      for (const record of this.records.values()) {
+        if (this.objectVisible.get(record.objectId) === false) continue;
+        const visible = this.visibleKeySet(record.objectId);
+        // A visible object whose every representation mask is empty has no
+        // atoms left to pick or snap to (e.g. after "hide everything").
+        if (visible && visible.size === 0) continue;
+        for (const atom of record.atoms) {
+          if (predicate && !predicate(atom)) continue;
+          if (visible && !visible.has(stripDuplicateSuffix(atom.key))) continue;
+          const proj = frame
+            ? this.projectPointWithFrame(frame, atom.x, atom.y, atom.z)
+            : this.projectPoint(atom.x, atom.y, atom.z);
+          if (!proj) continue;
+          const dist = Math.hypot(proj.x - cssX, proj.y - cssY);
+          if (dist > maxDistance) continue;
+          if (
+            !best ||
+            dist < best.distance - 0.01 ||
+            (Math.abs(dist - best.distance) <= 0.01 && proj.depth < best.depth)
+          ) {
+            best = {
+              distance: dist,
+              depth: proj.depth,
+              atom,
+              hit: {
+                objectId: record.objectId,
+                key: atom.key,
+                cssX,
+                cssY,
+                atomX: proj.x,
+                atomY: proj.y,
+                depth: proj.depth,
+              },
+            };
+          }
+        }
+      }
+      if (!best) return undefined;
+      return { hit: best.hit, atom: best.atom, distance: best.distance };
+    }
+
+    // Equivalence proof for the spatial grid: any atom with non-null projection p
+    // and hypot(p.x - cssX, p.y - cssY) <= maxDistance satisfies
+    // cssX - maxDistance <= p.x <= cssX + maxDistance (and similarly for y). By
+    // monotonicity of Math.floor, its cell (floor(p.x/CELL), floor(p.y/CELL)) lies
+    // inside [minCx, maxCx] x [minCy, maxCy], so it is collected. Null-projection
+    // atoms are skipped by the original loop anyway. Sorting candidate indices
+    // ascending restores exact record.atoms traversal order for tie-breaking.
+    const minCx = Math.floor((cssX - maxDistance) / PICK_CACHE_CELL);
+    const maxCx = Math.floor((cssX + maxDistance) / PICK_CACHE_CELL);
+    const minCy = Math.floor((cssY - maxDistance) / PICK_CACHE_CELL);
+    const maxCy = Math.floor((cssY + maxDistance) / PICK_CACHE_CELL);
+    const cellSpan = (maxCx - minCx + 1) * (maxCy - minCy + 1);
+
     for (const record of this.records.values()) {
       if (this.objectVisible.get(record.objectId) === false) continue;
       const visible = this.visibleKeySet(record.objectId);
-      // A visible object whose every representation mask is empty has no
-      // atoms left to pick or snap to (e.g. after "hide everything").
       if (visible && visible.size === 0) continue;
-      for (const atom of record.atoms) {
+      const entry = this.getPickProjectionEntry(record, frame, camKey);
+      let candidates: number[];
+      if (!Number.isFinite(cellSpan) || cellSpan > entry.proj.length * 2) {
+        // Degenerate / huge radius: scanning cached non-null projections in index
+        // order avoids walking millions of empty grid cells.
+        candidates = [];
+        for (let i = 0; i < entry.proj.length; i++) if (entry.proj[i]) candidates.push(i);
+      } else {
+        candidates = [];
+        for (let cy = minCy; cy <= maxCy; cy++) {
+          for (let cx = minCx; cx <= maxCx; cx++) {
+            const bucket = entry.cells.get(`${cx}:${cy}`);
+            if (bucket) for (const idx of bucket) candidates.push(idx);
+          }
+        }
+        candidates.sort((a, b) => a - b);
+      }
+
+      for (const i of candidates) {
+        const atom = record.atoms[i]!;
         if (predicate && !predicate(atom)) continue;
         if (visible && !visible.has(stripDuplicateSuffix(atom.key))) continue;
-        const proj = frame
-          ? this.projectPointWithFrame(frame, atom.x, atom.y, atom.z)
-          : this.projectPoint(atom.x, atom.y, atom.z);
+        const proj = entry.proj[i];
         if (!proj) continue;
         const dist = Math.hypot(proj.x - cssX, proj.y - cssY);
         if (dist > maxDistance) continue;

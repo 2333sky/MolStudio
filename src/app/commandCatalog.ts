@@ -1,6 +1,7 @@
 import type { StudioViewState } from '@/domain/types';
 import { PYMOL_COLOR_SWATCHES, REP_INFO } from '@/domain/constants';
 import { COLOR_THEMES } from '@/tools/colorThemes';
+import { H_ADD_USAGE } from '@/commands/helpers';
 
 /**
  * UI-side completion catalogue mirroring docs/plan-v0.4.md §7.1 and §17.1.
@@ -510,8 +511,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'h_add',
     stage: 'EXT',
-    summary: 'Add hydrogens (pH 7 templates + metal heuristics + protonation=<rules>, MolStudio extension)',
-    syntax: 'h_add [selection][, protonation=<rules>]',
+    summary: 'Add hydrogens (pH 7 templates + metal heuristics + protonation=<rules> + n_terminus=<auto|force-terminal|non-terminal>, MolStudio extension)',
+    syntax: H_ADD_USAGE,
     example: 'h_add polymer, protonation=chain A and resi 94:HID',
     args: ['selection'],
   },

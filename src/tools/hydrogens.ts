@@ -30,7 +30,7 @@
  * rebuilds overridden residues' H in the stored source so state switches never
  * leave stale hydrogens behind.
  */
-import type { AtomBond, AtomRecord } from '../domain/atoms';
+import type { AtomBond, AtomRecord, BondKind } from '../domain/atoms';
 import { SOLVENT_RESN } from '../domain/atoms';
 import type { Vec3 } from '../domain/rigid';
 import { buildSpatialGrid, type SpatialGrid } from '../domain/spatialGrid';
@@ -372,12 +372,60 @@ export interface AtomValenceHint {
   idealGeometry?: 'linear' | 'trigonal' | 'tetrahedral';
 }
 
+/**
+ * N-terminal backbone amine assignment policy:
+ * - `'auto'` (default): legacy `isTrueNTerminus` baseline; flags non-1 sequence-start
+ *   terminal assignments as ambiguous in `nTerminusReport` and `warnings`.
+ * - `'force-terminal'`: forces terminal amine only at local peptide-free boundaries
+ *   (`localBoundaryCandidate`: no cross-residue covalent heavy neighbor and no
+ *   geometric peptide C neighbor); warns when overriding a chain-break predecessor.
+ * - `'non-terminal'`: forces non-terminal amide state (`template['N']`: 1 H `'H'`
+ *   for standard amino acids, 0 H for PRO) on all backbone N.
+ */
+export type NTerminusPolicy = 'auto' | 'force-terminal' | 'non-terminal';
+
+/** JSON-serializable per-backbone-N record of the N-terminal assignment decision. */
+export interface NTerminusDecision {
+  residueKey: string;
+  chain: string;
+  resi: string;
+  resSeq: number;
+  insCode: string;
+  resn: string;
+  policy: NTerminusPolicy;
+  /** Effective terminal flag applied to valence/hydrogen naming. */
+  terminal: boolean;
+  /** Unmodified `isTrueNTerminus(...)` baseline (what `'auto'` applies). */
+  baselineTerminal: boolean;
+  /** No cross-residue heavy bond neighbor AND no geometric peptide C neighbor (ignores chain predecessors). */
+  localBoundaryCandidate: boolean;
+  hasChainPredecessor: boolean;
+  /** True only in `'auto'` when `baselineTerminal` is true at a non-1 sequence position. */
+  ambiguous: boolean;
+  /** Short English explanation of the applied assumption / evidence. */
+  assumption: string;
+  /** Present only when `labelSeqId` is defined on the atom (mmCIF polymer). */
+  labelSeqId?: number;
+}
+
 /** Options for `computeHydrogens`; optional and backward compatible. */
 export interface ComputeHydrogensOptions {
   /** Optional sink collecting chemical assumption / conflict / ambiguity warnings. */
   warnings?: string[];
   /** Optional microstate overrides / coordination policy / external suggestions / report collector. */
   protonation?: ProtonationOptions;
+  /**
+   * N-terminal policy (default `'auto'`). Invalid runtime strings throw an Error.
+   * When omitted, `computeHydrogens` emits no N-terminal warnings into `warnings`
+   * (preserving legacy pure-call warning sets); when supplied explicitly — as the
+   * `h_add` handler always does — N-terminal ambiguity/override warnings are pushed
+   * to `warnings` (and to `nTerminusWarnings` when provided).
+   */
+  nTerminus?: NTerminusPolicy;
+  /** Optional dedicated sink for N-terminal policy warnings (independent of `nTerminus` being set). */
+  nTerminusWarnings?: string[];
+  /** Optional collector receiving one `NTerminusDecision` per in-scope polymer backbone N. */
+  nTerminusReport?: NTerminusDecision[];
 }
 
 /**
@@ -395,6 +443,13 @@ export interface ComputeHydrogensOptions {
  * recorded in the optional report). Pass `options.protonation.overrides` to place
  * explicit microstates (e.g. HID/HIE/HIP, protonated Asp/Glu, thiolate Cys, neutral
  * Lys); note pure placement only adds missing H and does not remove pre-existing H.
+ *
+ * Precedence: explicit user microstate/per-atom targets from Layer 2 > `nTerminus`
+ * policy > default template/`isTrueNTerminus` baseline. Layer 2 microstates target
+ * side-chain titratable atoms only (never backbone `N`), so `nTerminus` governs
+ * backbone N naming/valence in practice. N-terminal reports and warnings are
+ * emitted inside the N branch before the `k === 0` early return so re-running
+ * `h_add` on already-protonated N and PRO under `'non-terminal'` still report.
  */
 export function computeHydrogens(
   atoms: ReadonlyArray<AtomRecord>,
@@ -403,13 +458,20 @@ export function computeHydrogens(
   valenceHints?: ReadonlyMap<string, AtomValenceHint>,
   options?: ComputeHydrogensOptions,
 ): HydrogenPlacement[] {
+  const nTermPolicy: NTerminusPolicy = options?.nTerminus ?? 'auto';
+  if (nTermPolicy !== 'auto' && nTermPolicy !== 'force-terminal' && nTermPolicy !== 'non-terminal') {
+    throw new Error(
+      `h_add: invalid n_terminus policy '${String(nTermPolicy)}' (expected auto, force-terminal, or non-terminal).`,
+    );
+  }
+  const emittedNTermWarnings = new Set<string>();
   const byKey = new Map(atoms.map((a) => [a.key, a]));
-  const neighbors = new Map<string, { atom: AtomRecord; order?: number; aromatic?: boolean; kind?: string }[]>();
+  const neighbors = new Map<string, { atom: AtomRecord; order?: number; aromatic?: boolean; kind?: BondKind }[]>();
   for (const bond of bonds) {
     const a = byKey.get(bond.a);
     const b = byKey.get(bond.b);
     if (!a || !b) continue;
-    const kind = (bond as AtomBond & { kind?: string }).kind;
+    const kind = bond.kind;
     const entryKind = kind ? { kind } : {};
     if (!neighbors.has(a.key)) neighbors.set(a.key, []);
     if (!neighbors.has(b.key)) neighbors.set(b.key, []);
@@ -471,7 +533,93 @@ export function computeHydrogens(
       let target = template[atom.name]!;
       if (atom.name === 'N') {
         if (!peptideIndex) peptideIndex = buildPeptideChainIndex(atoms);
-        terminal = isTrueNTerminus(atom, heavy, peptideIndex);
+        const hasPred = hasChainPredecessor(atom, peptideIndex);
+        const localBoundaryCandidate =
+          !heavy.some((n) => n.residueKey !== atom.residueKey) &&
+          !hasPeptideCarbonNeighbor(atom, peptideIndex);
+        const baselineTerminal = isTrueNTerminus(atom, heavy, peptideIndex);
+        // Prefer official mmCIF label_seq_id (avoids auth_seq_id offset false positives);
+        // fall back to resSeq (auth_seq_id) for PDB where labelSeqId is undefined.
+        const isSeqStart = atom.labelSeqId !== undefined ? atom.labelSeqId === 1 : atom.resSeq === 1;
+        const seqPosLabel =
+          atom.labelSeqId !== undefined
+            ? `label_seq_id=${atom.labelSeqId}`
+            : `resSeq=${atom.resSeq}`;
+
+        let ambiguous = false;
+        let assumption = '';
+        let nWarn: string | null = null;
+
+        if (nTermPolicy === 'auto') {
+          terminal = baselineTerminal;
+          ambiguous = terminal && !isSeqStart;
+          if (ambiguous) {
+            assumption = `Assumed terminal amine: first residue present in chain ${atom.chain} without a peptide predecessor, but sequence position is ${seqPosLabel} (not 1) and could be an internal fragment cut.`;
+            nWarn = `h_add: ambiguous N-terminal assignment at chain ${atom.chain} residue ${atom.resi} (${atom.resn}) N: assumed N-terminal because it is the first residue present in this chain, but sequence position is ${seqPosLabel} (not 1) and it could be an internal fragment cut or a biological terminus with non-1 numbering. Use n_terminus=non-terminal to treat it as an internal amide.`;
+          } else if (terminal) {
+            assumption = `True N-terminus evidence: first residue present in chain ${atom.chain} at sequence start (${seqPosLabel}) with no peptide predecessor.`;
+          } else if (hasPred) {
+            assumption =
+              'chain has preceding residues but peptide C-N link is absent; treated as internal amide at chain break (not terminal)';
+          } else {
+            assumption = 'Peptide C-N linkage present; treated as internal amide (not terminal).';
+          }
+        } else if (nTermPolicy === 'force-terminal') {
+          terminal = localBoundaryCandidate;
+          if (localBoundaryCandidate && hasPred) {
+            assumption =
+              'force-terminal policy: forced terminal amine at local boundary despite earlier chain residues (overrides chain-break protection).';
+            nWarn = `h_add: n_terminus=force-terminal overrides chain-break protection at chain ${atom.chain} residue ${atom.resi} (${atom.resn}) N: earlier residues exist in chain but peptide C-N link is absent; assigned terminal amine hydrogens.`;
+          } else if (localBoundaryCandidate) {
+            assumption = 'force-terminal policy: forced terminal amine at local peptide-free N boundary.';
+          } else {
+            assumption =
+              'force-terminal policy: cross-residue heavy neighbor or peptide C neighbor present, kept internal amide.';
+          }
+        } else {
+          terminal = false;
+          assumption = 'non-terminal policy: forced amide/non-terminal N regardless of chain position.';
+        }
+
+        // Report & warnings must precede `k === 0` early return (PRO non-terminal = 0 H,
+        // repeat h_add existingH saturates k to 0) so decisions stay visible.
+        if (options?.nTerminusReport) {
+          options.nTerminusReport.push({
+            residueKey: atom.residueKey,
+            chain: atom.chain,
+            resi: atom.resi,
+            resSeq: atom.resSeq,
+            insCode: atom.insCode || '',
+            resn: atom.resn,
+            policy: nTermPolicy,
+            terminal,
+            baselineTerminal,
+            localBoundaryCandidate,
+            hasChainPredecessor: hasPred,
+            ambiguous,
+            assumption,
+            ...(atom.labelSeqId !== undefined ? { labelSeqId: atom.labelSeqId } : {}),
+          });
+        }
+        if (nWarn) {
+          const warnKey = `${atom.residueKey}|${nTermPolicy === 'auto' ? 'ambiguous' : 'force-override'}`;
+          if (!emittedNTermWarnings.has(warnKey)) {
+            emittedNTermWarnings.add(warnKey);
+            if (options?.nTerminus !== undefined) options.warnings?.push(nWarn);
+            options?.nTerminusWarnings?.push(nWarn);
+          }
+        }
+        if (decision) {
+          // Surface N-terminal policy on the titratable residue's metadata bag too
+          // (shared object references already pushed into options.protonation.protonationReport).
+          decision.metadata = {
+            ...decision.metadata,
+            nTerminusPolicy: nTermPolicy,
+            nTerminusTerminal: terminal,
+            nTerminusAmbiguous: ambiguous,
+          };
+        }
+
         if (terminal) {
           valence = 4; // charged N-terminus (PRO: secondary amine)
           target = atom.resn === 'PRO' ? 2 : 3;
@@ -551,4 +699,23 @@ export function computeHydrogens(
     }
   }
   return out;
+}
+/**
+ * Read-only inspection of N-terminal assignments without placing hydrogens:
+ * reuses `computeHydrogens` with a policy report/warning sink and discards placements.
+ */
+export function inspectNTerminalAssignments(
+  atoms: ReadonlyArray<AtomRecord>,
+  bonds: ReadonlyArray<AtomBond>,
+  filter?: ReadonlySet<string>,
+  policy: NTerminusPolicy = 'auto',
+): { decisions: NTerminusDecision[]; warnings: string[] } {
+  const decisions: NTerminusDecision[] = [];
+  const warnings: string[] = [];
+  computeHydrogens(atoms, bonds, filter, undefined, {
+    nTerminus: policy,
+    nTerminusReport: decisions,
+    warnings,
+  });
+  return { decisions, warnings };
 }

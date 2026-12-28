@@ -61,6 +61,7 @@ const BETA_MASK =
   SecondaryStructureType.SecondaryStructureMmcif.strn;
 
 const AROMATIC_BOND_FLAG = BondType.fromName('aromatic');
+const METAL_COORDINATION_BOND_FLAG = BondType.fromName('metal-coordination');
 
 export interface ExtractedUnitRange {
   unit: Unit;
@@ -165,7 +166,7 @@ export async function attachStructureSecondaryStructure(
  * from `SecondaryStructureProvider` when attached, falling back to
  * `ModelSecondaryStructure`.
  */
-export function extractStructureData(structure: Structure): ExtractedStructureData {
+export function extractStructureData(structure: Structure, format?: 'pdb' | 'mmcif'): ExtractedStructureData {
   const raw: RawAtom[] = [];
   const unitRanges: ExtractedUnitRange[] = [];
   const rangeByUnit = new Map<Unit, { start: number; unit: Unit.Atomic }>();
@@ -217,6 +218,11 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
       );
       const ss = classifySecondaryStructureFlag(ssFlag);
       const entityType = StructureProperties.entity.type(loc);
+      let labelSeqId: number | undefined;
+      if (format === 'mmcif' && entityType === 'polymer') {
+        const v = Number(StructureProperties.residue.label_seq_id(loc));
+        if (Number.isFinite(v) && v >= 1) labelSeqId = Math.trunc(v);
+      }
       const mtRaw = unit.model.atomicHierarchy.derived.residue.moleculeType[rI];
       const moleculeType = typeof mtRaw === 'number' && Number.isFinite(mtRaw) ? mtRaw : undefined;
       // Use optional chaining on map lookup: StructureProperties.residue.chem_comp_type
@@ -244,6 +250,7 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
         ...(moleculeType !== undefined ? { moleculeType } : {}),
         ...(chemCompType ? { chemCompType } : {}),
         ss,
+        ...(labelSeqId !== undefined ? { labelSeqId } : {}),
       });
     }
   }
@@ -268,11 +275,13 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
         const key = `${lo}:${hi}`;
         const order = typeof bond.order === 'number' && bond.order > 0 ? bond.order : undefined;
         const aromatic = BondType.is(bond.type, AROMATIC_BOND_FLAG);
+        const isCoordination = BondType.is(bond.type, METAL_COORDINATION_BOND_FLAG);
         const existingIdx = seen.get(key);
         if (existingIdx !== undefined) {
           const prev = bonds[existingIdx]!;
           if (!prev.aromatic && aromatic) prev.aromatic = true;
           if ((!prev.order || prev.order < (order ?? 0)) && order) prev.order = order;
+          if (isCoordination) prev.kind = 'metal-coordination';
           continue;
         }
         seen.set(key, bonds.length);
@@ -281,6 +290,7 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
           b: hi,
           ...(order ? { order } : {}),
           ...(aromatic ? { aromatic: true } : {}),
+          ...(isCoordination ? { kind: 'metal-coordination' as const } : {}),
         });
       }
     }
@@ -358,7 +368,7 @@ export async function loadHeadlessStructure(
   if (!model) throw new Error('No model was found in the structure.');
   const structure = Structure.ofModel(model);
   await attachStructureSecondaryStructure(structure, SyncRuntimeContext);
-  const { rawAtoms, bonds, unitRanges } = extractStructureData(structure);
+  const { rawAtoms, bonds, unitRanges } = extractStructureData(structure, format);
   if (rawAtoms.length === 0) throw new Error('No atoms were found in the structure.');
   const table = finalizeAtoms(objectId, rawAtoms, bonds);
   const posByKey = new Map<string, { x: number; y: number; z: number }>();

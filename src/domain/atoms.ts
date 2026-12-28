@@ -42,6 +42,11 @@ export interface AtomRecord {
   /** Original mmCIF `label_asym_id` from Mol* when available (distinct from `chain` = `auth_asym_id`). */
   labelAsymId?: string;
   /**
+   * Polymer `_atom_site.label_seq_id` for mmCIF only; undefined for PDB
+   * (where Mol* linearizes or omits label_seq_id, making it unreliable as chain context).
+   */
+  labelSeqId?: number;
+  /**
    * Mol* `MoleculeType` numeric value (0=Unknown, 1=Other, 2=Water, 3=Ion, 4=Lipid,
    * 5=Protein, 6=RNA, 7=DNA, 8=PNA, 9=Saccharide; verified against molstar 5.14
    * `model/types.js`), when derived by Mol*; undefined in pure PDB fallback.
@@ -73,12 +78,17 @@ export interface RawAtom {
   occupancy?: number;
   segi?: string;
   labelAsymId?: string;
+  /** Polymer `_atom_site.label_seq_id` for mmCIF only. */
+  labelSeqId?: number;
   /** Mol* `MoleculeType` numeric value (5=Protein, 6=RNA, 7=DNA), when available. */
   moleculeType?: number;
   /** Normalized lowercase CCD `_chem_comp.type` string, when available. */
   chemCompType?: string;
   ss?: string;
 }
+
+/** Typed bond semantics; `undefined` (legacy / omitted) means ordinary covalent. */
+export type BondKind = 'covalent' | 'metal-coordination';
 
 /** Raw bond as indices into the raw atom array passed to finalizeAtoms. */
 export interface RawBond {
@@ -88,9 +98,11 @@ export interface RawBond {
   order?: number;
   /** True when Mol* flagged this bond as aromatic (`BondType.Flag.Aromatic`). */
   aromatic?: boolean;
+  /** Bond kind; only set on coordination edges (or explicit `'covalent'`) to keep legacy literals clean. */
+  kind?: BondKind;
 }
 
-/** Runtime-only covalent bond between two finalized atom keys of one object. */
+/** Runtime bond edge (covalent or typed metal-coordination via `kind`; undefined kind means covalent). */
 export interface AtomBond {
   a: string;
   b: string;
@@ -98,6 +110,18 @@ export interface AtomBond {
   order?: number;
   /** True when Mol* flagged this bond as aromatic (`BondType.Flag.Aromatic`). */
   aromatic?: boolean;
+  /** Bond kind; undefined is treated as legacy/ordinary covalent for compatibility. */
+  kind?: BondKind;
+}
+
+/** True for ordinary covalent bonds (including legacy bonds without `kind`). */
+export function isCovalentBond(bond: { kind?: BondKind }): boolean {
+  return bond.kind !== 'metal-coordination';
+}
+
+/** True only for typed metal-coordination edges. */
+export function isMetalCoordinationBond(bond: { kind?: BondKind }): boolean {
+  return bond.kind === 'metal-coordination';
 }
 
 export interface AtomTable {
@@ -105,7 +129,7 @@ export interface AtomTable {
   byKey: Map<string, AtomRecord>;
   chains: string[];
   residueCount: number;
-  /** Sorted, de-duplicated covalent bonds between finalized atom keys. */
+  /** Sorted, de-duplicated runtime bonds (covalent + typed coordination) between finalized atom keys. */
   bonds: AtomBond[];
 }
 
@@ -209,6 +233,7 @@ export function finalizeAtoms(
       ss: normalizeSecondaryStructure(a.ss),
     };
     if (a.labelAsymId) atom.labelAsymId = a.labelAsymId;
+    if (a.labelSeqId !== undefined) atom.labelSeqId = a.labelSeqId;
     atoms.push(atom);
     byKey.set(key, atom);
     if (!chainSet.has(chain)) {
@@ -218,7 +243,7 @@ export function finalizeAtoms(
     residueSet.add(rk);
   }
   const bonds: AtomBond[] = [];
-  const bondSeen = new Set<string>();
+  const bondSeen = new Map<string, number>();
   // Runtime bond graph = Mol* connectivity (template/metal bonds) + a
   // PyMOL-compatible distance pass for elongated deposited bonds.
   for (const b of [...rawBonds, ...inferCovalentBondPairs(raw)]) {
@@ -228,14 +253,25 @@ export function finalizeAtoms(
     const a = ka < kb ? ka : kb;
     const z = ka < kb ? kb : ka;
     const id = `${a}\u0000${z}`;
-    if (bondSeen.has(id)) continue;
-    bondSeen.add(id);
     const rb = b as RawBond;
+    const existingIdx = bondSeen.get(id);
+    if (existingIdx !== undefined) {
+      // Keep first-wins order/aromatic behavior; never silently drop a coordination kind.
+      const prev = bonds[existingIdx]!;
+      if (rb.kind === 'metal-coordination' && prev.kind !== 'metal-coordination') {
+        prev.kind = 'metal-coordination';
+      } else if (rb.kind && !prev.kind) {
+        prev.kind = rb.kind;
+      }
+      continue;
+    }
+    bondSeen.set(id, bonds.length);
     bonds.push({
       a,
       b: z,
       ...(typeof rb.order === 'number' && rb.order > 0 ? { order: rb.order } : {}),
       ...(rb.aromatic ? { aromatic: true } : {}),
+      ...(rb.kind ? { kind: rb.kind } : {}),
     });
   }
   bonds.sort((x, y) => (x.a < y.a ? -1 : x.a > y.a ? 1 : x.b < y.b ? -1 : x.b > y.b ? 1 : 0));

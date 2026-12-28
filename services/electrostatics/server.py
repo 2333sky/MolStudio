@@ -1,0 +1,602 @@
+"""FastAPI electrostatics service (own service, no MolBridge, no TMol dependency).
+
+Run locally (with apbs=3.5.0 and pdb2pqr=3.8.0 installed):
+  uvicorn server:app --host 127.0.0.1 --port 8010
+"""
+from __future__ import annotations
+
+import hmac
+import os
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable, Literal
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from cachekey import compute_cache_key
+from capabilities import detect_capabilities
+from params import (
+    HARD_MAX_GRID_VOXELS,
+    PrepParamsModel,
+    SolverParamsModel,
+    validate_dime_voxels,
+)
+from solver import (
+    ProcessRegistry,
+    SolverCancelledError,
+    SolverError,
+    count_atoms_and_bbox,
+    make_structure_fingerprint,
+    resolve_box_lengths,
+    run_electrostatics_pipeline,
+)
+
+PROTOCOL = "molstudio.electrostatics/1"
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+    except ValueError:
+        return default
+    return min(max(val, minimum), maximum)
+
+
+def _env_float(name: str, default: float, minimum: float, maximum: float) -> float:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    return min(max(val, minimum), maximum)
+
+
+@dataclass
+class ServiceSettings:
+    max_atoms: int = 100_000
+    max_structure_bytes: int = 5_000_000
+    max_grid_voxels: int = 4_000_000
+    timeout_seconds: float = 180.0
+    max_cached_jobs: int = 32
+    pdb2pqr_bin: str = "pdb2pqr"
+    apbs_bin: str = "apbs"
+
+    @classmethod
+    def from_env(cls) -> "ServiceSettings":
+        return cls(
+            max_atoms=_env_int("ES_MAX_ATOMS", 100_000, 1, 5_000_000),
+            max_structure_bytes=_env_int("ES_MAX_STRUCTURE_BYTES", 5_000_000, 10_000, 50_000_000),
+            max_grid_voxels=_env_int(
+                "ES_MAX_GRID_VOXELS", 4_000_000, 512, HARD_MAX_GRID_VOXELS
+            ),
+            timeout_seconds=_env_float("ES_TIMEOUT_SECONDS", 180.0, 1.0, 3600.0),
+            max_cached_jobs=_env_int("ES_MAX_CACHED_JOBS", 32, 1, 512),
+            pdb2pqr_bin=os.environ.get("ES_PDB2PQR_BIN", "pdb2pqr").strip() or "pdb2pqr",
+            apbs_bin=os.environ.get("ES_APBS_BIN", "apbs").strip() or "apbs",
+        )
+
+    def public_limits(self) -> dict[str, Any]:
+        return {
+            "maxAtoms": self.max_atoms,
+            "maxStructureBytes": self.max_structure_bytes,
+            "maxGridVoxels": min(self.max_grid_voxels, HARD_MAX_GRID_VOXELS),
+            "hardMaxGridVoxels": HARD_MAX_GRID_VOXELS,
+            "timeoutSeconds": self.timeout_seconds,
+            "minDimeComponent": 9,
+            "maxDimeComponent": 513,
+        }
+
+
+class SubmissionRejected(Exception):
+    def __init__(self, status_code: int, code: str, message: str, extra: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.extra = extra or {}
+
+
+class ElectrostaticsJobRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    structure: str = Field(min_length=1, max_length=50_000_000)
+    format: Literal["pdb"] = "pdb"
+    structure_fingerprint: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("structureFingerprint", "structure_fingerprint"),
+        max_length=256,
+    )
+    prep: PrepParamsModel = Field(default_factory=PrepParamsModel)
+    solver: SolverParamsModel = Field(default_factory=SolverParamsModel)
+
+    @field_validator("structure_fingerprint")
+    @classmethod
+    def _clean_fp(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not v or any(ord(ch) < 32 for ch in v):
+            raise ValueError("structureFingerprint must be non-empty without control characters")
+        return v
+
+
+class JobManager:
+    """Thread-backed job lifecycle with process-group cancel and cacheKey dedup/LRU cache."""
+
+    TERMINAL = ("succeeded", "failed", "cancelled")
+
+    def __init__(
+        self,
+        settings: ServiceSettings,
+        *,
+        runner: Callable[..., Any] = run_electrostatics_pipeline,
+        capability_provider: Callable[[], dict[str, Any]] | None = None,
+    ):
+        self.settings = settings
+        self._runner = runner
+        self._capability_provider = capability_provider
+        self._lock = threading.RLock()
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._registry = ProcessRegistry()
+
+    def _get_capabilities(self) -> dict[str, Any]:
+        if self._capability_provider is not None:
+            return self._capability_provider()
+        return detect_capabilities(limits=self.settings.public_limits())
+
+    def _evict_locked(self) -> None:
+        if len(self._jobs) <= max(self.settings.max_cached_jobs * 2, 64):
+            return
+        finished = [
+            j for j in self._jobs.values() if j["status"] in self.TERMINAL
+        ]
+        finished.sort(key=lambda j: j.get("finishedAt") or j["createdAt"])
+        for j in finished:
+            if len(self._jobs) <= self.settings.max_cached_jobs:
+                break
+            self._jobs.pop(j["jobId"], None)
+
+    def submit(
+        self,
+        req: ElectrostaticsJobRequest,
+        *,
+        versions: dict[str, str | None] | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        try:
+            encoded = req.structure.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise SubmissionRejected(400, "invalid_structure", f"structure is not valid UTF-8: {exc}")
+        if len(encoded) > self.settings.max_structure_bytes:
+            raise SubmissionRejected(
+                400,
+                "structure_too_large",
+                f"structure is {len(encoded)} bytes, limit is {self.settings.max_structure_bytes}",
+            )
+        try:
+            atom_count, bbox_min, bbox_max = count_atoms_and_bbox(req.structure)
+        except SolverError as exc:
+            raise SubmissionRejected(400, exc.code, exc.message) from exc
+        if atom_count > self.settings.max_atoms:
+            raise SubmissionRejected(
+                400,
+                "atom_limit_exceeded",
+                f"structure has {atom_count} atoms, limit is {self.settings.max_atoms}",
+            )
+
+        sp = req.solver
+        try:
+            sp.validate_method_consistency()
+            validate_dime_voxels(sp.dime, self.settings.max_grid_voxels)
+        except ValueError as exc:
+            raise SubmissionRejected(400, "invalid_grid_parameters", str(exc)) from exc
+
+        resolved_box = resolve_box_lengths(sp, bbox_min, bbox_max)
+        prep_params = req.prep.to_canonical()
+        solver_params = sp.to_canonical_box(resolved_box)
+        fingerprint = req.structure_fingerprint or make_structure_fingerprint(req.structure)
+
+        if versions is None:
+            versions = self._get_capabilities()["versions"]
+        apbs_version = versions.get("apbs") or "unknown"
+        cache_key = compute_cache_key(
+            fingerprint, prep_params, "APBS", apbs_version, solver_params, 1
+        )
+
+        with self._lock:
+            # Cache hit on completed result or dedup of an active identical calculation.
+            for existing in list(self._jobs.values()):
+                if existing["cacheKey"] == cache_key and (
+                    existing["status"] in ("queued", "running")
+                    or (existing["status"] == "succeeded" and existing.get("grid") is not None)
+                ):
+                    hit_succeeded = existing["status"] == "succeeded"
+                    snap = self._snapshot_locked(existing)
+                    return (
+                        200 if hit_succeeded else 202,
+                        {
+                            "jobId": existing["jobId"],
+                            "status": existing["status"],
+                            "cacheKey": cache_key,
+                            "cacheHit": hit_succeeded,
+                            "deduplicated": True,
+                            "job": snap,
+                        },
+                    )
+
+            job_id = uuid.uuid4().hex
+            now_iso = datetime.now(timezone.utc).isoformat()
+            job: dict[str, Any] = {
+                "jobId": job_id,
+                "status": "queued",
+                "stage": None,
+                "cacheKey": cache_key,
+                "structureFingerprint": fingerprint,
+                "prepParams": prep_params,
+                "solverParameters": solver_params,
+                "versions": dict(versions),
+                "createdAt": now_iso,
+                "startedAt": None,
+                "finishedAt": None,
+                "error": None,
+                "grid": None,
+                "_dx": None,
+                "_cancel_event": threading.Event(),
+            }
+            self._jobs[job_id] = job
+            self._evict_locked()
+
+        thread = threading.Thread(
+            target=self._execute,
+            args=(job_id, req.structure, req.prep, sp, fingerprint),
+            name=f"es-job-{job_id[:8]}",
+            daemon=True,
+        )
+        thread.start()
+        with self._lock:
+            snap = self._snapshot_locked(self._jobs[job_id])
+        return 202, {
+            "jobId": job_id,
+            "status": snap["status"],
+            "cacheKey": cache_key,
+            "cacheHit": False,
+            "deduplicated": False,
+            "job": snap,
+        }
+
+    def _execute(
+        self,
+        job_id: str,
+        structure: str,
+        prep: PrepParamsModel,
+        sp: SolverParamsModel,
+        fingerprint: str,
+    ) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            if job["status"] == "cancelled" or job["_cancel_event"].is_set():
+                job["status"] = "cancelled"
+                job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+                return
+            job["status"] = "running"
+            job["stage"] = "prep"
+            job["startedAt"] = datetime.now(timezone.utc).isoformat()
+            cancel_event = job["_cancel_event"]
+            versions = dict(job["versions"])
+
+        def on_stage(stage_name: str) -> None:
+            with self._lock:
+                j = self._jobs.get(job_id)
+                if j is not None and j["status"] == "running":
+                    j["stage"] = stage_name
+
+        try:
+            result = self._runner(
+                structure,
+                prep,
+                sp,
+                structure_fingerprint=fingerprint,
+                versions=versions,
+                timeout_seconds=self.settings.timeout_seconds,
+                cancel_event=cancel_event,
+                process_registry=self._registry,
+                process_key=job_id,
+                pdb2pqr_bin=self.settings.pdb2pqr_bin,
+                apbs_bin=self.settings.apbs_bin,
+                max_atoms=self.settings.max_atoms,
+                on_stage=on_stage,
+            )
+            grid = result[0]
+            dx_text = result[1] if len(result) > 1 else None
+            if cancel_event.is_set():
+                raise SolverCancelledError("solve")
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job is None or job["status"] == "cancelled":
+                    return  # never overwrite a cancelled job with a late result
+                job["status"] = "succeeded"
+                job["stage"] = None
+                job["grid"] = grid
+                job["_dx"] = dx_text
+                job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+                job["error"] = None
+        except SolverCancelledError:
+            self._mark_cancelled(job_id)
+        except SolverError as exc:
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job is None:
+                    return
+                if job["status"] == "cancelled" or cancel_event.is_set():
+                    job["status"] = "cancelled"
+                    job["error"] = {"code": "cancelled", "stage": job.get("stage"), "message": "job cancelled by user"}
+                else:
+                    job["status"] = "failed"
+                    job["error"] = exc.to_dict()
+                job["stage"] = None
+                job["grid"] = None
+                job["_dx"] = None
+                job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+        except Exception as exc:  # noqa: BLE001 - report explicit failure, never fake output
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job is None:
+                    return
+                job["status"] = "failed"
+                job["stage"] = None
+                job["grid"] = None
+                job["_dx"] = None
+                job["error"] = {
+                    "code": "internal_error",
+                    "message": f"{type(exc).__name__}: {str(exc)[:400]}",
+                }
+                job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+
+    def _mark_cancelled(self, job_id: str) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] in self.TERMINAL:
+                return
+            job["status"] = "cancelled"
+            job["stage"] = None
+            job["grid"] = None
+            job["_dx"] = None
+            job["error"] = {"code": "cancelled", "message": "job cancelled by user"}
+            job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _snapshot_locked(job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "jobId": job["jobId"],
+            "status": job["status"],
+            "stage": job.get("stage"),
+            "cacheKey": job["cacheKey"],
+            "structureFingerprint": job["structureFingerprint"],
+            "prepParams": job["prepParams"],
+            "solverParameters": job["solverParameters"],
+            "createdAt": job["createdAt"],
+            "startedAt": job.get("startedAt"),
+            "finishedAt": job.get("finishedAt"),
+            "error": job.get("error"),
+            "grid": job.get("grid") if job["status"] == "succeeded" else None,
+        }
+
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return self._snapshot_locked(job) if job is not None else None
+
+    def get_dx(self, job_id: str) -> tuple[str, str] | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job["status"] != "succeeded" or job["_dx"] is None:
+                return ("", job["status"])
+            return ("ok", job["_dx"])
+
+    def cancel(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job["status"] not in self.TERMINAL:
+                job["_cancel_event"].set()
+                job["status"] = "cancelled"
+                job["error"] = {"code": "cancelled", "message": "job cancelled by user"}
+                job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+        # Kill process group outside the lock so cancel never deadlocks worker cleanup.
+        self._registry.kill(job_id)
+        return self.get(job_id)
+
+
+def _wait_for_job(manager: JobManager, job_id: str, timeout: float = 10.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        snap = manager.get(job_id)
+        assert snap is not None
+        if snap["status"] in JobManager.TERMINAL:
+            return snap
+        time.sleep(0.02)
+    snap = manager.get(job_id)
+    assert snap is not None
+    return snap
+
+
+def create_app(
+    settings: ServiceSettings | None = None,
+    *,
+    manager: JobManager | None = None,
+    capability_provider: Callable[..., dict[str, Any]] | None = None,
+) -> FastAPI:
+    settings = settings or ServiceSettings.from_env()
+
+    def get_caps() -> dict[str, Any]:
+        if capability_provider is not None:
+            return capability_provider(limits=settings.public_limits())
+        return detect_capabilities(limits=settings.public_limits())
+
+    mgr = manager or JobManager(settings, capability_provider=lambda: get_caps())
+    app = FastAPI(title="MolStudio Electrostatics Service", version="1.0.0")
+    app.state.settings = settings
+    app.state.manager = mgr
+
+    origins = [
+        o.strip()
+        for o in os.environ.get(
+            "ES_CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+        ).split(",")
+        if o.strip()
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    @app.middleware("http")
+    async def optional_auth_and_cache_headers(request: Request, call_next):
+        token = os.environ.get("ES_TOKEN", "")
+        if token and request.method != "OPTIONS" and request.url.path not in ("/health", "/healthz"):
+            supplied = (request.headers.get("authorization") or "").encode()
+            expected = ("Bearer " + token).encode()
+            if not hmac.compare_digest(supplied, expected):
+                return JSONResponse({"error": "unauthorized", "message": "Invalid or missing bearer token"}, 401)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+        errors = [
+            {"loc": list(e.get("loc", ())), "msg": e.get("msg", "invalid value"), "type": e.get("type", "value_error")}
+            for e in exc.errors()
+        ]
+        first_msg = errors[0]["msg"] if errors else "invalid request parameters"
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": "invalid_parameters",
+                "message": first_msg,
+                "errors": errors,
+            },
+        )
+
+    @app.exception_handler(ValidationError)
+    async def pydantic_validation_handler(_request: Request, exc: ValidationError):
+        errors = [
+            {"loc": list(e.get("loc", ())), "msg": e.get("msg", "invalid value"), "type": e.get("type", "value_error")}
+            for e in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=422,
+            content={"error": "invalid_parameters", "message": errors[0]["msg"], "errors": errors},
+        )
+
+    @app.exception_handler(SubmissionRejected)
+    async def submission_rejected_handler(_request: Request, exc: SubmissionRejected):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": exc.code, "message": exc.message, **exc.extra},
+        )
+
+    def health_payload() -> dict[str, Any]:
+        caps = get_caps()
+        return {
+            "status": "ok" if caps["available"] else "degraded",
+            "available": bool(caps["available"]),
+            "missing": caps["missing"],
+            "reasons": caps["reasons"],
+            "versions": caps["versions"],
+        }
+
+    @app.get("/health")
+    @app.get("/healthz")
+    async def health():
+        return JSONResponse(health_payload(), status_code=200)
+
+    @app.get("/capabilities")
+    @app.get("/v1/electrostatics/capabilities")
+    async def capabilities():
+        return get_caps()
+
+    @app.post("/v1/electrostatics/jobs")
+    async def submit_job(req: ElectrostaticsJobRequest):
+        caps = get_caps()
+        if not caps["available"]:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": "solver_unavailable",
+                    "code": "solver_unavailable",
+                    "available": False,
+                    "missing": caps["missing"],
+                    "reasons": caps["reasons"],
+                    "message": "Electrostatics prerequisite missing: PDB2PQR + APBS service dependencies unavailable. "
+                    + "; ".join(caps["reasons"]),
+                    "prerequisite": "Install pinned dependencies (apbs=3.5.0, pdb2pqr=3.8.0) and start services/electrostatics.",
+                },
+            )
+        status_code, payload = mgr.submit(req, versions=caps["versions"])
+        return JSONResponse(status_code=status_code, content=payload)
+
+    @app.get("/v1/electrostatics/jobs/{job_id}")
+    async def get_job(job_id: str):
+        snap = mgr.get(job_id)
+        if snap is None:
+            return JSONResponse(
+                status_code=404, content={"error": "job_not_found", "message": f"unknown jobId {job_id}"}
+            )
+        return snap
+
+    def _do_cancel(job_id: str):
+        snap = mgr.cancel(job_id)
+        if snap is None:
+            return JSONResponse(
+                status_code=404, content={"error": "job_not_found", "message": f"unknown jobId {job_id}"}
+            )
+        return snap
+
+    @app.post("/v1/electrostatics/jobs/{job_id}/cancel")
+    async def cancel_job(job_id: str):
+        return _do_cancel(job_id)
+
+    @app.delete("/v1/electrostatics/jobs/{job_id}")
+    async def cancel_job_delete(job_id: str):
+        return _do_cancel(job_id)
+
+    @app.get("/v1/electrostatics/jobs/{job_id}/dx")
+    async def get_job_dx(job_id: str):
+        res = mgr.get_dx(job_id)
+        if res is None:
+            return JSONResponse(
+                status_code=404, content={"error": "job_not_found", "message": f"unknown jobId {job_id}"}
+            )
+        tag, value = res
+        if tag != "ok":
+            return JSONResponse(
+                status_code=409,
+                content={"error": "job_not_succeeded", "status": value, "message": f"job status is {value}"},
+            )
+        return PlainTextResponse(value, media_type="text/plain; charset=utf-8")
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,11 @@
+# Web/API + preparation stack for the MolStudio electrostatics service.
+# APBS itself is a C binary and is installed via conda-forge (`conda install apbs=3.5.0`
+# or micromamba) — it is NOT a pip package. In a conda/micromamba environment that
+# already provides apbs=3.5.0 and pdb2pqr=3.8.0, install requirements-web.txt instead
+# so pip never overwrites conda's exact pdb2pqr/numpy pins.
+pdb2pqr==3.8.0
+fastapi==0.115.12
+uvicorn==0.34.3
+httpx==0.28.1
+pydantic==2.10.6
+numpy==2.2.5
