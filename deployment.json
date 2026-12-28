@@ -8,12 +8,12 @@
     "status": "last-good"
   },
   "pr57": {
-    "head": null,
+    "head": "c60b1e69e11027761a2963bd8f2e361780254946",
     "requested_head": "c60b1e69e11027761a2963bd8f2e361780254946",
     "requested_sha": "f7a9dfb31b7726b8ab2785c71c4506febd75de3b",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52384102236,
+    "sha": "f7a9dfb31b7726b8ab2785c71c4506febd75de3b",
+    "status": "current"
   },
   "pr58": {
     "head": null,
