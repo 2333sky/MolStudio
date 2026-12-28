@@ -93,7 +93,14 @@ import type {
   ViewerPort,
   ViewerProjection,
   ViewerProjectionObject,
+  ElectrostaticSurfaceThemeOptions,
 } from './types';
+import {
+  ELECTROSTATICS_THEME_NAME,
+  registerElectrostaticsColorTheme,
+} from '../graphics/electrostatics/theme';
+import { electrostaticGridStore } from '../graphics/electrostatics/sampling';
+import { normalizePaletteId, type PaletteId } from '../graphics/electrostatics/palette';
 import {
   applyAnnotationShape,
   buildDashesShape,
@@ -1588,7 +1595,19 @@ export class MolstarAdapter implements ViewerPort {
     this.pendingProjection = projection;
     if (!this.syncing) {
       this.syncing = true;
-      void this.runProjectionLoop();
+      const loop = this.runProjectionLoop().finally(() => {
+        if (this.projectionLoopPromise === loop) this.projectionLoopPromise = null;
+      });
+      this.projectionLoopPromise = loop;
+    }
+  }
+
+  private projectionLoopPromise: Promise<void> | null = null;
+
+  /** Resolve once the projection diff loop (including surface builds) is idle. */
+  async waitForProjectionIdle(): Promise<void> {
+    while (this.projectionLoopPromise) {
+      await this.projectionLoopPromise;
     }
   }
 
@@ -1724,6 +1743,7 @@ export class MolstarAdapter implements ViewerPort {
     await this.syncHydrophobicitySurfaces(projection);
     // A colour change must reach a live focus representation too.
     await this.scheduleFocusOverpaint();
+    await this.reapplyElectrostaticsSurfaceThemeAfterSync();
   }
 
   private async rebuildKind(
@@ -4201,6 +4221,186 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   // ---------------------------------------------------------------------------
+  // Electrostatic potential surface coloring (PR-E4b, self-contained block)
+
+  private esSurfaceThemeState: {
+    fieldKey: string;
+    paletteId: PaletteId;
+    domain: [number, number];
+    objectIds: string[];
+    autoShownObjectIds: string[];
+  } | null = null;
+
+  private async writeElectrostaticsThemeToObjects(
+    state: { fieldKey: string; paletteId: PaletteId; domain: [number, number] },
+    objectIds: readonly string[],
+    suppressMissing: boolean,
+  ): Promise<string[]> {
+    const plugin = this.requirePlugin();
+    registerElectrostaticsColorTheme(plugin);
+    if (!electrostaticGridStore.peek(state.fieldKey)) {
+      if (suppressMissing) return [];
+      throw new Error('Electrostatic potential grid is not present in the in-memory cache. Recalculate.');
+    }
+
+    const b = plugin.state.data.build();
+    const applied: string[] = [];
+    let touched = false;
+    for (const objectId of objectIds) {
+      const repRef = this.repRefFor(objectId, 'surface');
+      const repCell = plugin.state.data.cells.get(repRef as any) as any;
+      const oldParams = repCell?.transform?.params as Record<string, any> | undefined;
+      if (!oldParams || !repCell?.obj) {
+        if (suppressMissing) continue;
+        throw new Error(`Surface representation for ${objectId} is not ready for electrostatics coloring.`);
+      }
+      b.to(repRef as any).update({
+        ...oldParams,
+        type: {
+          ...oldParams.type,
+          params: {
+            ...oldParams.type?.params,
+            smoothColors: { name: 'off', params: {} },
+            solidInterior: false,
+          },
+        },
+        colorTheme: {
+          name: ELECTROSTATICS_THEME_NAME,
+          params: {
+            fieldKey: state.fieldKey,
+            paletteId: state.paletteId,
+            domain: [state.domain[0], state.domain[1]],
+          },
+        },
+      } as any);
+      touched = true;
+
+      // Domain overpaint (e.g. `color red`) would hide the ES colorTheme.
+      // Suppress layers visually without mutating domain `obj.colors` or
+      // domain overpaint definitions; restored on Clear.
+      const overRef = this.overpaintRefFor(objectId, 'surface');
+      const overCell = plugin.state.data.cells.get(overRef as any) as any;
+      const overParams = overCell?.transform?.params as Record<string, any> | undefined;
+      if (overParams && Array.isArray(overParams.layers) && overParams.layers.length > 0) {
+        b.to(overRef as any).update({ ...overParams, layers: [] } as any);
+      }
+      applied.push(objectId);
+    }
+    if (touched) await b.commit();
+    return applied;
+  }
+
+  private async reapplyElectrostaticsSurfaceThemeAfterSync(): Promise<void> {
+    const state = this.esSurfaceThemeState;
+    if (!state || !this.plugin) return;
+    try {
+      await this.writeElectrostaticsThemeToObjects(state, state.objectIds, true);
+    } catch {
+      // Projection sync is best-effort; explicit Apply/Clear surface errors to caller.
+    }
+  }
+
+  async applyElectrostaticsSurfaceTheme(
+    options: ElectrostaticSurfaceThemeOptions,
+  ): Promise<{ objectIds: string[] }> {
+    const domain = options.domain;
+    if (!Array.isArray(domain) || domain.length !== 2 || !(domain[0] < 0) || !(domain[1] > 0)) {
+      throw new Error('Electrostatic range must be symmetric [-R, +R] with R > 0.');
+    }
+    const fieldKey = options.grid
+      ? electrostaticGridStore.put(options.grid)
+      : options.fieldKey;
+    if (!fieldKey || !electrostaticGridStore.peek(fieldKey)) {
+      throw new Error('Electrostatic grid is not available in the in-memory cache.');
+    }
+    const objectIds = options.objectIds.length
+      ? [...new Set(options.objectIds)]
+      : [...this.records.keys()].filter((id) => this.latestProjection?.objects.find((o) => o.objectId === id)?.visible);
+
+    // Validate coordinate frame for ALL targets before touching Mol* state.
+    for (const objectId of objectIds) {
+      const record = this.records.get(objectId);
+      if (!record) throw new Error(`Object ${objectId} is not loaded in the 3D viewer.`);
+      const nonIdentity = record.structure.units.some((unit) => unit.conformation.operator.isIdentity !== true);
+      if (nonIdentity) {
+        throw new Error(
+          'Electrostatic surface coloring requires the structure asymmetric-unit frame (identity symmetry operator).',
+        );
+      }
+    }
+
+    this.esSurfaceThemeState = {
+      fieldKey,
+      paletteId: normalizePaletteId(options.paletteId),
+      domain: [domain[0], domain[1]],
+      objectIds,
+      autoShownObjectIds: [...(options.autoShownObjectIds ?? [])],
+    };
+    // Surface reps requested by `session.showRep` are built asynchronously by
+    // `runProjectionLoop` (ViewerPort.project is synchronous fire-and-forget).
+    // Await the projection loop so a newly shown surface is committed before
+    // we bind its colorTheme (never fail spuriously with "rep not ready").
+    await this.waitForProjectionIdle();
+    if (this.latestProjection) {
+      const missingSurface = objectIds.some((objectId) => {
+        const repRef = this.repRefFor(objectId, 'surface');
+        return !this.plugin?.state.data.cells.get(repRef as any)?.obj;
+      });
+      if (missingSurface) await this.syncProjection(this.latestProjection);
+    }
+    const applied = await this.writeElectrostaticsThemeToObjects(this.esSurfaceThemeState, objectIds, false);
+    return { objectIds: applied };
+  }
+
+  async recolorElectrostaticsSurfaceTheme(options: {
+    paletteId: PaletteId;
+    domain: [number, number];
+  }): Promise<boolean> {
+    const state = this.esSurfaceThemeState;
+    if (!state || !this.plugin) return false;
+    const domain = options.domain;
+    if (!Array.isArray(domain) || domain.length !== 2 || !(domain[0] < 0) || !(domain[1] > 0)) {
+      throw new Error('Electrostatic range must be symmetric [-R, +R] with R > 0.');
+    }
+    state.paletteId = normalizePaletteId(options.paletteId);
+    state.domain = [domain[0], domain[1]];
+    await this.writeElectrostaticsThemeToObjects(state, state.objectIds, true);
+    return true;
+  }
+
+  async clearElectrostaticsSurfaceTheme(): Promise<void> {
+    const prev = this.esSurfaceThemeState;
+    this.esSurfaceThemeState = null;
+    if (!this.plugin || !prev) return;
+
+    // Rebuild affected surface reps from current domain state so domain
+    // colorTheme and overpaint layers are restored exactly.
+    for (const objectId of prev.objectIds) {
+      const nodes = this.objectNodes.get(objectId);
+      const surface = nodes?.kinds.surface;
+      if (nodes && surface) {
+        await this.deleteRefs(surface.refs);
+        delete nodes.kinds.surface;
+      }
+    }
+    if (this.latestProjection) {
+      await this.syncProjection(this.latestProjection);
+    }
+  }
+
+  getElectrostaticsSurfaceThemeState(): {
+    active: boolean;
+    fieldKey: string | null;
+    paletteId: string | null;
+    domain: [number, number] | null;
+    objectIds: string[];
+  } {
+    const s = this.esSurfaceThemeState;
+    return s
+      ? { active: true, fieldKey: s.fieldKey, paletteId: s.paletteId, domain: [...s.domain], objectIds: [...s.objectIds] }
+      : { active: false, fieldKey: null, paletteId: null, domain: null, objectIds: [] };
+  }
+
   // Hydrophobicity surface overlay (Kyte–Doolittle)
   //
   // Option A (composed single overpaint cell): KD overpaint layers are appended
