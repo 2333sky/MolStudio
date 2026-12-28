@@ -107,7 +107,7 @@ const FOG_OFF = { enabled: false, strength: 75 } as const;
 
 /**
  * Tuned Mol* mapping values (all pixel-verified on 1hsg in Chromium; see
- * docs/graphics/chimerax-preset-mapping.md). Upstream ChimeraX values are recorded
+ * docs/graphics/chimerax-mapping.md). Upstream ChimeraX values are recorded
  * verbatim in `sourceSettings`. Mol* screen-space shadow pass marches view-space
  * depth (tolerance and maxDistance scaled by camera.scale) and otherwise shadows
  * packed cartoon ribbons broadly; tuned steps/maxDistance/tolerance (8 / 2.5 / 1.2)

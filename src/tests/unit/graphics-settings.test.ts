@@ -558,6 +558,24 @@ describe('adapter full-JSON fingerprint cache and context restore seam', () => {
     (adapter as any).applyViewSettings();
     expect(setProps).toHaveBeenCalledTimes(3);
   });
+
+  it('re-applies graphicsSettings after context-restore cache invalidation', () => {
+    const { adapter, setProps, draft } = setupAdapter();
+    const graphics = applyGraphicsPreset(defaultGraphicsSettings(), 'chimerax-full');
+    (adapter as any).graphicsSettings = graphics;
+    (adapter as any).applyViewSettings();
+    expect(setProps).toHaveBeenCalledTimes(1);
+    expect(draft.postprocessing.outline.name).toBe('off');
+
+    // Simulate GPU context loss postprocessing reset: user settings must win over GPU defaults.
+    draft.postprocessing.outline = { name: 'on', params: {} };
+    (adapter as any).appliedViewKey = null; // same invalidation performed by the webglcontextrestored listener
+    (adapter as any).applyViewSettings();
+    expect(setProps).toHaveBeenCalledTimes(2);
+    expect(draft.postprocessing.occlusion.name).toBe('on');
+    expect(draft.postprocessing.shadow.name).toBe('on');
+    expect(draft.renderer.ambientIntensity).toBe(0.95);
+  });
 });
 
 describe('capabilities seam for E2/E3/E4', () => {
