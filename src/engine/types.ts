@@ -289,4 +289,13 @@ export interface ViewerPort {
 
   getCameraSnapshot(): unknown;
   setCameraSnapshot(snapshot: unknown): void;
+
+  /** Hydrophobicity surface overlay (composed surface overpaint; domain colors untouched). */
+  setHydrophobicitySurface?(
+    options: import('../domain/hydrophobicityScales').HydrophobicitySurfaceOptions,
+  ): Promise<import('../domain/hydrophobicityScales').HydrophobicitySurfaceStatus>;
+  clearHydrophobicitySurface?(): Promise<
+    import('../domain/hydrophobicityScales').HydrophobicitySurfaceStatus
+  >;
+  getHydrophobicitySurface?(): import('../domain/hydrophobicityScales').HydrophobicitySurfaceStatus;
 }

@@ -37,6 +37,19 @@ import { MarkerAction } from 'molstar/lib/mol-util/marker-action.js';
 import 'molstar/build/viewer/molstar.css';
 
 import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
+import {
+  HydrophobicityMapCache,
+  computeHydrophobicityColorGroups,
+  getHydrophobicityPalette,
+  getHydrophobicityScale,
+  hydrophobicityResidueKey,
+  hydrophobicityStructureFingerprint,
+  idleHydrophobicityStatus,
+  normalizeHydrophobicityRange,
+  type HydrophobicityObjectSurfaceStats,
+  type HydrophobicitySurfaceOptions,
+  type HydrophobicitySurfaceStatus,
+} from '../domain/hydrophobicityScales';
 import { normalizeBackgroundSetting } from '../domain/lighting';
 import { DEFAULT_CLIPPING, clipCommandLine, normalizeClipping } from '../domain/clipping';
 import {
@@ -370,6 +383,16 @@ export class MolstarAdapter implements ViewerPort {
 
   private records = new Map<string, AdapterRecord>();
   private objectNodes = new Map<string, ObjectNodes>();
+  private hydrophobOptions: HydrophobicitySurfaceOptions | null = null;
+  private hydrophobSavedSmoothColors = new Map<string, unknown>();
+  private hydrophobLastAppliedSig = new Map<string, string>();
+  private hydrophobObjectStats = new Map<string, HydrophobicityObjectSurfaceStats>();
+  private hydrophobCache = new HydrophobicityMapCache(64);
+  private hydrophobFingerprintCache = new WeakMap<Structure, string>();
+  private hydrophobLastStatus: HydrophobicitySurfaceStatus = idleHydrophobicityStatus();
+  private hydrophobGeneration = 0;
+  private hydrophobAppliedGeneration = 0;
+  private hydrophobWaiters: { generation: number; resolve: (s: HydrophobicitySurfaceStatus) => void }[] = [];
   /** Native annotation shapes (labels / lines / markers) keyed by node id. */
   private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Mol* native measurement visuals (distance/angle/dihedral) keyed by measurement id. */
@@ -1481,6 +1504,9 @@ export class MolstarAdapter implements ViewerPort {
     }
     const nodes = this.objectNodes.get(objectId);
     this.objectNodes.delete(objectId);
+    this.hydrophobSavedSmoothColors.delete(objectId);
+    this.hydrophobLastAppliedSig.delete(objectId);
+    this.hydrophobObjectStats.delete(objectId);
     const refs = nodes ? objectNodeRefs(nodes) : [];
     refs.push(record.rootRef);
     // Include the source-data/model cells too: deleting only the structure
@@ -1672,6 +1698,7 @@ export class MolstarAdapter implements ViewerPort {
     await this.syncAnnotations(projection);
     await this.syncMeasurements(projection);
     await this.syncNativeInteractions(projection);
+    await this.syncHydrophobicitySurfaces(projection);
     // A colour change must reach a live focus representation too.
     await this.scheduleFocusOverpaint();
   }
@@ -1689,6 +1716,12 @@ export class MolstarAdapter implements ViewerPort {
     const repType = REP_TRANSFORM[kind];
     const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
     if (kind === 'sticks') typeParams.sizeFactor = this.stickRadius;
+    if (kind === 'surface' && this.isHydrophobTarget(obj.objectId)) {
+      typeParams.smoothColors = { name: 'off', params: {} };
+      if (!this.hydrophobSavedSmoothColors.has(obj.objectId)) {
+        this.hydrophobSavedSmoothColors.set(obj.objectId, { name: 'auto', params: {} });
+      }
+    }
     const repParams = createStructureRepresentationParams(plugin, undefined, {
       type: repType as any,
       ...(Object.keys(typeParams).length > 0 ? { typeParams } : {}),
@@ -1721,7 +1754,7 @@ export class MolstarAdapter implements ViewerPort {
           refs.unshift(transRef);
         }
       }
-      const layers = this.colorLayers(
+      const domainLayers = this.colorLayers(
         record.structure,
         obj.colors,
         null,
@@ -1729,6 +1762,10 @@ export class MolstarAdapter implements ViewerPort {
         obj.repColors?.get(kind),
         this.objectColorLayer(obj, record),
       );
+      const layers =
+        kind === 'surface' && this.isHydrophobTarget(obj.objectId)
+          ? [...domainLayers, ...this.hydrophobicityLayerSpec(record, maskKeys).layers]
+          : domainLayers;
       if (layers.length > 0) {
         const overRef = this.overpaintRefFor(record.objectId, kind);
         b.to(repRef).apply(
@@ -1805,7 +1842,7 @@ export class MolstarAdapter implements ViewerPort {
   ): Promise<void> {
     const plugin = this.requirePlugin();
     const maskKeys = obj.masks[kind];
-    const layers = this.colorLayers(
+    const domainLayers = this.colorLayers(
       record.structure,
       obj.colors,
       isSurfaceLike(kind) ? null : (maskKeys ?? new Set<string>()),
@@ -1813,6 +1850,10 @@ export class MolstarAdapter implements ViewerPort {
       obj.repColors?.get(kind),
       this.objectColorLayer(obj, record),
     );
+    const layers =
+      kind === 'surface' && this.isHydrophobTarget(obj.objectId)
+        ? [...domainLayers, ...this.hydrophobicityLayerSpec(record, maskKeys ?? new Set<string>()).layers]
+        : domainLayers;
     const overRef = this.overpaintRefFor(obj.objectId, kind);
     const repRef = this.repRefFor(obj.objectId, kind);
     if (layers.length === 0) {
@@ -4142,6 +4183,310 @@ export class MolstarAdapter implements ViewerPort {
         this.reportError(`Failed to render interactions: ${errMessage(err)}`);
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hydrophobicity surface overlay (Kyte–Doolittle)
+  //
+  // Option A (composed single overpaint cell): KD overpaint layers are appended
+  // after domain colorLayers in the existing `<object>/surface/overpaint` cell.
+  // Later layers win in Mol* overpaint, so domain obj.colors / PyMOL color state
+  // is never read-mutated or overwritten. On disable (or target removal) domain
+  // layers alone are written back and the prior smoothColors value is restored.
+
+  private isHydrophobTarget(objectId: string): boolean {
+    return Boolean(
+      this.hydrophobOptions &&
+        this.hydrophobOptions.objectIds.includes(objectId) &&
+        this.objectVisible.get(objectId) !== false,
+    );
+  }
+
+  private hydrophobFingerprintFor(record: AdapterRecord): string {
+    const cached = this.hydrophobFingerprintCache.get(record.structure);
+    if (cached) return cached;
+    const fp = hydrophobicityStructureFingerprint(record.atoms);
+    this.hydrophobFingerprintCache.set(record.structure, fp);
+    return fp;
+  }
+
+  private hydrophobicityLayerSpec(
+    record: AdapterRecord,
+    maskKeys: ReadonlySet<string>,
+  ) {
+    const options = this.hydrophobOptions!;
+    const fingerprint = this.hydrophobFingerprintFor(record);
+    const groups = computeHydrophobicityColorGroups(record.atoms, {
+      structureFingerprint: fingerprint,
+      scaleId: options.scaleId,
+      paletteId: options.paletteId,
+      range: options.range,
+      cache: this.hydrophobCache,
+      restrictKeys: maskKeys,
+    });
+    const layers: { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] = [];
+    for (const hex of groups.layerColors) {
+      const keys = groups.groupsByHex.get(hex);
+      if (!keys || keys.length === 0) continue;
+      const bundle = this.bundleForStructure(record.structure, new Set(keys));
+      if (bundle) layers.push({ bundle, color: parseHexColor(hex), clear: false });
+    }
+    return { layers, groups, fingerprint, layerColors: groups.layerColors };
+  }
+
+  private hydrophobRepSmoothColors(repRef: string): { name?: string } {
+    const plugin = this.plugin as any;
+    const transform = plugin?.state?.data?.tree?.transforms?.get(repRef);
+    const value = transform?.params?.type?.params?.smoothColors;
+    return (value ?? { name: 'auto', params: {} }) as { name?: string };
+  }
+
+  private async setHydrophobRepSmoothColors(repRef: string, value: unknown): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    const current = this.hydrophobRepSmoothColors(repRef);
+    if (JSON.stringify(current) === JSON.stringify(value)) return;
+    const b = plugin.state.data.build();
+    b.to(repRef as any).update((draft: any) => {
+      if (draft?.type?.params) draft.type.params.smoothColors = value;
+    });
+    await b.commit();
+  }
+
+  private buildHydrophobObjectStats(
+    record: AdapterRecord,
+    maskKeys: ReadonlySet<string> | undefined,
+  ): HydrophobicityObjectSurfaceStats {
+    const options = this.hydrophobOptions!;
+    const mask = maskKeys ?? new Set<string>();
+    const spec = this.hydrophobicityLayerSpec(record, mask);
+    const maskBase = new Set([...mask].map(stripDuplicateSuffix));
+    const seenResidues = new Set<string>();
+    let mappedCount = 0;
+    for (const atom of record.atoms) {
+      const base = stripDuplicateSuffix(atom.key);
+      if (!mask.has(atom.key) && !maskBase.has(base)) continue;
+      const rk = hydrophobicityResidueKey(atom);
+      if (seenResidues.has(rk)) continue;
+      seenResidues.add(rk);
+      if (spec.groups.map.residues.get(rk)?.mapped) mappedCount += 1;
+    }
+    const surfaceNodes = this.objectNodes.get(record.objectId)?.kinds.surface;
+    const repRef = this.repRefFor(record.objectId, 'surface');
+    const surfaceRepPresent = Boolean(surfaceNodes && this.plugin?.state.data.cells.get(repRef));
+    return {
+      objectId: record.objectId,
+      structureFingerprint: spec.fingerprint,
+      cacheKey: spec.groups.layerCacheKey,
+      cacheHit: spec.groups.cacheHit,
+      surfaceRepPresent,
+      smoothColors: String(this.hydrophobRepSmoothColors(repRef).name ?? 'auto'),
+      residueCount: seenResidues.size,
+      mappedResidueCount: mappedCount,
+      unmappedResidueCount: Math.max(0, seenResidues.size - mappedCount),
+      colorLayerCount: surfaceRepPresent ? spec.layerColors.length : 0,
+      layerColors: surfaceRepPresent ? [...spec.layerColors] : [],
+      overpaintRef: surfaceNodes?.overpaintRef ?? null,
+    };
+  }
+
+  private async syncHydrophobicitySurfaces(projection: ViewerProjection): Promise<void> {
+    if (!this.plugin) return;
+    const activeIds = new Set(this.hydrophobOptions?.objectIds ?? []);
+    for (const id of Array.from(this.hydrophobSavedSmoothColors.keys())) {
+      if (this.records.has(id) && !activeIds.has(id)) continue;
+      if (!this.records.has(id)) this.hydrophobSavedSmoothColors.delete(id);
+    }
+
+    // Restore prior smoothColors and domain-only overpaint for objects no longer targeted.
+    for (const id of Array.from(this.hydrophobSavedSmoothColors.keys())) {
+      if (activeIds.has(id)) continue;
+      const saved = this.hydrophobSavedSmoothColors.get(id);
+      const record = this.records.get(id);
+      const obj = projection.objects.find((o) => o.objectId === id);
+      const surfaceNodes = this.objectNodes.get(id)?.kinds.surface;
+      this.hydrophobSavedSmoothColors.delete(id);
+      this.hydrophobLastAppliedSig.delete(id);
+      this.hydrophobObjectStats.delete(id);
+      if (!record || !obj || !surfaceNodes) continue;
+      const repRef = this.repRefFor(id, 'surface');
+      if (this.plugin.state.data.cells.get(repRef)) {
+        await this.setHydrophobRepSmoothColors(repRef, saved);
+      }
+      await this.updateOverpaint(obj, record, 'surface', surfaceNodes);
+      surfaceNodes.colorSignature = this.colorSignature(obj, 'surface');
+    }
+    // Clean signature entries for vanished objects.
+    for (const id of Array.from(this.hydrophobLastAppliedSig.keys())) {
+      if (!this.records.has(id)) this.hydrophobLastAppliedSig.delete(id);
+    }
+    for (const id of Array.from(this.hydrophobObjectStats.keys())) {
+      if (!activeIds.has(id) || !this.records.has(id)) this.hydrophobObjectStats.delete(id);
+    }
+
+    if (this.hydrophobOptions) {
+      for (const objectId of this.hydrophobOptions.objectIds) {
+        const record = this.records.get(objectId);
+        if (!record) continue;
+        const obj = projection.objects.find((o) => o.objectId === objectId);
+        const surfaceNodes = this.objectNodes.get(objectId)?.kinds.surface;
+        const maskKeys = obj?.masks.surface;
+        if (obj && maskKeys && maskKeys.size > 0 && surfaceNodes && obj.visible !== false) {
+          const repRef = this.repRefFor(objectId, 'surface');
+          if (!this.hydrophobSavedSmoothColors.has(objectId)) {
+            this.hydrophobSavedSmoothColors.set(objectId, this.hydrophobRepSmoothColors(repRef));
+          }
+          await this.setHydrophobRepSmoothColors(repRef, { name: 'off', params: {} });
+          const fp = this.hydrophobFingerprintFor(record);
+          const maskSig = this.maskSignature(obj, 'surface');
+          const sig = JSON.stringify([
+            fp,
+            this.hydrophobOptions.scaleId,
+            this.hydrophobOptions.paletteId,
+            this.hydrophobOptions.range,
+            maskSig,
+            surfaceNodes.colorSignature,
+            surfaceNodes.signature,
+            surfaceNodes.overpaintRef,
+          ]);
+          if (this.hydrophobLastAppliedSig.get(objectId) !== sig || !surfaceNodes.overpaintRef) {
+            await this.updateOverpaint(obj, record, 'surface', surfaceNodes);
+            surfaceNodes.colorSignature = this.colorSignature(obj, 'surface');
+            this.hydrophobLastAppliedSig.set(objectId, sig);
+          }
+        }
+        this.hydrophobObjectStats.set(objectId, this.buildHydrophobObjectStats(record, maskKeys));
+      }
+      const stats = [...this.hydrophobObjectStats.values()];
+      this.hydrophobLastStatus = {
+        active: true,
+        applied: true,
+        scaleId: this.hydrophobOptions.scaleId,
+        scaleVersion: getHydrophobicityScale(this.hydrophobOptions.scaleId).version,
+        paletteId: this.hydrophobOptions.paletteId,
+        range: [...this.hydrophobOptions.range],
+        objectIds: [...this.hydrophobOptions.objectIds],
+        residueCount: stats.reduce((s, o) => s + o.residueCount, 0),
+        mappedResidueCount: stats.reduce((s, o) => s + o.mappedResidueCount, 0),
+        unmappedResidueCount: stats.reduce((s, o) => s + o.unmappedResidueCount, 0),
+        objects: stats,
+        cache: {
+          size: this.hydrophobCache.size,
+          hits: this.hydrophobCache.hits,
+          misses: this.hydrophobCache.misses,
+        },
+      };
+    } else {
+      this.hydrophobLastStatus = idleHydrophobicityStatus();
+    }
+
+    this.hydrophobAppliedGeneration = this.hydrophobGeneration;
+    const pending = this.hydrophobWaiters;
+    this.hydrophobWaiters = pending.filter((w) => w.generation > this.hydrophobAppliedGeneration);
+    for (const w of pending) {
+      if (w.generation <= this.hydrophobAppliedGeneration) w.resolve(this.getHydrophobicitySurface());
+    }
+  }
+
+  private waitForHydrophobGeneration(generation: number): Promise<HydrophobicitySurfaceStatus> {
+    if (this.hydrophobAppliedGeneration >= generation) {
+      return Promise.resolve(this.getHydrophobicitySurface());
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.hydrophobWaiters = this.hydrophobWaiters.filter((w) => w.resolve !== wrappedResolve);
+        resolve(this.getHydrophobicitySurface());
+      }, 8000);
+      const wrappedResolve = (status: HydrophobicitySurfaceStatus) => {
+        clearTimeout(timer);
+        resolve(status);
+      };
+      this.hydrophobWaiters.push({ generation, resolve: wrappedResolve });
+    });
+  }
+
+  private flushHydrophobStatusWithoutProjection(): HydrophobicitySurfaceStatus {
+    if (this.hydrophobOptions) {
+      const stats = this.hydrophobOptions.objectIds
+        .map((id) => this.records.get(id))
+        .filter((r): r is AdapterRecord => Boolean(r))
+        .map((r) =>
+          this.buildHydrophobObjectStats(
+            r,
+            this.latestProjection?.objects.find((o) => o.objectId === r.objectId)?.masks.surface,
+          ),
+        );
+      this.hydrophobLastStatus = {
+        active: true,
+        applied: false,
+        scaleId: this.hydrophobOptions.scaleId,
+        scaleVersion: getHydrophobicityScale(this.hydrophobOptions.scaleId).version,
+        paletteId: this.hydrophobOptions.paletteId,
+        range: [...this.hydrophobOptions.range],
+        objectIds: [...this.hydrophobOptions.objectIds],
+        residueCount: stats.reduce((s, o) => s + o.residueCount, 0),
+        mappedResidueCount: stats.reduce((s, o) => s + o.mappedResidueCount, 0),
+        unmappedResidueCount: stats.reduce((s, o) => s + o.unmappedResidueCount, 0),
+        objects: stats,
+        cache: {
+          size: this.hydrophobCache.size,
+          hits: this.hydrophobCache.hits,
+          misses: this.hydrophobCache.misses,
+        },
+      };
+    } else {
+      this.hydrophobLastStatus = idleHydrophobicityStatus();
+    }
+    this.hydrophobAppliedGeneration = this.hydrophobGeneration;
+    const pending = this.hydrophobWaiters.splice(0);
+    for (const w of pending) w.resolve(this.getHydrophobicitySurface());
+    return this.hydrophobLastStatus;
+  }
+
+  async setHydrophobicitySurface(
+    options: HydrophobicitySurfaceOptions,
+  ): Promise<HydrophobicitySurfaceStatus> {
+    const scale = getHydrophobicityScale(options.scaleId);
+    const palette = getHydrophobicityPalette(options.paletteId);
+    const range = normalizeHydrophobicityRange(options.range);
+    const objectIds = Array.from(new Set(options.objectIds));
+    this.hydrophobOptions = {
+      objectIds,
+      scaleId: scale.id,
+      paletteId: palette.id,
+      range,
+    };
+    const generation = ++this.hydrophobGeneration;
+    if (!this.plugin || !this.latestProjection) {
+      return this.flushHydrophobStatusWithoutProjection();
+    }
+    const waiter = this.waitForHydrophobGeneration(generation);
+    this.project({ ...this.latestProjection });
+    return waiter;
+  }
+
+  async clearHydrophobicitySurface(): Promise<HydrophobicitySurfaceStatus> {
+    this.hydrophobOptions = null;
+    const generation = ++this.hydrophobGeneration;
+    if (!this.plugin || !this.latestProjection) {
+      return this.flushHydrophobStatusWithoutProjection();
+    }
+    const waiter = this.waitForHydrophobGeneration(generation);
+    this.project({ ...this.latestProjection });
+    return waiter;
+  }
+
+  getHydrophobicitySurface(): HydrophobicitySurfaceStatus {
+    return {
+      ...this.hydrophobLastStatus,
+      range: [...this.hydrophobLastStatus.range],
+      objectIds: [...this.hydrophobLastStatus.objectIds],
+      objects: this.hydrophobLastStatus.objects.map((o) => ({
+        ...o,
+        layerColors: [...o.layerColors],
+      })),
+      cache: { ...this.hydrophobLastStatus.cache },
+    };
   }
 }
 
