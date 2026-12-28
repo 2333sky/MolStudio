@@ -117,7 +117,7 @@ function sub(a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple {
   return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
-function dot(a: Vec3Tuple, b: Vec3Tuple): number {
+export function dot(a: Vec3Tuple, b: Vec3Tuple): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
@@ -397,3 +397,40 @@ export function clippingFromPlaneDrag(
 }
 
 export { CLIP_LIMITS };
+
+export interface CrossSectionPoint {
+  /** Axial distance from the eye along forward (angstrom). */
+  depth: number;
+  /** Perpendicular height along camera up relative to the optical axis (angstrom). */
+  vertical: number;
+}
+
+/**
+ * Vertices (in camera cross-section world units) of the schematic projection
+ * outline between axial depths `fromDepth` and `toDepth`:
+ * - perspective: triangle converging to a point on the axis at `fromDepth`;
+ * - orthographic: rectangle with parallel top/bottom bounds at ±orthoHalfHeight.
+ */
+export function frustumCrossSectionVertices(
+  projection: Pick<SideViewProjection, 'mode' | 'tanHalfFov' | 'orthoHalfHeight'>,
+  fromDepth: number,
+  toDepth: number,
+): CrossSectionPoint[] {
+  const from = Math.max(0, fromDepth);
+  const to = Math.max(from + 1e-3, toDepth);
+  if (projection.mode === 'orthographic') {
+    const h = projection.orthoHalfHeight;
+    return [
+      { depth: from, vertical: h },
+      { depth: to, vertical: h },
+      { depth: to, vertical: -h },
+      { depth: from, vertical: -h },
+    ];
+  }
+  const h = to * projection.tanHalfFov;
+  return [
+    { depth: from, vertical: 0 },
+    { depth: to, vertical: h },
+    { depth: to, vertical: -h },
+  ];
+}
