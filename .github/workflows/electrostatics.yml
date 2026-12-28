@@ -16,13 +16,6 @@ on:
       - 'src/tests/unit/electrostatics*.test.ts'
       - '.github/workflows/electrostatics.yml'
   workflow_dispatch:
-    inputs:
-      bootstrap:
-        description: 'Bootstrap reference fixture (upload candidate APBS artifact instead of comparing)'
-        required: false
-        type: choice
-        options: ['false', 'true']
-        default: 'false'
 
 permissions:
   contents: read
@@ -82,34 +75,7 @@ jobs:
           cd services/electrostatics
           micromamba run -n electrostatics python -m unittest -v test_electrostatics
 
-      - name: Check reference fixture presence (bootstrap Pass 1 branch)
-        id: check-ref
-        shell: bash
-        run: |
-          BOOTSTRAP="${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap || 'false' }}"
-          if [ ! -f services/electrostatics/fixtures/reference_apbs.json ] || [ "$BOOTSTRAP" = "true" ]; then
-            echo "needs_bootstrap=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "needs_bootstrap=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Generate candidate reference from real solvers (bootstrap only)
-        if: steps.check-ref.outputs.needs_bootstrap == 'true'
-        shell: bash
-        run: |
-          micromamba run -n electrostatics python services/electrostatics/generate_reference.py --out-dir /tmp/es-ref-candidate
-
-      - name: Upload candidate reference artifacts (bootstrap only)
-        if: steps.check-ref.outputs.needs_bootstrap == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: electrostatics-reference-candidate
-          path: /tmp/es-ref-candidate/
-          if-no-files-found: error
-          retention-days: 7
-
       - name: Compare fresh real APBS output against committed reference (AC5)
-        if: steps.check-ref.outputs.needs_bootstrap != 'true'
         shell: bash
         run: |
           cd services/electrostatics
