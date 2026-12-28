@@ -27,6 +27,19 @@ import {
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
 import {
+  DEFAULT_HYDROPHOBICITY_PALETTE,
+  HydrophobicityMapCache,
+  idleHydrophobicityStatus,
+  hydrophobicityStructureFingerprint,
+  normalizeHydrophobicityRange,
+  computeHydrophobicityColorGroups,
+  getHydrophobicityScale,
+  KYTE_DOOLITTLE_SCALE_ID,
+  type HydrophobicityPaletteId,
+  type HydrophobicitySurfaceRequest,
+  type HydrophobicitySurfaceStatus,
+} from '../domain/hydrophobicityScales';
+import {
   APP_VERSION,
   MULTI_MODEL_WARNING,
   REP_COLOR_SETTINGS,
@@ -49,6 +62,7 @@ import {
   createDomainObject,
   emptyDomain,
   ensureColors,
+  ensureMask,
   findObject,
   makeObjectId,
   nextId,
@@ -387,6 +401,9 @@ export class StudioSession implements StudioApi {
   private redoStack: UndoEntry[] = [];
 
   private viewer: ViewerPort | null = null;
+  private hydrophobSurfaceMaskBackup = new Map<string, Set<string>>();
+  private hydrophobMapCache = new HydrophobicityMapCache();
+  private hydrophobLastStatus: HydrophobicitySurfaceStatus = idleHydrophobicityStatus();
   private mounting = false;
   private mountToken = 0;
   private loadedViewerIds = new Set<string>();
@@ -1549,6 +1566,8 @@ export class StudioSession implements StudioApi {
   }
 
   unmountViewer(): void {
+    this.hydrophobSurfaceMaskBackup.clear();
+    this.hydrophobLastStatus = idleHydrophobicityStatus();
     this.mountToken += 1;
     this.mounting = false;
     const v = this.viewer;
@@ -2876,6 +2895,208 @@ export class StudioSession implements StudioApi {
   async clearRepColor(target: TargetRef, kind: RepKind): Promise<void> {
     const expression = this.targetExpression(target);
     await this.runGuiCommand(`unset ${REP_COLOR_SETTINGS[kind]}, ${expression}`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Kyte–Doolittle hydrophobicity surface (additive delegates; domain colors untouched)
+
+  async setHydrophobicitySurface(
+    request: HydrophobicitySurfaceRequest = {},
+  ): Promise<HydrophobicitySurfaceStatus> {
+    const scale = getHydrophobicityScale(request.scaleId ?? KYTE_DOOLITTLE_SCALE_ID);
+    const paletteId: HydrophobicityPaletteId = request.paletteId ?? DEFAULT_HYDROPHOBICITY_PALETTE;
+    const range = normalizeHydrophobicityRange(request.range ?? scale.domain);
+    const target = request.target ?? 'all';
+    const state = this.domain;
+
+    const targetObjects = state.objects.filter((obj) => {
+      if (target === 'selection') {
+        const sel = state.currentSelection.get(obj.id);
+        return Boolean(sel && sel.size > 0);
+      }
+      return state.objectVisible.get(obj.id) !== false && obj.atoms.some((a) => a.isPolymer);
+    });
+    if (targetObjects.length === 0) {
+      throw new Error(
+        target === 'selection'
+          ? 'Current selection is empty. Select polymer residues before enabling hydrophobicity.'
+          : 'No visible polymer objects available for hydrophobicity surface.',
+      );
+    }
+
+    const targetIds = new Set(targetObjects.map((o) => o.id));
+    const targetKeysByObject = new Map<string, Set<string>>();
+    for (const obj of targetObjects) {
+      const sel = target === 'selection' ? state.currentSelection.get(obj.id) : null;
+      const keys = new Set<string>();
+      for (const atom of obj.atoms) {
+        if (atom.isSolvent) continue;
+        if (sel && !sel.has(atom.key)) continue;
+        keys.add(atom.key);
+      }
+      if (keys.size === 0) {
+        throw new Error(`No non-solvent atoms selected in '${obj.name}' for hydrophobicity surface.`);
+      }
+      targetKeysByObject.set(obj.id, keys);
+    }
+
+    // Restore surface masks for objects dropped from a previous target before re-backing up.
+    const droppedIds = [...this.hydrophobSurfaceMaskBackup.keys()].filter((id) => !targetIds.has(id));
+    const needDomainUpdate =
+      droppedIds.length > 0 ||
+      targetObjects.some((obj) => {
+        const surface = state.masks.get(obj.id)?.surface;
+        const keys = targetKeysByObject.get(obj.id)!;
+        for (const k of keys) if (!surface?.has(k)) return true;
+        return false;
+      });
+
+    if (needDomainUpdate) {
+      this.runDomainMutation((work) => {
+        for (const id of droppedIds) {
+          const backup = this.hydrophobSurfaceMaskBackup.get(id)!;
+          const obj = work.objects.find((o) => o.id === id);
+          if (obj) {
+            const surface = ensureMask(work, id).surface;
+            surface.clear();
+            for (const k of backup) if (obj.byKey.has(k)) surface.add(k);
+          }
+          this.hydrophobSurfaceMaskBackup.delete(id);
+        }
+        for (const obj of work.objects) {
+          const keys = targetKeysByObject.get(obj.id);
+          if (!keys) continue;
+          if (!this.hydrophobSurfaceMaskBackup.has(obj.id)) {
+            this.hydrophobSurfaceMaskBackup.set(obj.id, new Set(ensureMask(work, obj.id).surface));
+          }
+          const surface = ensureMask(work, obj.id).surface;
+          for (const k of keys) surface.add(k);
+        }
+        return true;
+      }, false);
+    } else {
+      for (const id of this.hydrophobSurfaceMaskBackup.keys()) {
+        if (!targetIds.has(id)) this.hydrophobSurfaceMaskBackup.delete(id);
+      }
+    }
+
+    await this.requestViewerSync();
+    const options = {
+      objectIds: [...targetIds],
+      scaleId: scale.id,
+      paletteId,
+      range,
+    };
+    if (this.viewer?.setHydrophobicitySurface) {
+      const status = await this.viewer.setHydrophobicitySurface(options);
+      this.hydrophobLastStatus = status;
+      return status;
+    }
+    this.hydrophobLastStatus = this.computeFallbackHydrophobicityStatus(options.objectIds, {
+      scaleId: scale.id,
+      paletteId,
+      range,
+    });
+    return this.hydrophobLastStatus;
+  }
+
+  async clearHydrophobicitySurface(): Promise<HydrophobicitySurfaceStatus> {
+    const backupIds = [...this.hydrophobSurfaceMaskBackup.keys()];
+    if (backupIds.length > 0) {
+      this.runDomainMutation((work) => {
+        for (const id of backupIds) {
+          const backup = this.hydrophobSurfaceMaskBackup.get(id)!;
+          const obj = work.objects.find((o) => o.id === id);
+          if (!obj) continue;
+          const surface = ensureMask(work, id).surface;
+          surface.clear();
+          for (const k of backup) if (obj.byKey.has(k)) surface.add(k);
+        }
+        return true;
+      }, false);
+    }
+    this.hydrophobSurfaceMaskBackup.clear();
+    await this.requestViewerSync();
+    if (this.viewer?.clearHydrophobicitySurface) {
+      const status = await this.viewer.clearHydrophobicitySurface();
+      this.hydrophobLastStatus = status;
+      return status;
+    }
+    this.hydrophobLastStatus = idleHydrophobicityStatus();
+    return this.hydrophobLastStatus;
+  }
+
+  getHydrophobicitySurface(): HydrophobicitySurfaceStatus {
+    return this.viewer?.getHydrophobicitySurface?.() ?? this.hydrophobLastStatus;
+  }
+
+  private computeFallbackHydrophobicityStatus(
+    objectIds: string[],
+    opts: {
+      scaleId: string;
+      paletteId: HydrophobicityPaletteId;
+      range: [number, number];
+    },
+  ): HydrophobicitySurfaceStatus {
+    const scale = getHydrophobicityScale(opts.scaleId);
+    const objects = objectIds
+      .map((id) => findObject(this.domain, id))
+      .filter((o): o is NonNullable<typeof o> => Boolean(o))
+      .map((obj) => {
+        const atoms = obj.atoms.filter((a) => !a.isSolvent);
+        const fingerprint = hydrophobicityStructureFingerprint(atoms, obj.revision);
+        const surface = this.domain.masks.get(obj.id)?.surface ?? new Set<string>();
+        const groups = computeHydrophobicityColorGroups(atoms, {
+          structureFingerprint: fingerprint,
+          scaleId: scale.id,
+          paletteId: opts.paletteId,
+          range: opts.range,
+          cache: this.hydrophobMapCache,
+          restrictKeys: surface,
+        });
+        const maskBase = new Set([...surface].map((k) => k.replace(/#\d+$/, '')));
+        const seen = new Set<string>();
+        let mappedCount = 0;
+        for (const atom of atoms) {
+          const base = atom.key.replace(/#\d+$/, '');
+          if (!surface.has(atom.key) && !maskBase.has(base)) continue;
+          if (seen.has(atom.residueKey)) continue;
+          seen.add(atom.residueKey);
+          if (groups.map.residues.get(atom.residueKey)?.mapped) mappedCount += 1;
+        }
+        return {
+          objectId: obj.id,
+          structureFingerprint: fingerprint,
+          cacheKey: groups.layerCacheKey,
+          cacheHit: groups.cacheHit,
+          surfaceRepPresent: false,
+          smoothColors: 'off',
+          residueCount: seen.size,
+          mappedResidueCount: mappedCount,
+          unmappedResidueCount: Math.max(0, seen.size - mappedCount),
+          colorLayerCount: groups.layerColors.length,
+          layerColors: groups.layerColors,
+          overpaintRef: null,
+        };
+      });
+    return {
+      active: true,
+      applied: true,
+      scaleId: scale.id,
+      scaleVersion: scale.version,
+      paletteId: opts.paletteId,
+      range: [...opts.range],
+      objectIds: [...objectIds],
+      residueCount: objects.reduce((s, o) => s + o.residueCount, 0),
+      mappedResidueCount: objects.reduce((s, o) => s + o.mappedResidueCount, 0),
+      unmappedResidueCount: objects.reduce((s, o) => s + o.unmappedResidueCount, 0),
+      objects,
+      cache: {
+        size: this.hydrophobMapCache.size,
+        hits: this.hydrophobMapCache.hits,
+        misses: this.hydrophobMapCache.misses,
+      },
+    };
   }
 
   /** PyMOL object-level color: atoms that were never colored inherit it. */
