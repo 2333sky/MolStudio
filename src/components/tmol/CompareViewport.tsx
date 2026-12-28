@@ -8,7 +8,7 @@
  * because a like-for-like reading is the whole point of the second viewport.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Camera, CircleAlert, X } from 'lucide-react';
 import { session, useStudio } from '@/stores/studioStore';
 import { compareResults, type TmolComparison } from '@/tmol/analysis';
 import {
@@ -154,32 +154,44 @@ export function CompareViewport() {
           <span className="ms-compare__title">Comparison refused</span>
           {close}
         </div>
-        <p className="ms-error-text" role="alert">
-          {state.reasons.join(' ')}
+        <p className="ms-error-text ms-compare__alert" role="alert">
+          <CircleAlert size={15} aria-hidden="true" />
+          <span>{state.reasons.join(' ')}</span>
         </p>
       </section>
     );
   }
 
+  const title = `v${state.revision} vs v${state.baseRevision} · ${state.comparison.method.scoreFunction} · Δ scale ±${state.comparison.range.toFixed(2)}`;
   return (
     <section className="ms-compare" data-testid="tmol-compare-viewport" aria-label="Comparison viewport">
       <div className="ms-compare__bar">
-        <span className="ms-compare__title">
-          v{state.revision} vs v{state.baseRevision} · {state.comparison.method.scoreFunction} · Δ scale ±
-          {state.comparison.range.toFixed(2)}
-        </span>
+        <div className="ms-compare__titles">
+          <span className="ms-compare__title" title={title}>
+            v{state.revision} vs v{state.baseRevision}
+            <span className="ms-compare__meta">
+              {' '}· {state.comparison.method.scoreFunction} · Δ scale ±
+              {state.comparison.range.toFixed(2)}
+            </span>
+          </span>
+          <span className="ms-compare__mode" data-mode={state.comparison.mode}>
+            {state.comparison.mode}
+          </span>
+        </div>
         <button
           type="button"
-          className="ms-btn ms-btn--sm"
+          className="ms-btn ms-btn--sm ms-compare__camera"
           onClick={() => controllerRef.current?.matchCamera(session.cameraSnapshot())}
         >
+          <Camera size={14} aria-hidden="true" />
           Match camera
         </button>
         {close}
       </div>
       {error ? (
-        <p className="ms-error-text" role="alert">
-          {error}
+        <p className="ms-error-text ms-compare__alert" role="alert">
+          <CircleAlert size={15} aria-hidden="true" />
+          <span>{error}</span>
         </p>
       ) : null}
       <div className="ms-compare__canvas" ref={containerRef} />

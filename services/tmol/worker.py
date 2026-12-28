@@ -51,8 +51,9 @@ def main():
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
                 result["peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
-            # ru_maxrss is KiB on Linux; it covers the whole worker process.
-            result["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+            # ru_maxrss is KiB on Linux but bytes on macOS; whole worker process.
+            rss_unit = 1 if sys.platform == "darwin" else 1024
+            result["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * rss_unit
             result["compute_ms"] = round((monotonic() - started) * 1000, 2)
             send({"result": result})
         except Rejected as exc:
