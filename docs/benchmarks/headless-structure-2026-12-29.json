@@ -1,0 +1,1069 @@
+{
+  "metadata": {
+    "date": "2026-12-28",
+    "dateLocal": "2026-12-29",
+    "generatedAtIso": "2026-12-28T20:32:55.207Z",
+    "gitCommit": "1e7e21655ea4ad9a190af2988890eec7e4b5f570",
+    "buildMode": "production vite build + vite preview (no HMR/dev server)",
+    "previewPort": 15427,
+    "runs": 6,
+    "warmup": 1,
+    "hardware": {
+      "cpuModel": "Apple M4",
+      "cpuCores": 10,
+      "totalMemoryGb": 16,
+      "platform": "darwin",
+      "release": "27.3.0",
+      "arch": "arm64"
+    },
+    "versions": {
+      "node": "v22.22.0",
+      "chromium": "151.0.7922.34",
+      "esbuild": "0.25.12"
+    },
+    "browserUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+  },
+  "tiers": [
+    {
+      "id": "small-pdb-11fb",
+      "label": "Small — 11FB (PDB)",
+      "format": "pdb",
+      "url": "https://files.rcsb.org/download/11FB.pdb",
+      "sha256": "d2ab746cdf99298cdd596e5367ea754f19d72508d4d7160759794fd164ba8475",
+      "fileBytes": 293382,
+      "warmupRuns": 1,
+      "measuredRuns": 6,
+      "cutoffAngstrom": 5,
+      "runtime": {
+        "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+        "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36",
+        "hardwareConcurrency": 10,
+        "deviceMemoryGb": 16
+      },
+      "counts": {
+        "atoms": 1573,
+        "residues": 365,
+        "units": 5,
+        "chains": 1,
+        "unitRanges": 5,
+        "bonds": 1405,
+        "valenceHints": 1573,
+        "ssHelixAtoms": 603,
+        "ssSheetAtoms": 339,
+        "ssEmptyAtoms": 631,
+        "modelCount": 1,
+        "unitIds": 5
+      },
+      "ligand": {
+        "resn": "GDP",
+        "residueKey": "A|202",
+        "atomCount": 28
+      },
+      "nciContactCount": 38,
+      "stages": {
+        "parseMs": {
+          "medianMs": 1.2,
+          "p90Ms": 3.2,
+          "minMs": 0.8,
+          "maxMs": 3.2,
+          "meanMs": 1.47
+        },
+        "trajectoryMs": {
+          "medianMs": 11.7,
+          "p90Ms": 18.3,
+          "minMs": 8.1,
+          "maxMs": 18.3,
+          "meanMs": 11.83
+        },
+        "structureOfModelMs": {
+          "medianMs": 0,
+          "p90Ms": 0.1,
+          "minMs": 0,
+          "maxMs": 0.1,
+          "meanMs": 0.03
+        },
+        "dsspMs": {
+          "medianMs": 0.1,
+          "p90Ms": 0.2,
+          "minMs": 0,
+          "maxMs": 0.2,
+          "meanMs": 0.1
+        },
+        "dsspKabschSanderMs": {
+          "medianMs": 0.9,
+          "p90Ms": 1.5,
+          "minMs": 0.7,
+          "maxMs": 1.5,
+          "meanMs": 0.95
+        },
+        "dsspKabschSanderPlusValenceMs": {
+          "medianMs": 2.1,
+          "p90Ms": 2.8,
+          "minMs": 1.5,
+          "maxMs": 2.8,
+          "meanMs": 2.15
+        },
+        "extractStructureDataMs": {
+          "medianMs": 7.1,
+          "p90Ms": 8.9,
+          "minMs": 6.5,
+          "maxMs": 8.9,
+          "meanMs": 7.52
+        },
+        "finalizeAndIndexMs": {
+          "medianMs": 4.7,
+          "p90Ms": 5.4,
+          "minMs": 4.5,
+          "maxMs": 5.4,
+          "meanMs": 4.8
+        },
+        "valenceMs": {
+          "medianMs": 1.2,
+          "p90Ms": 1.4,
+          "minMs": 0.8,
+          "maxMs": 1.4,
+          "meanMs": 1.2
+        },
+        "nciMs": {
+          "medianMs": 13.7,
+          "p90Ms": 18,
+          "minMs": 12.8,
+          "maxMs": 18,
+          "meanMs": 14.48
+        },
+        "dsspPlusValenceMs": {
+          "medianMs": 1.3,
+          "p90Ms": 1.5,
+          "minMs": 0.8,
+          "maxMs": 1.5,
+          "meanMs": 1.3
+        },
+        "stageLoadSumMs": {
+          "medianMs": 26,
+          "p90Ms": 37.3,
+          "minMs": 20.8,
+          "maxMs": 37.3,
+          "meanMs": 26.95
+        },
+        "stageLoadPlusNciMs": {
+          "medianMs": 39.4,
+          "p90Ms": 55.3,
+          "minMs": 33.6,
+          "maxMs": 55.3,
+          "meanMs": 41.43
+        }
+      },
+      "loadHeadlessStructure": {
+        "medianMs": 23.3,
+        "p90Ms": 28.4,
+        "minMs": 22.3,
+        "maxMs": 28.4,
+        "meanMs": 24.25
+      },
+      "blocking": {
+        "loadOnly": {
+          "wall": {
+            "medianMs": 23.3,
+            "p90Ms": 28.4,
+            "minMs": 22.3,
+            "maxMs": 28.4,
+            "meanMs": 24.25
+          },
+          "longtaskRunsWithAny": 0,
+          "longtaskTotalCount": 0,
+          "longtaskMeanTotalMs": 0,
+          "longtaskMaxSingleMs": 0,
+          "longtaskTotalOver200Ms": 0,
+          "rafMaxGapMs": 28.5,
+          "rafGapsOver50MsPerRunMean": 0,
+          "rafGapsOver100MsPerRunMean": 0,
+          "estimatedDroppedFramesPerRunMean": 0,
+          "runs": [
+            {
+              "wallMs": 28.4,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 28.5,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 0
+            },
+            {
+              "wallMs": 23.4,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 23.5,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 0
+            },
+            {
+              "wallMs": 25,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 25.1,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 0
+            },
+            {
+              "wallMs": 23.3,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 23.5,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 0
+            },
+            {
+              "wallMs": 22.3,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 22.4,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 0
+            },
+            {
+              "wallMs": 23.1,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 23.2,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 0
+            }
+          ]
+        },
+        "loadPlusNci": {
+          "wall": {
+            "medianMs": 43.8,
+            "p90Ms": 47.8,
+            "minMs": 41.6,
+            "maxMs": 47.8,
+            "meanMs": 44.63
+          },
+          "longtaskRunsWithAny": 0,
+          "longtaskTotalCount": 0,
+          "longtaskMeanTotalMs": 0,
+          "longtaskMaxSingleMs": 0,
+          "longtaskTotalOver200Ms": 0,
+          "rafMaxGapMs": 47.9,
+          "rafGapsOver50MsPerRunMean": 0,
+          "rafGapsOver100MsPerRunMean": 0,
+          "estimatedDroppedFramesPerRunMean": 1,
+          "runs": [
+            {
+              "wallMs": 47.8,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 47.9,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 1
+            },
+            {
+              "wallMs": 45.4,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 45.5,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 1
+            },
+            {
+              "wallMs": 43.1,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 43.2,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 1
+            },
+            {
+              "wallMs": 46.1,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 46.1,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 1
+            },
+            {
+              "wallMs": 41.6,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 41.7,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 1
+            },
+            {
+              "wallMs": 43.8,
+              "longtaskSupported": true,
+              "longtaskCount": 0,
+              "longtaskTotalMs": 0,
+              "longtaskMaxMs": 0,
+              "longtaskOver100Ms": 0,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 43.8,
+              "rafGapsOver50Ms": 0,
+              "rafGapsOver100Ms": 0,
+              "estimatedDroppedFrames": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "medium-cif-3hyw",
+      "label": "Medium — 3HYW (mmCIF)",
+      "format": "mmcif",
+      "url": "https://files.rcsb.org/download/3HYW.cif",
+      "sha256": "71edcf35f4cce362c2523a47031b7ae00b272e7dd0dbd46a6219141c4fcf9f1a",
+      "fileBytes": 2375589,
+      "warmupRuns": 1,
+      "measuredRuns": 6,
+      "cutoffAngstrom": 5,
+      "runtime": {
+        "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+        "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36",
+        "hardwareConcurrency": 10,
+        "deviceMemoryGb": 16
+      },
+      "counts": {
+        "atoms": 22002,
+        "residues": 3767,
+        "units": 63,
+        "chains": 6,
+        "unitRanges": 63,
+        "bonds": 21440,
+        "valenceHints": 22002,
+        "ssHelixAtoms": 7501,
+        "ssSheetAtoms": 4902,
+        "ssEmptyAtoms": 9599,
+        "modelCount": 1,
+        "unitIds": 63
+      },
+      "ligand": {
+        "resn": "FAD",
+        "residueKey": "A|441",
+        "atomCount": 53
+      },
+      "nciContactCount": 33,
+      "stages": {
+        "parseMs": {
+          "medianMs": 12.8,
+          "p90Ms": 25.8,
+          "minMs": 12.4,
+          "maxMs": 25.8,
+          "meanMs": 15.83
+        },
+        "trajectoryMs": {
+          "medianMs": 9.2,
+          "p90Ms": 10.9,
+          "minMs": 8.9,
+          "maxMs": 10.9,
+          "meanMs": 9.53
+        },
+        "structureOfModelMs": {
+          "medianMs": 0.4,
+          "p90Ms": 0.6,
+          "minMs": 0.4,
+          "maxMs": 0.6,
+          "meanMs": 0.47
+        },
+        "dsspMs": {
+          "medianMs": 0.2,
+          "p90Ms": 0.3,
+          "minMs": 0.2,
+          "maxMs": 0.3,
+          "meanMs": 0.23
+        },
+        "dsspKabschSanderMs": {
+          "medianMs": 6.6,
+          "p90Ms": 8.8,
+          "minMs": 6.6,
+          "maxMs": 8.8,
+          "meanMs": 7.63
+        },
+        "dsspKabschSanderPlusValenceMs": {
+          "medianMs": 15.2,
+          "p90Ms": 17.9,
+          "minMs": 15.2,
+          "maxMs": 17.9,
+          "meanMs": 16.43
+        },
+        "extractStructureDataMs": {
+          "medianMs": 71.2,
+          "p90Ms": 72.7,
+          "minMs": 70.2,
+          "maxMs": 72.7,
+          "meanMs": 71.48
+        },
+        "finalizeAndIndexMs": {
+          "medianMs": 46.2,
+          "p90Ms": 49.5,
+          "minMs": 45.8,
+          "maxMs": 49.5,
+          "meanMs": 47.17
+        },
+        "valenceMs": {
+          "medianMs": 8.6,
+          "p90Ms": 9.2,
+          "minMs": 8.6,
+          "maxMs": 9.2,
+          "meanMs": 8.8
+        },
+        "nciMs": {
+          "medianMs": 112.4,
+          "p90Ms": 116.1,
+          "minMs": 110.9,
+          "maxMs": 116.1,
+          "meanMs": 112.83
+        },
+        "dsspPlusValenceMs": {
+          "medianMs": 8.9,
+          "p90Ms": 9.4,
+          "minMs": 8.8,
+          "maxMs": 9.4,
+          "meanMs": 9.03
+        },
+        "stageLoadSumMs": {
+          "medianMs": 150.5,
+          "p90Ms": 167.7,
+          "minMs": 148.3,
+          "maxMs": 167.7,
+          "meanMs": 153.52
+        },
+        "stageLoadPlusNciMs": {
+          "medianMs": 263,
+          "p90Ms": 283.8,
+          "minMs": 259.2,
+          "maxMs": 283.8,
+          "meanMs": 266.35
+        }
+      },
+      "loadHeadlessStructure": {
+        "medianMs": 148,
+        "p90Ms": 149.4,
+        "minMs": 147,
+        "maxMs": 149.4,
+        "meanMs": 148.13
+      },
+      "blocking": {
+        "loadOnly": {
+          "wall": {
+            "medianMs": 148,
+            "p90Ms": 149.4,
+            "minMs": 147,
+            "maxMs": 149.4,
+            "meanMs": 148.13
+          },
+          "longtaskRunsWithAny": 6,
+          "longtaskTotalCount": 6,
+          "longtaskMeanTotalMs": 148,
+          "longtaskMaxSingleMs": 149,
+          "longtaskTotalOver200Ms": 0,
+          "rafMaxGapMs": 149.6,
+          "rafGapsOver50MsPerRunMean": 1,
+          "rafGapsOver100MsPerRunMean": 1,
+          "estimatedDroppedFramesPerRunMean": 7,
+          "runs": [
+            {
+              "wallMs": 149,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 149,
+              "longtaskMaxMs": 149,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 149.1,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 7
+            },
+            {
+              "wallMs": 149.4,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 149,
+              "longtaskMaxMs": 149,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 149.6,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 7
+            },
+            {
+              "wallMs": 148,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 148,
+              "longtaskMaxMs": 148,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 148.2,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 7
+            },
+            {
+              "wallMs": 147.2,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 147,
+              "longtaskMaxMs": 147,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 147.3,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 7
+            },
+            {
+              "wallMs": 148.2,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 148,
+              "longtaskMaxMs": 148,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 148.4,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 7
+            },
+            {
+              "wallMs": 147,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 147,
+              "longtaskMaxMs": 147,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 0,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 147.1,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 7
+            }
+          ]
+        },
+        "loadPlusNci": {
+          "wall": {
+            "medianMs": 261.5,
+            "p90Ms": 271.1,
+            "minMs": 252.3,
+            "maxMs": 271.1,
+            "meanMs": 261.85
+          },
+          "longtaskRunsWithAny": 6,
+          "longtaskTotalCount": 6,
+          "longtaskMeanTotalMs": 261.67,
+          "longtaskMaxSingleMs": 271,
+          "longtaskTotalOver200Ms": 6,
+          "rafMaxGapMs": 271.3,
+          "rafGapsOver50MsPerRunMean": 1,
+          "rafGapsOver100MsPerRunMean": 1,
+          "estimatedDroppedFramesPerRunMean": 14.17,
+          "runs": [
+            {
+              "wallMs": 271.1,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 271,
+              "longtaskMaxMs": 271,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 271.3,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 15
+            },
+            {
+              "wallMs": 263,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 263,
+              "longtaskMaxMs": 263,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 263.2,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 14
+            },
+            {
+              "wallMs": 262.2,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 262,
+              "longtaskMaxMs": 262,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 262.4,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 14
+            },
+            {
+              "wallMs": 261.5,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 261,
+              "longtaskMaxMs": 261,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 261.5,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 14
+            },
+            {
+              "wallMs": 252.3,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 252,
+              "longtaskMaxMs": 252,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 252.5,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 14
+            },
+            {
+              "wallMs": 261,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 261,
+              "longtaskMaxMs": 261,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 261.2,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 14
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "large-cif-6fvv",
+      "label": "Large — 6FVV (mmCIF)",
+      "format": "mmcif",
+      "url": "https://files.rcsb.org/download/6FVV.cif",
+      "sha256": "9636a48ee1d933963cf77049ab8dd086ac44956b1a0896e04ce54bbac98cc88a",
+      "fileBytes": 11702131,
+      "warmupRuns": 1,
+      "measuredRuns": 6,
+      "cutoffAngstrom": 5,
+      "runtime": {
+        "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+        "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36",
+        "hardwareConcurrency": 10,
+        "deviceMemoryGb": 16
+      },
+      "counts": {
+        "atoms": 110420,
+        "residues": 14025,
+        "units": 59,
+        "chains": 47,
+        "unitRanges": 59,
+        "bonds": 112317,
+        "valenceHints": 110420,
+        "ssHelixAtoms": 58447,
+        "ssSheetAtoms": 16960,
+        "ssEmptyAtoms": 35013,
+        "modelCount": 1,
+        "unitIds": 59
+      },
+      "ligand": {
+        "resn": "ATP",
+        "residueKey": "I|501",
+        "atomCount": 31
+      },
+      "nciContactCount": 26,
+      "stages": {
+        "parseMs": {
+          "medianMs": 48.1,
+          "p90Ms": 73.1,
+          "minMs": 43.1,
+          "maxMs": 73.1,
+          "meanMs": 51.27
+        },
+        "trajectoryMs": {
+          "medianMs": 35.6,
+          "p90Ms": 36.7,
+          "minMs": 33.9,
+          "maxMs": 36.7,
+          "meanMs": 35.48
+        },
+        "structureOfModelMs": {
+          "medianMs": 5.2,
+          "p90Ms": 5.4,
+          "minMs": 1.7,
+          "maxMs": 5.4,
+          "meanMs": 4.67
+        },
+        "dsspMs": {
+          "medianMs": 0.7,
+          "p90Ms": 0.9,
+          "minMs": 0.6,
+          "maxMs": 0.9,
+          "meanMs": 0.7
+        },
+        "dsspKabschSanderMs": {
+          "medianMs": 25.4,
+          "p90Ms": 26.4,
+          "minMs": 24.2,
+          "maxMs": 26.4,
+          "meanMs": 25.43
+        },
+        "dsspKabschSanderPlusValenceMs": {
+          "medianMs": 56.1,
+          "p90Ms": 58.8,
+          "minMs": 53.2,
+          "maxMs": 58.8,
+          "meanMs": 56.08
+        },
+        "extractStructureDataMs": {
+          "medianMs": 342,
+          "p90Ms": 353,
+          "minMs": 332.5,
+          "maxMs": 353,
+          "meanMs": 343.8
+        },
+        "finalizeAndIndexMs": {
+          "medianMs": 193.7,
+          "p90Ms": 218.4,
+          "minMs": 189.8,
+          "maxMs": 218.4,
+          "meanMs": 199.9
+        },
+        "valenceMs": {
+          "medianMs": 30.3,
+          "p90Ms": 33.4,
+          "minMs": 29,
+          "maxMs": 33.4,
+          "meanMs": 30.65
+        },
+        "nciMs": {
+          "medianMs": 370.8,
+          "p90Ms": 372.8,
+          "minMs": 369.9,
+          "maxMs": 372.8,
+          "meanMs": 371.33
+        },
+        "dsspPlusValenceMs": {
+          "medianMs": 30.9,
+          "p90Ms": 34.1,
+          "minMs": 29.9,
+          "maxMs": 34.1,
+          "meanMs": 31.35
+        },
+        "stageLoadSumMs": {
+          "medianMs": 666.2,
+          "p90Ms": 679.5,
+          "minMs": 637.1,
+          "maxMs": 679.5,
+          "meanMs": 666.47
+        },
+        "stageLoadPlusNciMs": {
+          "medianMs": 1038.1,
+          "p90Ms": 1049.6,
+          "minMs": 1009.9,
+          "maxMs": 1049.6,
+          "meanMs": 1037.8
+        }
+      },
+      "loadHeadlessStructure": {
+        "medianMs": 657.2,
+        "p90Ms": 680,
+        "minMs": 647.6,
+        "maxMs": 680,
+        "meanMs": 659.42
+      },
+      "blocking": {
+        "loadOnly": {
+          "wall": {
+            "medianMs": 657.2,
+            "p90Ms": 680,
+            "minMs": 647.6,
+            "maxMs": 680,
+            "meanMs": 659.42
+          },
+          "longtaskRunsWithAny": 6,
+          "longtaskTotalCount": 6,
+          "longtaskMeanTotalMs": 659.33,
+          "longtaskMaxSingleMs": 680,
+          "longtaskTotalOver200Ms": 6,
+          "rafMaxGapMs": 680.1,
+          "rafGapsOver50MsPerRunMean": 1,
+          "rafGapsOver100MsPerRunMean": 1,
+          "estimatedDroppedFramesPerRunMean": 37.83,
+          "runs": [
+            {
+              "wallMs": 657.2,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 657,
+              "longtaskMaxMs": 657,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 657.3,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 38
+            },
+            {
+              "wallMs": 647.9,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 648,
+              "longtaskMaxMs": 648,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 648.1,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 37
+            },
+            {
+              "wallMs": 661.8,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 662,
+              "longtaskMaxMs": 662,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 662.1,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 38
+            },
+            {
+              "wallMs": 662,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 662,
+              "longtaskMaxMs": 662,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 662.2,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 38
+            },
+            {
+              "wallMs": 680,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 680,
+              "longtaskMaxMs": 680,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 680.1,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 39
+            },
+            {
+              "wallMs": 647.6,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 647,
+              "longtaskMaxMs": 647,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 647.8,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 37
+            }
+          ]
+        },
+        "loadPlusNci": {
+          "wall": {
+            "medianMs": 1029.6,
+            "p90Ms": 1052.9,
+            "minMs": 1025.6,
+            "maxMs": 1052.9,
+            "meanMs": 1034.2
+          },
+          "longtaskRunsWithAny": 6,
+          "longtaskTotalCount": 6,
+          "longtaskMeanTotalMs": 1033.83,
+          "longtaskMaxSingleMs": 1053,
+          "longtaskTotalOver200Ms": 6,
+          "rafMaxGapMs": 1053,
+          "rafGapsOver50MsPerRunMean": 1,
+          "rafGapsOver100MsPerRunMean": 1,
+          "estimatedDroppedFramesPerRunMean": 60.5,
+          "runs": [
+            {
+              "wallMs": 1036.7,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 1036,
+              "longtaskMaxMs": 1036,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 1036.9,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 61
+            },
+            {
+              "wallMs": 1052.9,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 1053,
+              "longtaskMaxMs": 1053,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 1053,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 62
+            },
+            {
+              "wallMs": 1029.1,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 1029,
+              "longtaskMaxMs": 1029,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 1029.3,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 60
+            },
+            {
+              "wallMs": 1031.3,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 1031,
+              "longtaskMaxMs": 1031,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 1031.3,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 60
+            },
+            {
+              "wallMs": 1025.6,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 1025,
+              "longtaskMaxMs": 1025,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 1025.8,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 60
+            },
+            {
+              "wallMs": 1029.6,
+              "longtaskSupported": true,
+              "longtaskCount": 1,
+              "longtaskTotalMs": 1029,
+              "longtaskMaxMs": 1029,
+              "longtaskOver100Ms": 1,
+              "longtaskOver200Ms": 1,
+              "rafSampleCount": 3,
+              "rafMaxGapMs": 1029.8,
+              "rafGapsOver50Ms": 1,
+              "rafGapsOver100Ms": 1,
+              "estimatedDroppedFrames": 60
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
