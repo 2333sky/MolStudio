@@ -1,6 +1,8 @@
 /* Flat, light, hairline chrome for the hydrophobicity surface panel. */
 
 .ms-hydrophob-scope .ms-tool-panel__close {
+  flex: 0 0 40px;
+  box-sizing: border-box;
   width: 40px;
   height: 40px;
   min-width: 40px;
@@ -111,7 +113,8 @@
   background: #111827;
 }
 
-.ms-hydrophob-button[aria-pressed='true'] {
+.ms-hydrophob-button[aria-pressed='true'],
+.ms-hydrophob-button[aria-pressed='true']:hover:not(:disabled) {
   background: #ffffff;
   color: #1f2937;
   border-color: #6b7280;

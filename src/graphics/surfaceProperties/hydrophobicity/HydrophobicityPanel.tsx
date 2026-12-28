@@ -50,7 +50,7 @@ function useViewportAnchor(enabled: boolean): { left: number; top: number } | nu
       }
       const width = 248;
       const left = Math.max(rect.left + 8, Math.min(rect.right - width - 16, rect.right - width - 24));
-      const top = Math.max(rect.top + 8, rect.bottom - 188);
+      const top = Math.max(rect.top + 8, rect.bottom - 220);
       setAnchor((prev) =>
         prev && prev.left === left && prev.top === top ? prev : { left, top },
       );
@@ -182,9 +182,9 @@ export default function HydrophobicityPanel({ extension }: RailPanelProps) {
         style={{ background: colorbarCss }}
       />
       <div className="ms-hydrophob-ticks">
-        <span data-testid="hydrophob-legend-min">{formatTick(legendRange[0])}</span>
+        <span {...(floating ? {} : { 'data-testid': 'hydrophob-legend-min' })}>{formatTick(legendRange[0])}</span>
         {legendRange[0] < 0 && legendRange[1] > 0 ? <span>0</span> : null}
-        <span data-testid="hydrophob-legend-max">{formatTick(legendRange[1])}</span>
+        <span {...(floating ? {} : { 'data-testid': 'hydrophob-legend-max' })}>{formatTick(legendRange[1])}</span>
       </div>
       <div className="ms-hydrophob-interpret">{INTERPRETATION_TEXT}</div>
       <div className="ms-hydrophob-direction">
