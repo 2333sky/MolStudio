@@ -289,4 +289,38 @@ export interface ViewerPort {
 
   getCameraSnapshot(): unknown;
   setCameraSnapshot(snapshot: unknown): void;
+
+  /**
+   * Apply validated electrostatic potential surface coloring (PR-E4b).
+   * Optional: headless viewer fakes may omit it. Never mutates domain colors.
+   */
+  applyElectrostaticsSurfaceTheme?(
+    options: ElectrostaticSurfaceThemeOptions,
+  ): Promise<{ objectIds: string[] }>;
+  /** Re-color an already-applied electrostatic surface without solver or geometry rebuild. */
+  recolorElectrostaticsSurfaceTheme?(options: {
+    paletteId: import('../graphics/electrostatics/palette').PaletteId;
+    domain: [number, number];
+  }): Promise<boolean>;
+  /** Remove electrostatic surface coloring and restore domain surface colors/overpaint. */
+  clearElectrostaticsSurfaceTheme?(): Promise<void>;
+  /** Inspect live electrostatic surface state (diagnostics/tests). */
+  getElectrostaticsSurfaceThemeState?(): {
+    active: boolean;
+    fieldKey: string | null;
+    paletteId: string | null;
+    domain: [number, number] | null;
+    objectIds: string[];
+  };
+}
+
+export interface ElectrostaticSurfaceThemeOptions {
+  /** Pre-registered key in electrostaticGridStore, OR pass `grid` to register it. */
+  fieldKey?: string;
+  grid?: import('../domain/electrostatics').ElectrostaticGridV1;
+  paletteId: import('../graphics/electrostatics/palette').PaletteId;
+  domain: [number, number];
+  objectIds: string[];
+  /** Objects whose surface representation was enabled just for electrostatics. */
+  autoShownObjectIds?: string[];
 }

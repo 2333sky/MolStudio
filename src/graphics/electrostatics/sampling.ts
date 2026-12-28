@@ -1,0 +1,352 @@
+/**
+ * Precomputed grid samplers and bounded in-memory caches for electrostatic
+ * potential surface coloring (PR-E4b).
+ *
+ * - Sampling is O(1) trilinear with clamp-to-node-extents outside behavior.
+ * - `sampleClamped` uses the exact arithmetic order of domain `sampleTrilinear`
+ *   with `outside: 'clamp'` so surface colors match reference probes bit-for-bit.
+ * - No per-vertex allocations in the inner loop (keeps 100k vertices well under
+ *   the 300 ms budget).
+ * - Grids live ONLY in bounded memory (at most 4 grids in the LRU store, plus a
+ *   small request-key index that stores keys, never grid values). Scene JSON and
+ *   localStorage never carry multi-MB potential arrays.
+ */
+import type { ElectrostaticGridV1, Vec3 } from '@/domain/electrostatics';
+import { canonicalJson, sha256Hex } from '@/domain/electrostatics';
+import {
+  DEFAULT_ELECTROSTATICS_PALETTE,
+  normalizePaletteId,
+  type PaletteId,
+} from './palette';
+
+export interface PreparedGridSampler {
+  readonly grid: ElectrostaticGridV1;
+  readonly min: number;
+  readonly max: number;
+  readonly absmax: number;
+  sampleClamped(x: number, y: number, z: number): number;
+}
+
+/** O(1) clamped trilinear sampler with precomputed strides/origin/dimensions. */
+export function createPreparedGridSampler(grid: ElectrostaticGridV1): PreparedGridSampler {
+  const [nx, ny, nz] = grid.dimensions;
+  const [ox, oy, oz] = grid.origin;
+  const [sx, sy, sz] = grid.spacing;
+  const values = grid.values as ArrayLike<number>;
+  const strideX = ny * nz;
+  const strideY = nz;
+  const nx1 = nx - 1, ny1 = ny - 1, nz1 = nz - 1;
+  const nx2 = Math.max(0, nx - 2);
+  const ny2 = Math.max(0, ny - 2);
+  const nz2 = Math.max(0, nz - 2);
+
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  if (!Number.isFinite(min)) {
+    min = 0;
+    max = 0;
+  }
+
+  return {
+    grid,
+    min,
+    max,
+    absmax: Math.max(Math.abs(min), Math.abs(max)),
+    sampleClamped(x: number, y: number, z: number): number {
+      let fx = (x - ox) / sx;
+      let fy = (y - oy) / sy;
+      let fz = (z - oz) / sz;
+      fx = Math.min(Math.max(fx, 0), nx1);
+      fy = Math.min(Math.max(fy, 0), ny1);
+      fz = Math.min(Math.max(fz, 0), nz1);
+
+      let x0 = 0, x1 = 0, tx = 0;
+      if (nx !== 1) {
+        x0 = Math.min(Math.floor(fx), nx2);
+        x1 = x0 + 1;
+        tx = fx - x0;
+      }
+      let y0 = 0, y1 = 0, ty = 0;
+      if (ny !== 1) {
+        y0 = Math.min(Math.floor(fy), ny2);
+        y1 = y0 + 1;
+        ty = fy - y0;
+      }
+      let z0 = 0, z1 = 0, tz = 0;
+      if (nz !== 1) {
+        z0 = Math.min(Math.floor(fz), nz2);
+        z1 = z0 + 1;
+        tz = fz - z0;
+      }
+
+      const x0o = x0 * strideX, x1o = x1 * strideX;
+      const y0o = y0 * strideY, y1o = y1 * strideY;
+
+      const c000 = values[x0o + y0o + z0];
+      const c001 = values[x0o + y0o + z1];
+      const c010 = values[x0o + y1o + z0];
+      const c011 = values[x0o + y1o + z1];
+      const c100 = values[x1o + y0o + z0];
+      const c101 = values[x1o + y0o + z1];
+      const c110 = values[x1o + y1o + z0];
+      const c111 = values[x1o + y1o + z1];
+
+      const c00 = c000 * (1 - tx) + c100 * tx;
+      const c01 = c001 * (1 - tx) + c101 * tx;
+      const c10 = c010 * (1 - tx) + c110 * tx;
+      const c11 = c011 * (1 - tx) + c111 * tx;
+      const c0 = c00 * (1 - ty) + c10 * ty;
+      const c1 = c01 * (1 - ty) + c11 * ty;
+      return c0 * (1 - tz) + c1 * tz;
+    },
+  };
+}
+
+/** Stable storage key for one immutable grid inside the bounded LRU. */
+export function gridStorageKey(grid: ElectrostaticGridV1): string {
+  return (
+    'esg:' +
+    sha256Hex(
+      canonicalJson({
+        cacheKey: grid.cacheKey,
+        dimensions: [...grid.dimensions],
+        origin: [...grid.origin],
+        spacing: [...grid.spacing],
+        structureFingerprint: grid.structureFingerprint,
+      }),
+    )
+  );
+}
+
+export interface SampleCacheKeyInput {
+  /** Grid cacheKey or explicit grid. */
+  cacheKey?: string;
+  grid?: ElectrostaticGridV1;
+  fieldKey?: string;
+  structureFingerprint?: string;
+  surfaceType?: string;
+  probeRadius?: number | null;
+  resolution?: number | null;
+  smoothMeshParams?: unknown;
+  paletteId?: PaletteId | string;
+  rangeR?: number | null;
+  domain?: readonly [number, number];
+}
+
+/**
+ * Deterministic key identifying a surface potential color sampling state.
+ * Includes grid identity, structure fingerprint, surface parameters and
+ * palette/range, so changing any of these produces a different cache key.
+ */
+export function sampleCacheKey(input: SampleCacheKeyInput): string {
+  const gridCacheKey = input.grid?.cacheKey ?? input.cacheKey ?? input.fieldKey ?? '';
+  const rangeR = input.rangeR ?? null;
+  const domain = input.domain
+    ? [input.domain[0], input.domain[1]]
+    : rangeR !== null
+      ? [-Math.abs(rangeR), Math.abs(rangeR)]
+      : null;
+  return (
+    'ess:' +
+    sha256Hex(
+      canonicalJson({
+        gridCacheKey,
+        structureFingerprint: input.structureFingerprint ?? input.grid?.structureFingerprint ?? '',
+        surfaceType: input.surfaceType ?? 'molecular-surface',
+        probeRadius: input.probeRadius ?? 1.4,
+        resolution: input.resolution ?? 0.5,
+        smoothMeshParams: input.smoothMeshParams ?? null,
+        paletteId: normalizePaletteId(input.paletteId ?? DEFAULT_ELECTROSTATICS_PALETTE),
+        domain,
+      }),
+    )
+  );
+}
+
+export const MAX_ELECTROSTATIC_GRIDS = 4;
+
+/** Insertion-ordered Map LRU holding at most `maxSize` prepared grids. */
+export class ElectrostaticGridStore {
+  private readonly entries = new Map<string, PreparedGridSampler>();
+  readonly maxSize: number;
+
+  constructor(maxSize: number = MAX_ELECTROSTATIC_GRIDS) {
+    this.maxSize = Math.max(1, Math.floor(maxSize));
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  put(grid: ElectrostaticGridV1): string {
+    const key = gridStorageKey(grid);
+    if (this.entries.has(key)) this.entries.delete(key);
+    this.entries.set(key, createPreparedGridSampler(grid));
+    while (this.entries.size > this.maxSize) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+    return key;
+  }
+
+  get(fieldKey: string): PreparedGridSampler | undefined {
+    const entry = this.entries.get(fieldKey);
+    if (!entry) return undefined;
+    this.entries.delete(fieldKey);
+    this.entries.set(fieldKey, entry);
+    return entry;
+  }
+
+  /** Non-mutating lookup used by theme factories and re-color paths. */
+  peek(fieldKey: string): PreparedGridSampler | undefined {
+    return this.entries.get(fieldKey);
+  }
+
+  has(fieldKey: string): boolean {
+    return this.entries.has(fieldKey);
+  }
+
+  findByGridCacheKey(cacheKey: string): { fieldKey: string; entry: PreparedGridSampler } | undefined {
+    for (const [fieldKey, entry] of this.entries) {
+      if (entry.grid.cacheKey === cacheKey) return { fieldKey, entry };
+    }
+    return undefined;
+  }
+
+  delete(fieldKey: string): boolean {
+    return this.entries.delete(fieldKey);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  keys(): string[] {
+    return [...this.entries.keys()];
+  }
+}
+
+/** Shared bounded grid LRU (at most 4 potential grids in memory). */
+export const electrostaticGridStore = new ElectrostaticGridStore(MAX_ELECTROSTATIC_GRIDS);
+
+export interface ElectrostaticRequestCacheInput {
+  structureFingerprint: string;
+  prepParams: Record<string, unknown>;
+  solverParameters: Record<string, unknown>;
+  solverVersion: string;
+}
+
+/** Key for user-parameter request cache: fingerprint + prep + solver params + solver version. */
+export function electrostaticRequestCacheKey(input: ElectrostaticRequestCacheInput): string {
+  return (
+    'esreq:' +
+    sha256Hex(
+      canonicalJson({
+        structureFingerprint: input.structureFingerprint,
+        prepParams: input.prepParams,
+        solverParameters: input.solverParameters,
+        solverVersion: input.solverVersion,
+      }),
+    )
+  );
+}
+
+interface RequestCacheRecord {
+  fieldKey: string;
+  gridCacheKey: string;
+}
+
+/** Bounded in-memory map from request key -> LRU grid fieldKey (stores no grid values). */
+export class ElectrostaticRequestCache {
+  private readonly map = new Map<string, RequestCacheRecord>();
+  readonly maxSize: number;
+
+  constructor(maxSize: number = MAX_ELECTROSTATIC_GRIDS) {
+    this.maxSize = Math.max(1, Math.floor(maxSize));
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  lookup(requestKey: string, grids: ElectrostaticGridStore): PreparedGridSampler | undefined {
+    const rec = this.map.get(requestKey);
+    if (!rec) return undefined;
+    const sampler = grids.peek(rec.fieldKey);
+    if (!sampler || sampler.grid.cacheKey !== rec.gridCacheKey) {
+      this.map.delete(requestKey);
+      return undefined;
+    }
+    this.map.delete(requestKey);
+    this.map.set(requestKey, rec);
+    return sampler;
+  }
+
+  put(requestKey: string, fieldKey: string, gridCacheKey: string): void {
+    if (this.map.has(requestKey)) this.map.delete(requestKey);
+    this.map.set(requestKey, { fieldKey, gridCacheKey });
+    while (this.map.size > this.maxSize) {
+      const oldest = this.map.keys().next().value;
+      if (oldest === undefined) break;
+      this.map.delete(oldest);
+    }
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+}
+
+export const electrostaticRequestCache = new ElectrostaticRequestCache(MAX_ELECTROSTATIC_GRIDS);
+
+export interface BoundingBox {
+  min: Vec3;
+  max: Vec3;
+}
+
+/** Node-extent bounding box of a grid in Angstrom. */
+export function gridBoundingBox(grid: ElectrostaticGridV1): BoundingBox {
+  const [ox, oy, oz] = grid.origin;
+  const [nx, ny, nz] = grid.dimensions;
+  const [sx, sy, sz] = grid.spacing;
+  return {
+    min: [ox, oy, oz],
+    max: [ox + (nx - 1) * sx, oy + (ny - 1) * sy, oz + (nz - 1) * sz],
+  };
+}
+
+export function atomsBoundingBox(atoms: readonly { x: number; y: number; z: number }[]): BoundingBox | null {
+  if (!atoms.length) return null;
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const a of atoms) {
+    if (a.x < min[0]) min[0] = a.x;
+    if (a.y < min[1]) min[1] = a.y;
+    if (a.z < min[2]) min[2] = a.z;
+    if (a.x > max[0]) max[0] = a.x;
+    if (a.y > max[1]) max[1] = a.y;
+    if (a.z > max[2]) max[2] = a.z;
+  }
+  return { min, max };
+}
+
+/** Fraction of the structure bounding-box volume covered by the grid box. */
+export function gridCoversBoxFraction(gridBox: BoundingBox, structureBox: BoundingBox | null): number {
+  if (!structureBox) return 0;
+  let volume = 1;
+  let overlap = 1;
+  for (let i = 0; i < 3; i++) {
+    const extent = Math.max(1e-6, structureBox.max[i] - structureBox.min[i]);
+    volume *= extent;
+    const lo = Math.max(gridBox.min[i], structureBox.min[i]);
+    const hi = Math.min(gridBox.max[i], structureBox.max[i]);
+    overlap *= Math.max(0, hi - lo);
+  }
+  return volume > 0 ? Math.min(1, overlap / volume) : 0;
+}

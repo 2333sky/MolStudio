@@ -134,6 +134,15 @@ import {
   type ProjectFile,
 } from '../persistence/project';
 import { deriveOutliner, deriveProjection, deriveView } from './derive';
+import { sha256Hex, type ElectrostaticGridV1 } from '../domain/electrostatics';
+import { toPdbText } from '../tmol/pdbText';
+import {
+  atomsBoundingBox,
+  electrostaticGridStore,
+  type BoundingBox,
+} from '../graphics/electrostatics/sampling';
+import { emitElectrostaticsSceneRecalled } from '../graphics/electrostatics/lifecycle';
+import type { PaletteId } from '../graphics/electrostatics/palette';
 import { DEFAULT_CLIPPING, clipCommandLine, clippingEquals, normalizeClipping } from '../domain/clipping';
 import {
   cloneCameraSnapshot,
@@ -3622,6 +3631,7 @@ export class StudioSession implements StudioApi {
         // Camera restore is best-effort.
       }
     }
+    emitElectrostaticsSceneRecalled();
   }
 
   private liveCameraSnapshot(): unknown {
@@ -3995,5 +4005,163 @@ export class StudioSession implements StudioApi {
     }
     this.toast = null;
     this.publish();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Electrostatic potential surface delegates (PR-E4b, append-only)
+
+  private electrostaticsSurfaceContext: {
+    fieldKey: string;
+    objectIds: string[];
+    autoShownObjectIds: string[];
+  } | null = null;
+
+  listElectrostaticsObjects(): Array<{
+    objectId: string;
+    name: string;
+    format: string;
+    revision: number;
+    atomCount: number;
+  }> {
+    return this.domain.objects.map((obj) => ({
+      objectId: obj.id,
+      name: obj.name,
+      format: obj.format,
+      revision: obj.revision,
+      atomCount: obj.atoms.length,
+    }));
+  }
+
+  /**
+   * Exact structure text & fingerprint sent to the electrostatics service.
+   * Uses the source text Mol* actually loaded (unmodified PDB bytes for PDB
+   * inputs, transformed text after Superpose), or a PDB serialization for mmCIF.
+   */
+  getElectrostaticsStructureForObject(objectId?: string | null): {
+    objectId: string;
+    name: string;
+    format: 'pdb' | 'mmcif';
+    revision: number;
+    atomCount: number;
+    fingerprint: string;
+    pdbText: string;
+    bounds: BoundingBox | null;
+  } {
+    const objects = this.domain.objects;
+    const obj = objectId
+      ? objects.find((o) => o.id === objectId)
+      : objects.find((o) => this.domain.objectVisible.get(o.id) !== false) ?? objects[0];
+    if (!obj) {
+      throw new Error('Load a protein structure before calculating electrostatic potential.');
+    }
+    const src = this.viewerSourceFor(obj);
+    let pdbText: string;
+    if (src.format === 'pdb' && !obj.superpose) {
+      pdbText = src.sourceText;
+    } else if (src.format === 'pdb' && obj.superpose) {
+      pdbText = src.sourceText;
+    } else {
+      pdbText = toPdbText(obj.atoms);
+    }
+    return {
+      objectId: obj.id,
+      name: obj.name,
+      format: 'pdb',
+      revision: obj.revision,
+      atomCount: obj.atoms.length,
+      fingerprint: `sha256:${sha256Hex(pdbText)}`,
+      pdbText,
+      bounds: atomsBoundingBox(obj.atoms),
+    };
+  }
+
+  /** Cheap current fingerprint + revision for staleness checks (does not mutate state). */
+  getElectrostaticsFingerprintForObject(objectId: string): string | null {
+    try {
+      return this.getElectrostaticsStructureForObject(objectId).fingerprint;
+    } catch {
+      return null;
+    }
+  }
+
+  async applyElectrostaticsSurfaceTheme(options: {
+    grid: ElectrostaticGridV1;
+    objectIds: string[];
+    paletteId: PaletteId;
+    rangeR: number;
+  }): Promise<{ objectIds: string[] }> {
+    const viewer = this.viewer;
+    if (!viewer || !viewer.applyElectrostaticsSurfaceTheme) {
+      throw new Error('3D viewer is not ready for electrostatic potential surface coloring.');
+    }
+    const rangeR = options.rangeR;
+    if (!Number.isFinite(rangeR) || rangeR <= 0) {
+      throw new Error('Electrostatic range R must be a positive finite number.');
+    }
+    const fieldKey = electrostaticGridStore.put(options.grid);
+    const proj = deriveProjection(this.domain);
+    const autoShownObjectIds: string[] = [];
+    for (const objectId of options.objectIds) {
+      const projObj = proj.objects.find((o) => o.objectId === objectId);
+      if (!projObj) continue;
+      const hasSurface = (projObj.masks.surface?.size ?? 0) > 0;
+      if (!hasSurface) {
+        await this.showRep({ kind: 'object', objectId }, 'surface');
+        autoShownObjectIds.push(objectId);
+      }
+    }
+    await this.requestViewerSync();
+    const res = await viewer.applyElectrostaticsSurfaceTheme({
+      grid: options.grid,
+      fieldKey,
+      paletteId: options.paletteId,
+      domain: [-Math.abs(rangeR), Math.abs(rangeR)],
+      objectIds: options.objectIds,
+      autoShownObjectIds,
+    });
+    this.electrostaticsSurfaceContext = {
+      fieldKey,
+      objectIds: [...res.objectIds],
+      autoShownObjectIds,
+    };
+    return res;
+  }
+
+  async recolorElectrostaticsSurfaceTheme(options: {
+    paletteId: PaletteId;
+    rangeR: number;
+  }): Promise<boolean> {
+    const viewer = this.viewer;
+    if (!viewer?.recolorElectrostaticsSurfaceTheme) return false;
+    const r = Math.abs(options.rangeR);
+    if (!Number.isFinite(r) || r <= 0) return false;
+    return viewer.recolorElectrostaticsSurfaceTheme({
+      paletteId: options.paletteId,
+      domain: [-r, r],
+    });
+  }
+
+  async clearElectrostaticsSurfaceTheme(options?: {
+    hideAutoShownSurface?: boolean;
+  }): Promise<void> {
+    const prev = this.electrostaticsSurfaceContext;
+    this.electrostaticsSurfaceContext = null;
+    await this.viewer?.clearElectrostaticsSurfaceTheme?.();
+    if (prev && options?.hideAutoShownSurface !== false) {
+      for (const objectId of prev.autoShownObjectIds) {
+        if (!this.domain.objects.some((o) => o.id === objectId)) continue;
+        try {
+          await this.hideRep({ kind: 'object', objectId }, 'surface');
+        } catch {
+          // Object may already be gone; surface cleanup is best-effort.
+        }
+      }
+      await this.requestViewerSync();
+    }
+  }
+
+  /** Whether a grid is still present in the bounded in-memory cache. */
+  hasCachedElectrostaticGrid(fieldKey: string): boolean {
+    return electrostaticGridStore.has(fieldKey);
   }
 }
