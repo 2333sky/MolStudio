@@ -1,24 +1,16 @@
 {
   "main": {
     "head": "bd0385d0a5d0e9a39f2ca540a77839345f401cf5",
-    "requested_head": "bd0385d0a5d0e9a39f2ca540a77839345f401cf5",
-    "requested_sha": "bd0385d0a5d0e9a39f2ca540a77839345f401cf5",
+    "requested_head": "1e07e5c8e46c597c7af01ae26885827e5f233e05",
+    "requested_sha": "1e07e5c8e46c597c7af01ae26885827e5f233e05",
     "run_id": 52391356895,
     "sha": "bd0385d0a5d0e9a39f2ca540a77839345f401cf5",
-    "status": "current"
-  },
-  "pr62": {
-    "head": "de99e8b3d97a2558ca4247660c67fec944c2715d",
-    "requested_head": "de99e8b3d97a2558ca4247660c67fec944c2715d",
-    "requested_sha": "8a2833d01d97eec312483fc6ce1dc64c8d2abf29",
-    "run_id": 52391670228,
-    "sha": "8a2833d01d97eec312483fc6ce1dc64c8d2abf29",
-    "status": "current"
+    "status": "last-good"
   },
   "pr63": {
     "head": null,
     "requested_head": "2471b69bbd6b45e9696d28e72a7a952cbd3e3d88",
-    "requested_sha": "0c250bb144bddc6a2b7bbb9105130dfdfa1110a4",
+    "requested_sha": null,
     "run_id": null,
     "sha": null,
     "status": "pending"
