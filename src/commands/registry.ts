@@ -56,6 +56,7 @@ import {
   saveHandler,
 } from './handlers/pymolOps';
 import { tmolCommandSpec } from './handlers/tmol';
+import { H_ADD_USAGE } from './helpers';
 
 function unsupportedHandler(name: string): CommandHandler {
   return () => {
@@ -360,12 +361,12 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'h_add',
-    usage: 'h_add [selection][, protonation=<rules>]',
-    summary: 'Add hydrogen atoms (pH 7 templates, metal-coordination heuristics, optional protonation=<rules> overrides; heuristic, not a pKa solver).',
+    usage: H_ADD_USAGE,
+    summary: 'Add hydrogen atoms (pH 7 templates, metal-coordination heuristics, optional protonation=<rules> and n_terminus=<policy>; heuristic, not a pKa solver).',
     compatibility: 'extension',
     phase: 'extension',
     details:
-      'Protonates the heavy atoms matched by the selection (default all) in whole objects: template protonation for the 20 standard amino acids (charged LYS/ARG/N-terminus, neutral ASP/GLU/C-terminus, HIS on NE2), metal-coordination-aware HIS tautomers (HID when NE2 coordinates, HIE when ND1 coordinates, ambiguous both-0 when both) and metal-bound CYS thiolate (0 H, expected -1 charge), two hydrogens per water, and valence rules for ligands. Optional protonation=<selector>:<state>[;<selector>:<state>...] overrides titratable residues (HIS HID/HIE/HIP; ASP, GLU protonated/deprotonated (ASH/GLH aliases); CYS thiol/thiolate (CYM); LYS protonated/neutral (LYN)). Overrides strip prior H on those residues, recompute H and write formal charges (mmCIF pdbx_formal_charge; PDB columns 79-80 text). Returns a structured protonationReport on the command outcome. This is a heuristic model, not a pKa solver or external titration guarantee.',
+      'Protonates the heavy atoms matched by the selection (default all) in whole objects: template protonation for the 20 standard amino acids (charged LYS/ARG/N-terminus, neutral ASP/GLU/C-terminus, HIS on NE2), metal-coordination-aware HIS tautomers (HID when NE2 coordinates, HIE when ND1 coordinates, ambiguous both-0 when both) and metal-bound CYS thiolate (0 H, expected -1 charge), two hydrogens per water, and valence rules for ligands. Optional protonation=<selector>:<state>[;<selector>:<state>...] overrides titratable residues (HIS HID/HIE/HIP; ASP, GLU protonated/deprotonated (ASH/GLH aliases); CYS thiol/thiolate (CYM); LYS protonated/neutral (LYN)). Overrides strip prior H on those residues, recompute H and write formal charges (mmCIF pdbx_formal_charge; PDB columns 79-80 text). Returns a structured protonationReport on the command outcome. Optional n_terminus=<auto|force-terminal|non-terminal> (default auto) controls N-terminal backbone N assignment: auto preserves legacy isTrueNTerminus placements and emits a warning plus nTerminusReport entry when a terminal assignment is ambiguous (first residue present in chain but label_seq_id/resSeq is not 1; sequence position 1 via mmCIF label_seq_id is treated as an unambiguous true N-terminus); force-terminal forces terminal amines at local peptide-free boundaries (warning when overriding chain-break protection); non-terminal forces amide N (1 H named H, PRO 0 H). n_terminus and protonation options may be combined in any order. This is a heuristic model, not a pKa solver or external titration guarantee.',
     handler: hAddHandler,
   },
   {
