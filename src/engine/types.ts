@@ -289,4 +289,6 @@ export interface ViewerPort {
 
   getCameraSnapshot(): unknown;
   setCameraSnapshot(snapshot: unknown): void;
+  getLiveCameraState?(): Record<string, unknown> | null;
+  setLiveCameraState?(patch: Record<string, unknown>): void;
 }
