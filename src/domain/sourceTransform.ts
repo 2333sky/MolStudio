@@ -334,13 +334,33 @@ function transformCifCoordinates(
  * Used by the object panel's "Remove hydrogens" action; the caller re-parses
  * the returned text through the normal load path.
  */
+export interface HydrogenStripOptions {
+  /**
+   * When given and non-empty, remove H/D rows only belonging to these residues
+   * (matched on chain/auth_asym_id, resSeq/auth_seq_id, insCode/pdbx_PDB_ins_code).
+   * Default (omitted or empty) removes all H/D — byte-identical to legacy behavior.
+   */
+  residues?: ReadonlyArray<{ chain: string; resSeq: number; insCode?: string }>;
+}
+
 export function stripHydrogensFromSource(
   format: 'pdb' | 'mmcif' | 'unknown',
   sourceText: string,
+  options?: HydrogenStripOptions,
 ): { text: string; removed: number } {
-  if (format === 'pdb') return stripPdbHydrogens(sourceText);
-  if (format === 'mmcif') return stripCifHydrogens(sourceText);
+  const targets = options?.residues?.length
+    ? new Set(options.residues.map((r) => `${r.chain}|${r.resSeq}|${(r.insCode || '').trim()}`))
+    : null;
+  if (format === 'pdb') return stripPdbHydrogens(sourceText, targets);
+  if (format === 'mmcif') return stripCifHydrogens(sourceText, targets);
   throw new Error('Hydrogen removal supports PDB and mmCIF structures only.');
+}
+
+function pdbLineResidueKey(line: string): string {
+  const chain = line.slice(21, 22).trim();
+  const resSeq = Number.parseInt(line.slice(22, 26).trim(), 10);
+  const ins = line.slice(26, 27).trim();
+  return `${chain}|${resSeq}|${ins}`;
 }
 
 function pdbAtomIsHydrogen(line: string): boolean {
@@ -353,14 +373,18 @@ function pdbAtomIsHydrogen(line: string): boolean {
   return /^H/.test(name) || /^\dH/.test(name) || name === 'D';
 }
 
-function stripPdbHydrogens(sourceText: string): { text: string; removed: number } {
+function stripPdbHydrogens(sourceText: string, targets: ReadonlySet<string> | null = null): { text: string; removed: number } {
   const lines = sourceText.split('\n');
   const kept: string[] = [];
   const removedSerials = new Set<string>();
   let removed = 0;
   for (const line of lines) {
     const record = line.slice(0, 6);
-    if ((record === 'ATOM  ' || record === 'HETATM') && pdbAtomIsHydrogen(line)) {
+    if (
+      (record === 'ATOM  ' || record === 'HETATM') &&
+      pdbAtomIsHydrogen(line) &&
+      (!targets || targets.has(pdbLineResidueKey(line)))
+    ) {
       removedSerials.add(line.slice(6, 11).trim());
       removed++;
       continue;
@@ -368,20 +392,38 @@ function stripPdbHydrogens(sourceText: string): { text: string; removed: number 
     kept.push(line);
   }
   if (removedSerials.size > 0) {
-    // Drop CONECT records that reference removed atoms so no dangling bond
-    // serials survive the rewrite.
-    for (let i = kept.length - 1; i >= 0; i--) {
-      if (kept[i].slice(0, 6) !== 'CONECT') continue;
-      const fields = kept[i].slice(6).match(/.{1,5}/g) ?? [];
-      if (fields.some((f) => removedSerials.has(f.trim()))) {
-        kept.splice(i, 1);
+    if (!targets) {
+      // Default full-strip path (legacy semantics unchanged): drop any CONECT
+      // referencing removed serials.
+      for (let i = kept.length - 1; i >= 0; i--) {
+        if (kept[i].slice(0, 6) !== 'CONECT') continue;
+        const fields = kept[i].slice(6).match(/.{1,5}/g) ?? [];
+        if (fields.some((f) => removedSerials.has(f.trim()))) {
+          kept.splice(i, 1);
+        }
+      }
+    } else {
+      // Targeted strip: drop only the removed H serials from CONECT records so
+      // heavy-atom–heavy-atom CONECT bonds on surviving atoms are not lost.
+      for (let i = kept.length - 1; i >= 0; i--) {
+        const line = kept[i];
+        if (line.slice(0, 6) !== 'CONECT') continue;
+        const fields = (line.slice(6).match(/.{1,5}/g) ?? []).map((f) => f.trim()).filter(Boolean);
+        if (fields.length === 0 || removedSerials.has(fields[0]!)) {
+          kept.splice(i, 1);
+          continue;
+        }
+        const filtered = fields.filter((f) => !removedSerials.has(f));
+        if (filtered.length === fields.length) continue;
+        if (filtered.length < 2) kept.splice(i, 1);
+        else kept[i] = 'CONECT' + filtered.map((f) => f.padStart(5)).join('');
       }
     }
   }
   return { text: kept.join('\n'), removed };
 }
 
-function stripCifHydrogens(sourceText: string): { text: string; removed: number } {
+function stripCifHydrogens(sourceText: string, targets: ReadonlySet<string> | null = null): { text: string; removed: number } {
   const tokens = tokenizeCif(sourceText);
   const edits: { start: number; end: number }[] = [];
   let removed = 0;
@@ -422,7 +464,31 @@ function stripCifHydrogens(sourceText: string): { text: string; removed: number 
       }
       i += headers.length;
       const symbol = cifTokenValue(row[cType]).trim().toUpperCase();
-      if (symbol === 'H' || symbol === 'D') {
+      let matchesTarget = true;
+      if (targets) {
+        const cAuthChain = lower.indexOf('_atom_site.auth_asym_id');
+        const cLabelChain = lower.indexOf('_atom_site.label_asym_id');
+        const cAuthSeq = lower.indexOf('_atom_site.auth_seq_id');
+        const cLabelSeq = lower.indexOf('_atom_site.label_seq_id');
+        const cIns = lower.indexOf('_atom_site.pdbx_PDB_ins_code');
+        const normIns = (v: string): string => {
+          const t = v.trim();
+          return t === '.' || t === '?' ? '' : t;
+        };
+        const chains = [cAuthChain, cLabelChain].filter((c) => c >= 0).map((c) => cifTokenValue(row[c]).trim());
+        const seqs = [cAuthSeq, cLabelSeq].filter((c) => c >= 0).map((c) => cifTokenValue(row[c]).trim());
+        const ins = cIns >= 0 ? normIns(cifTokenValue(row[cIns])) : '';
+        matchesTarget = false;
+        for (const key of targets) {
+          const [tc, tSeq, tIns] = key.split('|');
+          const seqMatch = seqs.includes(String(tSeq)) || seqs.some((s) => String(Number.parseInt(s, 10)) === tSeq);
+          if (chains.includes(tc ?? '') && seqMatch && ins === (tIns ?? '')) {
+            matchesTarget = true;
+            break;
+          }
+        }
+      }
+      if ((symbol === 'H' || symbol === 'D') && matchesTarget) {
         const end = i < tokens.length ? tokens[i].start : row[row.length - 1].end;
         edits.push({ start: row[0].start, end });
         removed++;
@@ -438,6 +504,165 @@ function stripCifHydrogens(sourceText: string): { text: string; removed: number 
   }
   text += sourceText.slice(cursor);
   return { text, removed };
+}
+
+/** One formal charge write for a heavy source atom. */
+export interface SourceFormalChargeUpdate {
+  /** Atom serial / `_atom_site.id` when known (> 0 preferred for exact matching). */
+  id?: number;
+  name: string;
+  chain: string;
+  resSeq: number;
+  insCode?: string;
+  altloc?: string;
+  /** Integer formal charge (e.g. +1, -1, 0). */
+  charge: number;
+}
+
+/**
+ * Write formal charges onto existing heavy-atom rows of a PDB (`[78:80]` `1+`/`1-`/
+ * ` 0` per PDB spec) or mmCIF (`_atom_site.pdbx_formal_charge` integer tokens)
+ * source without touching coordinates or any other columns. If an mmCIF loop
+ * lacks `pdbx_formal_charge`, the tag and default `'?'` values are added cleanly.
+ * `0` clears a previous formal charge so switching e.g. LYS -> LYN or HIP -> HIE
+ * does not leave stale charge tokens. Returns original `sourceText` reference
+ * when nothing changed.
+ */
+export function applyFormalChargesToSource(
+  format: 'pdb' | 'mmcif' | 'unknown',
+  sourceText: string,
+  updates: ReadonlyArray<SourceFormalChargeUpdate>,
+): { text: string; updated: number } {
+  if (updates.length === 0) return { text: sourceText, updated: 0 };
+  if (format === 'pdb') return applyPdbFormalCharges(sourceText, updates);
+  if (format === 'mmcif') return applyCifFormalCharges(sourceText, updates);
+  throw new Error('Formal charge write supports PDB and mmCIF structures only.');
+}
+
+function applyPdbFormalCharges(
+  sourceText: string,
+  updates: ReadonlyArray<SourceFormalChargeUpdate>,
+): { text: string; updated: number } {
+  const bySerial = new Map<number, SourceFormalChargeUpdate>();
+  for (const u of updates) if (u.id !== undefined && u.id > 0) bySerial.set(u.id, u);
+  const formatCharge = (q: number): string =>
+    (q === 0 ? '0' : q > 0 ? `${q}+` : `${-q}-`).padStart(2).slice(-2);
+  let updated = 0;
+  const lines = sourceText.split('\n').map((line) => {
+    const record = line.slice(0, 6);
+    if (record !== 'ATOM  ' && record !== 'HETATM') return line;
+    if (pdbAtomIsHydrogen(line)) return line;
+    const serial = Number.parseInt(line.slice(6, 11).trim(), 10);
+    const u = bySerial.get(serial);
+    if (!u) return line;
+    const token = formatCharge(u.charge);
+    const padded = line.length < 80 ? line.padEnd(80) : line;
+    if (padded.slice(78, 80) === token) return line;
+    updated++;
+    return `${padded.slice(0, 78)}${token}${padded.slice(80)}`;
+  });
+  return updated > 0 ? { text: lines.join('\n'), updated } : { text: sourceText, updated: 0 };
+}
+
+function applyCifFormalCharges(
+  sourceText: string,
+  updates: ReadonlyArray<SourceFormalChargeUpdate>,
+): { text: string; updated: number } {
+  const tokens = tokenizeCif(sourceText);
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (isQuotedOrText(token) || token.raw.toLowerCase() !== 'loop_') {
+      i++;
+      continue;
+    }
+    i++;
+    const tagTokens: CifToken[] = [];
+    while (i < tokens.length && isTag(tokens[i])) {
+      tagTokens.push(tokens[i]!);
+      i++;
+    }
+    if (tagTokens.length === 0) throw new Error('mmCIF loop_ without column tags; cannot write formal charges safely.');
+    const headers = tagTokens.map((t) => t.raw);
+    const lower = headers.map((h) => h.toLowerCase());
+    const valueEnd = (): boolean => i >= tokens.length || isReservedWord(tokens[i]) || isTag(tokens[i]);
+    if (!lower.some((h) => h.startsWith('_atom_site.'))) {
+      while (!valueEnd()) i++;
+      continue;
+    }
+    const col = (name: string): number => lower.indexOf(name);
+    const cId = col('_atom_site.id');
+    const cType = col('_atom_site.type_symbol');
+    const cAuthName = col('_atom_site.auth_atom_id');
+    const cLabelName = col('_atom_site.label_atom_id');
+    const cAuthSeq = col('_atom_site.auth_seq_id');
+    const cLabelSeq = col('_atom_site.label_seq_id');
+    const cAuthChain = col('_atom_site.auth_asym_id');
+    const cLabelChain = col('_atom_site.label_asym_id');
+    const cIns = col('_atom_site.pdbx_PDB_ins_code');
+    const cCharge = col('_atom_site.pdbx_formal_charge');
+    const cell = (row: CifToken[], index: number): string => (index >= 0 ? cifTokenValue(row[index]).trim() : '');
+    const normIns = (v: string): string => (v === '.' || v === '?' ? '' : v);
+
+    const rows: CifToken[][] = [];
+    while (!valueEnd()) {
+      if (i + headers.length > tokens.length) throw new Error('mmCIF atom_site loop ends mid-row.');
+      const row = tokens.slice(i, i + headers.length);
+      i += headers.length;
+      rows.push(row);
+    }
+
+    const findUpdate = (row: CifToken[]): SourceFormalChargeUpdate | undefined => {
+      const symbol = cell(row, cType).toUpperCase();
+      if (symbol === 'H' || symbol === 'D') return undefined;
+      const fieldsMatch = (u: SourceFormalChargeUpdate): boolean => {
+        const names = [cell(row, cAuthName), cell(row, cLabelName)];
+        if (!names.includes(u.name)) return false;
+        const seqs = [cell(row, cAuthSeq), cell(row, cLabelSeq)];
+        if (!seqs.some((s) => s === String(u.resSeq) || Number.parseInt(s, 10) === u.resSeq)) return false;
+        const chains = [cell(row, cAuthChain), cell(row, cLabelChain)];
+        if (!chains.includes(u.chain)) return false;
+        return normIns(cell(row, cIns)) === (u.insCode || '').trim();
+      };
+      if (cId >= 0) {
+        const rowId = Number.parseInt(cell(row, cId), 10);
+        const byId = updates.find((u) => u.id !== undefined && u.id > 0 && u.id === rowId && fieldsMatch(u));
+        if (byId) return byId;
+      }
+      return updates.find(fieldsMatch);
+    };
+
+    let updated = 0;
+    const edits: { pos: number; start?: number; end?: number; text: string }[] = [];
+    const lastTag = tagTokens[tagTokens.length - 1]!;
+    for (const row of rows) {
+      const u = findUpdate(row);
+      if (cCharge >= 0) {
+        if (!u) continue;
+        const desired = String(u.charge);
+        if (cell(row, cCharge) === desired) continue;
+        edits.push({ pos: row[cCharge]!.start, start: row[cCharge]!.start, end: row[cCharge]!.end, text: desired });
+        updated++;
+      } else {
+        // Missing column: insert desired charge for target rows, '?' default for all others.
+        const value = u ? String(u.charge) : '?';
+        if (u) updated++;
+        edits.push({ pos: row[row.length - 1]!.end, text: ` ${value}` });
+      }
+    }
+    if (cCharge < 0 && updated > 0) {
+      edits.push({ pos: lastTag.end, text: '\n_atom_site.pdbx_formal_charge' });
+    }
+    edits.sort((a, b) => b.pos - a.pos);
+    let text = sourceText;
+    for (const e of edits) {
+      const start = e.start ?? e.pos;
+      const end = e.end ?? e.pos;
+      text = `${text.slice(0, start)}${e.text}${text.slice(end)}`;
+    }
+    return { text, updated };
+  }
+  throw new Error('No _atom_site loop found in mmCIF source.');
 }
 
 export function coordVecsMatch(a: Vec3, b: Vec3, tolerance = 0.0005): boolean {

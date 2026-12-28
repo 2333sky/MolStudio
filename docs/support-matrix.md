@@ -49,7 +49,7 @@
 | `pocket` | extension | extension | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | MolStudio 配体邻域扩展（5 Å heavy-atom/byres）；`scope=reference-objects`（默认）只在参考对象内搜索，`scope=all-objects`（或裸 `all_objects`）回到全部对象并提示共享坐标系；每行记录距离两端的原子（最近参考原子 + 最近环境原子） |
 | `interactions` | extension | extension | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | MolStudio 相互作用扩展：`engine=native` 用 Mol* 原生 NCI 引擎（需视口），`engine=geometric` 用 heavy-atom 几何筛选（无氢原子时警告）；结果标注实际引擎；几何筛选每类都标为 candidate，默认不跨对象配对，`scope=all_objects` 需同时 `engine=geometric` |
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
-| `h_add` | extension | extension | `h_add [selection]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 价键规则）；PyMOL `h_add` 的近似实现，非同一质子化引擎 |
+| `h_add` | extension | extension | `h_add [selection][, protonation=<rules>]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 金属配位启发式 + 可选质子化态覆盖 + 价键规则）；启发式而非 pKa 求解器，非 PyMOL 同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
 | `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / gradients / repack / minimize / relax / mutate / batch / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color / jobs / compare，连接 MolStudio 原生 `services/tmol` 服务，协议 `molstudio.compute/1`）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
 | `set` | p1 | approximate | `set <setting>, <value>[, <selection>]` | 全局白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；原子级 `<rep>_color`（`cartoon_color` / `stick_color` / `sphere_color` / `surface_color` / `line_color` / `ribbon_color` / `label_color` / `dot_color` / `mesh_color`）可带选区，`-1` 表示跟随原子颜色 |
@@ -166,7 +166,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `pocket` | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 重原子邻域几何；默认参考对象内，`all_objects` 回到全部对象；每行记录距离两端原子；详见 `docs/verification.md` |
 | `interactions` | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 两种引擎（`native` / `geometric`）分别标注；几何筛选每类标为 candidate、无氢时警告、默认不跨对象；原生记录请求 cutoff 与各 provider 阈值，空数组是零命中结果 |
 | `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white` |
-| `h_add` | `h_add [selection]` | extension | 单元测试（模板计数/几何/命名、PDB/mmCIF 源追加、undo、noop、选区过滤） | 20 种标准氨基酸 pH 7 模板（LYS/ARG/N 端带正电，ASP/GLU/C 端中性，HIS 质子化在 NE2），水 2 个氢；其余 C/N/O/S 按键长估键级的价键规则，金属跳过；新原子追加进源文本并经正常加载路径重建，表示/颜色/选择保留；已饱和时 noop |
+| `h_add` | `h_add [selection][, protonation=<rules>]` | extension | 单元测试（模板计数/几何/命名、金属配位 HIS/CYS、HID/HIE/HIP 与 ASP/GLU/CYS/LYS 覆盖、形式电荷写回、report、PDB/mmCIF 源追加、undo、noop、选区过滤） | 默认 20 种标准氨基酸 pH 7 启发式模板 + 金属配位感知（His 避开配位 N 选 HID/HIE，Cys 配位默认 thiolate 0 H）+ 水 2 H + 配体价键规则；`protonation=<selector>:<state>[;...]` 覆盖可滴定残基并重建这些残基的 H 与形式电荷；结果带 `protonationReport`；无覆盖的默认追加路径已饱和时 noop |
 | `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |
 | `set` | `set orthoscopic, on 或 off` | approximate | 单元测试 | 映射到 Mol* 透视/正交相机模式；不是 PyMOL `orthoscopic` 数值等价 |
 | `set` | `set bg_rgb, [r, g, b]` | approximate | 单元测试 | 每分量 0..1，转 hex 写入浅色主题背景；不改变主题明暗 |
@@ -189,6 +189,33 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `tmol` | `tmol <verb> [object, key=value ...]`（verb：score / gradients / repack / minimize / relax / mutate / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color） | extension | 单元测试（注入 fake fetch，无网络）+ 原生服务回归（`services/tmol`，含固定参考结果） | 需要 MolStudio 原生服务（`services/tmol`）；后端声明的协议不是 `molstudio.compute/1` 时显式拒绝提交；未配置后端时每个动词显式报「no backend configured」且不改动场景；编辑类结果仅在服务端判定 `writeback.safe` 且产物 SHA-256 校验通过后才替换显示结构；PDB 与 mmCIF 原样发送（保留 auth/label 与插入码）；上限 10,000 原子、1,024 残基、单模型 ASU；携带 Superpose 拟合的对象拒绝任务 |
 | 未知命令 | 任意 | unsupported | parser/命令测试 | 报 `Unknown command`，不提交状态、不写 Script |
 | 参数数量/类型错误 | 任意命令的非法参数 | unsupported（错误路径） | 单元测试 | 显式 `Usage:` / 类型错误信息，不静默修正 |
+
+### `h_add` 质子化 / 互变异构微观态模型（#27，#24）
+
+**科学边界（必读）**：默认 pH 7 侧链模板与金属配位启发式都是**化学启发式（chemical heuristic），不是 pKa 求解器**，也不求解局部静电、氢键网络、溶剂化或氧化还原平衡，**不保证给出蛋白环境中真实/生物学上占主导的微观态**。外部 pKa/质子化工具给出的建议同样作为带溯源信息的模型假设记录，而不是 ground truth。
+
+- **三层解耦**（`src/tools/protonation.ts` + `src/tools/hydrogens.ts`）：
+  1. 配位感知 `perceiveCoordination(atoms, bonds)`：识别显式 `kind: 'metal-coordination'` 键（任意距离，`source: 'typed-bond'`）与几何证据（N/O/S 供体距金属 1.5–3.0 Å，`source: 'geometry-heuristic'`）；配位键在共价键/价态计算中被排除（`entry.kind === 'metal-coordination'` 或金属元素邻居不计入共价重原子邻居）。
+  2. 微观态判定 `assignProtonationStates(atoms, bonds, options?)`：纯函数，输出 `ProtonationDecision[]`（`stateId`、`perAtomTargets`（目标总 H 数）、`perAtomValences`、`perAtomFormalCharges`、`formalCharge` 净形式电荷期望、`source`、`assumptions`、`warnings`、可选 `ambiguous` / `unsupportedReason`）。优先级：`user-override` > `external-provider` > `coordination-heuristic`（`coordinationPolicy: 'auto'` 默认）> `default-template`。
+  3. 3D 放置 `computeHydrogens(..., { protonation })`：只消费 Layer 2 的 `perAtomTargets` 与几何模板放置 H（O–H 约 0.97 Å、N–H 约 1.01 Å），不自行重新决定互变异构。纯 `computeHydrogens` 保持 append-only（不删除已有 H）；命令层 `h_add` 在用户覆盖残基上先定点剥离旧 H/D、写回形式电荷、再追加新 H。
+- **默认配位启发式（`coordinationPolicy: 'auto'`，可用 `coordination=off` 关闭）**：
+  - HIS 仅 NE2 配位金属 → `HID`（ND1 加 `HD1`、NE2 为 0 H）；仅 ND1 配位 → `HIE`（NE2 加 `HE2`、ND1 为 0 H）；ND1 与 NE2 同时配位 → 保守双 0 H，标记 `ambiguous: true` 与 `unsupportedReason` 并发出 warning。
+  - CYS 的 SG 配位金属 → 默认按 `thiolate`（0 H）处理并给出 thiolate 假设 warning；期望 SG 形式电荷 -1 记录在 `protonationReport`，同时明确提示中性 Cys–SH 金属配体也存在，可用 `thiol` 覆盖。
+  - 非配位 His/Cys 保持默认模板（HIE / thiol），金属本身不加 H，水分子保持 104.5° / 0.97 Å 并避开附近金属。
+- **命令语法**：`h_add [selection][, protonation=<rules>]`（另支持可选 `coordination=off`）。
+  - `<rules>` 为分号分隔的 `<selector>:<state>`（例：`h_add chain A, protonation=chain A and resi 94:HID; resi 96:HIE`）。`<selector>` 支持选择表达式、`chain|resi` 键或纯残基号；简写 `protonation=HIE` 作用于选区内所有匹配残基。
+  - 支持残基与状态名（`stateId` 与别名）：
+    - HIS：`HID` / `HIE` / `HIP`（净电荷分别为 0 / 0 / +1；HIP 的 +1 按 CCD 约定记在 NE2）。
+    - ASP：`protonated`（别名 `ASH`，OD2 1 个 `HD2`、OD1 0 H，净 0）/ `deprotonated`（`ASP`/`ASP-`，0 H，参考 O 上净 -1）。
+    - GLU：`protonated`（别名 `GLH`，OE2 1 个 `HE2`，净 0）/ `deprotonated`（`GLU`/`GLU-`，净 -1）。
+    - CYS：`thiol`（`CYS`/`SH`，SG 1 个 `HG`，净 0）/ `thiolate`（`CYM`/`S-`，SG 0 H，SG -1）。
+    - LYS：`protonated`（`LYS`，NZ 3 H，净 +1）/ `neutral`（别名 `LYN`，NZ 2 H `HZ2`/`HZ3`，净 0）。
+  - 未知状态名（如 `XYZ_BAD`）或不匹配残基类型的状态直接报错（`status: 'error'`），不静默忽略；0 匹配、落在选区外、多规则命中同一残基的覆盖均在 `warnings` 中说明（多规则按后写优先）。
+- **形式电荷与结果报告**：
+  - 每次 `h_add` 的 outcome（`CommandOutcomeView.protonationReport`）携带 JSON 可序列化的 `ProtonationDecision[]`；无覆盖的默认运行只在报告中记录形式电荷期望，不改动源文件电荷列，保证二次默认 `h_add` 幂等。
+  - 带用户覆盖（`user-override`）的残基会把 `perAtomFormalCharges`（包括用于清除旧电荷的 `0`）写回源文本：mmCIF 写 `_atom_site.pdbx_formal_charge`（整数 token `'1'`/`'-1'`/`'0'`，缺列时自动插入 tag 和 `'?'` 默认值，Mol* 可正确读回），PDB 按规范写第 78–80 列（`[78:80]`，`1+`/`1-`/` 0`；注意 Mol* 的 PDB 解析器忽略该列，故 PDB 断言应检查源文本列，mmCIF 可检查解析后的属性）。这些变更正常进入 undo/redo 与 `markChanged`。
+- **外部 pKa / 质子化工具扩展点**（不内置外部二进制依赖）：实现 `ExternalProtonationProvider`（`name` + `assign(input)`，支持异步），先 `await suggestProtonationWithProvider(provider, atoms)` 得到 `ExternalProtonationSuggestion[]` 再传给 `ProtonationOptions.externalSuggestions`（或同步 `externalProvider`）。不支持的外部状态会回退默认模板并在 `unsupportedReason` / `warnings` 中记录。
+- **后续 #36（N 端质子化策略）扩展接缝**：通过 `ProtonationOptions`（`ComputeHydrogensOptions.protonation`）传入策略选项、`warnings` 收集告警、`ProtonationDecision.metadata`（仅 string/number/boolean）记录策略元数据；本次未实现 N 端策略本身。
 
 ## P2 明确不做：`super` / `cealign`
 

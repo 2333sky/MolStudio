@@ -994,6 +994,7 @@ export class StudioSession implements StudioApi {
         compatibility: spec.compatibility,
         message: result.message,
         warnings: result.warnings ? [...result.warnings] : [],
+        ...(result.protonationReport ? { protonationReport: result.protonationReport } : {}),
         ...(item.lineNumber !== undefined ? { line: item.lineNumber } : {}),
         ...(item.column !== undefined ? { column: item.column } : {}),
       };
