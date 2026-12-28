@@ -4,11 +4,12 @@ import type { CommandContext, CommandHandler, CommandRunResult } from '../contex
 import { argText } from '../helpers';
 
 export function detectFormat(text: string, hint?: string): 'pdb' | 'mmcif' {
+  const head = text.slice(0, 4000);
+  if (/^\s*data_/m.test(head) || /_atom_site\./.test(head)) return 'mmcif';
+  if (/^(?:ATOM  |HETATM|HEADER|TITLE |REMARK|MODEL )/m.test(head)) return 'pdb';
   const h = (hint ?? '').toLowerCase();
   if (/\.(cif|mmcif)$/.test(h)) return 'mmcif';
   if (/\.(pdb|ent)$/.test(h)) return 'pdb';
-  const head = text.slice(0, 4000);
-  if (/^\s*data_/m.test(head) || /_atom_site\./.test(head)) return 'mmcif';
   return 'pdb';
 }
 
@@ -20,18 +21,38 @@ function describeLoaded(object: {
   return `${name}: ${object.atoms.length} atoms in ${object.residueCount} residues (${object.chains.length} chain${object.chains.length === 1 ? '' : 's'}).`;
 }
 
-async function fetchText(url: string): Promise<{ text: string; contentType: string }> {
+const FETCH_TIMEOUT_MS = 30_000;
+const FETCH_MAX_BYTES = 50 * 1024 * 1024; // 50 MB guard against runaway downloads
+
+async function fetchText(url: string, signal?: AbortSignal): Promise<{ text: string; contentType: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
   let response: Response;
   try {
-    response = await fetch(url, { redirect: 'follow' });
+    response = await fetch(url, { redirect: 'follow', signal: controller.signal });
   } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) {
+      throw new Error(`Network request to ${url} timed out after ${FETCH_TIMEOUT_MS / 1000}s.`);
+    }
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Network request to ${url} failed: ${reason}`);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
   }
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url} (HTTP ${response.status} ${response.statusText || 'error'}).`);
   }
+  const contentLength = Number(response.headers.get('content-length') ?? '0');
+  if (Number.isFinite(contentLength) && contentLength > FETCH_MAX_BYTES) {
+    throw new Error(`Downloaded file from ${url} exceeds the 50 MB size limit.`);
+  }
   const text = await response.text();
+  if (text.length > FETCH_MAX_BYTES) {
+    throw new Error(`Downloaded file from ${url} exceeds the 50 MB size limit.`);
+  }
   if (!text.trim()) throw new Error(`Downloaded file from ${url} is empty.`);
   return { text, contentType: response.headers.get('content-type') ?? '' };
 }
@@ -81,27 +102,61 @@ export function applyDefaultCartoon(state: DomainState, object: DomainObject): n
   return added;
 }
 
+function parseFetchType(args: Parameters<CommandHandler>[1]): 'cif' | 'pdb' | undefined {
+  for (let i = 1; i < args.length; i++) {
+    const token = argText(args[i]).trim();
+    const match = /^type\s*=\s*(cif|mmcif|pdb)$/i.exec(token);
+    if (match) return match[1]!.toLowerCase() === 'pdb' ? 'pdb' : 'cif';
+    if (/^(cif|mmcif|pdb)$/i.test(token)) return token.toLowerCase() === 'pdb' ? 'pdb' : 'cif';
+    throw new Error(`fetch: unsupported option '${token}' (expected type=cif or type=pdb).`);
+  }
+  return undefined;
+}
+
 export const fetchHandler: CommandHandler = async (ctx, args) => {
-  if (args.length !== 1) throw new Error('Usage: fetch <pdbId|url>');
+  if (args.length < 1 || args.length > 2) throw new Error('Usage: fetch <pdbId|AF-uniprot|url>[, type=cif|pdb]');
   const raw = argText(args[0]);
-  if (!raw) throw new Error('Usage: fetch <pdbId|url>');
+  if (!raw) throw new Error('Usage: fetch <pdbId|AF-uniprot|url>[, type=cif|pdb]');
+  const requestedType = parseFetchType(args);
   let url: string;
+  let fallbackUrl: string | undefined;
   let name: string;
   if (/^https?:\/\//i.test(raw)) {
     url = raw;
     name = sourceNameFromUrl(raw);
+  } else if (/^AF-[A-Za-z0-9]+$/i.test(raw)) {
+    const id = raw.toUpperCase();
+    const ext = requestedType === 'pdb' ? 'pdb' : 'cif';
+    name = id.toLowerCase();
+    url = `https://alphafold.ebi.ac.uk/files/${id}-F1-model_v4.${ext}`;
   } else {
     if (!/^[A-Za-z0-9]{4}$/.test(raw)) {
       throw new Error(
-        `fetch: '${raw}' is neither a 4-character PDB ID nor an http(s) URL.`,
+        `fetch: '${raw}' is neither a 4-character PDB ID, an AlphaFold ID (AF-...), nor an http(s) URL.`,
       );
     }
     name = raw.toLowerCase();
-    url = `https://files.rcsb.org/download/${raw.toUpperCase()}.pdb`;
+    const upper = raw.toUpperCase();
+    if (requestedType === 'pdb') {
+      url = `https://files.rcsb.org/download/${upper}.pdb`;
+    } else {
+      // Default to mmCIF so large structures (>99,999 atoms / >62 chains) succeed;
+      // fall back to PDB only when no explicit type=cif was requested.
+      url = `https://files.rcsb.org/download/${upper}.cif`;
+      if (!requestedType) fallbackUrl = `https://files.rcsb.org/download/${upper}.pdb`;
+    }
   }
-  const { text, contentType } = await fetchText(url);
+  let fetched: { text: string; contentType: string };
+  try {
+    fetched = await fetchText(url);
+  } catch (err) {
+    if (!fallbackUrl) throw err;
+    url = fallbackUrl;
+    fetched = await fetchText(url);
+  }
+  const { text, contentType } = fetched;
   const format = detectFormat(text, url);
-  if (format === 'pdb' && contentType.includes('text/html')) {
+  if (contentType.includes('text/html') && !/^\s*data_/m.test(text.slice(0, 4000))) {
     throw new Error(`fetch: ${url} returned an HTML page, not a structure file.`);
   }
   const state = ctx.state;

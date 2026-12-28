@@ -58,6 +58,7 @@
   background: var(--ms-bg-1);
   color: var(--ms-text-1);
   font-weight: var(--ms-fw-medium);
+  box-shadow: 0 0 0 1px var(--ms-border-2), var(--ms-shadow-sm);
 }
 
 .ms-results__header {
@@ -102,14 +103,41 @@
   padding: 0 var(--ms-space-1);
 }
 
-.ms-results__actions-divider {
-  width: 1px;
-  height: var(--ms-icon);
-  margin: 0 var(--ms-space-1);
-  background: var(--ms-border-2);
+.ms-results__overlay-tools {
+  display: inline-flex;
+  order: 1;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+
+/* Deterministic toolbar: overlay icons + delete on row 1, the four export/display
+ * actions together on row 2 at default panel widths; buttons never shrink their
+ * labels, wrapping whole buttons only if the user narrows the panel right down.
+ * `order` also keeps Delete last in keyboard tab order. */
+.ms-results__export-tools {
+  display: flex;
+  order: 3;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ms-space-1);
+  padding-top: var(--ms-space-1);
+  border-top: 1px solid var(--ms-border-1);
+}
+
+.ms-results .ms-results__export-tools .ms-btn {
+  flex: none;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.ms-results .ms-results__export-tools .ms-btn svg {
+  flex: none;
 }
 
 .ms-results__delete {
+  order: 2;
   margin-left: auto;
 }
 
@@ -120,14 +148,13 @@
   }
 }
 
-/* Stale notice: warning tint plus the 2px ruler tick on the leading edge. */
 .ms-results__banner {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--ms-space-2);
   margin: 0;
-  padding: var(--ms-space-1) var(--ms-space-2);
-  border-left: var(--ms-tick) solid var(--ms-warning);
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--ms-warning) 22%, transparent);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg-warning-soft);
   color: var(--ms-warning-strong);
@@ -137,31 +164,26 @@
 
 .ms-results__banner svg {
   flex: none;
+  margin-top: 1px;
 }
 
+/* Methodological notes (cutoffs, angle method, per-object scope) read as quiet
+ * footnotes, not repeated amber alerts; the stale banner above keeps the warning
+ * treatment because it asks the user to re-run. */
 .ms-results__warnings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-1);
   margin: 0;
-  padding: var(--ms-space-1) var(--ms-space-2);
-  border-left: var(--ms-tick) solid var(--ms-warning);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-warning-soft);
-  color: var(--ms-warning-strong);
-  font-size: var(--ms-fs-xs);
-  line-height: var(--ms-lh-snug);
-  list-style: none;
+  padding: 2px var(--ms-space-2) 2px 20px;
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  line-height: 1.45;
+  list-style: disc;
 }
 
-.ms-results__warnings li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--ms-space-1);
+.ms-results__warnings li::marker {
+  color: var(--ms-text-4);
 }
 
-.ms-results__warnings svg {
-  flex: none;
+.ms-results__warnings li + li {
   margin-top: 2px;
 }
 
@@ -207,9 +229,13 @@
   }
 }
 
+/* Size columns to content and scroll inside the frame: atom-pair strings never
+ * crush neighbouring columns, and the action column stays pinned right. */
 .ms-results__table {
-  width: 100%;
-  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--ms-fs-2xs);
 }
 
@@ -217,24 +243,25 @@
 .ms-results__table th {
   position: sticky;
   top: 0;
-  z-index: var(--ms-z-base);
-  padding: var(--ms-space-1) var(--ms-space-2);
+  z-index: calc(var(--ms-z-base) + 1);
+  padding: 5px 7px;
   border-bottom: 1px solid var(--ms-border-1);
   background: var(--ms-bg-1);
   color: var(--ms-text-3);
-  font-size: var(--ms-fs-xs);
+  font-size: var(--ms-fs-2xs);
   font-weight: var(--ms-fw-medium);
   text-align: left;
   white-space: nowrap;
 }
 
 .ms-results__table td {
-  padding: var(--ms-space-1) var(--ms-space-2);
+  padding: 3px 7px;
   border-bottom: 1px solid var(--ms-border-1);
   color: var(--ms-text-1);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
   font-variant-numeric: tabular-nums;
+  line-height: 1.4;
   vertical-align: middle;
   white-space: nowrap;
 }
@@ -251,8 +278,18 @@
 
 .ms-results__table th.is-actions,
 .ms-results__table td.is-actions {
+  position: sticky;
+  right: 0;
   width: 1%;
+  padding-right: 4px;
+  padding-left: 4px;
+  background: var(--ms-bg-1);
+  box-shadow: -1px 0 0 var(--ms-border-1);
   text-align: right;
+}
+
+.ms-results__table th.is-actions {
+  z-index: calc(var(--ms-z-base) + 2);
 }
 
 /* Interaction type cell: Mol*'s own type color as a chip in front of the
@@ -277,23 +314,32 @@
   transition: background var(--ms-dur-fast) var(--ms-ease);
 }
 
-.ms-results__row:focus {
+.ms-results__row:focus,
+.ms-results__row:focus td.is-actions {
   background: var(--ms-bg-hover);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ms-results__row:hover {
+  .ms-results__row:hover,
+  .ms-results__row:hover td.is-actions {
     background: var(--ms-bg-hover);
   }
 }
 
-.ms-results__row:focus-visible {
-  outline: 1px solid var(--ms-accent);
-  outline-offset: -1px;
+.ms-results__row:focus-visible,
+.ms-results__row:focus-visible td.is-actions {
+  background: var(--ms-bg-accent-soft);
 }
 
 .ms-results__row-actions {
   display: inline-flex;
-  gap: 2px;
+  gap: 0;
   justify-content: flex-end;
+}
+
+.ms-results .ms-results__row-actions .ms-icon-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 0;
+  min-height: 0;
 }

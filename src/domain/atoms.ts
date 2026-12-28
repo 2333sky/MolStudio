@@ -39,6 +39,8 @@ export interface AtomRecord {
   occupancy: number;
   /** Segment identifier (SEGID column for PDB, `label_asym_id` for mmCIF). */
   segi: string;
+  /** Original mmCIF `label_asym_id` from Mol* when available (distinct from `chain` = `auth_asym_id`). */
+  labelAsymId?: string;
   /** Secondary structure code; `''` when unassigned. */
   ss: SecondaryStructureCode;
 }
@@ -62,6 +64,7 @@ export interface RawAtom {
   bfactor?: number;
   occupancy?: number;
   segi?: string;
+  labelAsymId?: string;
   ss?: string;
 }
 
@@ -191,6 +194,7 @@ export function finalizeAtoms(
       segi: a.segi ?? '',
       ss: normalizeSecondaryStructure(a.ss),
     };
+    if (a.labelAsymId) atom.labelAsymId = a.labelAsymId;
     atoms.push(atom);
     byKey.set(key, atom);
     if (!chainSet.has(chain)) {

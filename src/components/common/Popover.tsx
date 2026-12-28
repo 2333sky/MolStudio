@@ -301,10 +301,14 @@ export function Popover({
     ) {
       const tag = (event.target as HTMLElement).tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((event.target as HTMLElement).closest('.ms-cmenu')) return;
       const items = Array.from(
         content.querySelectorAll<HTMLElement>(
           '[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])',
         ),
+      ).filter(
+        (item) =>
+          item.closest('.ms-popover') === content && item.closest('.ms-cmenu') === null,
       );
       if (items.length === 0) return;
       event.preventDefault();

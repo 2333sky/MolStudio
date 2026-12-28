@@ -1,90 +1,75 @@
-/* Toast stack: engine toast + UI transport notice. Sits above the PyMOL> bar.
- *
- * Sonner stacking constants: at most three cards on screen, a 14px step
- * between them, and every card behind the front one scales by 1 + n·0.05 and
- * lifts by one step so it peeks over the card in front. Motion is a transition
- * (interruptible, retargetable), never a keyframe; a dismissed card fades out
- * before it unmounts. A card is one hairline on white, with a 2px tone tick. */
+/* Toast stack: engine toast + UI transport notice. Sits at the bottom-left of
+ * the viewport above the PyMOL> bar, clear of the rail and the right outliner. */
 
 .ms-toasts {
   position: fixed;
-  right: var(--ms-space-4);
+  left: calc(var(--ms-rail-w) + var(--ms-space-6));
   bottom: calc(var(--ms-command-h) + var(--ms-space-4));
   z-index: var(--ms-z-toast);
-  display: grid;
-  justify-items: end;
-  align-items: end;
-  max-width: min(380px, calc(100vw - var(--ms-space-8)));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ms-space-2);
+  width: min(360px, calc(100vw - var(--ms-rail-w) - var(--ms-space-8)));
   pointer-events: none;
-  --ms-toast-gap: 14px;
-  --ms-toast-scale: 0.05;
 }
 
+/* Clean vertical stack: every live card is fully readable — never covered by
+ * the next card. Motion is a transition (interruptible, retargetable); a
+ * dismissed card fades out before it unmounts. */
 .ms-toast {
-  --ms-toast-index: 0;
-  --ms-toast-rise: 0px;
   position: relative;
-  grid-area: 1 / 1;
   display: flex;
   align-items: flex-start;
+  flex: none;
   gap: var(--ms-space-2);
+  width: 100%;
   max-width: 100%;
   padding: var(--ms-space-2) var(--ms-space-2) var(--ms-space-2) var(--ms-space-3);
-  border: 1px solid var(--ms-border-2);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg-1);
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-surface-float);
+  box-shadow: var(--ms-shadow-pop);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   line-height: var(--ms-lh-snug);
   pointer-events: auto;
-  transform-origin: bottom right;
-  transform: translateY(
-      calc(var(--ms-toast-index) * var(--ms-toast-gap) * -1 + var(--ms-toast-rise))
-    )
-    scale(calc(1 + var(--ms-toast-index) * var(--ms-toast-scale)));
+  transform: translateY(0);
   transition:
     opacity var(--ms-dur-toast) var(--ms-ease),
-    transform var(--ms-dur) var(--ms-ease);
+    transform var(--ms-dur-toast) var(--ms-ease);
 }
 
-.ms-toast[data-state='entering'] {
+.ms-toast[data-state='entering'],
+.ms-toast[data-state='leaving'] {
   opacity: 0;
-  --ms-toast-rise: var(--ms-space-2);
+  transform: translateY(6px);
 }
 
 .ms-toast[data-state='leaving'] {
-  opacity: 0;
   pointer-events: none;
-}
-
-/* Tone lives in the ruler tick only; the card stays neutral. */
-.ms-toast::before {
-  content: '';
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 0;
-  width: var(--ms-tick);
-  border-radius: var(--ms-radius-pill);
-  background: var(--ms-accent);
-}
-
-.ms-toast--error::before {
-  background: var(--ms-danger);
-}
-
-.ms-toast--success::before {
-  background: var(--ms-success);
-}
-
-.ms-toast--warning::before {
-  background: var(--ms-warning);
 }
 
 .ms-toast__icon {
   flex: none;
   margin-top: 1px;
   color: var(--ms-text-3);
+}
+
+.ms-toast--info .ms-toast__icon {
+  color: var(--ms-accent);
+}
+
+.ms-toast--success .ms-toast__icon {
+  color: var(--ms-success);
+}
+
+.ms-toast--warning .ms-toast__icon {
+  color: var(--ms-warning-strong);
+}
+
+.ms-toast--error .ms-toast__icon {
+  color: var(--ms-danger);
 }
 
 .ms-toast__message {
@@ -103,7 +88,6 @@
     right: var(--ms-space-3);
     bottom: calc(var(--ms-command-h) + var(--ms-space-3));
     left: var(--ms-space-3);
-    justify-items: stretch;
-    max-width: none;
+    width: auto;
   }
 }

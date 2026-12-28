@@ -13,9 +13,16 @@
   flex: none;
   min-width: 0;
   min-height: var(--ms-sequence-h);
-  padding: var(--ms-space-2) var(--ms-space-3);
+  padding: 6px var(--ms-space-3);
   background: var(--ms-bg-1);
   border-bottom: 1px solid var(--ms-border-1);
+}
+
+.ms-seq:not(:has(.ms-seq__rows)):not(:has(.ms-seq__track)) {
+  min-height: 0;
+  height: 40px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 /* Empty-state copy wraps instead of being clipped on narrow viewports. */

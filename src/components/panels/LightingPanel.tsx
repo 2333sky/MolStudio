@@ -77,8 +77,9 @@ export function LightingPanel() {
                 <span className={classNames('ms-lighting-swatch', `ms-lighting-swatch--${preset.id}`)} aria-hidden="true" />
                 <span className="ms-lighting-option__text">
                   <span className="ms-lighting-option__label">{preset.label}</span>
+                  <span className="ms-lighting-option__hint">{preset.hint}</span>
                 </span>
-                {active ? <Check size={16} className="ms-lighting-option__check" aria-hidden="true" /> : null}
+                {active ? <Check size={14} className="ms-lighting-option__check" aria-hidden="true" /> : null}
               </button>
             );
           })}
@@ -105,7 +106,7 @@ export function LightingPanel() {
                 <span className="ms-bg-btn__text">
                   <span className="ms-bg-btn__label">{bg.label}</span>
                 </span>
-                {active ? <Check size={16} className="ms-bg-btn__check" aria-hidden="true" /> : null}
+                {active ? <Check size={14} className="ms-bg-btn__check" aria-hidden="true" /> : null}
               </button>
             );
           })}
@@ -126,7 +127,7 @@ export function LightingPanel() {
           />
           <input
             id="lighting-hex"
-            className="ms-input ms-input--mono"
+            className="ms-input ms-input--mono ms-input--sm"
             value={hexDraft}
             onChange={(event) => {
               setHexDraft(event.target.value);

@@ -19,7 +19,8 @@ import {
   selectionToExpression,
   targetToExpression,
 } from '@/selection/targets';
-import { cloneSelection, selectionSize } from '@/domain/atoms';
+import { cloneSelection, selectionSize, type AtomBond } from '@/domain/atoms';
+import { loadHeadlessStructure } from '@/engine/molstarCore';
 
 interface OracleQuery {
   count?: number;
@@ -35,25 +36,59 @@ interface OracleFile {
   fixtures: Record<string, OracleFixture>;
 }
 
-const KNOWN_DIVERGENCES = new Set([
-  'neighbor (resn HEM and elem FE)',
-  'bound_to (resn HEM and elem FE)',
-]);
-
 const ROOT = process.cwd();
 const ORACLE = JSON.parse(
   readFileSync(resolve(ROOT, 'tests/oracle/selection-oracle.json'), 'utf8'),
 ) as OracleFile;
 
-function stateForFixture(objectId: string, relPath: string): DomainState {
+/**
+ * Builds a fallback PDB state (keeping fallback `atoms`/`segi` untouched so oracle
+ * `key_sha256` hashes match PyMOL's SEGID-based keys) with the Mol* bond table
+ * (`loadHeadlessStructure` `table.bonds`, which includes metal coordination edges
+ * and CONECT topology) mapped onto fallback atom keys via canonical atom identity.
+ */
+async function stateForFixture(objectId: string, relPath: string): Promise<DomainState> {
   const text = readFileSync(resolve(ROOT, relPath), 'utf8');
   const parsed = parsePdbStructureFallback(text, objectId);
+  const mol = await loadHeadlessStructure(objectId, 'pdb', text);
+  const norm = (v: string | undefined): string => {
+    const t = (v ?? '').trim();
+    return t === '.' || t === '?' ? '' : t;
+  };
+  const sig = (a: { chain: string; resSeq: number; insCode?: string; name: string; altloc?: string }): string =>
+    `${a.chain}|${a.resSeq}|${norm(a.insCode)}|${a.name.trim()}|${norm(a.altloc)}`;
+  const queues = new Map<string, string[]>();
+  for (const a of parsed.table.atoms) {
+    const s = sig(a);
+    const q = queues.get(s) ?? [];
+    q.push(a.key);
+    queues.set(s, q);
+  }
+  const fallbackKeyByMolKey = new Map<string, string>();
+  for (const a of mol.table.atoms) {
+    const q = queues.get(sig(a));
+    const key = q?.shift();
+    if (!key) throw new Error(`No fallback atom matches Mol* atom ${a.key} in ${objectId}`);
+    fallbackKeyByMolKey.set(a.key, key);
+  }
+  const mappedBonds: AtomBond[] = [];
+  for (const bond of mol.table.bonds) {
+    const a = fallbackKeyByMolKey.get(bond.a);
+    const b = fallbackKeyByMolKey.get(bond.b);
+    if (!a || !b) throw new Error(`Unmapped Mol* bond endpoint in ${objectId}: ${bond.a}-${bond.b}`);
+    mappedBonds.push({
+      a,
+      b,
+      ...(bond.order !== undefined ? { order: bond.order } : {}),
+      ...(bond.aromatic ? { aromatic: true } : {}),
+    });
+  }
   const { object } = createDomainObject({
     id: objectId,
     name: objectId,
     format: 'pdb',
     sourceText: text,
-    info: { ...parsed, warnings: parsed.warnings },
+    info: { ...parsed, warnings: parsed.warnings, bonds: mappedBonds },
   });
   const state = emptyDomain();
   state.objects.push(object);
@@ -92,12 +127,10 @@ describe('selection oracle comparison (PyMOL 3.2.0a)', () => {
   const bondDependent = /(^|\s)(neighbor|bound_to)\b/;
 
   for (const [objectId, fixture] of Object.entries(ORACLE.fixtures)) {
-    const queries = Object.entries(fixture.queries).filter(
-      ([expr, expected]) => !expected.error && !KNOWN_DIVERGENCES.has(expr),
-    );
+    const queries = Object.entries(fixture.queries).filter(([, expected]) => !expected.error);
 
-    it(`matches PyMOL counts and normalized atom-key hashes for ${objectId}`, () => {
-      const state = stateForFixture(objectId, fixture.path);
+    it(`matches PyMOL counts and normalized atom-key hashes for ${objectId}`, async () => {
+      const state = await stateForFixture(objectId, fixture.path);
       const ctx = ctxFor(state);
       const mismatches: string[] = [];
       for (const [expr, expected] of queries) {
@@ -132,16 +165,46 @@ describe('selection oracle comparison (PyMOL 3.2.0a)', () => {
     expect(selectionSize(evaluateSelectionText('/altins/A/2A/CA', ctx))).toBe(1);
   });
 
-  it('records the known 4hhb HEM FE metal-coordination divergence (approximate neighbor/bound_to)', () => {
+  // Known boundary (#31 AC3/AC4, not in PR #21 scope): `bymolecule` BFS traverses
+  // whatever edges are in `obj.bonds`. With the Mol* bond graph that includes
+  // metal coordination edges, so on 4HHB `bymolecule (resn HEM and elem FE)`
+  // expands to 3933 atoms here; real PyMOL 3.2.0a0.post5859 (checked in an
+  // isolated venv without touching the oracle JSON) ALSO crosses Fe–N
+  // coordination edges and returns 3938 atoms (molecule component boundaries
+  // differ slightly). Exact component parity requires typed coordination-edge
+  // metadata, so no guessed count is hardcoded or added to the oracle here.
+
+  it('matches PyMOL 4hhb HEM FE metal-coordination neighbor/bound_to count, hash and exact keys', async () => {
     const fixture = ORACLE.fixtures['4hhb'];
-    const state = stateForFixture('4hhb', fixture.path);
+    const state = await stateForFixture('4hhb', fixture.path);
     const ctx = ctxFor(state);
+    const obj = state.objects[0]!;
+    const feKeys = new Set(obj.atoms.filter((a) => a.resn === 'HEM' && a.elem === 'FE').map((a) => a.key));
+    expect(feKeys.size).toBe(4);
+    // Independent expected set from atom chemistry: 4 x HEM NA/NB/NC/ND + 4 His NE2 bonded to Fe.
+    const expectedSet = new Set<string>();
+    for (const a of obj.atoms) {
+      const isHemeN = a.resn === 'HEM' && ['NA', 'NB', 'NC', 'ND'].includes(a.name);
+      if (!isHemeN && !(a.resn === 'HIS' && a.name === 'NE2')) continue;
+      const bondedToFe = obj.bonds.some(
+        (b) => (feKeys.has(b.a) && b.b === a.key) || (feKeys.has(b.b) && b.a === a.key),
+      );
+      if (bondedToFe) expectedSet.add(a.key);
+    }
     for (const expr of [
       'neighbor (resn HEM and elem FE)',
       'bound_to (resn HEM and elem FE)',
     ]) {
       expect(fixture.queries[expr]?.count).toBe(20);
-      expect(selectionSize(evaluateSelectionText(expr, ctx))).toBe(0);
+      const sel = evaluateSelectionText(expr, ctx);
+      expect(selectionSize(sel)).toBe(20);
+      expect(selectedKeyHash(sel, state)).toBe(fixture.queries[expr]?.key_sha256);
+      const actualKeys = new Set(sel.get('4hhb') ?? []);
+      expect(actualKeys).toEqual(expectedSet);
+      expect(expectedSet.size).toBe(20);
+      const selectedAtoms = obj.atoms.filter((a) => actualKeys.has(a.key));
+      expect(selectedAtoms.filter((a) => a.resn === 'HEM' && ['NA', 'NB', 'NC', 'ND'].includes(a.name))).toHaveLength(16);
+      expect(selectedAtoms.filter((a) => a.resn === 'HIS' && a.name === 'NE2')).toHaveLength(4);
     }
   });
 
@@ -160,8 +223,8 @@ describe('selection oracle comparison (PyMOL 3.2.0a)', () => {
 });
 
 describe('selection parsing and evaluation semantics', () => {
-  it('supports implicit OR, weak byres/bychain/byobject prefixes, and operator precedence', () => {
-    const state = stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
+  it('supports implicit OR, weak byres/bychain/byobject prefixes, and operator precedence', async () => {
+    const state = await stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
     const ctx = ctxFor(state);
     const implicit = evaluateSelectionText('name CA name CB', ctx);
     const explicit = evaluateSelectionText('name CA or name CB', ctx);
@@ -181,8 +244,8 @@ describe('selection parsing and evaluation semantics', () => {
     expect(selectionSize(precedence)).toBe(selectionSize(expected));
   });
 
-  it('keeps selector values case-sensitive and resolves case-insensitive object/named references', () => {
-    const state = stateForFixture('1ubq', 'tests/fixtures/selection/1ubq.pdb');
+  it('keeps selector values case-sensitive and resolves case-insensitive object/named references', async () => {
+    const state = await stateForFixture('1ubq', 'tests/fixtures/selection/1ubq.pdb');
     state.selections.push({
       id: 'sel-1',
       name: 'MyPick',
@@ -203,8 +266,8 @@ describe('selection parsing and evaluation semantics', () => {
     );
   });
 
-  it('treats resi insertion codes strictly and matches altloc including empty', () => {
-    const state = stateForFixture('altins', 'tests/fixtures/selection/alt_ins.pdb');
+  it('treats resi insertion codes strictly and matches altloc including empty', async () => {
+    const state = await stateForFixture('altins', 'tests/fixtures/selection/alt_ins.pdb');
     const ctx = ctxFor(state);
     expect(selectionSize(evaluateSelectionText('all', ctx))).toBe(5);
     expect(selectionSize(evaluateSelectionText('alt A', ctx))).toBe(1);
@@ -217,8 +280,8 @@ describe('selection parsing and evaluation semantics', () => {
     expect(selectionSize(evaluateSelectionText('id 2', ctx))).toBe(1);
   });
 
-  it('implements within, near_to, expand, and around distances', () => {
-    const state = stateForFixture('dist3', 'tests/fixtures/selection/dist3.pdb');
+  it('implements within, near_to, expand, and around distances', async () => {
+    const state = await stateForFixture('dist3', 'tests/fixtures/selection/dist3.pdb');
     const ctx = ctxFor(state);
     expect(selectionSize(evaluateSelectionText('all within 4 of (resi 1)', ctx))).toBe(2);
     expect(selectionSize(evaluateSelectionText('all near_to 4 of (resi 1)', ctx))).toBe(1);
@@ -228,8 +291,8 @@ describe('selection parsing and evaluation semantics', () => {
     expect(selectionSize(evaluateSelectionText('(resi 1 or resi 2) near_to 4 of (resi 2)', ctx))).toBe(1);
   });
 
-  it('implements neighbor and bound_to from the bond graph and errors without one', () => {
-    const state = stateForFixture('dist3', 'tests/fixtures/selection/dist3.pdb');
+  it('implements neighbor and bound_to from the bond graph and errors without one', async () => {
+    const state = await stateForFixture('dist3', 'tests/fixtures/selection/dist3.pdb');
     const obj = state.objects[0];
     const [a, b, c] = obj.atoms;
     obj.bonds = [
@@ -255,8 +318,8 @@ describe('selection parsing and evaluation semantics', () => {
     );
   });
 
-  it('supports 4-field extension and 5-field PyMOL slash paths with wildcards', () => {
-    const state = stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
+  it('supports 4-field extension and 5-field PyMOL slash paths with wildcards', async () => {
+    const state = await stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
     const ctx = ctxFor(state);
     expect(selectionSize(evaluateSelectionText('/1hsg/A/10/CA', ctx))).toBe(1);
     expect(selectionSize(evaluateSelectionText('/1hsg//A/10/CA', ctx))).toBe(1);
@@ -267,8 +330,8 @@ describe('selection parsing and evaluation semantics', () => {
     );
   });
 
-  it('rejects unsupported PyMOL tokens explicitly with position', () => {
-    const cases = ['bymolecule resi 1', 'byring 1', 'gap 5', 'index 1', 'p.prop 1', 'p.stick', '%foo', 'polymer.protein', 'polymer.nucleic'];
+  it('rejects unsupported PyMOL tokens explicitly with position', async () => {
+    const cases = ['byring 1', 'gap 5', 'index 1', 'p.prop 1', 'p.stick', '%foo', 'polymer.protein', 'polymer.nucleic'];
     for (const source of cases) {
       let caught: unknown;
       try {
@@ -281,7 +344,7 @@ describe('selection parsing and evaluation semantics', () => {
         /^Unsupported selection token '.*' at position \d+\.$/,
       );
     }
-    const state = stateForFixture('dist3', 'tests/fixtures/selection/dist3.pdb');
+    const state = await stateForFixture('dist3', 'tests/fixtures/selection/dist3.pdb');
     expect(() => evaluateSelectionText('bound_to_other', ctxFor(state))).toThrowError(SelectionError);
     // Negative residue ranges are supported (PyMOL allows negative resi).
     expect(parseResiTerm('-5--1')).toEqual({
@@ -299,8 +362,8 @@ describe('selection parsing and evaluation semantics', () => {
     });
   });
 
-  it('formats parsed selections into parseable equivalent expressions', () => {
-    const state = stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
+  it('formats parsed selections into parseable equivalent expressions', async () => {
+    const state = await stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
     const ctx = ctxFor(state);
     const expressions = [
       'name CA+CB',
@@ -354,8 +417,8 @@ describe('selection parsing and evaluation semantics', () => {
     }
   });
 
-  it('resolves expression targets and translates targets back to expressions', () => {
-    const state = stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
+  it('resolves expression targets and translates targets back to expressions', async () => {
+    const state = await stateForFixture('1hsg', 'tests/e2e/fixtures/1hsg.pdb');
     const target = { kind: 'expression' as const, expression: 'name CA & chain A' };
     const resolved = resolveTargetSelection(target, state);
     const expected = selectionSize(evaluateSelectionText('name CA and chain A', ctxFor(state)));
@@ -373,7 +436,7 @@ describe('selection parsing and evaluation semantics', () => {
     ))).toBe(0);
     // Invalid expression propagates SelectionError.
     expect(() => resolveTargetSelection(
-      { kind: 'expression', expression: 'bymolecule resi 1' },
+      { kind: 'expression', expression: 'byring 1' },
       state,
     )).toThrowError(SelectionError);
   });

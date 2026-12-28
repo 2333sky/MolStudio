@@ -457,6 +457,7 @@ export interface SourceHydrogen {
   insCode: string;
   resn: string;
   name: string;
+  altloc?: string;
   x: number;
   y: number;
   z: number;
@@ -492,14 +493,15 @@ function addPdbHydrogens(sourceText: string, hydrogens: ReadonlyArray<SourceHydr
   let serial = maxSerial;
   for (const h of hydrogens) {
     serial++;
-    const record = h.polymer || h.solvent ? 'ATOM  ' : 'HETATM';
+    const record = h.polymer ? 'ATOM  ' : 'HETATM';
     const name = h.name.length >= 4 ? h.name.slice(0, 4) : ` ${h.name.padEnd(3)}`;
+    const alt = (h.altloc || ' ').slice(0, 1);
     const resn = h.resn.slice(0, 3).padStart(3);
     const chain = (h.chain || ' ').slice(0, 1);
     const resSeq = String(h.resSeq).padStart(4).slice(-4);
     const ins = (h.insCode || ' ').slice(0, 1);
     added.push(
-      `${record}${String(serial).padStart(5)} ${name} ${resn} ${chain}${resSeq}${ins}   ` +
+      `${record}${String(serial).padStart(5)} ${name}${alt}${resn} ${chain}${resSeq}${ins}   ` +
         `${formatPdbCoord(h.x)}${formatPdbCoord(h.y)}${formatPdbCoord(h.z)}` +
         `  1.00  0.00          ${'H'.padStart(2)}`,
     );
@@ -606,7 +608,7 @@ function addCifHydrogens(sourceText: string, hydrogens: ReadonlyArray<SourceHydr
       set(cType, 'H');
       set(cLabelName, h.name);
       set(cAuthName, h.name);
-      set(col('_atom_site.label_alt_id'), '.');
+      set(col('_atom_site.label_alt_id'), h.altloc || '.');
       set(cX, formatCifCoord(h.x));
       set(cY, formatCifCoord(h.y));
       set(cZ, formatCifCoord(h.z));

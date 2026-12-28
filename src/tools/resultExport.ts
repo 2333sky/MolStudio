@@ -54,9 +54,10 @@ export interface AuditExportFile {
   csv: string;
 }
 
+import { safeCsvCell } from './csv';
+
 function csvEscape(value: string | number | undefined | null): string {
-  const text = value === undefined || value === null ? '' : String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  return safeCsvCell(value);
 }
 
 /**

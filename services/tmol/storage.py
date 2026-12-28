@@ -26,10 +26,11 @@ class Queue:
         self.ttl = ttl
         self.capacity = capacity
         self.history = max(1, int(os.getenv("TMOL_PROJECT_HISTORY", "100")))
-        self.db = sqlite3.connect(root / "jobs.sqlite3")
+        self.db = sqlite3.connect(root / "jobs.sqlite3", timeout=30.0)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
+            PRAGMA busy_timeout=30000;
             PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, idem TEXT UNIQUE, fingerprint TEXT NOT NULL,

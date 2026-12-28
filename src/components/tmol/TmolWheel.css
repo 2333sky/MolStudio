@@ -51,8 +51,6 @@
   }
 }
 
-/* base.css presses every button with scale(0.97); a wedge must keep its
- * rotation, so the press is carried by the surface alone. */
 .ms-tmol-wheel__wedge:active:not(:disabled) {
   background: var(--ms-bg-pressed);
   transform: rotate(calc(var(--ms-tmol-wheel-index, 0) * 90deg));
@@ -133,13 +131,13 @@
 /* ---------- Centre button ---------- */
 .ms-tmol-wheel__core {
   position: absolute;
-  inset: 31%;
+  inset: 29%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-  padding: 0 calc(var(--ms-tmol-wheel-size) * 0.05);
+  gap: 2px;
+  padding: 0 calc(var(--ms-tmol-wheel-size) * 0.04);
   border-radius: 50%;
   background: var(--ms-bg-1);
   box-shadow: 0 0 0 1px var(--ms-border-2);
@@ -162,15 +160,22 @@
 
 .ms-tmol-wheel__caption {
   max-width: 100%;
+  overflow: hidden;
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ms-tmol-wheel__subcaption {
+  max-width: 100%;
+  overflow: hidden;
   color: var(--ms-text-3);
   font-size: var(--ms-fs-2xs);
   line-height: var(--ms-lh-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- Parameter preview ---------- */

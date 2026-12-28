@@ -156,6 +156,103 @@ describe('computeHydrogens', () => {
     expect(out).toHaveLength(3);
     expect(out.every((h) => h.parentKey === cb.key)).toBe(true);
   });
+
+  it('keeps amide hydrogenation on chain-break interior residues after a missing loop', () => {
+    // Backbone geometry matching ALA fixture; C(i)-N(i+1) is ~1.34 A when nPos
+    // advances by (3.33, 1.52, 0).
+    const peptideRes = (
+      chain: string,
+      resSeq: number,
+      resn: string,
+      nx: number,
+      ny: number,
+      linkToPrevC?: AtomRecord,
+    ) => {
+      const resi = String(resSeq);
+      const mk = (name: string, elem: string, dx: number, dy: number) =>
+        mkAtom({
+          chain,
+          resi,
+          resSeq,
+          resn,
+          name,
+          elem,
+          x: nx + dx,
+          y: ny + dy,
+          z: 0,
+          key: `${chain}:${resi}:${resn}:${name}`,
+          residueKey: `${chain}|${resi}`,
+        });
+      const n = mk('N', 'N', 0, 0);
+      const ca = mk('CA', 'C', 1.45, 0);
+      const c = mk('C', 'C', 2.0, 1.35);
+      const o = mk('O', 'O', 1.2, 2.28);
+      const bonds = [bond(n, ca), bond(ca, c), bond(c, o)];
+      if (linkToPrevC) bonds.push(bond(linkToPrevC, n));
+      return { atoms: [n, ca, c, o], bonds, n, c };
+    };
+
+    // Chain A: residues 1-2, missing loop 3-9, residues 10-12 (12 is a break before PRO).
+    const a1 = peptideRes('A', 1, 'ALA', 0, 0);
+    const a2 = peptideRes('A', 2, 'GLN', 3.33, 1.52, a1.c);
+    const a10 = peptideRes('A', 10, 'VAL', 40, 0); // far from C2 -> peptide C-N bond absent
+    const a11 = peptideRes('A', 11, 'PRO', 43.33, 1.52, a10.c);
+    const a12 = peptideRes('A', 12, 'PRO', 80, 0); // far from C11 -> peptide C-N bond absent
+    // Chain B: starts at resSeq 5 (must still be a true N-terminus of its own chain).
+    const b5 = peptideRes('B', 5, 'ALA', 0, 30);
+
+    const atoms = [...a1.atoms, ...a2.atoms, ...a10.atoms, ...a11.atoms, ...a12.atoms, ...b5.atoms];
+    const bonds = [...a1.bonds, ...a2.bonds, ...a10.bonds, ...a11.bonds, ...a12.bonds, ...b5.bonds];
+
+    // Sanity: N10 and N12 have NO cross-residue heavy bond neighbors (the old heuristic's trigger).
+    for (const n of [a10.n, a12.n]) {
+      const heavyNeighbors = bonds
+        .filter((b) => b.a === n.key || b.b === n.key)
+        .map((b) => atoms.find((a) => a.key === (b.a === n.key ? b.b : b.a))!)
+        .filter((a) => !a.isHydrogen);
+      expect(heavyNeighbors.every((nb) => nb.residueKey === n.residueKey)).toBe(true);
+    }
+
+    const out = computeHydrogens(atoms, bonds);
+    const hNames = (n: AtomRecord) => out.filter((h) => h.parentKey === n.key).map((h) => h.name);
+
+    expect(hNames(a1.n)).toEqual(['H1', 'H2', 'H3']); // true N-terminus of chain A
+    expect(hNames(a2.n)).toEqual(['H']); // internal amide
+    expect(hNames(a10.n)).toEqual(['H']); // chain-break interior VAL: amide, NOT NH3+
+    expect(hNames(a11.n)).toEqual([]); // internal PRO: 0 H
+    expect(hNames(a12.n)).toEqual([]); // chain-break interior PRO: still 0 H, NOT NH2+
+    expect(hNames(b5.n)).toEqual(['H1', 'H2', 'H3']); // first residue of chain B is N-terminal
+  });
+
+  it('detects peptide C(prev)-N connectivity geometrically when the bond edge is missing, respecting altloc', () => {
+    const onlyNca = (chain: string, x: number, altloc = '') => {
+      const n = mkAtom({ chain, resi: '1', resSeq: 1, name: 'N', elem: 'N', x, y: 0, z: 0, altloc, key: `${chain}:1:ALA:N${altloc ? ':' + altloc : ''}` });
+      const ca = mkAtom({ chain, resi: '1', resSeq: 1, name: 'CA', elem: 'C', x: x + 1.45, y: 0, z: 0, altloc, key: `${chain}:1:ALA:CA${altloc ? ':' + altloc : ''}` });
+      return { atoms: [n, ca], n, bonds: [bond(n, ca)] };
+    };
+    const carbonOnly = (chain: string, x: number, altloc = '') =>
+      mkAtom({ chain, resi: '1', resSeq: 1, name: 'C', elem: 'C', x, y: 0, z: 0, altloc, key: `${chain}:1:ALA:C${altloc ? ':' + altloc : ''}` });
+
+    // Each scenario on its own chain so `hasChainPredecessor` is false and N has no cross-residue bonds.
+    const s1C = carbonOnly('A', 0);
+    const s1N = onlyNca('B', 1.33); // 1.33 A C-N gap without bond edge -> peptide connectivity
+    const s2C = carbonOnly('C', 100, 'A');
+    const s2N = onlyNca('D', 101.33, 'B'); // conflicting altloc C must NOT count as peptide neighbor
+    const s3C = carbonOnly('E', 200, 'A');
+    const s3N = onlyNca('F', 201.33, 'A'); // matching altloc C -> peptide connectivity
+    const s4C = carbonOnly('G', 300);
+    const s4N = onlyNca('H', 304.0); // 4.0 A nonbonded C...N contact -> free N-terminus
+
+    const atoms = [s1C, ...s1N.atoms, s2C, ...s2N.atoms, s3C, ...s3N.atoms, s4C, ...s4N.atoms];
+    const bonds = [...s1N.bonds, ...s2N.bonds, ...s3N.bonds, ...s4N.bonds];
+    const out = computeHydrogens(atoms, bonds);
+    const hNames = (n: AtomRecord) => out.filter((h) => h.parentKey === n.key).map((h) => h.name);
+
+    expect(hNames(s1N.n)).toEqual(['H']);
+    expect(hNames(s2N.n)).toEqual(['H1', 'H2', 'H3']);
+    expect(hNames(s3N.n)).toEqual(['H']);
+    expect(hNames(s4N.n)).toEqual(['H1', 'H2', 'H3']);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -192,7 +192,7 @@ test('surface patch, pocket/interactions tools, CSV export and T26 parallel ASHL
   await expect(resultsPanel).toBeVisible();
 
   await page.locator('button[aria-label="Show representation for 1hsg"]').click();
-  await page.getByRole('menuitem', { name: /Cartoon/ }).click();
+  await page.getByRole('menuitemcheckbox', { name: /Cartoon/ }).click();
   await expect
     .poll(async () => (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.activeReps ?? [])
     .toContain('cartoon');
@@ -329,16 +329,15 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   // New project: dirty confirmation, then empty state.
   await runCommand(page, 'color white, all');
   await page.getByRole('button', { name: /^Open/ }).click();
-  let dialogMessage = '';
-  page.once('dialog', async (dialog) => {
-    dialogMessage = dialog.message();
-    await dialog.accept();
-  });
   await page.getByRole('menuitem', { name: 'New project' }).click();
+  const newProjectDialog = page.getByRole('dialog', { name: 'New project' });
+  await expect(newProjectDialog).toBeVisible();
+  await expect(newProjectDialog).toContainText('Discard unsaved changes');
+  await newProjectDialog.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(newProjectDialog).toHaveCount(0);
   await expect
     .poll(async () => (await getState(page)).objects.length, { timeout: 30_000 })
     .toBe(0);
-  expect(dialogMessage).toContain('Discard unsaved changes');
   state = await getState(page);
   expect(state.selection).toEqual({ atomCount: 0, residueCount: 0 });
   expect(state.namedSelections).toEqual([]);

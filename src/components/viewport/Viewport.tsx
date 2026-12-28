@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Check,
+  Expand,
   Eye,
   LoaderCircle,
   Magnet,
-  Maximize2,
   Mouse,
   Waypoints,
   X,
@@ -393,7 +393,7 @@ export function Viewport() {
                 aria-label="Fit all in view"
                 onClick={handleFit}
               >
-                <Maximize2 size={16} />
+                <Expand size={16} />
               </button>
             </div>
 
@@ -405,7 +405,7 @@ export function Viewport() {
                 role="menu"
                 ariaLabel="Focus interactions"
                 width={276}
-                className="ms-popover--flush"
+                className="ms-popover--flush ms-popover--scroll"
               >
                 <div className="ms-nci-menu__header">
                   <div className="ms-menu__heading">Focus interactions</div>
@@ -442,38 +442,38 @@ export function Viewport() {
                     </button>
                   </div>
                 </div>
-                <div className="ms-menu">
-                  {FOCUS_INTERACTION_TYPES.map((key) => {
-                    const active = enabledSet.has(key);
-                    const fullLabel = FOCUS_INTERACTION_LABEL[key];
-                    const shortLabel = INTERACTION_TYPE_SHORT[fullLabel] ?? fullLabel;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={active}
-                        data-focus-interaction={key}
-                        className={classNames('ms-menu__item ms-nci-menu__item', active && 'is-active')}
-                        onClick={() => toggleFocusType(key)}
-                      >
-                        <span
-                          className="ms-nci-menu__swatch"
-                          style={{ backgroundColor: interactionColor(fullLabel) }}
-                          aria-hidden="true"
-                        />
-                        <span className="ms-menu__text">
-                          <span className="ms-menu__label">{shortLabel}</span>
-                          <span className="ms-menu__detail">{FOCUS_INTERACTION_DETAIL[key]}</span>
-                        </span>
-                        {active ? (
-                          <span className="ms-menu__check">
-                            <Check size={16} />
+                <div className="ms-nci-menu__body">
+                  <div className="ms-menu">
+                    {FOCUS_INTERACTION_TYPES.map((key) => {
+                      const active = enabledSet.has(key);
+                      const fullLabel = FOCUS_INTERACTION_LABEL[key];
+                      const shortLabel = INTERACTION_TYPE_SHORT[fullLabel] ?? fullLabel;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={active}
+                          data-focus-interaction={key}
+                          className={classNames('ms-menu__item ms-nci-menu__item', active && 'is-active')}
+                          onClick={() => toggleFocusType(key)}
+                        >
+                          <span
+                            className="ms-nci-menu__swatch"
+                            style={{ backgroundColor: interactionColor(fullLabel) }}
+                            aria-hidden="true"
+                          />
+                          <span className="ms-menu__text">
+                            <span className="ms-menu__label">{shortLabel}</span>
+                            <span className="ms-menu__detail">{FOCUS_INTERACTION_DETAIL[key]}</span>
                           </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
+                          <span className="ms-menu__check" aria-hidden="true">
+                            {active ? <Check size={14} /> : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </Popover>
             ) : null}
@@ -490,38 +490,40 @@ export function Viewport() {
           role="menu"
           ariaLabel="Mouse preset"
           width={288}
-          className="ms-popover--flush"
+          className="ms-popover--flush ms-popover--scroll"
         >
-          <div className="ms-menu__heading">Mouse preset</div>
-          <div className="ms-menu">
-            {(['modern', 'pymol'] as const).map((preset) => {
-              const active = profile.mousePreset === preset;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={active}
-                  className={classNames('ms-menu__item', active && 'is-active')}
-                  onClick={() => {
-                    studioApi.setProfile({ mousePreset: preset });
-                    // Play the popover exit transition before unmounting.
-                    if (mouseCloseRef.current) mouseCloseRef.current();
-                    else setMouseAnchor(null);
-                  }}
-                >
-                  <span className="ms-menu__text">
-                    <span className="ms-menu__label">{MOUSE_PRESET_LABEL[preset]}</span>
-                    <span className="ms-menu__detail">{MOUSE_PRESET_DETAIL[preset]}</span>
-                  </span>
-                  {active ? (
-                    <span className="ms-menu__check">
-                      <Check size={16} />
+          <div className="ms-nci-menu__header">
+            <div className="ms-menu__heading">Mouse preset</div>
+          </div>
+          <div className="ms-nci-menu__body">
+            <div className="ms-menu">
+              {(['modern', 'pymol'] as const).map((preset) => {
+                const active = profile.mousePreset === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={classNames('ms-menu__item', active && 'is-active')}
+                    onClick={() => {
+                      studioApi.setProfile({ mousePreset: preset });
+                      // Play the popover exit transition before unmounting.
+                      if (mouseCloseRef.current) mouseCloseRef.current();
+                      else setMouseAnchor(null);
+                    }}
+                  >
+                    <span className="ms-menu__text">
+                      <span className="ms-menu__label">{MOUSE_PRESET_LABEL[preset]}</span>
+                      <span className="ms-menu__detail">{MOUSE_PRESET_DETAIL[preset]}</span>
                     </span>
-                  ) : null}
-                </button>
-              );
-            })}
+                    <span className="ms-menu__check" aria-hidden="true">
+                      {active ? <Check size={14} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </Popover>
       ) : null}

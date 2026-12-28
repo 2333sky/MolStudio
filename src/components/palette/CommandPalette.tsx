@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
-import { Bookmark, Box, CornerDownLeft, Database, Search, Terminal } from 'lucide-react';
+import { Bookmark, Box, CornerDownLeft, Database, Search, SquareTerminal, X } from 'lucide-react';
 import type { TargetRef } from '@/domain/types';
 import type { ToolMeta } from '@/app/toolCatalog';
 import { COMMAND_SPECS } from '@/app/commandCatalog';
@@ -13,6 +13,12 @@ import { studioApi, useStudio } from '@/stores/studioStore';
 import './CommandPalette.css';
 
 const PDB_EXAMPLES = ['1hsg', '1ubq', '4hhb', '2ptc'] as const;
+const PDB_EXAMPLE_DETAIL: Record<(typeof PDB_EXAMPLES)[number], string> = {
+  '1hsg': 'HIV-1 protease in complex with an inhibitor',
+  '1ubq': 'Ubiquitin · compact single-chain protein',
+  '4hhb': 'Human deoxyhemoglobin · four chains',
+  '2ptc': 'Trypsin–BPTI protein–protein complex',
+};
 
 interface PaletteItem {
   key: string;
@@ -105,7 +111,6 @@ function PaletteDialog() {
         group: 'PDB structures',
         title: `Fetch ${pdbId} from RCSB`,
         detail: 'Load through the command layer (network required)',
-        hint: 'Enter',
         icon: <Database size={16} />,
         run: () => fetchPdb(pdbId),
       });
@@ -117,7 +122,7 @@ function PaletteDialog() {
           key: `pdb-${id}`,
           group: 'PDB structures',
           title: id.toUpperCase(),
-          detail: 'Fetch this PDB entry from RCSB',
+          detail: PDB_EXAMPLE_DETAIL[id],
           icon: <Database size={16} />,
           run: () => fetchPdb(id.toUpperCase()),
         });
@@ -201,8 +206,8 @@ function PaletteDialog() {
           detail: spec.syntax,
           summary: `${spec.summary} · e.g. ${spec.example}`,
           monoDetail: true,
-          hint: spec.unsupported ? 'not available' : 'fills PyMOL>',
-          icon: <Terminal size={16} />,
+          hint: spec.unsupported ? 'not available' : undefined,
+          icon: <SquareTerminal size={16} />,
           run: () => {
             useUiStore.getState().loadCommand(`${spec.name}${spec.args.length > 0 ? ' ' : ''}`);
           },
@@ -257,7 +262,10 @@ function PaletteDialog() {
       lastGroup = item.group;
       rows.push(
         <div key={`group-${item.group}`} className="ms-palette__group" role="presentation">
-          {item.group}
+          <span>{item.group}</span>
+          {item.group === 'Commands' && (
+            <span className="ms-palette__group-hint">Enter fills PyMOL&gt;</span>
+          )}
         </div>,
       );
     }
@@ -307,6 +315,7 @@ function PaletteDialog() {
       onClose={close}
       width={620}
       className="ms-palette-modal"
+      hideHeader
     >
       <div className="ms-palette" data-testid="command-palette">
         <div className="ms-palette__search">
@@ -328,6 +337,14 @@ function PaletteDialog() {
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onInputKeyDown}
           />
+          <button
+            type="button"
+            className="ms-icon-btn ms-icon-btn--sm ms-palette__close"
+            aria-label="Close search"
+            onClick={close}
+          >
+            <X size={15} />
+          </button>
         </div>
 
         {items.length === 0 ? (

@@ -32,7 +32,10 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  flex: 0 1 auto;
+  width: 100%;
   min-width: 0;
+  min-height: 0;
 }
 
 /* A flyout lives inside the popover DOM (so outside clicks, Escape and the
@@ -42,21 +45,26 @@
   z-index: var(--ms-z-overlay);
   display: flex;
   flex-direction: column;
-  min-width: 200px;
-  max-width: 264px;
+  /* Explicit max-content width: shrink-to-fit width depends on the containing
+   * block's available space at `left`, so measuring at left:0 and then shifting
+   * left would widen the flyout afterwards and overlap its parent panel. */
+  width: max-content;
+  min-width: 196px;
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  border: 1px solid var(--ms-border-1);
   border-radius: var(--ms-radius-md);
   background: var(--ms-surface-float);
   box-shadow: var(--ms-shadow-pop);
 }
 
 .ms-cmenu__head {
-  position: sticky;
-  top: 0;
-  z-index: var(--ms-z-base);
   display: flex;
   align-items: center;
   gap: var(--ms-space-2);
-  padding: var(--ms-space-2);
+  flex: none;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--ms-border-1);
   background: var(--ms-surface-float);
 }
@@ -105,17 +113,24 @@
 
 .ms-cmenu__level {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: 1px;
+  min-height: 0;
   padding: 6px;
-  max-height: 340px;
+  max-height: min(480px, calc(100vh - 150px));
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--ms-border-2) transparent;
 }
 
+.ms-cmenu--bare > .ms-cmenu__level {
+  padding: 6px;
+}
+
 .ms-cmenu__flyout .ms-cmenu__level {
-  max-height: min(340px, 56vh);
+  max-height: min(420px, calc(100vh - 80px));
   animation: ms-cmenu-in var(--ms-dur) var(--ms-ease);
 }
 
@@ -177,8 +192,9 @@
   align-items: center;
   gap: var(--ms-space-2);
   width: 100%;
-  min-height: var(--ms-row-h);
-  padding: var(--ms-space-1) var(--ms-space-2);
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
@@ -190,8 +206,11 @@
 
 .ms-cmenu__item:focus-visible {
   background: var(--ms-bg-hover);
-  outline: 2px solid var(--ms-accent);
-  outline-offset: -2px;
+  outline: none;
+}
+
+.ms-cmenu__item.is-open:focus-visible {
+  background: var(--ms-bg-selected);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -209,6 +228,11 @@
   color: var(--ms-text-4);
 }
 
+.ms-cmenu__item:disabled .ms-cmenu__swatches,
+.ms-cmenu__item:disabled .ms-cmenu__swatch {
+  opacity: 0.45;
+}
+
 .ms-cmenu__item.is-active {
   background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
@@ -218,41 +242,61 @@
   background: var(--ms-bg-hover);
 }
 
-.ms-cmenu__swatches {
+.ms-cmenu__lead {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  gap: 2px;
+  width: 16px;
+  height: 16px;
+}
+
+.ms-cmenu__swatches {
+  display: flex;
+  align-items: stretch;
+  width: 16px;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16);
 }
 
 .ms-cmenu__swatch {
   display: grid;
   place-items: center;
   flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--ms-radius-xs);
-  box-shadow: 0 0 0 1px var(--ms-border-2);
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16);
 }
 
-.ms-cmenu__swatch--empty {
-  background: transparent;
-  box-shadow: 0 0 0 1px var(--ms-border-1);
-}
-
-/* PyMOL draws element presets as coloured letters (C H N O S…); the chip row
- * is the same information at menu scale. */
 .ms-cmenu__swatch--mini {
-  width: 8px;
-  height: 16px;
-  border-radius: 2px;
+  flex: 1 1 0;
+  width: auto;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.ms-cmenu__icon {
+  color: var(--ms-text-3);
 }
 
 .ms-cmenu__code {
   flex: none;
-  width: var(--ms-space-8);
+  width: 28px;
   color: var(--ms-text-3);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
+}
+
+.ms-cmenu__cutoff {
+  flex: none;
+  color: var(--ms-text-3);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .ms-cmenu__label {
@@ -261,6 +305,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ms-cmenu__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ms-accent-strong);
 }
 
 .ms-cmenu__chevron {

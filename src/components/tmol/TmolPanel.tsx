@@ -22,7 +22,7 @@ import { runCommandFromUi } from '@/app/commands';
 import { scoreInBackground } from '@/tmol/background';
 import { quoteWord } from '@/commands/lexer';
 import { ToolPanel } from '@/components/panels/ToolPanel';
-import { studioApi, useStudio } from '@/stores/studioStore';
+import { useStudio } from '@/stores/studioStore';
 import type { ToolId } from '@/domain/types';
 import { tmolCommandLine } from '@/tmol/command';
 import { cancelActiveTmolJob } from '@/tmol/jobs';
@@ -240,7 +240,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
         <div className="ms-tmol__row">
           <button
             type="submit"
-            className="ms-btn ms-btn--sm ms-btn--primary"
+            className="ms-btn ms-btn--sm"
             disabled={urlDraft.trim() === backendUrl}
           >
             Save
@@ -255,7 +255,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
           </button>
           <button
             type="button"
-            className="ms-btn ms-btn--sm ms-btn--ghost"
+            className="ms-btn ms-btn--sm"
             disabled={!configured && urlDraft.trim() === ''}
             onClick={onClearBackend}
           >
@@ -370,9 +370,6 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             onChange={(event) => setSettings({ max_iterations: numeric(event.target.value) })}
           />
         </label>
-      </div>
-
-      <div className="ms-tmol__grid">
         <label className="ms-field" htmlFor="tmol-space">
           <span className="ms-field__label">Space</span>
           <select
@@ -403,9 +400,6 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             <option value="cif">mmCIF</option>
           </select>
         </label>
-      </div>
-
-      <div className="ms-tmol__grid">
         <label className="ms-field" htmlFor="tmol-mutation-residue">
           <span className="ms-field__label">Residue</span>
           <input
@@ -492,7 +486,31 @@ export default function TmolPanel({ extension }: RailPanelProps) {
       <hr className="ms-tmol__divider" />
 
       <div className="ms-tmol__section">
-        <span className="ms-field__label">Revisions</span>
+        <div className="ms-tmol__section-head">
+          <span className="ms-field__label">Revisions</span>
+          <div className="ms-tmol__rev-nav">
+            <button
+              type="button"
+              className="ms-icon-btn ms-icon-btn--sm"
+              aria-label="Previous revision"
+              title="Previous revision"
+              disabled={!object || !canUndo(history)}
+              onClick={() => object && void run(`tmol undo, ${quoteWord(object.name)}`)}
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="ms-icon-btn ms-icon-btn--sm"
+              aria-label="Next revision"
+              title="Next revision"
+              disabled={!object || !canRedo(history)}
+              onClick={() => object && void run(`tmol redo, ${quoteWord(object.name)}`)}
+            >
+              <Redo2 size={14} />
+            </button>
+          </div>
+        </div>
         {history ? (
           <div className="ms-tmol__revisions" data-testid="tmol-revisions">
             {tree.map((node) => (
@@ -524,55 +542,42 @@ export default function TmolPanel({ extension }: RailPanelProps) {
         ) : (
           <p className="ms-hint">No revisions yet.</p>
         )}
-        <div className="ms-tmol__row">
-          <button
-            type="button"
-            className="ms-icon-btn ms-icon-btn--sm"
-            aria-label="Previous revision"
-            title="Previous revision"
-            disabled={!object || !canUndo(history)}
-            onClick={() => object && void run(`tmol undo, ${quoteWord(object.name)}`)}
-          >
-            <Undo2 size={14} />
-          </button>
-          <button
-            type="button"
-            className="ms-icon-btn ms-icon-btn--sm"
-            aria-label="Next revision"
-            title="Next revision"
-            disabled={!object || !canRedo(history)}
-            onClick={() => object && void run(`tmol redo, ${quoteWord(object.name)}`)}
-          >
-            <Redo2 size={14} />
-          </button>
-        </div>
       </div>
 
       <hr className="ms-tmol__divider" />
 
       <div className="ms-tmol__section">
-        <span className="ms-field__label">Score colour</span>
-        <div className="ms-tmol__row">
-          <button
-            type="button"
-            className="ms-btn ms-btn--sm"
-            disabled={!object || !hasScores}
-            onClick={() => object && void run(`tmol color, ${quoteWord(object.name)}`)}
-          >
-            By score
-          </button>
-          <button
-            type="button"
-            className="ms-btn ms-btn--sm ms-btn--ghost"
-            disabled={!object}
-            onClick={() => object && void run(`tmol color, off, ${quoteWord(object.name)}`)}
-          >
-            Clear
-          </button>
-          <span className="ms-tmol__legend" aria-hidden="true">
-            <span className="ms-tmol__swatch" data-tone="negative" />
-            <span className="ms-tmol__swatch" data-tone="neutral" />
-            <span className="ms-tmol__swatch" data-tone="positive" />
+        <div className="ms-tmol__section-head">
+          <span className="ms-field__label">Score colour</span>
+          <div className="ms-tmol__score-actions">
+            <button
+              type="button"
+              className="ms-btn ms-btn--sm"
+              disabled={!object || !hasScores}
+              onClick={() => object && void run(`tmol color, ${quoteWord(object.name)}`)}
+            >
+              By score
+            </button>
+            <button
+              type="button"
+              className="ms-btn ms-btn--sm"
+              disabled={!object}
+              onClick={() => object && void run(`tmol color, off, ${quoteWord(object.name)}`)}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+        <div
+          className="ms-tmol__score-scale"
+          role="img"
+          aria-label="Score colour scale: blue for stabilising negative scores, neutral grey at zero, red for destabilising positive scores"
+        >
+          <span className="ms-tmol__score-ramp" aria-hidden="true" />
+          <span className="ms-tmol__score-scale-labels" aria-hidden="true">
+            <span>Stabilising</span>
+            <span>0</span>
+            <span>Destabilising</span>
           </span>
         </div>
       </div>
@@ -592,7 +597,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
 
       <div className="ms-tmol__section">
         <span className="ms-field__label">Provider job history</span>
-        <div className="ms-tmol__row">
+        <div className="ms-tmol__jobs-bar">
           <select
             id="tmol-jobs-state"
             className="ms-select"
@@ -681,13 +686,6 @@ export default function TmolPanel({ extension }: RailPanelProps) {
       {!configured ? (
         <p className="ms-hint">Point the tool at a TMol provider to enable these actions.</p>
       ) : null}
-      <button
-        type="button"
-        className="ms-btn ms-btn--ghost ms-btn--sm"
-        onClick={() => studioApi.openToolPanel(null)}
-      >
-        Close
-      </button>
     </ToolPanel>
   );
 }

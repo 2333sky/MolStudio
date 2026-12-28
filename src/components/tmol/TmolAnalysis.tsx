@@ -91,9 +91,9 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
   // new analysis is being built, instead of vanishing under the pointer.
   const compareControls =
     otherRevisions.length > 0 ? (
-      <>
-        <span className="ms-field__label">Compare with</span>
-        <div className="ms-tmol__row">
+      <div className="ms-tmol__compare">
+        <label className="ms-field" htmlFor="tmol-compare-revision">
+          <span className="ms-field__label">Compare with</span>
           <select
             id="tmol-compare-revision"
             className="ms-select"
@@ -111,47 +111,47 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
               </option>
             ))}
           </select>
-          <label className="ms-field" htmlFor="tmol-compare-mode">
-            <span className="ms-field__label">Comparison</span>
-            <select
-              id="tmol-compare-mode"
-              className="ms-select"
-              data-testid="tmol-compare-mode"
-              disabled={selected === null}
-              value={mode}
-              onChange={(event) => {
-                if (!comparing || compare === null) return;
-                setCompare({ ...compare, mode: event.target.value as TmolComparisonMode });
-              }}
-            >
-              <option value="exploratory">Exploratory</option>
-              <option value="controlled">Controlled</option>
-            </select>
-          </label>
-          <label className="ms-field" htmlFor="tmol-compare-range">
-            <span className="ms-field__label">Δ scale</span>
-            <input
-              id="tmol-compare-range"
-              className="ms-input ms-input--sm"
-              data-testid="tmol-compare-range"
-              inputMode="decimal"
-              placeholder="auto"
-              disabled={selected === null}
-              value={rangeDraft}
-              onChange={(event) => {
-                const text = event.target.value;
-                setRangeDraft(text);
-                if (!comparing || compare === null) return;
-                const parsed = Number(text.trim());
-                setCompare({
-                  ...compare,
-                  range: text.trim() !== '' && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
-                });
-              }}
-            />
-          </label>
-        </div>
-      </>
+        </label>
+        <label className="ms-field" htmlFor="tmol-compare-mode">
+          <span className="ms-field__label">Comparison</span>
+          <select
+            id="tmol-compare-mode"
+            className="ms-select"
+            data-testid="tmol-compare-mode"
+            disabled={selected === null}
+            value={mode}
+            onChange={(event) => {
+              if (!comparing || compare === null) return;
+              setCompare({ ...compare, mode: event.target.value as TmolComparisonMode });
+            }}
+          >
+            <option value="exploratory">Exploratory</option>
+            <option value="controlled">Controlled</option>
+          </select>
+        </label>
+        <label className="ms-field" htmlFor="tmol-compare-range">
+          <span className="ms-field__label">Δ scale</span>
+          <input
+            id="tmol-compare-range"
+            className="ms-input ms-input--sm"
+            data-testid="tmol-compare-range"
+            inputMode="decimal"
+            placeholder="auto"
+            disabled={selected === null}
+            value={rangeDraft}
+            onChange={(event) => {
+              const text = event.target.value;
+              setRangeDraft(text);
+              if (!comparing || compare === null) return;
+              const parsed = Number(text.trim());
+              setCompare({
+                ...compare,
+                range: text.trim() !== '' && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+              });
+            }}
+          />
+        </label>
+      </div>
     ) : null;
 
   useEffect(() => {

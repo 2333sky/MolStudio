@@ -20,8 +20,10 @@ interface ModalProps {
   footer?: ReactNode;
   width?: number;
   className?: string;
-  /** When false the dialog must close via its own action buttons (capture, palette). */
+  /** Render a header close button (defaults to true). */
   showCloseButton?: boolean;
+  /** Hide the built-in header when the body provides its own chrome (title still labels the dialog). */
+  hideHeader?: boolean;
 }
 
 /** Exit transition budget; must match the CSS in colorCascade.css. */
@@ -47,7 +49,8 @@ export function Modal({
   footer,
   width,
   className,
-  showCloseButton = false,
+  showCloseButton = true,
+  hideHeader = false,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -134,22 +137,24 @@ export function Modal({
         onKeyDown={handleKeyDown}
         data-modal=""
       >
-        <header className="ms-modal__header">
-          <div className="ms-modal__titles">
-            <h2 className="ms-modal__title">{title}</h2>
-            {subtitle ? <p className="ms-modal__subtitle">{subtitle}</p> : null}
-          </div>
-          {showCloseButton ? (
-            <button
-              type="button"
-              className="ms-icon-btn"
-              onClick={requestClose}
-              aria-label="Close dialog"
-            >
-              <X size={16} />
-            </button>
-          ) : null}
-        </header>
+        {hideHeader ? null : (
+          <header className="ms-modal__header">
+            <div className="ms-modal__titles">
+              <h2 className="ms-modal__title">{title}</h2>
+              {subtitle ? <p className="ms-modal__subtitle">{subtitle}</p> : null}
+            </div>
+            {showCloseButton ? (
+              <button
+                type="button"
+                className="ms-icon-btn"
+                onClick={requestClose}
+                aria-label="Close dialog"
+              >
+                <X size={16} />
+              </button>
+            ) : null}
+          </header>
+        )}
         <div className="ms-modal__body">{children}</div>
         {footer ? <footer className="ms-modal__footer">{footer}</footer> : null}
       </div>

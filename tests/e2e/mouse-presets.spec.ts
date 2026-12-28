@@ -441,12 +441,14 @@ test('Cartoon atom selection has a non-pickable native sphere that tracks select
   const point = await findAtomPointByHit(page);
   await page.mouse.click(point.x, point.y);
   await expect.poll(async () => (await getState(page)).selection.atomCount).toBe(1);
-  await expect.poll(markerState).toEqual({ count: 1, selected: 1, pickable: false, valid: true, coordinatesMatch: true });
+  // Cartoon-only single-atom selection renders a subtle 0.25 Å PyMOL dot and
+  // suppresses Mol*'s per-residue cartoon ribbon tint (selected: 0).
+  await expect.poll(markerState).toEqual({ count: 1, selected: 0, pickable: false, valid: true, coordinatesMatch: true });
 
-  // A real atom representation already shows the native selection; no extra
-  // sphere is needed. Hiding it restores only the cartoon marker.
+  // A real atom representation shows the native single-atom selection (selected: 1)
+  // without an extra dot. Hiding it restores only the cartoon dot.
   await runCommand(page, 'show spheres, sele');
-  await expect.poll(async () => (await markerState()).count).toBe(0);
+  await expect.poll(markerState).toEqual({ count: 0, selected: 1, pickable: false, valid: true, coordinatesMatch: true });
   await runCommand(page, 'hide spheres, sele');
   await expect.poll(async () => (await markerState()).count).toBe(1);
   await runCommand(page, 'hide cartoon, polymer');
@@ -456,7 +458,7 @@ test('Cartoon atom selection has a non-pickable native sphere that tracks select
   await runCommand(page, 'deselect');
   await expect.poll(async () => (await markerState()).count).toBe(0);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(markerState).toEqual({ count: 1, selected: 1, pickable: false, valid: true, coordinatesMatch: true });
+  await expect.poll(markerState).toEqual({ count: 1, selected: 0, pickable: false, valid: true, coordinatesMatch: true });
 });
 
 test('Pick exit restores Modern native camera and structure focus after the panel auto-dismisses', async ({ page }) => {

@@ -91,7 +91,7 @@ test('CLI completion, history, ghost echo and failed commands never commit', asy
   // A GUI action produces the ghost echo; clicking it fills the input without executing.
   const seleRowForGhost = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
   await seleRowForGhost.locator('button[aria-label="Show representation for (sele)"]').click();
-  await page.getByRole('menuitem', { name: /^Spheres/ }).click();
+  await page.getByRole('menuitemcheckbox', { name: /^Spheres/ }).click();
   await expect.poll(async () => (await getState(page)).ghostEcho).toContain('show spheres');
   const ghostEcho = (await getState(page)).ghostEcho!;
   const ghost = page.locator('.ms-cmd__ghost');
@@ -199,10 +199,14 @@ test('sequence/3D selection, outliner, ASHLC and named selection editing share o
     `[data-testid="outliner-row"][data-row-id="sel:${foo!.id}"]`,
   );
   await fooRow.locator('button[aria-label^="Action for"]').click();
-  const renameForm = page.locator('.ms-rename-form');
+  await page.getByRole('menuitem', { name: 'Rename…', exact: true }).click();
+  const renameDialog = page.getByRole('dialog', { name: 'Rename selection' });
+  await expect(renameDialog).toBeVisible();
+  const renameForm = renameDialog.locator('.ms-rename-form');
   await expect(renameForm).toBeVisible();
   await renameForm.locator('input').fill('foo2');
   await renameForm.getByRole('button', { name: 'Rename' }).click();
+  await expect(renameDialog).toHaveCount(0);
   await expect
     .poll(async () => (await getState(page)).namedSelections.map((item) => item.name))
     .toEqual(expect.arrayContaining(['foo2', 'bar']));
@@ -226,7 +230,7 @@ test('sequence/3D selection, outliner, ASHLC and named selection editing share o
   const seleRow = page.locator('[data-testid="outliner-row"][data-row-id="sele"]');
   await expect(seleRow.getByTestId('sele-count')).toHaveCount(0);
   await seleRow.locator('button[aria-label="Show representation for (sele)"]').click();
-  await page.getByRole('menuitem', { name: /^Spheres/ }).click();
+  await page.getByRole('menuitemcheckbox', { name: /^Spheres/ }).click();
   await expect
     .poll(async () => (await getState(page)).scriptLines.at(-1))
     .toContain('show spheres');

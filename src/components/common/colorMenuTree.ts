@@ -1,6 +1,7 @@
 import { COLOR_MAP, PYMOL_COLOR_GROUPS, REP_INFO } from '@/domain/constants';
 import type { RepKind } from '@/domain/types';
 import { ELEMENT_COLORS } from '@/tools/colorThemes';
+import { Atom, Layers, Link2, Rainbow, Sparkles, Spline, type LucideIcon } from 'lucide-react';
 
 /**
  * PyMOL's C (color) menu — `mol_color`, `by_elem`, `by_chain`, `by_ss`,
@@ -22,6 +23,7 @@ export type ColorMenuNode =
       hex?: string;
       /** Multi-color chip (PyMOL draws these entries as colored letters). */
       swatches?: string[];
+      icon?: LucideIcon;
       hint?: string;
       disabled?: boolean;
       run: () => void;
@@ -33,6 +35,7 @@ export type ColorMenuNode =
       code?: string;
       hex?: string;
       swatches?: string[];
+      icon?: LucideIcon;
       hint?: string;
       title: string;
       children: ColorMenuNode[];
@@ -77,7 +80,7 @@ const hexOf = (name: string): string => COLOR_MAP[name] ?? '#b8c0cc';
 
 const elemHex = (elem: string): string => ELEMENT_COLORS[elem] ?? '#94a3b8';
 
-/** PyMOL labels element presets with the letters C H N O S, each in its color. */
+/** Element palette chips shown beside the human-readable preset name. */
 const HETERO_SWATCHES = ['H', 'N', 'O', 'S'].map(elemHex);
 
 /** The nine named-color ramp groups, each a submenu of coded color items. */
@@ -109,7 +112,7 @@ function carbonPreset(a: ColorMenuActions, carbon: string): ColorMenuNode {
   return {
     type: 'action',
     id: `cba:${carbon}`,
-    label: 'C H N O S…',
+    label: `${carbon} carbon`,
     swatches: [hexOf(carbon), ...HETERO_SWATCHES],
     hint: `Element colors, ${carbon} carbon`,
     run: () =>
@@ -124,7 +127,7 @@ function hydrogenPreset(a: ColorMenuActions, hydrogen: string): ColorMenuNode {
   return {
     type: 'action',
     id: `cbh:${hydrogen}`,
-    label: 'C H N O S…',
+    label: `${hydrogen} hydrogen`,
     swatches: [elemHex('C'), hexOf(hydrogen), elemHex('N'), elemHex('O'), elemHex('S')],
     hint: `Element colors, ${hydrogen} hydrogen`,
     run: () =>
@@ -151,12 +154,13 @@ function byElement(a: ColorMenuActions): ColorMenuNode {
     type: 'submenu',
     id: 'by-element',
     label: 'by element',
+    icon: Atom,
     title: 'Atoms',
     children: [
       {
         type: 'action',
         id: 'cnc',
-        label: 'H N O S…',
+        label: 'Non-carbon atoms',
         swatches: HETERO_SWATCHES,
         hint: 'Element colors on non-carbon atoms (carbons keep their color)',
         run: () => a.runScript(`color element, (${t}) and (not elem C)`),
@@ -186,7 +190,8 @@ function byChain(a: ColorMenuActions): ColorMenuNode {
     type: 'submenu',
     id: 'by-chain',
     label: 'by chain',
-    title: 'By Chain:',
+    icon: Link2,
+    title: 'By chain',
     children: [
       { type: 'action', id: 'chain-c', label: 'by chain (elem C)', run: () => a.runScript(`color chain, (${t}) and elem C`) },
       { type: 'action', id: 'chain-ca', label: 'by chain (*/CA)', run: () => a.runScript(`color chain, (${t}) and name CA`) },
@@ -205,9 +210,9 @@ function bySS(a: ColorMenuActions): ColorMenuNode {
   const combo = (id: string, helix: string, sheet: string, loop: string): ColorMenuNode => ({
     type: 'action',
     id,
-    label: 'Helix Sheet Loop',
+    label: `${helix} / ${sheet} / ${loop}`,
     swatches: [hexOf(helix), hexOf(sheet), hexOf(loop)],
-    hint: `${helix} helix / ${sheet} sheet / ${loop} loop`,
+    hint: `Helix ${helix}, sheet ${sheet}, loop ${loop}`,
     run: () =>
       a.runScript(
         [
@@ -221,7 +226,8 @@ function bySS(a: ColorMenuActions): ColorMenuNode {
     type: 'submenu',
     id: 'by-ss',
     label: 'by ss',
-    title: 'By Secondary Structure:',
+    icon: Spline,
+    title: 'By secondary structure',
     children: [
       combo('ss-ryg', 'red', 'yellow', 'green'),
       combo('ss-cms', 'cyan', 'magenta', 'salmon'),
@@ -267,25 +273,32 @@ function byRep(a: ColorMenuActions): ColorMenuNode {
     type: 'submenu',
     id: 'by-rep',
     label: 'by rep',
-    title: 'By Representation:',
+    icon: Layers,
+    title: 'By representation',
     children: nodes,
   };
 }
 
 function spectrum(a: ColorMenuActions): ColorMenuNode {
   const t = a.target;
+  // Strip previews mirror the ramps in tools/colorThemes.ts (SPECTRUM_STOPS,
+  // BFACTOR_STOPS, PLDDT_BINS) so the menu chip matches the 3D result.
+  const rainbow = ['#0000ff', '#00ffff', '#00ff00', '#ffff00', '#ff0000'];
+  const bfactor = ['#3b82f6', '#22d3ee', '#22c55e', '#facc15', '#ef4444'];
+  const plddt = ['#0053d6', '#65b0f6', '#ffdb00', '#ff7d45'];
   return {
     type: 'submenu',
     id: 'spectrum',
     label: 'spectrum',
-    title: 'Spectrum:',
+    icon: Rainbow,
+    title: 'Spectrum',
     children: [
-      { type: 'action', id: 'sp-c', label: 'rainbow (elem C)', run: () => a.runScript(`color spectrum, (${t}) and elem C`) },
-      { type: 'action', id: 'sp-ca', label: 'rainbow (*/CA)', run: () => a.runScript(`color spectrum, (${t}) and name CA`) },
-      { type: 'action', id: 'sp-res', label: 'rainbow', hint: 'Blue → red along the sequence', run: () => a.runScript(`color spectrum, ${t}`) },
+      { type: 'action', id: 'sp-c', label: 'rainbow (elem C)', swatches: rainbow, run: () => a.runScript(`color spectrum, (${t}) and elem C`) },
+      { type: 'action', id: 'sp-ca', label: 'rainbow (*/CA)', swatches: rainbow, run: () => a.runScript(`color spectrum, (${t}) and name CA`) },
+      { type: 'action', id: 'sp-res', label: 'rainbow', swatches: rainbow, hint: 'Blue → red along the sequence', run: () => a.runScript(`color spectrum, ${t}`) },
       { type: 'separator' },
-      { type: 'action', id: 'sp-b', label: 'b-factors', run: () => a.runScript(`color bfactor, ${t}`) },
-      { type: 'action', id: 'sp-bca', label: 'b-factors (*/CA)', run: () => a.runScript(`color bfactor, (${t}) and name CA`) },
+      { type: 'action', id: 'sp-b', label: 'b-factors', swatches: bfactor, run: () => a.runScript(`color bfactor, ${t}`) },
+      { type: 'action', id: 'sp-bca', label: 'b-factors (*/CA)', swatches: bfactor, run: () => a.runScript(`color bfactor, (${t}) and name CA`) },
       { type: 'separator' },
       { type: 'action', id: 'sp-area-mol', label: 'area (molecular)', run: () => a.runScript(`color area_molecular, ${t}`) },
       { type: 'action', id: 'sp-area-sol', label: 'area (solvent)', run: () => a.runScript(`color area_solvent, ${t}`) },
@@ -294,6 +307,7 @@ function spectrum(a: ColorMenuActions): ColorMenuNode {
         type: 'action',
         id: 'sp-plddt',
         label: 'pLDDT',
+        swatches: plddt,
         disabled: !a.plddtAvailable,
         hint: a.plddtAvailable ? 'AlphaFold confidence' : 'No pLDDT data in the loaded structure',
         run: () => a.runScript(`color plddt, ${t}`),
@@ -308,6 +322,7 @@ function auto(a: ColorMenuActions): ColorMenuNode {
     type: 'submenu',
     id: 'auto',
     label: 'auto',
+    icon: Sparkles,
     title: 'Auto',
     children: [
       { type: 'action', id: 'auto-c', label: 'elem C', run: () => a.runScript(`color auto, (${t}) and elem C`) },

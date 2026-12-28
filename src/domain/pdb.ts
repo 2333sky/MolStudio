@@ -28,7 +28,7 @@ export interface PdbPrecheck {
   title?: string;
   hasLigand: boolean;
   hasPlddt: boolean;
-  /** Residue key `${chain}|${resSeq}${insCode}` -> 'H' | 'S' from HELIX/SHEET records. */
+  /** Residue key `${chain}|${resSeq}${insCode}` -> code from HELIX/SHEET records (or explicit 'L' coil). */
   ssByResidue: Map<string, SecondaryStructureCode>;
   /** Atom serial -> SEGID column (trimmed; empty when absent). */
   segiBySerial: Map<number, string>;
@@ -170,13 +170,18 @@ export function parsePdbSegi(text: string): Map<number, string> {
   return out;
 }
 
+/**
+ * Returns the explicit per-residue SS annotation (`'H' | 'S' | 'L' | ''`) or
+ * `undefined` when the PDB supplied no record for this residue. Explicit coil
+ * (`'L'`) is distinct from missing (`undefined`).
+ */
 function secondaryStructureLookup(
   ssByResidue: Map<string, SecondaryStructureCode>,
   chain: string,
   resSeq: number,
   insCode: string,
-): SecondaryStructureCode {
-  return ssByResidue.get(`${chain}|${resSeq}${insCode}`) ?? ssByResidue.get(`${chain}|${resSeq}`) ?? '';
+): SecondaryStructureCode | undefined {
+  return ssByResidue.get(`${chain}|${resSeq}${insCode}`) ?? ssByResidue.get(`${chain}|${resSeq}`);
 }
 
 function scanPdb(text: string): PdbScan {
@@ -272,7 +277,7 @@ function scanPdb(text: string): PdbScan {
   const ssByResidue = parsePdbSecondaryStructure(text);
   const segiBySerial = parsePdbSegi(text);
   for (const atom of raw) {
-    atom.ss = secondaryStructureLookup(ssByResidue, atom.chain, atom.resSeq, atom.insCode);
+    atom.ss = secondaryStructureLookup(ssByResidue, atom.chain, atom.resSeq, atom.insCode) ?? '';
     atom.segi = segiBySerial.get(atom.id ?? 0) ?? '';
   }
   const isOrganic = raw.some((a) => !a.isPolymer && !(a.isSolvent || SOLVENT_RESN.has(a.resn.trim().toUpperCase())));
@@ -303,13 +308,21 @@ export function parsePdbText(text: string): PdbPrecheck {
   };
 }
 
-/** Merge PDB-only ss/SEGID annotations onto RawAtoms extracted by Mol*. */
+/**
+ * Merge PDB-only ss/SEGID annotations onto RawAtoms extracted by Mol*.
+ * Only residues with an explicit entry in `ssByResidue` (including explicit `'L'`
+ * coil) override Mol*'s secondary structure; unannotated residues in a partially
+ * annotated chain keep `atom.ss` (e.g. Kabsch–Sander DSSP).
+ */
 export function mergePdbAnnotations(raw: RawAtom[], precheck: PdbPrecheck): RawAtom[] {
-  return raw.map((atom) => ({
-    ...atom,
-    ss: secondaryStructureLookup(precheck.ssByResidue, atom.chain, atom.resSeq, atom.insCode),
-    segi: precheck.segiBySerial.get(atom.id ?? 0) ?? '',
-  }));
+  return raw.map((atom) => {
+    const annotated = secondaryStructureLookup(precheck.ssByResidue, atom.chain, atom.resSeq, atom.insCode);
+    return {
+      ...atom,
+      ss: annotated !== undefined ? annotated : atom.ss || '',
+      segi: precheck.segiBySerial.get(atom.id ?? 0) ?? '',
+    };
+  });
 }
 
 /** Pure raw-atom extraction used only by the no-viewer fallback/test doubles. */
@@ -320,6 +333,9 @@ export function parsePdbRawAtomsFallback(text: string): RawAtom[] {
 /**
  * Pure fallback for headless/unit use when no Mol* viewer is mounted. The app
  * path never uses it; it exists so session logic can be tested without WebGL.
+ * Its bond graph contains only geometrically inferred non-metal covalent bonds
+ * (no PDB CONECT records and no Mol* metal-coordination bonds); callers needing
+ * metal coordination edges must supply the Mol* bond table explicitly.
  */
 export function parsePdbStructureFallback(text: string, objectId: string): ParsedStructure {
   const scan = scanPdb(text);

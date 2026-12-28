@@ -1,12 +1,49 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { studioApi, useStudio } from '@/stores/studioStore';
+import {
+  Camera,
+  Copy,
+  Crosshair,
+  Expand,
+  EyeOff,
+  Link2,
+  MousePointer,
+  Palette,
+  PaintBucket,
+  RotateCcw,
+  Ruler,
+  Spline,
+  Tag,
+  Waypoints,
+  ZoomIn,
+  type LucideIcon,
+} from 'lucide-react';
+import { studioApi } from '@/stores/studioStore';
 import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
 import { useEscapeLayer } from '@/app/escapeStack';
 import { trapTabKey } from '@/components/common/focus';
 import { TmolWheel, useTmolWheel } from '@/components/tmol/useTmolWheel';
 import type { ContextMenuState } from '@/domain/types';
+
+const ACTION_ICONS: Record<string, LucideIcon> = {
+  zoom: ZoomIn,
+  'select-residue': MousePointer,
+  'select-chain': Link2,
+  'select-pocket': Crosshair,
+  'show-sticks': Spline,
+  'show-sidechain-sticks': Spline,
+  hide: EyeOff,
+  interactions: Waypoints,
+  'measure-from': Ruler,
+  'copy-selection': Copy,
+  'color-residue': Palette,
+  'label-residue': Tag,
+  'reset-camera': RotateCcw,
+  'fit-all': Expand,
+  'bg-white': PaintBucket,
+  'capture-png': Camera,
+};
 
 interface SceneContextMenuProps {
   menu: ContextMenuState;
@@ -94,10 +131,7 @@ function ContextMenuBody({ menu }: SceneContextMenuProps) {
 
   const handleAction = (actionId: string, disabled?: boolean) => {
     if (disabled) return;
-    void (async () => {
-      await safeCall(() => studioApi.runContextAction(actionId), 'Context action');
-      studioApi.closeContextMenu();
-    })();
+    void safeCall(() => studioApi.runContextAction(actionId), 'Context action');
   };
 
   return createPortal(
@@ -125,10 +159,14 @@ function ContextMenuBody({ menu }: SceneContextMenuProps) {
         )}
       </div>
       <div className="ms-context-menu__items ms-menu">
-        {menu.actions.map((action, index) => (
-          <div key={action.id}>
-            {action.divider && index > 0 ? <hr className="ms-menu__divider" /> : null}
+        {menu.actions.map((action) => {
+          if (action.divider) {
+            return <hr key={action.id} className="ms-menu__divider" role="separator" />;
+          }
+          const Icon = ACTION_ICONS[action.id];
+          return (
             <button
+              key={action.id}
               type="button"
               role="menuitem"
               className={classNames('ms-menu__item', action.danger && 'ms-menu__item--danger')}
@@ -136,11 +174,14 @@ function ContextMenuBody({ menu }: SceneContextMenuProps) {
               title={action.disabled ? 'Not available here' : undefined}
               onClick={() => handleAction(action.id, action.disabled)}
             >
+              <span className="ms-menu__icon" aria-hidden="true">
+                {Icon ? <Icon size={15} /> : null}
+              </span>
               <span className="ms-menu__label">{action.label}</span>
-              {action.shortcut ? <span className="ms-menu__kbd">{action.shortcut}</span> : null}
+              {action.shortcut ? <kbd className="ms-kbd ms-menu__kbd">{action.shortcut}</kbd> : null}
             </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>,
     document.body,

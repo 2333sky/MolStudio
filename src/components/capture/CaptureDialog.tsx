@@ -69,7 +69,6 @@ function CaptureDialogInner() {
       <button type="button" className="ms-btn ms-btn--ghost" onClick={close} disabled={running}>
         Cancel
       </button>
-      <span className="ms-modal__footer-spacer" />
       <button
         type="submit"
         form="ms-capture-form"

@@ -165,7 +165,7 @@ export function ScenesPanel() {
           />
         </label>
         <button type="submit" className="ms-btn ms-btn--primary ms-btn--block" disabled={busy}>
-          <Plus size={16} /> Capture current view
+          <Plus size={14} /> Capture current view
         </button>
       </form>
 
@@ -297,7 +297,7 @@ export function ScenesPanel() {
       />
       <button
         type="button"
-        className="ms-btn ms-btn--sm"
+        className="ms-btn ms-btn--sm ms-btn--block"
         disabled={busy}
         onClick={() => fileInputRef.current?.click()}
       >

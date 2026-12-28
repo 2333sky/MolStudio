@@ -209,11 +209,11 @@ export function SequenceBar() {
             );
           })}
         </div>
-      ) : (
+      ) : objects.length > 0 ? (
         <div className="ms-seq__track ms-seq__track--empty" data-testid="sequence-empty">
           No sequence yet
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -27,7 +27,16 @@ export type SelectionExpr =
   | { kind: 'all' }
   | { kind: 'polymer' }
   | { kind: 'protein' }
+  | { kind: 'nucleic' }
+  | { kind: 'dna' }
+  | { kind: 'rna' }
+  | { kind: 'backbone' }
+  | { kind: 'sidechain' }
   | { kind: 'organic' }
+  | { kind: 'inorganic' }
+  | { kind: 'metals' }
+  | { kind: 'hetatm' }
+  | { kind: 'hydro' }
   | { kind: 'solvent' }
   | { kind: 'chain'; values: string[] }
   | { kind: 'segi'; values: string[] }
@@ -48,6 +57,7 @@ export type SelectionExpr =
   | { kind: 'byres'; expr: SelectionExpr }
   | { kind: 'bychain'; expr: SelectionExpr }
   | { kind: 'byobject'; expr: SelectionExpr }
+  | { kind: 'bymolecule'; expr: SelectionExpr }
   | { kind: 'around'; expr: SelectionExpr; distance: number }
   | { kind: 'expand'; expr: SelectionExpr; distance: number }
   | { kind: 'within'; selection: SelectionExpr; distance: number; target: SelectionExpr }
@@ -92,13 +102,14 @@ const VALUE_ALIASES: Record<string, ValueField | null> = {
 const OPERATOR_WORDS = new Set([
   'and', 'or', 'not', 'within', 'near_to', 'nto.', 'w.', 'of', 'to',
   'around', 'a.', 'expand', 'x.', 'byres', 'byresidue', 'br.',
-  'bychain', 'bc.', 'byobject', 'bo.', 'neighbor', 'nbr.', 'bound_to', 'bto.',
+  'bychain', 'bc.', 'byobject', 'bo.', 'bymolecule', 'bymol', 'bm.',
+  'neighbor', 'nbr.', 'bound_to', 'bto.',
 ]);
 
 // Explicitly unsupported PyMOL syntax: fail loudly instead of silently treating
 // the token as a named selection.
 const UNSUPPORTED_TOKENS = new Set([
-  'bymolecule', 'bymol', 'byfragment', 'byring', 'bycell', 'bycalpha', 'bca.',
+  'byfragment', 'byring', 'bycell', 'bycalpha', 'bca.',
   'extend', 'xt.', 'gap', 'beyond', 'be.', 'index', 'idx.', 'rank',
   'pepseq', 'ps.', 'label', 'stereo', 'pc.', 'fc.', 'p.',
   'tt.', 'nt.', 'don.', 'acc.', 'first', 'last', 'enabled', 'in', 'like',
@@ -299,6 +310,10 @@ class Parser {
     if (this.isWord(tok, 'byobject') || this.isWord(tok, 'bo.')) {
       this.next();
       return { kind: 'byobject', expr: this.parseOr() };
+    }
+    if (this.isWord(tok, 'bymolecule') || this.isWord(tok, 'bymol') || this.isWord(tok, 'bm.')) {
+      this.next();
+      return { kind: 'bymolecule', expr: this.parseOr() };
     }
     return this.parseCompare();
   }
@@ -515,7 +530,16 @@ class Parser {
     if (lower === 'all' || tok.value === '*') return { kind: 'all' };
     if (lower === 'polymer') return { kind: 'polymer' };
     if (lower === 'protein') return { kind: 'protein' };
+    if (lower === 'nucleic') return { kind: 'nucleic' };
+    if (lower === 'dna') return { kind: 'dna' };
+    if (lower === 'rna') return { kind: 'rna' };
+    if (lower === 'backbone' || lower === 'bb.') return { kind: 'backbone' };
+    if (lower === 'sidechain' || lower === 'sc.') return { kind: 'sidechain' };
     if (lower === 'organic') return { kind: 'organic' };
+    if (lower === 'inorganic') return { kind: 'inorganic' };
+    if (lower === 'metals') return { kind: 'metals' };
+    if (lower === 'hetatm') return { kind: 'hetatm' };
+    if (lower === 'hydro' || lower === 'h.' || lower === 'hydrogens') return { kind: 'hydro' };
     if (lower === 'solvent') return { kind: 'solvent' };
     if (lower === 'none') return { kind: 'not', expr: { kind: 'all' } };
     if (lower === 'b' || lower === 'q' || lower === 'b.' || lower === 'q.') {
@@ -586,7 +610,16 @@ export function formatSelection(expr: SelectionExpr): string {
     case 'all': return 'all';
     case 'polymer': return 'polymer';
     case 'protein': return 'protein';
+    case 'nucleic': return 'nucleic';
+    case 'dna': return 'dna';
+    case 'rna': return 'rna';
+    case 'backbone': return 'backbone';
+    case 'sidechain': return 'sidechain';
     case 'organic': return 'organic';
+    case 'inorganic': return 'inorganic';
+    case 'metals': return 'metals';
+    case 'hetatm': return 'hetatm';
+    case 'hydro': return 'hydro';
     case 'solvent': return 'solvent';
     case 'chain': return `chain ${formatValueList(expr.values)}`;
     case 'segi': return `segi ${formatValueList(expr.values)}`;
@@ -607,6 +640,7 @@ export function formatSelection(expr: SelectionExpr): string {
     case 'byres': return `byres (${formatSelection(expr.expr)})`;
     case 'bychain': return `bychain (${formatSelection(expr.expr)})`;
     case 'byobject': return `byobject (${formatSelection(expr.expr)})`;
+    case 'bymolecule': return `bymolecule (${formatSelection(expr.expr)})`;
     case 'around': return `(${formatSelection(expr.expr)} around ${expr.distance})`;
     case 'expand': return `(${formatSelection(expr.expr)} expand ${expr.distance})`;
     case 'within': return `(${formatSelection(expr.selection)} within ${expr.distance} of ${formatSelection(expr.target)})`;

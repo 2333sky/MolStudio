@@ -14,6 +14,7 @@ import { useUiStore } from '@/app/uiStore';
 import { reportOutcome, safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
 import { BrandMark } from '@/components/common/BrandMark';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Popover } from '@/components/common/Popover';
 import { OpenMenuContent } from './OpenMenuContent';
 import './Header.css';
@@ -27,6 +28,7 @@ export function Header() {
 
   const openButtonRef = useRef<HTMLButtonElement>(null);
   const [openAnchor, setOpenAnchor] = useState<HTMLElement | null>(null);
+  const [confirmNewOpen, setConfirmNewOpen] = useState(false);
   const structureInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
 
@@ -58,7 +60,8 @@ export function Header() {
 
   const handleNewProject = () => {
     setOpenAnchor(null);
-    if (project.dirty && !window.confirm('Discard unsaved changes and start a new project?')) {
+    if (project.dirty) {
+      setConfirmNewOpen(true);
       return;
     }
     void safeCall(() => studioApi.newProject(), 'New project');
@@ -175,7 +178,7 @@ export function Header() {
           placement="bottom-start"
           width={312}
           ariaLabel="Open structure or project"
-          className="ms-popover--flush"
+          className="ms-popover--flush ms-popover--scroll"
         >
           <OpenMenuContent
             onClose={() => setOpenAnchor(null)}
@@ -190,6 +193,17 @@ export function Header() {
             onNewProject={handleNewProject}
           />
         </Popover>
+      ) : null}
+
+      {confirmNewOpen ? (
+        <ConfirmDialog
+          title="New project"
+          message="Discard unsaved changes and start a new project?"
+          confirmLabel="Discard changes"
+          danger
+          onConfirm={() => safeCall(() => studioApi.newProject(), 'New project')}
+          onClose={() => setConfirmNewOpen(false)}
+        />
       ) : null}
     </header>
   );

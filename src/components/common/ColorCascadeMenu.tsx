@@ -3,15 +3,6 @@ import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode, RefOb
 import { Check, ChevronRight, CircleAlert } from 'lucide-react';
 import type { ColorMenuNode } from './colorMenuTree';
 
-function isLightColor(hex: string): boolean {
-  const v = hex.replace('#', '');
-  if (v.length !== 6) return false;
-  const r = parseInt(v.slice(0, 2), 16);
-  const g = parseInt(v.slice(2, 4), 16);
-  const b = parseInt(v.slice(4, 6), 16);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 150;
-}
-
 type SubmenuNode = Extract<ColorMenuNode, { type: 'submenu' }>;
 type Side = 'left' | 'right';
 
@@ -45,7 +36,7 @@ const CLOSE_DELAY_MS = 140;
 const ARM_MS = 160;
 /** Movement (px) required after a level change before hover can arm again. */
 const MOVE_EPSILON = 2;
-const FLYOUT_GAP = 4;
+const FLYOUT_GAP = 6;
 const VIEWPORT_MARGIN = 8;
 /** Rows owned by a panel's own level, never those of a flyout nested in it. */
 const ROW_SELECTOR = ':scope > .ms-cmenu__level > [role="menuitem"]:not(:disabled)';
@@ -105,7 +96,13 @@ interface FlyoutProps {
  */
 function Flyout({ level, containerRef, sides, arming, registerPanel, children }: FlyoutProps) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; side: Side } | null>(null);
+  const [pos, setPos] = useState<{
+    left: number;
+    top: number;
+    side: Side;
+    width?: number;
+    height?: number;
+  } | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -138,6 +135,9 @@ function Flyout({ level, containerRef, sides, arming, registerPanel, children }:
       const preferLeft = sides.get(level.depth - 1) === 'left';
       let side: Side;
       let left: number;
+      let coverWidth: number | undefined;
+      let coverHeight: number | undefined;
+      let top: number;
       if (preferLeft ? fitsLeft : fitsRight) {
         side = preferLeft ? 'left' : 'right';
         left = preferLeft ? toLeft : toRight;
@@ -148,24 +148,64 @@ function Flyout({ level, containerRef, sides, arming, registerPanel, children }:
         side = 'right';
         left = toRight;
       } else {
+        // Narrow screen where two panels cannot sit side by side: replace the
+        // parent visually (same box, one level deeper in the DOM) rather than
+        // landing half-on top of it. Escape still returns to the parent level.
         side = preferLeft ? 'left' : 'right';
-        left = preferLeft
-          ? VIEWPORT_MARGIN
-          : Math.max(VIEWPORT_MARGIN, window.innerWidth - VIEWPORT_MARGIN - width);
+        coverWidth = Math.min(
+          Math.max(width, p.width),
+          300,
+          window.innerWidth - VIEWPORT_MARGIN * 2,
+        );
+        left = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(p.left, window.innerWidth - VIEWPORT_MARGIN - coverWidth),
+        );
       }
       sides.set(level.depth, side);
-      const top = Math.min(
-        Math.max(VIEWPORT_MARGIN, t.top - 6),
-        Math.max(VIEWPORT_MARGIN, window.innerHeight - VIEWPORT_MARGIN - height),
+      const anchorTop = coverWidth !== undefined ? p.top : t.top - 6;
+      if (coverWidth !== undefined) {
+        // Match (or exceed, within the viewport) the parent's height too so the
+        // parent's lower rows never peek out beneath a shorter flyout.
+        const minTop = Math.max(VIEWPORT_MARGIN, anchorTop);
+        coverHeight = Math.min(
+          Math.max(height, p.height),
+          Math.max(120, window.innerHeight - VIEWPORT_MARGIN - minTop),
+        );
+        top = Math.min(
+          minTop,
+          Math.max(VIEWPORT_MARGIN, window.innerHeight - VIEWPORT_MARGIN - coverHeight),
+        );
+      } else {
+        top = Math.min(
+          Math.max(VIEWPORT_MARGIN, anchorTop),
+          Math.max(VIEWPORT_MARGIN, window.innerHeight - VIEWPORT_MARGIN - height),
+        );
+      }
+      const nextLeft = left - c.left;
+      const nextTop = top - c.top;
+      setPos((prev) =>
+        prev &&
+        prev.left === nextLeft &&
+        prev.top === nextTop &&
+        prev.side === side &&
+        prev.width === coverWidth &&
+        prev.height === coverHeight
+          ? prev
+          : { left: nextLeft, top: nextTop, side, width: coverWidth, height: coverHeight },
       );
-      setPos({ left: left - c.left, top: top - c.top, side });
     };
     place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => place()) : null;
+    observer?.observe(el);
+    if (container !== el) observer?.observe(container);
     return () => {
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
+      observer?.disconnect();
     };
   }, [containerRef, sides, level.trigger, level.node.id, level.depth]);
 
@@ -177,7 +217,16 @@ function Flyout({ level, containerRef, sides, arming, registerPanel, children }:
       aria-label={level.node.title}
       data-panel={level.depth}
       data-side={pos?.side ?? 'right'}
-      style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: 'hidden' }}
+      style={
+        pos
+          ? {
+              left: pos.left,
+              top: pos.top,
+              ...(pos.width !== undefined ? { width: pos.width } : null),
+              ...(pos.height !== undefined ? { height: pos.height } : null),
+            }
+          : { left: 0, top: 0, visibility: 'hidden' }
+      }
     >
       <div className="ms-cmenu__head">
         <span className="ms-cmenu__title">{level.node.title}</span>
@@ -448,16 +497,39 @@ export function ColorCascadeMenu({
     exitOrigin.current = p;
   };
 
-  const renderRows = (list: ColorMenuNode[], depth: number) =>
-    list.map((node, index) => {
+  const renderRows = (list: ColorMenuNode[], depth: number) => {
+    // Levels with no swatch/icon at all drop the lead slot entirely so text
+    // lines up with the panel header; mixed levels keep a 16px column so every
+    // label in the level shares one left edge.
+    const showLead = list.some(
+      (n) => n.type !== 'separator' && Boolean(n.swatches?.length || n.hex || n.icon),
+    );
+    return list.map((node, index) => {
       if (node.type === 'separator') {
         return <div key={`sep:${index}`} className="ms-cmenu__divider" role="separator" />;
       }
-      const chips = node.swatches ? (
-        <span className="ms-cmenu__swatches" aria-hidden="true">
-          {node.swatches.map((hex, i) => (
-            <span key={i} className="ms-cmenu__swatch ms-cmenu__swatch--mini" style={{ background: hex }} />
-          ))}
+      const leadContent = (() => {
+        if (node.swatches?.length) {
+          return (
+            <span className="ms-cmenu__swatches">
+              {node.swatches.map((hex, i) => (
+                <span key={i} className="ms-cmenu__swatch ms-cmenu__swatch--mini" style={{ background: hex }} />
+              ))}
+            </span>
+          );
+        }
+        if (node.hex) {
+          return <span className="ms-cmenu__swatch" style={{ background: node.hex }} />;
+        }
+        if (node.icon) {
+          const Icon = node.icon;
+          return <Icon size={15} className="ms-cmenu__icon" />;
+        }
+        return null;
+      })();
+      const lead = showLead ? (
+        <span className="ms-cmenu__lead" aria-hidden="true">
+          {leadContent}
         </span>
       ) : null;
       if (node.type === 'submenu') {
@@ -476,19 +548,16 @@ export function ColorCascadeMenu({
             onPointerLeave={handleRowPointerLeave}
             onClick={(event) => openSubmenu(node, event.currentTarget, depth, false)}
           >
-            {chips ??
-              (node.hex ? (
-                <span className="ms-cmenu__swatch" style={{ background: node.hex }} aria-hidden="true" />
-              ) : (
-                <span className="ms-cmenu__swatch ms-cmenu__swatch--empty" aria-hidden="true" />
-              ))}
+            {lead}
             <span className="ms-cmenu__label">{node.label}</span>
-            <ChevronRight size={16} className="ms-cmenu__chevron" aria-hidden="true" />
+            <ChevronRight size={14} className="ms-cmenu__chevron" aria-hidden="true" />
           </button>
         );
       }
       const active = Boolean(node.hex) && activeHex === node.hex!.toLowerCase() && !colorMixed;
       const isColor = Boolean(node.hex && node.code);
+      const cutoff = node.hint && node.hint.length <= 12 && node.hint.endsWith('Å') ? node.hint : null;
+      const tooltip = node.hint && node.hint !== node.label ? `${node.label} — ${node.hint}` : node.label;
       return (
         <button
           key={node.id}
@@ -498,7 +567,7 @@ export function ColorCascadeMenu({
           disabled={node.disabled}
           aria-label={isColor ? `Color ${node.label}` : node.label}
           aria-pressed={isColor ? active : undefined}
-          title={node.hint}
+          title={tooltip}
           data-node-id={node.id}
           data-color={node.code ? node.label.toLowerCase().replace(/\s+/g, '_') : undefined}
           onPointerMove={handleRowPointerMove(node, depth)}
@@ -509,45 +578,39 @@ export function ColorCascadeMenu({
             onDone();
           }}
         >
-          {chips ??
-            (node.hex ? (
-              <span className="ms-cmenu__swatch" style={{ background: node.hex }} aria-hidden="true">
-                {active ? (
-                  <Check
-                    size={11}
-                    strokeWidth={3}
-                    style={{ color: isLightColor(node.hex) ? 'var(--ms-text-1)' : 'var(--ms-text-inverse)' }}
-                  />
-                ) : null}
-              </span>
-            ) : (
-              <span className="ms-cmenu__swatch ms-cmenu__swatch--empty" aria-hidden="true" />
-            ))}
+          {lead}
           {node.code ? <span className="ms-cmenu__code">{node.code}</span> : null}
           <span className="ms-cmenu__label">{node.label}</span>
+          {cutoff ? <span className="ms-cmenu__cutoff" aria-hidden="true">{cutoff}</span> : null}
+          {active ? (
+            <span className="ms-cmenu__check" aria-hidden="true">
+              <Check size={14} strokeWidth={2} />
+            </span>
+          ) : null}
         </button>
       );
     });
+  };
 
   return (
     <div
       ref={containerRef}
-      className="ms-cmenu"
-      role="menu"
-      aria-label={heading}
+      className={heading ? 'ms-cmenu' : 'ms-cmenu ms-cmenu--bare'}
       data-panel="0"
       onKeyDown={onKeyDown}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >
-      <div className="ms-cmenu__head">
-        <span className="ms-cmenu__title">{heading}</span>
-        {colorMixed ? (
-          <span className="ms-cmenu__mixed" title="Selection spans multiple colors">
-            <span className="ms-cmenu__mixed-ring" /> Mixed
-          </span>
-        ) : null}
-      </div>
+      {heading ? (
+        <div className="ms-cmenu__head">
+          <span className="ms-cmenu__title">{heading}</span>
+          {colorMixed ? (
+            <span className="ms-cmenu__mixed" title="Selection spans multiple colors">
+              <span className="ms-cmenu__mixed-ring" /> Mixed
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="ms-cmenu__level">{renderRows(nodes, 0)}</div>
       {path.map((level, index) => (
         <Flyout

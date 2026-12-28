@@ -79,8 +79,9 @@ class Worker:
         env = dict(os.environ, TMOL_DEVICE=self.device)
         for name in ("TMOL_TOKEN", "TMOL_TOKEN_FILE", "CREDENTIALS_DIRECTORY"):
             env.pop(name, None)
+        stdout_limit = max(4_000_000, int(os.getenv("TMOL_STDOUT_LIMIT", str(64_000_000))))
         self.proc = await asyncio.create_subprocess_exec(
-            sys.executable, str(ROOT / "worker.py"), env=env, limit=4_000_000,
+            sys.executable, str(ROOT / "worker.py"), env=env, limit=stdout_limit,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
         line = await asyncio.wait_for(self.proc.stdout.readline(), 180)
         if not line:

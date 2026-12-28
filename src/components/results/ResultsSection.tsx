@@ -125,14 +125,16 @@ export function ResultsSection() {
                   <span className="ms-results__subtitle" title={active.subtitle}>{active.subtitle}</span>
                 )}
               </div>
-              <span className={statusBadgeClass(active.status)} title="Result freshness">
-                {RESULT_STATUS[active.status].label}
-              </span>
+              {active.status !== 'ready' && (
+                <span className={statusBadgeClass(active.status)} title="Result freshness">
+                  {RESULT_STATUS[active.status].label}
+                </span>
+              )}
             </div>
 
             <div className="ms-results__actions">
               {overlay ? (
-                <>
+                <div className="ms-results__overlay-tools" role="group" aria-label="3D overlay">
                   <button
                     type="button"
                     className="ms-icon-btn ms-icon-btn--sm"
@@ -142,7 +144,7 @@ export function ResultsSection() {
                     data-testid="result-overlay-eye"
                     onClick={() => studioApi.toggleOverlay(overlay.id)}
                   >
-                    {overlay.visible ? <Eye size={16} /> : <EyeOff size={16} />}
+                    {overlay.visible ? <Eye size={15} /> : <EyeOff size={15} />}
                   </button>
                   {overlay.kind === 'interactions' ? (
                     <button
@@ -154,7 +156,7 @@ export function ResultsSection() {
                       data-testid="result-overlay-labels"
                       onClick={() => studioApi.toggleOverlayLabels(overlay.id)}
                     >
-                      <Tag size={16} />
+                      <Tag size={15} />
                     </button>
                   ) : null}
                   <button
@@ -164,62 +166,63 @@ export function ResultsSection() {
                     title="Remove the 3D annotation (keeps this table)"
                     onClick={() => void safeCall(() => studioApi.deleteOverlay(overlay.id))}
                   >
-                    <X size={16} />
+                    <X size={15} />
                   </button>
-                  <span className="ms-results__actions-divider" aria-hidden="true" />
-                </>
+                </div>
               ) : null}
-              <button
-                type="button"
-                className="ms-btn ms-btn--ghost ms-btn--sm"
-                disabled={!active.canExportCsv || active.rows.length === 0}
-                title={active.canExportCsv ? 'Download CSV of this table' : 'CSV export is unavailable for this result'}
-                onClick={() => studioApi.exportResultCsv(active.id)}
-              >
-                <Download size={14} />
-                CSV
-              </button>
-              <button
-                type="button"
-                className="ms-btn ms-btn--ghost ms-btn--sm"
-                disabled={!active.canExportCsv}
-                title={
-                  active.canExportCsv
-                    ? 'Download this table plus machine columns (engine, cutoffs, both atom ends, unrounded distances) and a manifest for auditing. Not a replay package: coordinates and commands are not included.'
-                    : 'Audit export is unavailable for this result'
-                }
-                data-testid="result-export-audit"
-                onClick={() => studioApi.exportResultAudit(active.id)}
-              >
-                <Download size={14} />
-                Audit CSV
-              </button>
-              <button
-                type="button"
-                className="ms-btn ms-btn--ghost ms-btn--sm"
-                disabled={!active.canSaveSelection}
-                title={
-                  active.canSaveSelection
-                    ? 'Save this result as a named selection'
-                    : 'This result has no selection target to save'
-                }
-                onClick={() => void safeCall(() => studioApi.saveResultSelection(active.id))}
-              >
-                Save sele
-              </button>
-              <button
-                type="button"
-                className="ms-btn ms-btn--ghost ms-btn--sm"
-                disabled={!active.canShowSticks}
-                title={
-                  active.canShowSticks
-                    ? 'Show sticks for the result target'
-                    : 'This result has no structure target to show'
-                }
-                onClick={() => void safeCall(() => studioApi.showResultSticks(active.id))}
-              >
-                Sticks
-              </button>
+              <div className="ms-results__export-tools" role="group" aria-label="Export and display">
+                <button
+                  type="button"
+                  className="ms-btn ms-btn--ghost ms-btn--sm"
+                  disabled={!active.canExportCsv || active.rows.length === 0}
+                  title={active.canExportCsv ? 'Download CSV of this table' : 'CSV export is unavailable for this result'}
+                  onClick={() => studioApi.exportResultCsv(active.id)}
+                >
+                  <Download size={13} />
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  className="ms-btn ms-btn--ghost ms-btn--sm"
+                  disabled={!active.canExportCsv}
+                  title={
+                    active.canExportCsv
+                      ? 'Download this table plus machine columns (engine, cutoffs, both atom ends, unrounded distances) and a manifest for auditing. Not a replay package: coordinates and commands are not included.'
+                      : 'Audit export is unavailable for this result'
+                  }
+                  data-testid="result-export-audit"
+                  onClick={() => studioApi.exportResultAudit(active.id)}
+                >
+                  <Download size={13} />
+                  Audit CSV
+                </button>
+                <button
+                  type="button"
+                  className="ms-btn ms-btn--ghost ms-btn--sm"
+                  disabled={!active.canSaveSelection}
+                  title={
+                    active.canSaveSelection
+                      ? 'Save this result as a named selection'
+                      : 'This result has no selection target to save'
+                  }
+                  onClick={() => void safeCall(() => studioApi.saveResultSelection(active.id))}
+                >
+                  Save selection
+                </button>
+                <button
+                  type="button"
+                  className="ms-btn ms-btn--ghost ms-btn--sm"
+                  disabled={!active.canShowSticks}
+                  title={
+                    active.canShowSticks
+                      ? 'Show sticks for the result target'
+                      : 'This result has no structure target to show'
+                  }
+                  onClick={() => void safeCall(() => studioApi.showResultSticks(active.id))}
+                >
+                  Sticks
+                </button>
+              </div>
               <button
                 type="button"
                 className="ms-icon-btn ms-icon-btn--sm ms-results__delete"
@@ -240,10 +243,7 @@ export function ResultsSection() {
             {active.warnings.length > 0 && (
               <ul className="ms-results__warnings">
                 {active.warnings.map((warning, index) => (
-                  <li key={index}>
-                    <TriangleAlert size={14} />
-                    {warning}
-                  </li>
+                  <li key={index}>{warning}</li>
                 ))}
               </ul>
             )}
@@ -260,7 +260,7 @@ export function ResultsSection() {
                           {col.label}
                         </th>
                       ))}
-                      <th className="is-actions">Actions</th>
+                      <th className="is-actions"><span className="ms-sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -282,11 +282,18 @@ export function ResultsSection() {
                         }}
                         aria-label={`Focus row ${row.values[active.columns[0]?.key] ?? row.id}`}
                       >
-                        {active.columns.map((col) => (
-                          <td key={col.key} className={col.align === 'right' ? 'is-right' : undefined}>
-                            {resultCell(active.tool, col.key, row.values[col.key])}
-                          </td>
-                        ))}
+                        {active.columns.map((col) => {
+                          const raw = row.values[col.key];
+                          return (
+                            <td
+                              key={col.key}
+                              className={col.align === 'right' ? 'is-right' : undefined}
+                              title={typeof raw === 'string' || typeof raw === 'number' ? String(raw) : undefined}
+                            >
+                              {resultCell(active.tool, col.key, raw)}
+                            </td>
+                          );
+                        })}
                         <td className="is-actions">
                           <div className="ms-results__row-actions">
                             <button
