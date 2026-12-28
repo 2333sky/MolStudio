@@ -14,7 +14,7 @@
 import { tmolEnabled } from '../../app/extensionHost';
 import { ACTION_OPERATION } from '../../tmol/params';
 import { compareResults, formatBytes, planBatches, type TmolComparisonRow } from '../../tmol/analysis';
-import { addKeys, type AtomSelection, type AtomRecord } from '../../domain/atoms';
+import { addKeys, normalizeResi, type AtomSelection, type AtomRecord } from '../../domain/atoms';
 import {
   addResult,
   ensureColors,
@@ -453,7 +453,17 @@ function pushResults(
     ];
     let matched = 0;
     const rows = residues.map((residue) => {
-      const keys = byResidue.get(residueColorKey(residue.chain, residue.resi)) ?? [];
+      let keys = byResidue.get(residueColorKey(residue.chain, residue.resi));
+      if (!keys && residue.authChain !== undefined && residue.authSeq !== undefined) {
+        // A CIF with only partial author numbering is scored on label numbering,
+        // while the displayed atoms still carry their author chain/sequence.
+        const authKey = residueColorKey(
+          residue.authChain,
+          normalizeResi(residue.authSeq, residue.insCode ?? ''),
+        );
+        keys = byResidue.get(authKey);
+      }
+      keys ??= [];
       if (keys.length > 0) matched += 1;
       return {
         values: {

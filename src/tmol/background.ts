@@ -14,7 +14,8 @@ export async function scoreInBackground(objectId: string, submitted?: (id: strin
     throw new Error(`Requires a MolStudio provider speaking ${TMOL_PROTOCOL}`);
   }
   if (store.job) throw new Error('A TMol job is already active in this view');
-  const snapshot = session.pdbSnapshot(objectId);
+  const snapshot = session.structureSnapshot(objectId);
+  const providerFormat = snapshot.format === 'mmcif' ? 'cif' : 'pdb';
   const client = new TmolClient({ baseUrl: store.backendUrl });
   const controller = new AbortController();
   registerTmolJobCancel(() => controller.abort());
@@ -22,8 +23,8 @@ export async function scoreInBackground(objectId: string, submitted?: (id: strin
   store.setJob({ ...initial, state: 'queued', jobId: null });
   try {
     const { jobId } = await client.execute({
-      operation: 'tmol.score', structure: snapshot.text, input_format: 'pdb',
-      seed: store.settings.seed ?? 1, output_format: 'pdb',
+      operation: 'tmol.score', structure: snapshot.text, input_format: providerFormat,
+      seed: store.settings.seed ?? 1, output_format: providerFormat,
     }, {
       signal: controller.signal,
       onJobId(id) {
@@ -35,7 +36,7 @@ export async function scoreInBackground(objectId: string, submitted?: (id: strin
       },
     });
     if (store.backendUrl !== useTmolStore.getState().backendUrl ||
-        session.pdbSnapshot(objectId).revision !== snapshot.revision) {
+        session.structureSnapshot(objectId).revision !== snapshot.revision) {
       throw new Error('Provider or revision changed. Original job: ' + jobId);
     }
     return await session.executeCommand('tmol attach ' + jobId + ', ' + quoteWord(snapshot.name), 'gui');
