@@ -24,6 +24,7 @@ import {
 import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
 import type { RepKind } from '../../domain/types';
 import { hashText } from '../../domain/hash';
+import { mergePreservedBonds } from '../../domain/bondMerge';
 import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint, type Mat3, type Vec3 } from '../../domain/rigid';
 import { addHydrogensToSource } from '../../domain/sourceTransform';
 import { computeHydrogens } from '../../tools/hydrogens';
@@ -1231,7 +1232,7 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
         })
       : obj.atoms;
     const valenceHints = (await ctx.computeValenceHints?.(obj.id)) ?? undefined;
-    const placements = computeHydrogens(frameAtoms, obj.bonds, filter, valenceHints);
+    const placements = computeHydrogens(frameAtoms, obj.bonds, filter, valenceHints, { warnings });
     if (placements.length === 0) continue;
     const appended = addHydrogensToSource(obj.format, obj.sourceText, placements);
     const parsed = await ctx.parseStructure({
@@ -1244,6 +1245,8 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
       revision: obj.revision + 1,
     });
     const nextObject = parsed.object;
+    // Preserve metal-coordination / CONECT / explicit bond topology across reparse.
+    nextObject.bonds = mergePreservedBonds(nextObject.bonds, obj.bonds, nextObject.byKey);
     if (obj.superpose) {
       nextObject.atoms = applyTransformToAtoms(nextObject.atoms, obj.superpose.transform);
       nextObject.byKey = new Map(nextObject.atoms.map((atom) => [atom.key, atom]));

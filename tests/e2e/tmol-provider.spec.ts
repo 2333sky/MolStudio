@@ -28,6 +28,7 @@ const SERVICES = path.join(ROOT, 'services', 'tmol');
 const FIXTURES = path.join(SERVICES, 'fixtures');
 const FRAG = path.join(FIXTURES, 'frag.pdb');
 const LABEL_ONLY = path.join(FIXTURES, 'label_only.cif');
+const CRN_CIF = path.join(FIXTURES, '1crn.cif');
 
 /** The dev proxy target is fixed, so the provider has to take this port. */
 const PROVIDER_PORT = 8788;
@@ -444,6 +445,38 @@ test('an edit writes back a verified revision and undo/redo walks it', async ({ 
   await expect(page.locator('[data-tmol-revision="2"]')).toHaveClass(/is-active/);
   expect(await structureDigest(page, objectId)).toBe(editedDigest);
   await expectTotal(page, ENGINE.cases['frag.minimize_subset'].total_score);
+});
+
+test('background Score runs on an mmCIF object from the panel button and attaches verified results', async ({ page }) => {
+  test.setTimeout(240_000);
+  await openApp(page);
+  await loadFixture(page, CRN_CIF);
+  await connectProvider(page);
+
+  const objectId = (await getState(page)).objects[0].id;
+  const panel = page.getByTestId('tool-panel-host');
+  const scoreButton = panel.locator('[data-tmol-action="score"]');
+  await expect(scoreButton).toBeEnabled();
+  await scoreButton.click();
+
+  // scoreInBackground → tmol attach writes a status hint and pushes results;
+  // a digest/format mismatch or PDB-only rejection would surface as role=alert.
+  await expect(
+    panel.locator('p.ms-hint').filter({ hasText: 'TMol score on' }),
+  ).toContainText('46 residues scored', { timeout: JOB_TIMEOUT_MS });
+  await expect(panel.locator('[role="alert"]')).toHaveCount(0);
+
+  const state = await getState(page);
+  const residueTable = state.results.find((result) => result.title === 'TMol score · residues');
+  expect(residueTable?.rows).toBe(46);
+  expect(residueTable?.warnings ?? []).not.toContain(
+    'No scored residue matched an atom of this object; run the job on the same structure again.',
+  );
+
+  const digest = await structureDigest(page, objectId);
+  const toolState = await tmolState(page);
+  expect(toolState.scores[objectId].operation).toBe('tmol.score');
+  expect(toolState.scores[objectId].inputSha256).toBe(digest);
 });
 
 test('a comparison of two scored revisions opens the second viewport', async ({ page }) => {

@@ -117,6 +117,8 @@ client.executeBatch(task, { … })                                     // submit
 - `executeBatch()` 与 `execute()` 共用同一个 `awaitTerminal()`：只有 `succeeded` 才 resolve。
 
 - `fetch` 可注入（构造函数或 `setTmolFetch()`），测试完全不联网。
+- 超时与取消覆盖完整响应周期：`request()` 的超时计时器与外部 `signal` 监听一直保持到响应体 `text()` 读取、JSON 解码与 `TmolHttpError` 抛出完成之后（`finally` 中清理），因此响应头到达后 body 停滞同样会超时或被取消。超时抛 `TmolError`（消息含 `timed out after <ms> ms`），外部取消抛 `TmolCancelledError`，HTTP 错误仍抛原样 `TmolHttpError`（保留 `status`/`body` 供 stale 检测使用）。
+- 长轮询余量：`status(jobId, waitSeconds)` 的 `waitSeconds` 仍夹到 `[0, 30]`。当构造函数未显式传入 `timeoutMs`（使用默认 30 秒）且 `wait > 0` 时，若 `wait * 1000 + LONG_POLL_MARGIN_MS`（5 秒，从 `client.ts` 导出）超过默认超时，本次请求超时自动放宽到该值（如 `waitSeconds=30` → 35 秒），避免服务端满窗口返回时与客户端零网络余量同时超时；显式传入的 `timeoutMs` 绝不放大。
 - `execute()` = inspect → submit → 长轮询；只有 `succeeded` 才 resolve，其余抛错。
 - 错误类型：`TmolHttpError`（含状态码）、`TmolBlockedError`（预检拒绝，带 blockers）、`TmolJobError`、`TmolCancelledError`（后端已确认取消）、`TmolCancelUnconfirmedError`（**后端没有确认取消**，任务可能仍在运行）、`TmolIntegrityError`（构件摘要不符）。
 - 取消不是尽力而为：`/cancel` 返回非 2xx（且不是 404/409「任务已结束」）时抛 `TmolCancelUnconfirmedError`，调用方因此**不会**把任务说成已停止。

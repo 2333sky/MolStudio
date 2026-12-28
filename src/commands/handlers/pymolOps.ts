@@ -11,6 +11,7 @@ import {
   type AtomSelection,
 } from '../../domain/atoms';
 import { hashText } from '../../domain/hash';
+import { mergePreservedBonds } from '../../domain/bondMerge';
 import { buildSpatialGrid } from '../../domain/spatialGrid';
 import {
   addResult,
@@ -54,19 +55,81 @@ const PDB_MAX_ATOM_SERIAL = 99999;
 const PDB_MIN_RESSEQ = -999;
 const PDB_MAX_RESSEQ = 9999;
 
+function pdbFieldLimitError(message: string): string {
+  return `${message} Use mmCIF instead (save <name>.cif).`;
+}
+
+/** Project an atom to its exact PDB identity columns (without fixed-column padding). */
+function pdbProjectedIdentity(atom: AtomRecord): string {
+  const rawName = atom.name.trim();
+  const nameField = rawName.length >= 4 ? rawName.slice(0, 4) : ` ${rawName.padEnd(3)}`;
+  const altField = (atom.altloc || ' ').slice(0, 1);
+  const chainField = (atom.chain || ' ').slice(0, 1);
+  const resSeqField = String(atom.resSeq).padStart(4).slice(-4);
+  const insField = (atom.insCode || ' ').slice(0, 1);
+  return `${chainField}|${resSeqField}|${insField}|${nameField}|${altField}`;
+}
+
+/**
+ * Full-field PDB fixed-column representability check: atom serial count, chain
+ * (1 printable ASCII char), resn (1..3), atom name (1..4), altloc/insCode (<=1),
+ * integer resSeq in [-999, 9999], 8.3f coordinates, 6.2f occupancy/bfactor, and
+ * collision-free projected PDB atom identity (no two atoms merge on reparse).
+ */
 function pdbSerializationLimitError(atoms: ReadonlyArray<AtomRecord>): string | null {
   if (atoms.length > PDB_MAX_ATOM_SERIAL) {
     return `PDB format supports at most ${PDB_MAX_ATOM_SERIAL} atom serials (got ${atoms.length}); serials must not wrap or repeat. Use mmCIF instead (save <name>.cif).`;
   }
+  const seenProjections = new Set<string>();
   for (const atom of atoms) {
     if (!Number.isInteger(atom.resSeq) || atom.resSeq < PDB_MIN_RESSEQ || atom.resSeq > PDB_MAX_RESSEQ) {
       return `PDB residue sequence number ${atom.resSeq} (atom ${atom.key}) is outside [${PDB_MIN_RESSEQ}, ${PDB_MAX_RESSEQ}] and would be truncated. Use mmCIF instead (save <name>.cif).`;
     }
+    const chain = atom.chain || '';
+    if (chain.trim().length !== 1 || !/^[\x21-\x7e]$/.test(chain.trim()) || chain !== chain.trim()) {
+      return pdbFieldLimitError(
+        `PDB chain identifier '${chain}' (atom ${atom.key}) must be a single non-space ASCII character; multi-character chain IDs cannot be represented without collision.`,
+      );
+    }
+    const alt = atom.altloc || '';
+    if (alt.trim().length > 1 || alt !== alt.trim()) {
+      return pdbFieldLimitError(`PDB altLoc '${alt}' (atom ${atom.key}) exceeds 1 character.`);
+    }
+    const ins = atom.insCode || '';
+    if (ins.trim().length > 1 || ins !== ins.trim()) {
+      return pdbFieldLimitError(`PDB insertion code '${ins}' (atom ${atom.key}) exceeds 1 character.`);
+    }
+    const resn = atom.resn.trim();
+    if (resn.length < 1 || resn.length > 3 || atom.resn !== resn) {
+      return pdbFieldLimitError(`PDB residue name '${atom.resn}' (atom ${atom.key}) must be 1-3 characters.`);
+    }
+    const name = atom.name.trim();
+    if (name.length < 1 || name.length > 4 || atom.name !== name) {
+      return pdbFieldLimitError(`PDB atom name '${atom.name}' (atom ${atom.key}) must be 1-4 characters.`);
+    }
+    for (const [label, v] of [['x', atom.x], ['y', atom.y], ['z', atom.z]] as const) {
+      if (!Number.isFinite(v) || v.toFixed(3).length > 8) {
+        return pdbFieldLimitError(`PDB coordinate ${label}=${v} (atom ${atom.key}) exceeds 8.3f width [-999.999, 9999.999].`);
+      }
+    }
+    if (!Number.isFinite(atom.occupancy) || atom.occupancy.toFixed(2).length > 6) {
+      return pdbFieldLimitError(`PDB occupancy ${atom.occupancy} (atom ${atom.key}) exceeds 6.2f width.`);
+    }
+    if (!Number.isFinite(atom.bfactor) || atom.bfactor.toFixed(2).length > 6) {
+      return pdbFieldLimitError(`PDB B-factor ${atom.bfactor} (atom ${atom.key}) exceeds 6.2f width.`);
+    }
+    const identity = pdbProjectedIdentity(atom);
+    if (seenProjections.has(identity)) {
+      return pdbFieldLimitError(
+        `PDB projection collision at ${identity.replace(/\s/g, '_')} (atom ${atom.key}); two distinct atoms would share PDB chain/resSeq/insCode/name/altLoc.`,
+      );
+    }
+    seenProjections.add(identity);
   }
   return null;
 }
 
-/** True iff atoms fit within PDB fixed-column serial (99999) and resSeq limits. */
+/** True iff atoms fit losslessly within PDB fixed-column field and uniqueness limits. */
 export function canSerializeToPdb(atoms: ReadonlyArray<AtomRecord>): boolean {
   return pdbSerializationLimitError(atoms) === null;
 }
@@ -177,49 +240,123 @@ function cifOptional(value: string | undefined): string {
 }
 
 /**
- * Serialize atoms (and optional non-polymer/inter-residue/multiple bonds) into an
- * mmCIF file. Uses `_atom_site` + `_struct_conn` (auth_seq_id based, no 99999 serial
- * ceiling) and round-trips through Mol*'s mmCIF reader without serial collisions.
+ * Serialize atoms (and non-polymer/inter-residue/multiple/coordination bonds) into
+ * an mmCIF file that round-trips losslessly through Mol*'s mmCIF reader:
+ * - `auth_asym_id` = `atom.chain`, `label_asym_id` preserves original mmCIF
+ *   `labelAsymId` where non-colliding (otherwise a fresh non-colliding id), with
+ *   a strict 1:1 `label_asym_id` <-> `label_entity_id` correspondence.
+ * - Polymer `label_seq_id` is contiguous 1..N per `label_asym_id` (insertion-code
+ *   safe: distinct monomers never share `label_seq_id`); non-polymer is `'.'`.
+ * - `_struct_conn` uses the exact same `atom.key -> label_asym_id/label_seq_id`
+ *   maps so `metalc` and `covale` partners always resolve.
+ *
+ * IMPORTANT: pass `bonds` whenever available. Omitting `bonds` skips `_struct_conn`
+ * and Mol*'s mmCIF reader does NOT infer metal-coordination bonds geometrically
+ * (e.g. 1CA2's 4 Zn coordination bonds would be lost).
+ *
+ * Known limitation: `conn_type_id` (`metalc` vs `covale`) still uses an element-set
+ * heuristic (`ORGANIC_BOND_ELEMS`); metalloid/covalent bonds involving elements
+ * outside that set (e.g. Se–C) may be typed `metalc` until typed Mol* `BondType`
+ * flags are threaded through (#31 AC3).
  */
 export function serializeAtomsToMmcif(
   atoms: ReadonlyArray<AtomRecord>,
   bonds?: ReadonlyArray<AtomBond>,
 ): string {
-  const entityIdByAtomKey = new Map<string, string>();
-  const entities: { id: string; type: string; polyType?: string }[] = [];
-  const entityIndexByKey = new Map<string, string>();
-  const ensureEntity = (key: string, type: string, polyType?: string): string => {
-    const existing = entityIndexByKey.get(key);
-    if (existing) return existing;
-    const id = String(entities.length + 1);
-    entityIndexByKey.set(key, id);
-    entities.push({ id, type, ...(polyType ? { polyType } : {}) });
-    return id;
+  interface AsymGroup {
+    groupKey: string;
+    preferredAsym: string;
+    labelAsymId: string;
+    entityId: string;
+    type: 'polymer' | 'water' | 'non-polymer';
+    polyType?: string;
+  }
+  const groups: AsymGroup[] = [];
+  const groupIndexByKey = new Map<string, number>();
+  const groupIndexByAtomIndex: number[] = new Array(atoms.length);
+  const usedAsym = new Set<string>();
+  let fallbackCounter = 1;
+
+  const freshAsym = (): string => {
+    for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      if (!usedAsym.has(ch)) return ch;
+    }
+    while (usedAsym.has(`L${fallbackCounter}`)) fallbackCounter++;
+    return `L${fallbackCounter}`;
   };
 
-  for (const a of atoms) {
-    let entId: string;
-    if (a.isPolymer) {
-      const polyType = polymerCifType(a.resn);
-      entId = ensureEntity(`poly:${polyType}`, 'polymer', polyType);
-    } else if (a.isSolvent) {
-      entId = ensureEntity('water', 'water');
-    } else {
-      entId = ensureEntity(`np:${a.resn}`, 'non-polymer');
+  const assignGroup = (idx: number, groupKey: string, preferredAsym: string, type: AsymGroup['type'], polyType?: string) => {
+    let gi = groupIndexByKey.get(groupKey);
+    if (gi === undefined) {
+      const labelAsymId = preferredAsym && !usedAsym.has(preferredAsym) ? preferredAsym : freshAsym();
+      usedAsym.add(labelAsymId);
+      gi = groups.length;
+      groupIndexByKey.set(groupKey, gi);
+      groups.push({
+        groupKey,
+        preferredAsym,
+        labelAsymId,
+        entityId: String(groups.length + 1),
+        type,
+        ...(polyType ? { polyType } : {}),
+      });
     }
-    entityIdByAtomKey.set(a.key, entId);
-  }
+    groupIndexByAtomIndex[idx] = gi;
+  };
+
+  // Polymer groups first so their original label_asym_id values take priority.
+  atoms.forEach((a, idx) => {
+    if (!a.isPolymer) return;
+    const preferred = (a.labelAsymId ?? '').trim() || a.chain.trim() || 'A';
+    const polyType = polymerCifType(a.resn);
+    assignGroup(idx, `poly|${a.chain}|${preferred}|${polyType}`, preferred, 'polymer', polyType);
+  });
+  atoms.forEach((a, idx) => {
+    if (a.isPolymer) return;
+    const type = a.isSolvent ? 'water' : 'non-polymer';
+    const preferred = (a.labelAsymId ?? '').trim();
+    const resnKey = a.isSolvent ? 'HOH' : a.resn.trim();
+    assignGroup(idx, `${type}|${resnKey}|${a.chain}|${preferred}`, preferred, type);
+  });
+
+  // Contiguous 1..N polymer label_seq_id per label_asym_id (same monomer -> same number).
+  const seqByGroup = new Map<number, Map<string, number>>();
+  const labelSeqByAtomIndex: string[] = new Array(atoms.length);
+  const labelAsymByKey = new Map<string, string>();
+  const labelSeqByKey = new Map<string, string>();
+  const entityIdByAtomKey = new Map<string, string>();
+  atoms.forEach((a, idx) => {
+    const group = groups[groupIndexByAtomIndex[idx]!]!;
+    let labelSeq = '.';
+    if (group.type === 'polymer') {
+      let residueMap = seqByGroup.get(groupIndexByAtomIndex[idx]!);
+      if (!residueMap) {
+        residueMap = new Map<string, number>();
+        seqByGroup.set(groupIndexByAtomIndex[idx]!, residueMap);
+      }
+      let num = residueMap.get(a.residueKey);
+      if (num === undefined) {
+        num = residueMap.size + 1;
+        residueMap.set(a.residueKey, num);
+      }
+      labelSeq = String(num);
+    }
+    labelSeqByAtomIndex[idx] = labelSeq;
+    labelAsymByKey.set(a.key, group.labelAsymId);
+    labelSeqByKey.set(a.key, labelSeq);
+    entityIdByAtomKey.set(a.key, group.entityId);
+  });
 
   const lines: string[] = ['data_MolStudio', '#'];
-  if (entities.length > 0) {
+  if (groups.length > 0) {
     lines.push('loop_', '_entity.id', '_entity.type');
-    for (const e of entities) lines.push(`${e.id} ${cifToken(e.type)}`);
+    for (const g of groups) lines.push(`${g.entityId} ${cifToken(g.type)}`);
     lines.push('#');
   }
-  const polyEntities = entities.filter((e) => e.polyType);
-  if (polyEntities.length > 0) {
+  const polyGroups = groups.filter((g) => g.polyType);
+  if (polyGroups.length > 0) {
     lines.push('loop_', '_entity_poly.entity_id', '_entity_poly.type');
-    for (const e of polyEntities) lines.push(`${e.id} ${cifToken(e.polyType!)}`);
+    for (const g of polyGroups) lines.push(`${g.entityId} ${cifToken(g.polyType!)}`);
     lines.push('#');
   }
 
@@ -246,7 +383,7 @@ export function serializeAtomsToMmcif(
     '_atom_site.pdbx_PDB_model_num',
   );
   atoms.forEach((a, index) => {
-    const asym = a.chain || 'A';
+    const group = groups[groupIndexByAtomIndex[index]!]!;
     const row = [
       a.isPolymer ? 'ATOM' : 'HETATM',
       String(index + 1),
@@ -254,9 +391,9 @@ export function serializeAtomsToMmcif(
       cifToken(a.name),
       cifOptional(a.altloc),
       cifToken(a.resn.trim()),
-      cifToken(asym),
+      cifToken(group.labelAsymId),
       entityIdByAtomKey.get(a.key)!,
-      a.isPolymer ? String(a.resSeq) : '.',
+      labelSeqByAtomIndex[index]!,
       cifOptional(a.insCode),
       a.x.toFixed(3),
       a.y.toFixed(3),
@@ -264,7 +401,7 @@ export function serializeAtomsToMmcif(
       (Number.isFinite(a.occupancy) ? a.occupancy : 1).toFixed(2),
       (Number.isFinite(a.bfactor) ? a.bfactor : 0).toFixed(2),
       String(a.resSeq),
-      cifToken(asym),
+      cifToken(a.chain || 'A'),
       cifToken(a.name),
       '1',
     ];
@@ -276,8 +413,8 @@ export function serializeAtomsToMmcif(
     const byKey = new Map(atoms.map((a) => [a.key, a]));
     const sconn: string[] = [];
     const partnerCols = (x: AtomRecord): string[] => [
-      cifToken(x.chain || 'A'),
-      x.isPolymer ? String(x.resSeq) : '.',
+      cifToken(labelAsymByKey.get(x.key) ?? x.chain ?? 'A'),
+      labelSeqByKey.get(x.key) ?? '.',
       String(x.resSeq),
       cifToken(x.resn.trim()),
       cifToken(x.name),
@@ -332,7 +469,7 @@ export function serializeAtomsToMmcif(
 }
 
 /** Use PDB for round-trips when representable, otherwise lossless mmCIF (serials/resSeq safe). */
-function serializeAtomsForRoundTrip(
+export function serializeAtomsForRoundTrip(
   atoms: ReadonlyArray<AtomRecord>,
   bonds: ReadonlyArray<AtomBond>,
 ): { format: 'pdb' | 'mmcif'; sourceText: string } {
@@ -342,44 +479,7 @@ function serializeAtomsForRoundTrip(
   return { format: 'mmcif', sourceText: serializeAtomsToMmcif(atoms, bonds) };
 }
 
-/**
- * Preserve explicit bond topology (`order`, `aromatic`, metal/covalent-ligand
- * bonds) from source object(s) onto a parsed target object so re-parsing PDB
- * text never drops chemical bond metadata.
- */
-function mergePreservedBonds(
-  parsedBonds: ReadonlyArray<AtomBond>,
-  sourceBonds: ReadonlyArray<AtomBond>,
-  validKeys: ReadonlyMap<string, AtomRecord>,
-): AtomBond[] {
-  const byPair = new Map<string, AtomBond>();
-  const keyOf = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-  for (const bond of parsedBonds) {
-    if (!validKeys.has(bond.a) || !validKeys.has(bond.b) || bond.a === bond.b) continue;
-    const [lo, hi] = bond.a < bond.b ? [bond.a, bond.b] : [bond.b, bond.a];
-    byPair.set(`${lo}|${hi}`, { ...bond, a: lo, b: hi });
-  }
-  for (const bond of sourceBonds) {
-    if (!validKeys.has(bond.a) || !validKeys.has(bond.b) || bond.a === bond.b) continue;
-    const [lo, hi] = bond.a < bond.b ? [bond.a, bond.b] : [bond.b, bond.a];
-    const k = keyOf(lo, hi);
-    const existing = byPair.get(k);
-    if (existing) {
-      if (bond.aromatic && !existing.aromatic) existing.aromatic = true;
-      if (bond.order !== undefined && (existing.order === undefined || bond.order > existing.order)) {
-        existing.order = bond.order;
-      }
-    } else {
-      byPair.set(k, {
-        a: lo,
-        b: hi,
-        ...(bond.order !== undefined ? { order: bond.order } : {}),
-        ...(bond.aromatic ? { aromatic: true } : {}),
-      });
-    }
-  }
-  return [...byPair.values()];
-}
+export { mergePreservedBonds } from '../../domain/bondMerge';
 
 function preserveObjectAnnotations(state: DomainState, obj: DomainObject): void {
   const valid = obj.byKey;

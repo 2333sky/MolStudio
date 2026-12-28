@@ -233,6 +233,7 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
         bfactor,
         occupancy,
         segi,
+        labelAsymId: segi,
         ss,
       });
     }

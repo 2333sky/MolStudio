@@ -291,6 +291,62 @@ async function nativeFocusedResidues(page: Page): Promise<string[]> {
   });
 }
 
+/**
+ * Projected page coordinates of MK1 ligand atoms using the viewer's existing
+ * read-only `projectAtom` projection. Points are ordered so atoms farther from
+ * any polymer CA come first (avoiding the 24 px CA magnet stealing the label).
+ * Every candidate is still verified by a real mouse move + snap-label DOM read.
+ */
+async function ligandSnapCandidates(page: Page): Promise<Array<{ x: number; y: number }>> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+    const viewer = (mod as any).session?.viewer;
+    const container = document.querySelector('#molstudio-viewport') as HTMLElement | null;
+    if (!viewer || !container || typeof viewer.projectAtom !== 'function') return [];
+    const rect = container.getBoundingClientRect();
+    const caPositions: Array<{ x: number; y: number }> = [];
+    const ligandPositions: Array<{ cssX: number; cssY: number; nearestCa: number }> = [];
+    for (const [objectId, record] of (viewer.records as Map<string, any>).entries()) {
+      for (const atom of record.atoms as any[]) {
+        if (atom.resn === 'MK1' && !atom.isHydrogen) {
+          const p = viewer.projectAtom(objectId, atom.key);
+          if (p) ligandPositions.push({ cssX: p.x, cssY: p.y, nearestCa: Infinity });
+        } else if (atom.isPolymer && atom.name === 'CA') {
+          const p = viewer.projectAtom(objectId, atom.key);
+          if (p) caPositions.push(p);
+        }
+      }
+    }
+    for (const item of ligandPositions) {
+      for (const ca of caPositions) {
+        item.nearestCa = Math.min(item.nearestCa, Math.hypot(ca.x - item.cssX, ca.y - item.cssY));
+      }
+    }
+    ligandPositions.sort((a, b) => b.nearestCa - a.nearestCa);
+    const offsets = [
+      [0, 0],
+      [3, 0],
+      [-3, 0],
+      [0, 3],
+      [0, -3],
+      [6, 0],
+      [-6, 0],
+      [0, 6],
+      [0, -6],
+    ];
+    const candidates: Array<{ x: number; y: number }> = [];
+    for (const item of ligandPositions) {
+      for (const [dx, dy] of offsets) {
+        const x = Math.round(rect.left + item.cssX + dx!);
+        const y = Math.round(rect.top + item.cssY + dy!);
+        if (x <= rect.left || x >= rect.right || y <= rect.top || y >= rect.bottom) continue;
+        if (document.elementFromPoint(x, y)?.tagName === 'CANVAS') candidates.push({ x, y });
+      }
+    }
+    return candidates;
+  });
+}
+
 async function prepareStructure(page: Page): Promise<void> {
   await openApp(page);
   await loadStructure(page, '1hsg.pdb');
@@ -776,13 +832,31 @@ test('Measure hover X-Ray clears when hide runs from keyboard Enter without movi
   });
   await page.locator('[data-rail-tool="measure"]').click();
   await expect.poll(async () => (await getState(page)).activeTool).toBe('measure');
-  await page.waitForTimeout(250);
+  // Wait for the magnet profile flag to be applied and any transient hover/X-Ray
+  // state from tool activation to be clear before scanning for the ligand hover.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+        const session = (mod as any).session;
+        const view = session.getView();
+        return (
+          session.profile.enableXRayMeasurePeek === true &&
+          view.snap === null &&
+          !view.xrayPeek
+        );
+      }),
+    )
+    .toBe(true);
+  await expect.poll(() => xrayCount(page)).toBe(0);
 
   // Hover a ligand atom (non-backbone, so X-Ray sidechain sticks materialise).
+  // Projected MK1 atom positions go first, followed by a coarse padded grid.
+  const ligandCandidates = await ligandSnapCandidates(page);
   const hover = await findSnap(
     page,
     (label) => label.includes('MK1'),
-    scanPoints(await viewportBox(page), 16),
+    [...ligandCandidates, ...scanPoints(await viewportBox(page), 24, 24)],
   );
   expect(hover, 'a ligand hover point should exist').not.toBeNull();
   // The pointer stays parked on that point: re-moving it would restart the hover.
