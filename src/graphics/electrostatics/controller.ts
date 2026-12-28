@@ -552,20 +552,20 @@ export function watchElectrostaticsStructureChanges(
   runtime: ElectrostaticsRuntime = defaultElectrostaticsRuntime,
 ): () => void {
   if (!runtime.subscribeObjects) return () => {};
-  const applied = getStore().applied;
-  let lastSig = signatureForTarget(runtime, applied?.targetObjectId);
+  let lastSig = '';
   let checking = false;
-  return runtime.subscribeObjects(() => {
+  const checkTarget = () => {
     if (checking) return;
     const currentApplied = getStore().applied;
-    const sig = signatureForTarget(runtime, currentApplied?.targetObjectId);
+    const targetId = currentApplied?.targetObjectId;
+    const sig = signatureForTarget(runtime, targetId);
     if (sig === lastSig) return;
     lastSig = sig;
+    if (!currentApplied || !targetId) return;
     checking = true;
     void (async () => {
       try {
-        if (!currentApplied) return;
-        const fp = runtime.getFingerprint(currentApplied.targetObjectId);
+        const fp = runtime.getFingerprint(targetId);
         if (fp !== currentApplied.structureFingerprint) {
           await runtime.clearTheme({ hideAutoShownSurface: false });
           useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_PARAMS_MESSAGE });
@@ -574,7 +574,11 @@ export function watchElectrostaticsStructureChanges(
         checking = false;
       }
     })();
-  });
+  };
+  // Check immediately on mount as well: the target may have been deleted or
+  // edited while the rail panel was closed/unmounted.
+  checkTarget();
+  return runtime.subscribeObjects(checkTarget);
 }
 
 function signatureForTarget(runtime: ElectrostaticsRuntime, targetObjectId: string | undefined): string {

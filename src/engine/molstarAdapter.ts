@@ -1546,7 +1546,19 @@ export class MolstarAdapter implements ViewerPort {
     this.pendingProjection = projection;
     if (!this.syncing) {
       this.syncing = true;
-      void this.runProjectionLoop();
+      const loop = this.runProjectionLoop().finally(() => {
+        if (this.projectionLoopPromise === loop) this.projectionLoopPromise = null;
+      });
+      this.projectionLoopPromise = loop;
+    }
+  }
+
+  private projectionLoopPromise: Promise<void> | null = null;
+
+  /** Resolve once the projection diff loop (including surface builds) is idle. */
+  async waitForProjectionIdle(): Promise<void> {
+    while (this.projectionLoopPromise) {
+      await this.projectionLoopPromise;
     }
   }
 
@@ -4268,6 +4280,18 @@ export class MolstarAdapter implements ViewerPort {
       objectIds,
       autoShownObjectIds: [...(options.autoShownObjectIds ?? [])],
     };
+    // Surface reps requested by `session.showRep` are built asynchronously by
+    // `runProjectionLoop` (ViewerPort.project is synchronous fire-and-forget).
+    // Await the projection loop so a newly shown surface is committed before
+    // we bind its colorTheme (never fail spuriously with "rep not ready").
+    await this.waitForProjectionIdle();
+    if (this.latestProjection) {
+      const missingSurface = objectIds.some((objectId) => {
+        const repRef = this.repRefFor(objectId, 'surface');
+        return !this.plugin?.state.data.cells.get(repRef as any)?.obj;
+      });
+      if (missingSurface) await this.syncProjection(this.latestProjection);
+    }
     const applied = await this.writeElectrostaticsThemeToObjects(this.esSurfaceThemeState, objectIds, false);
     return { objectIds: applied };
   }
