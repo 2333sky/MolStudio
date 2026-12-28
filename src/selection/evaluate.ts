@@ -2,6 +2,7 @@ import type { AtomBond, AtomRecord } from '../domain/atoms';
 import {
   cloneSelection,
   emptySelection,
+  isCovalentBond,
   type AtomSelection,
 } from '../domain/atoms';
 import type { DomainState } from '../domain/state';
@@ -17,8 +18,10 @@ export interface SelectionSourceObject {
   id: string;
   name?: string;
   atoms: AtomRecord[];
-  /** Undirected bond graph keyed by AtomKey. Undefined means unavailable. */
+  /** Undirected bond graph keyed by AtomKey (includes metal coordination). Undefined means unavailable. */
   bondNeighbors?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Covalent-only adjacency (excludes `metal-coordination` edges). Undefined means not provided separately. */
+  covalentNeighbors?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export interface SelectionEvalContext {
@@ -318,7 +321,9 @@ function byMolecule(selection: AtomSelection, ctx: EvalContext): AtomSelection {
   for (const obj of ctx.objects) {
     const seed = selection.get(obj.id);
     if (!seed || seed.size === 0) continue;
-    let graph = obj.bondNeighbors;
+    // `bymolecule` walks covalent connectivity only (AC4), never crossing metal
+    // coordination edges; `neighbor`/`bound_to` keep the full `bondNeighbors` graph.
+    let graph = obj.covalentNeighbors ?? obj.bondNeighbors;
     if (!graph) {
       // Infer geometric covalent bonds on-the-fly for bondless fixtures so
       // `bymolecule` does not silently degrade to the raw seed selection.
@@ -578,7 +583,13 @@ export function selectionEmpty(): AtomSelection {
 interface BondGraphCacheEntry {
   bonds: ReadonlyArray<AtomBond>;
   length: number;
-  graph: Map<string, Set<string>>;
+  all: Map<string, Set<string>>;
+  covalent: Map<string, Set<string>>;
+}
+
+interface BondGraphs {
+  all: Map<string, Set<string>>;
+  covalent: Map<string, Set<string>>;
 }
 
 const bondGraphCache = new WeakMap<AtomRecord[], BondGraphCacheEntry>();
@@ -591,35 +602,39 @@ const bondGraphCache = new WeakMap<AtomRecord[], BondGraphCacheEntry>();
  * bonds array reference when connectivity changes; recording length also
  * catches push/pop length changes on the same reference, whereas in-place
  * same-length edits of a bonds array are outside the topology contract.
+ * Builds `all` (covalent + metal coordination) and `covalent` graphs together.
  */
 function buildBondGraph(
   atoms: AtomRecord[],
   bonds: ReadonlyArray<AtomBond> | undefined,
-): Map<string, Set<string>> | undefined {
+): BondGraphs | undefined {
   if (!bonds) return undefined;
   const cached = bondGraphCache.get(atoms);
   if (cached && cached.bonds === bonds && cached.length === bonds.length) {
-    return cached.graph;
+    return { all: cached.all, covalent: cached.covalent };
   }
   const known = new Set(atoms.map((a) => a.key));
-  const graph = new Map<string, Set<string>>();
+  const all = new Map<string, Set<string>>();
+  const covalent = new Map<string, Set<string>>();
+  const addEdge = (map: Map<string, Set<string>>, from: string, to: string) => {
+    let set = map.get(from);
+    if (!set) {
+      set = new Set();
+      map.set(from, set);
+    }
+    set.add(to);
+  };
   for (const bond of bonds) {
     if (!known.has(bond.a) || !known.has(bond.b)) continue;
-    let a = graph.get(bond.a);
-    if (!a) {
-      a = new Set();
-      graph.set(bond.a, a);
+    addEdge(all, bond.a, bond.b);
+    addEdge(all, bond.b, bond.a);
+    if (isCovalentBond(bond)) {
+      addEdge(covalent, bond.a, bond.b);
+      addEdge(covalent, bond.b, bond.a);
     }
-    a.add(bond.b);
-    let b = graph.get(bond.b);
-    if (!b) {
-      b = new Set();
-      graph.set(bond.b, b);
-    }
-    b.add(bond.a);
   }
-  bondGraphCache.set(atoms, { bonds, length: bonds.length, graph });
-  return graph;
+  bondGraphCache.set(atoms, { bonds, length: bonds.length, all, covalent });
+  return { all, covalent };
 }
 
 /**
@@ -630,12 +645,16 @@ function buildBondGraph(
 export function createSelectionEvalContext(
   state: Pick<DomainState, 'objects' | 'currentSelection' | 'selections'>,
 ): SelectionEvalContext {
-  const objects: SelectionSourceObject[] = state.objects.map((obj) => ({
-    id: obj.id,
-    name: obj.name,
-    atoms: obj.atoms,
-    bondNeighbors: buildBondGraph(obj.atoms, obj.bonds),
-  }));
+  const objects: SelectionSourceObject[] = state.objects.map((obj) => {
+    const graphs = buildBondGraph(obj.atoms, obj.bonds);
+    return {
+      id: obj.id,
+      name: obj.name,
+      atoms: obj.atoms,
+      bondNeighbors: graphs?.all,
+      covalentNeighbors: graphs?.covalent,
+    };
+  });
   const resolveNamed = (name: string): AtomSelection | undefined => {
     const lower = name.toLowerCase();
     const named = state.selections.find(

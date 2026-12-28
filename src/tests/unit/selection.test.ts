@@ -81,6 +81,7 @@ async function stateForFixture(objectId: string, relPath: string): Promise<Domai
       b,
       ...(bond.order !== undefined ? { order: bond.order } : {}),
       ...(bond.aromatic ? { aromatic: true } : {}),
+      ...(bond.kind ? { kind: bond.kind } : {}),
     });
   }
   const { object } = createDomainObject({
@@ -165,14 +166,11 @@ describe('selection oracle comparison (PyMOL 3.2.0a)', () => {
     expect(selectionSize(evaluateSelectionText('/altins/A/2A/CA', ctx))).toBe(1);
   });
 
-  // Known boundary (#31 AC3/AC4, not in PR #21 scope): `bymolecule` BFS traverses
-  // whatever edges are in `obj.bonds`. With the Mol* bond graph that includes
-  // metal coordination edges, so on 4HHB `bymolecule (resn HEM and elem FE)`
-  // expands to 3933 atoms here; real PyMOL 3.2.0a0.post5859 (checked in an
-  // isolated venv without touching the oracle JSON) ALSO crosses Fe–N
-  // coordination edges and returns 3938 atoms (molecule component boundaries
-  // differ slightly). Exact component parity requires typed coordination-edge
-  // metadata, so no guessed count is hardcoded or added to the oracle here.
+  // #31 AC3/AC4: `bymolecule` walks `covalentNeighbors` (covalent edges only) and
+  // therefore does not cross Fe–N coordination edges (issue AC4 contract:
+  // coordination edges must not silently alter covalent molecule connectivity),
+  // whereas `neighbor`/`bound_to` walk `bondNeighbors` including coordination
+  // edges to stay aligned with PyMOL. No `bymolecule` counts are in oracle JSON.
 
   it('matches PyMOL 4hhb HEM FE metal-coordination neighbor/bound_to count, hash and exact keys', async () => {
     const fixture = ORACLE.fixtures['4hhb'];

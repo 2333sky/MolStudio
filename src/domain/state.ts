@@ -49,7 +49,7 @@ export interface DomainObject {
   revision: number;
   atoms: AtomRecord[];
   byKey: Map<string, AtomRecord>;
-  /** Runtime-only bond graph (never serialized; project schema stays v1). */
+  /** Runtime-only bond graph (covalent + typed metal-coordination via `kind`; never serialized; project schema stays v1). */
   bonds: ReadonlyArray<AtomBond>;
   chains: string[];
   residueCount: number;
@@ -100,9 +100,7 @@ export interface InterObjectCovalentLink {
 
 /** True unless a bond is explicitly typed as a metal-coordination edge. */
 export function isCovalentBond(bond: AtomBond): boolean {
-  // `kind` is an optional typed-bond field (PR-C1); access structurally so this
-  // also compiles when only untyped AtomBond edges are present.
-  return (bond as AtomBond & { kind?: string }).kind !== 'metal-coordination';
+  return bond.kind !== 'metal-coordination';
 }
 
 function canonicalLinkEndpoints(
@@ -690,7 +688,7 @@ export function structureSignature(obj: Pick<DomainObject, 'atoms' | 'bonds'>): 
   const bondLines = bonds
     .map((b) => {
       const pair = b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`;
-      return `${pair}\t${b.order ?? ''}\t${b.aromatic ? 1 : 0}`;
+      return `${pair}\t${b.order ?? ''}\t${b.aromatic ? 1 : 0}\t${b.kind ?? ''}`;
     })
     .sort();
   const payload = `${atomLines.join('\n')}\n--\n${bondLines.join('\n')}`;
