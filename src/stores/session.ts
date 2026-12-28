@@ -3546,6 +3546,29 @@ export class StudioSession implements StudioApi {
     return this.liveCameraSnapshot();
   }
 
+  /** Live camera state (including Mol* near/far distances) for Side View. */
+  getLiveCameraState(): Record<string, unknown> | null {
+    if (!this.viewer || !this.viewerReady) return null;
+    try {
+      const state = this.viewer.getLiveCameraState
+        ? this.viewer.getLiveCameraState()
+        : this.viewer.getCameraSnapshot();
+      return state && typeof state === 'object' ? (state as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Immediate non-animated camera update that bypasses queued framing and domain undo. */
+  setLiveCameraState(patch: Record<string, unknown>): void {
+    if (!this.viewer || !this.viewerReady || !patch) return;
+    try {
+      this.viewer.setLiveCameraState?.(patch);
+    } catch {
+      // Live camera navigation is best-effort while the viewer is unavailable.
+    }
+  }
+
   async renameScene(sceneId: string, name: string): Promise<void> {
     const trimmed = name.trim();
     if (!trimmed) throw new Error('Scene name cannot be empty.');

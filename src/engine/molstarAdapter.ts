@@ -2882,6 +2882,52 @@ export class MolstarAdapter implements ViewerPort {
     this.queueCamera(snapshot);
   }
 
+  /** Live camera snapshot plus derived Mol* near/far plane distances for Side View. */
+  getLiveCameraState(): Record<string, unknown> | null {
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!camera) return null;
+    try {
+      const snap = camera.getSnapshot();
+      const sphere = this.visibleSceneSphere();
+      const vw = Number(camera.viewport?.width);
+      const vh = Number(camera.viewport?.height);
+      const near = Number(camera.near);
+      const far = Number(camera.far);
+      return {
+        ...snap,
+        position: Array.from(snap.position as ArrayLike<number>),
+        target: Array.from(snap.target as ArrayLike<number>),
+        up: Array.from(snap.up as ArrayLike<number>),
+        ...(Number.isFinite(near) ? { near } : {}),
+        ...(Number.isFinite(far) ? { far } : {}),
+        viewportAspect: vw > 0 && vh > 0 ? vw / vh : 1,
+        ...(sphere.count > 0 ? { sceneCenter: [...sphere.center], sceneRadius: sphere.radius } : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Immediate camera patch (durationMs = 0) that does not queue framing or touch undo history. */
+  setLiveCameraState(patch: Record<string, unknown>): void {
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!camera || !patch) return;
+    const keys = [
+      'mode', 'fov', 'position', 'up', 'target', 'radius', 'radiusMax',
+      'fog', 'clipFar', 'minNear', 'minFar',
+    ];
+    const clean: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (patch[key] !== undefined) clean[key] = patch[key];
+    }
+    if (Object.keys(clean).length === 0) return;
+    try {
+      camera.setState(clean, 0);
+    } catch (err) {
+      this.reportError(`Failed to update live camera: ${errMessage(err)}`);
+    }
+  }
+
   async capturePng(options?: ViewerCaptureOptions): Promise<void> {
     const plugin = this.requirePlugin();
     const helper = plugin.helpers.viewportScreenshot;

@@ -488,6 +488,10 @@ export interface StudioApi {
   restoreCoordinates(objectId: ObjectId): Promise<void>;
   setClipping(settings: ClippingSettings): Promise<void>;
   fitClippingToSelection(): Promise<void>;
+  /** Live Mol* camera state including near/far distances, for Side View sync. */
+  getLiveCameraState(): Record<string, unknown> | null;
+  /** Immediate non-animated camera patch that bypasses queued framing/undo. */
+  setLiveCameraState(patch: Record<string, unknown>): void;
   captureScene(name: string): Promise<string>;
   recallScene(sceneId: string): Promise<void>;
   renameScene(sceneId: string, name: string): Promise<void>;
