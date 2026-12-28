@@ -403,8 +403,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'save',
     stage: 'P1',
-    summary: 'Download selected atoms (default all) as a PDB file',
-    syntax: 'save <filename.pdb>[, <selection>]',
+    summary: 'Download selected atoms (default all) as a PDB or mmCIF file',
+    syntax: 'save <filename.pdb|filename.cif>[, <selection>]',
     example: 'save output.pdb, polymer',
     args: ['name', 'selection'],
   },

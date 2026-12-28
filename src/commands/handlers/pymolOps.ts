@@ -50,23 +50,47 @@ function formatPdbCoord(v: number): string {
   return s.length > 8 ? s.slice(0, 8) : s.padStart(8);
 }
 
+const PDB_MAX_ATOM_SERIAL = 99999;
+const PDB_MIN_RESSEQ = -999;
+const PDB_MAX_RESSEQ = 9999;
+
+function pdbSerializationLimitError(atoms: ReadonlyArray<AtomRecord>): string | null {
+  if (atoms.length > PDB_MAX_ATOM_SERIAL) {
+    return `PDB format supports at most ${PDB_MAX_ATOM_SERIAL} atom serials (got ${atoms.length}); serials must not wrap or repeat. Use mmCIF instead (save <name>.cif).`;
+  }
+  for (const atom of atoms) {
+    if (!Number.isInteger(atom.resSeq) || atom.resSeq < PDB_MIN_RESSEQ || atom.resSeq > PDB_MAX_RESSEQ) {
+      return `PDB residue sequence number ${atom.resSeq} (atom ${atom.key}) is outside [${PDB_MIN_RESSEQ}, ${PDB_MAX_RESSEQ}] and would be truncated. Use mmCIF instead (save <name>.cif).`;
+    }
+  }
+  return null;
+}
+
+/** True iff atoms fit within PDB fixed-column serial (99999) and resSeq limits. */
+export function canSerializeToPdb(atoms: ReadonlyArray<AtomRecord>): boolean {
+  return pdbSerializationLimitError(atoms) === null;
+}
+
 /**
  * Serialize an ordered list of AtomRecords into a PDB coordinate file.
  * When `bonds` is supplied, emits standard PDB `CONECT` records for non-polymer
  * bonds, inter-residue bonds (disulfides / covalent ligands / metal coordination),
  * and any explicit multiple/aromatic bonds so chemical topology survives export.
+ * Throws rather than wrapping/truncating when atom serials or resSeq exceed PDB limits.
  */
 export function serializeAtomsToPdb(
   atoms: ReadonlyArray<AtomRecord>,
   bonds?: ReadonlyArray<AtomBond>,
 ): string {
+  const limitError = pdbSerializationLimitError(atoms);
+  if (limitError) throw new Error(limitError);
   const lines: string[] = [];
   const keyToSerial = new Map<string, number>();
   const keyToAtom = new Map<string, AtomRecord>();
   let serial = 0;
   for (const atom of atoms) {
     serial++;
-    const serialNum = serial > 99999 ? serial % 100000 : serial;
+    const serialNum = serial;
     keyToSerial.set(atom.key, serialNum);
     keyToAtom.set(atom.key, atom);
     const serialStr = String(serialNum).padStart(5);
@@ -125,6 +149,197 @@ export function serializeAtomsToPdb(
   }
   lines.push('END');
   return `${lines.join('\n')}\n`;
+}
+
+const DNA_RESN = new Set(['DA', 'DC', 'DG', 'DT', 'DI']);
+const RNA_RESN = new Set(['A', 'C', 'G', 'U', 'I']);
+const ORGANIC_BOND_ELEMS = new Set(['C', 'N', 'O', 'S', 'H', 'D', 'P']);
+
+function polymerCifType(resn: string): string {
+  const r = resn.trim().toUpperCase();
+  if (DNA_RESN.has(r)) return 'polydeoxyribonucleotide';
+  if (RNA_RESN.has(r)) return 'polyribonucleotide';
+  return 'polypeptide(L)';
+}
+
+/** Format a mmCIF token (handles nucleic-acid names like C1' via double quotes). */
+function cifToken(value: string): string {
+  if (!value || value === '.' || value === '?') return "''";
+  if (!/[\s"']/.test(value) && !/^[#$;?]/.test(value) && !value.startsWith('_')) return value;
+  if (!value.includes("'")) return `'${value}'`;
+  if (!value.includes('"')) return `"${value}"`;
+  return `"${value.replace(/"/g, '')}"`;
+}
+
+function cifOptional(value: string | undefined): string {
+  const v = (value || '').trim();
+  return v ? cifToken(v) : '.';
+}
+
+/**
+ * Serialize atoms (and optional non-polymer/inter-residue/multiple bonds) into an
+ * mmCIF file. Uses `_atom_site` + `_struct_conn` (auth_seq_id based, no 99999 serial
+ * ceiling) and round-trips through Mol*'s mmCIF reader without serial collisions.
+ */
+export function serializeAtomsToMmcif(
+  atoms: ReadonlyArray<AtomRecord>,
+  bonds?: ReadonlyArray<AtomBond>,
+): string {
+  const entityIdByAtomKey = new Map<string, string>();
+  const entities: { id: string; type: string; polyType?: string }[] = [];
+  const entityIndexByKey = new Map<string, string>();
+  const ensureEntity = (key: string, type: string, polyType?: string): string => {
+    const existing = entityIndexByKey.get(key);
+    if (existing) return existing;
+    const id = String(entities.length + 1);
+    entityIndexByKey.set(key, id);
+    entities.push({ id, type, ...(polyType ? { polyType } : {}) });
+    return id;
+  };
+
+  for (const a of atoms) {
+    let entId: string;
+    if (a.isPolymer) {
+      const polyType = polymerCifType(a.resn);
+      entId = ensureEntity(`poly:${polyType}`, 'polymer', polyType);
+    } else if (a.isSolvent) {
+      entId = ensureEntity('water', 'water');
+    } else {
+      entId = ensureEntity(`np:${a.resn}`, 'non-polymer');
+    }
+    entityIdByAtomKey.set(a.key, entId);
+  }
+
+  const lines: string[] = ['data_MolStudio', '#'];
+  if (entities.length > 0) {
+    lines.push('loop_', '_entity.id', '_entity.type');
+    for (const e of entities) lines.push(`${e.id} ${cifToken(e.type)}`);
+    lines.push('#');
+  }
+  const polyEntities = entities.filter((e) => e.polyType);
+  if (polyEntities.length > 0) {
+    lines.push('loop_', '_entity_poly.entity_id', '_entity_poly.type');
+    for (const e of polyEntities) lines.push(`${e.id} ${cifToken(e.polyType!)}`);
+    lines.push('#');
+  }
+
+  lines.push(
+    'loop_',
+    '_atom_site.group_PDB',
+    '_atom_site.id',
+    '_atom_site.type_symbol',
+    '_atom_site.label_atom_id',
+    '_atom_site.label_alt_id',
+    '_atom_site.label_comp_id',
+    '_atom_site.label_asym_id',
+    '_atom_site.label_entity_id',
+    '_atom_site.label_seq_id',
+    '_atom_site.pdbx_PDB_ins_code',
+    '_atom_site.Cartn_x',
+    '_atom_site.Cartn_y',
+    '_atom_site.Cartn_z',
+    '_atom_site.occupancy',
+    '_atom_site.B_iso_or_equiv',
+    '_atom_site.auth_seq_id',
+    '_atom_site.auth_asym_id',
+    '_atom_site.auth_atom_id',
+    '_atom_site.pdbx_PDB_model_num',
+  );
+  atoms.forEach((a, index) => {
+    const asym = a.chain || 'A';
+    const row = [
+      a.isPolymer ? 'ATOM' : 'HETATM',
+      String(index + 1),
+      cifToken(a.elem.trim().toUpperCase() || 'C'),
+      cifToken(a.name),
+      cifOptional(a.altloc),
+      cifToken(a.resn.trim()),
+      cifToken(asym),
+      entityIdByAtomKey.get(a.key)!,
+      a.isPolymer ? String(a.resSeq) : '.',
+      cifOptional(a.insCode),
+      a.x.toFixed(3),
+      a.y.toFixed(3),
+      a.z.toFixed(3),
+      (Number.isFinite(a.occupancy) ? a.occupancy : 1).toFixed(2),
+      (Number.isFinite(a.bfactor) ? a.bfactor : 0).toFixed(2),
+      String(a.resSeq),
+      cifToken(asym),
+      cifToken(a.name),
+      '1',
+    ];
+    lines.push(row.join(' '));
+  });
+  lines.push('#');
+
+  if (bonds && bonds.length > 0) {
+    const byKey = new Map(atoms.map((a) => [a.key, a]));
+    const sconn: string[] = [];
+    const partnerCols = (x: AtomRecord): string[] => [
+      cifToken(x.chain || 'A'),
+      x.isPolymer ? String(x.resSeq) : '.',
+      String(x.resSeq),
+      cifToken(x.resn.trim()),
+      cifToken(x.name),
+      cifOptional(x.altloc),
+      cifOptional(x.insCode),
+    ];
+    let n = 0;
+    for (const bond of bonds) {
+      const a1 = byKey.get(bond.a);
+      const a2 = byKey.get(bond.b);
+      if (!a1 || !a2 || a1.key === a2.key) continue;
+      const isSpecial =
+        !a1.isPolymer ||
+        !a2.isPolymer ||
+        a1.residueKey !== a2.residueKey ||
+        Boolean(bond.aromatic) ||
+        (bond.order !== undefined && bond.order > 1);
+      if (!isSpecial) continue;
+      const isMetal =
+        !ORGANIC_BOND_ELEMS.has(a1.elem.trim().toUpperCase()) || !ORGANIC_BOND_ELEMS.has(a2.elem.trim().toUpperCase());
+      const connType = isMetal ? 'metalc' : 'covale';
+      n++;
+      const order = bond.order === 2 ? 'doub' : bond.order === 3 ? 'trip' : bond.order === 1 ? 'sing' : '?';
+      sconn.push([String(n), connType, ...partnerCols(a1), ...partnerCols(a2), order].join(' '));
+    }
+    if (sconn.length > 0) {
+      lines.push(
+        'loop_',
+        '_struct_conn.id',
+        '_struct_conn.conn_type_id',
+        '_struct_conn.ptnr1_label_asym_id',
+        '_struct_conn.ptnr1_label_seq_id',
+        '_struct_conn.ptnr1_auth_seq_id',
+        '_struct_conn.ptnr1_label_comp_id',
+        '_struct_conn.ptnr1_label_atom_id',
+        '_struct_conn.pdbx_ptnr1_label_alt_id',
+        '_struct_conn.pdbx_ptnr1_PDB_ins_code',
+        '_struct_conn.ptnr2_label_asym_id',
+        '_struct_conn.ptnr2_label_seq_id',
+        '_struct_conn.ptnr2_auth_seq_id',
+        '_struct_conn.ptnr2_label_comp_id',
+        '_struct_conn.ptnr2_label_atom_id',
+        '_struct_conn.pdbx_ptnr2_label_alt_id',
+        '_struct_conn.pdbx_ptnr2_PDB_ins_code',
+        '_struct_conn.pdbx_value_order',
+        ...sconn,
+      );
+      lines.push('#');
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/** Use PDB for round-trips when representable, otherwise lossless mmCIF (serials/resSeq safe). */
+function serializeAtomsForRoundTrip(
+  atoms: ReadonlyArray<AtomRecord>,
+  bonds: ReadonlyArray<AtomBond>,
+): { format: 'pdb' | 'mmcif'; sourceText: string } {
+  if (canSerializeToPdb(atoms)) {
+    return { format: 'pdb', sourceText: serializeAtomsToPdb(atoms, bonds) };
+  }
+  return { format: 'mmcif', sourceText: serializeAtomsToMmcif(atoms, bonds) };
 }
 
 /**
@@ -240,13 +455,13 @@ async function prepareAtomRemovals(
     }
     const keptKeys = new Set(remaining.map((a) => a.key));
     const survivingBonds = obj.bonds.filter((b) => keptKeys.has(b.a) && keptKeys.has(b.b));
-    const pdbText = serializeAtomsToPdb(remaining, survivingBonds);
+    const { format, sourceText } = serializeAtomsForRoundTrip(remaining, survivingBonds);
     const parsed = await ctx.parseStructure({
       objectId: obj.id,
       name: obj.name,
-      format: 'pdb',
-      sourceText: pdbText,
-      sourceHash: hashText(pdbText),
+      format,
+      sourceText,
+      sourceHash: hashText(sourceText),
       revision: obj.revision + 1,
     });
     const mergedBonds = mergePreservedBonds(parsed.object.bonds, survivingBonds, parsed.object.byKey);
@@ -403,15 +618,15 @@ async function createObjectFromSelection(
 
   // Prepare phase: parse the new object AND (for extract) all updated source objects
   // BEFORE mutating ctx.state, so any failure leaves state completely untouched.
-  const pdbText = serializeAtomsToPdb(picked, pickedBonds);
+  const { format, sourceText } = serializeAtomsForRoundTrip(picked, pickedBonds);
   const existing = new Set(ctx.state.objects.map((o) => o.id));
   const objectId = makeObjectId(name, existing);
   const parsedNew = await ctx.parseStructure({
     objectId,
     name,
-    format: 'pdb',
-    sourceText: pdbText,
-    sourceHash: hashText(pdbText),
+    format,
+    sourceText,
+    sourceHash: hashText(sourceText),
   });
   const newObject: DomainObject = {
     ...parsedNew.object,
@@ -451,25 +666,30 @@ export const extractHandler: CommandHandler = async (ctx, args) => {
   return createObjectFromSelection(ctx, argText(args[0]), argText(args[1]), true);
 };
 
-/** `save <filename>[, <selection>]` — download selected atoms as a PDB file with CONECT records. */
+/** `save <filename>[, <selection>]` — download selected atoms as PDB (with CONECT) or mmCIF. */
 export const saveHandler: CommandHandler = (ctx, args): CommandRunResult => {
-  if (args.length < 1 || args.length > 2) throw new Error('Usage: save <filename.pdb>[, <selection>]');
+  const usage = 'Usage: save <filename.pdb|filename.cif>[, <selection>]';
+  if (args.length < 1 || args.length > 2) throw new Error(usage);
   let filename = argText(args[0]).trim();
-  if (!filename) throw new Error('Usage: save <filename.pdb>[, <selection>]');
-  if (!/\.(pdb|ent)$/i.test(filename)) filename = `${filename}.pdb`;
+  if (!filename) throw new Error(usage);
+  const isMmcif = /\.(cif|mmcif)$/i.test(filename);
+  if (!isMmcif && !/\.(pdb|ent)$/i.test(filename)) filename = `${filename}.pdb`;
   const expr = args.length === 2 ? argText(args[1]).trim() : 'all';
   const selection = evaluateSelectionText(expr || 'all', createSelectionEvalContext(ctx.state));
   const { atoms: picked, bonds: pickedBonds, warnings } = collectSelectionWithBonds(ctx.state.objects, selection);
   if (picked.length === 0) {
     throw new Error(`save: selection '${expr || 'all'}' matched 0 atoms.`);
   }
-  const pdbText = serializeAtomsToPdb(picked, pickedBonds);
+  const text = isMmcif ? serializeAtomsToMmcif(picked, pickedBonds) : serializeAtomsToPdb(picked, pickedBonds);
   if (typeof Blob !== 'undefined' && typeof document !== 'undefined') {
-    downloadBlob(filename, new Blob([pdbText], { type: 'chemical/x-pdb;charset=utf-8' }));
+    const mime = isMmcif ? 'chemical/x-cif;charset=utf-8' : 'chemical/x-pdb;charset=utf-8';
+    downloadBlob(filename, new Blob([text], { type: mime }));
   }
   return {
     status: 'ok',
-    message: `Saved ${picked.length} atoms to ${filename} (PDB with CONECT, current coordinates).`,
+    message: isMmcif
+      ? `Saved ${picked.length} atoms to ${filename} (mmCIF, current coordinates).`
+      : `Saved ${picked.length} atoms to ${filename} (PDB with CONECT, current coordinates).`,
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 };

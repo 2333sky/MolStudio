@@ -371,3 +371,94 @@ class ProviderTest(unittest.TestCase):
                 sleep(.2)
             self.assertTrue(caps["ready"])
             self.assertNotEqual(caps["workers"][0]["pid"], first_pid)
+
+
+class HealthAndCapabilitiesReadinessTest(unittest.TestCase):
+    """Readiness state machine without spawning real TMol subprocesses."""
+
+    def setUp(self):
+        self.saved_state = dict(app.state._state)
+        self.addCleanup(self._restore_state)
+        version_patch = patch("server.version", return_value="test-version")
+        version_patch.start()
+        self.addCleanup(version_patch.stop)
+        app.state.auth = b"Bearer " + b"t" * 40
+        self.headers = {"Authorization": "Bearer " + "t" * 40}
+        # Never enter the context manager: lifespan must not spawn real workers.
+        self.client = TestClient(app)
+
+    def _restore_state(self):
+        app.state._state.clear()
+        app.state._state.update(self.saved_state)
+
+    @staticmethod
+    def _worker(*, has_info=True, has_proc=True, returncode=None, fault=None):
+        return SimpleNamespace(
+            device="cpu",
+            info={"device": "cpu", "pid": 1234} if has_info else None,
+            proc=SimpleNamespace(returncode=returncode) if has_proc else None,
+            fault=fault,
+            current=None,
+            count=0,
+        )
+
+    @staticmethod
+    def _loop(done=False):
+        return SimpleNamespace(done=lambda: done)
+
+    def _assert_ready(self, workers, loops, expected):
+        app.state.workers = list(workers)
+        app.state.loops = list(loops)
+        hz = self.client.get("/healthz")
+        self.assertEqual(hz.status_code, 200 if expected else 503, (len(workers), len(loops), hz.text))
+        self.assertEqual(hz.json(), {"status": "ok" if expected else "degraded", "ready": expected})
+        caps = self.client.get("/v1/capabilities", headers=self.headers)
+        self.assertEqual(caps.status_code, 200, caps.text)
+        self.assertEqual(caps.json()["ready"], expected, (len(workers), len(loops), caps.json()))
+        self.assertEqual(len(caps.json()["workers"]), len(workers))
+
+    def test_healthy_workers_are_ready_on_both_endpoints(self):
+        self._assert_ready(
+            [self._worker(), self._worker()],
+            [self._loop(), self._loop()],
+            True,
+        )
+        # Public healthz and authenticated capabilities keep their auth contracts.
+        self.assertEqual(self.client.get("/v1/capabilities").status_code, 401)
+
+    def test_worker_and_loop_count_mismatches_are_not_ready(self):
+        cases = [
+            (0, 0),
+            (1, 0),  # all(zip(workers, loops)) was vacuously True for 1 worker / 0 loops
+            (2, 0),
+            (2, 1),  # unpaired second worker used to be silently skipped
+            (1, 2),
+            (0, 2),
+        ]
+        for n_workers, n_loops in cases:
+            with self.subTest(n_workers=n_workers, n_loops=n_loops):
+                self._assert_ready(
+                    [self._worker() for _ in range(n_workers)],
+                    [self._loop() for _ in range(n_loops)],
+                    False,
+                )
+
+    def test_exited_unspawned_cold_task_done_and_fault_workers_are_not_ready(self):
+        cases = {
+            "worker_exited": (self._worker(returncode=1), self._loop(done=False)),
+            "proc_missing": (self._worker(has_proc=False), self._loop(done=False)),
+            "info_missing": (self._worker(has_info=False), self._loop(done=False)),
+            "task_done": (self._worker(), self._loop(done=True)),
+            # Queue fault while serve task is still running (see test_capabilities_expose_a_queue_fault).
+            "fault_with_running_task": (
+                self._worker(fault="DatabaseError: database disk image is malformed"),
+                self._loop(done=False),
+            ),
+        }
+        for label, (bad_worker, bad_loop) in cases.items():
+            with self.subTest(case=label):
+                self._assert_ready(
+                    [self._worker(), bad_worker],
+                    [self._loop(), bad_loop],
+                    False,
+                )

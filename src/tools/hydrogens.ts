@@ -14,6 +14,7 @@
 import type { AtomBond, AtomRecord } from '../domain/atoms';
 import { SOLVENT_RESN } from '../domain/atoms';
 import type { Vec3 } from '../domain/rigid';
+import { buildSpatialGrid, type SpatialGrid } from '../domain/spatialGrid';
 
 export interface HydrogenPlacement {
   parentKey: string;
@@ -59,6 +60,14 @@ const AA_TEMPLATE: Record<string, Record<string, number>> = {
 
 const VALENCE: Record<string, number> = { C: 4, N: 3, O: 2, S: 2 };
 const H_LENGTH: Record<string, number> = { C: 1.09, N: 1.01, O: 0.97, S: 1.34 };
+/**
+ * C(prev)–N distance ceiling (Å) treated as peptide connectivity when the bond
+ * graph lacks the C–N edge. Peptide C–N is ~1.33 Å (1UBQ 1.28–1.36 Å; 1CA2
+ * THR125–LYS127 1.75 Å), whereas nonbonded C···N contacts exceed ~2.6 Å.
+ */
+const PEPTIDE_CN_MAX_DISTANCE = 1.95;
+const PEPTIDE_CN_MAX_DISTANCE_SQ = PEPTIDE_CN_MAX_DISTANCE * PEPTIDE_CN_MAX_DISTANCE;
+const PEPTIDE_CN_MIN_DISTANCE_SQ = 0.4 * 0.4;
 /** Typical single-bond lengths for bond-order estimation (Å). */
 const SINGLE_LENGTH: Record<string, number> = {
   CC: 1.54, CN: 1.47, CO: 1.43, CS: 1.82,
@@ -242,6 +251,86 @@ function hydrogenNames(parent: AtomRecord, k: number, terminal: boolean, used: S
   return out;
 }
 
+interface PeptideChainIndex {
+  residuesByChain: Map<string, { resSeq: number; insCode: string }[]>;
+  cGrid: SpatialGrid;
+  cAtoms: AtomRecord[];
+}
+
+function compareResidueOrder(a: { resSeq: number; insCode: string }, b: { resSeq: number; insCode: string }): number {
+  if (a.resSeq !== b.resSeq) return a.resSeq - b.resSeq;
+  return a.insCode < b.insCode ? -1 : a.insCode > b.insCode ? 1 : 0;
+}
+
+function buildPeptideChainIndex(atoms: ReadonlyArray<AtomRecord>): PeptideChainIndex {
+  const dedup = new Map<string, Map<string, { resSeq: number; insCode: string }>>();
+  const cAtoms: AtomRecord[] = [];
+  for (const a of atoms) {
+    if (!a.isPolymer) continue;
+    let byKey = dedup.get(a.chain);
+    if (!byKey) {
+      byKey = new Map();
+      dedup.set(a.chain, byKey);
+    }
+    if (!byKey.has(a.residueKey)) byKey.set(a.residueKey, { resSeq: a.resSeq, insCode: a.insCode || '' });
+    if (a.name.trim().toUpperCase() === 'C' && a.elem.trim().toUpperCase() === 'C') cAtoms.push(a);
+  }
+  const residuesByChain = new Map<string, { resSeq: number; insCode: string }[]>();
+  for (const [chain, byKey] of dedup) {
+    residuesByChain.set(chain, [...byKey.values()].sort(compareResidueOrder));
+  }
+  return { residuesByChain, cGrid: buildSpatialGrid(cAtoms, 4.0), cAtoms };
+}
+
+/** True iff a polymer residue earlier in `(resSeq, insCode)` order exists in the same chain. */
+function hasChainPredecessor(
+  atom: AtomRecord,
+  index: PeptideChainIndex,
+): boolean {
+  const list = index.residuesByChain.get(atom.chain);
+  if (!list || list.length === 0) return false;
+  const target = { resSeq: atom.resSeq, insCode: atom.insCode || '' };
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (compareResidueOrder(list[mid]!, target) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0;
+}
+
+/** Geometric peptide C–N connectivity to another residue's backbone C (compatible altloc). */
+function hasPeptideCarbonNeighbor(atom: AtomRecord, index: PeptideChainIndex): boolean {
+  if (index.cGrid.count === 0) return false;
+  const res = index.cGrid.find(atom.x, atom.y, atom.z, PEPTIDE_CN_MAX_DISTANCE);
+  for (let k = 0; k < res.count; k++) {
+    const c = index.cAtoms[res.indices[k]!];
+    if (!c || c.residueKey === atom.residueKey) continue;
+    if (atom.altloc && c.altloc && atom.altloc !== c.altloc) continue;
+    const dx = atom.x - c.x;
+    const dy = atom.y - c.y;
+    const dz = atom.z - c.z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 <= PEPTIDE_CN_MAX_DISTANCE_SQ && d2 >= PEPTIDE_CN_MIN_DISTANCE_SQ) return true;
+  }
+  return false;
+}
+
+/**
+ * True N-terminal nitrogen vs chain-break / bond-gap amide nitrogen:
+ * - not bonded to a cross-residue heavy neighbor in `bonds`, and
+ * - no geometric C(prev)–N peptide contact (≤ 1.95 Å, e.g. missing bond edge), and
+ * - no preceding polymer residue in the same chain.
+ * Missing-loop chain breaks leave an internal residue without its peptide bond;
+ * those keep the amide template (`N` = 1 H `'H'`, PRO = 0 H) rather than NH3+.
+ */
+function isTrueNTerminus(atom: AtomRecord, heavy: AtomRecord[], index: PeptideChainIndex): boolean {
+  if (heavy.some((n) => n.residueKey !== atom.residueKey)) return false;
+  if (hasChainPredecessor(atom, index)) return false;
+  return !hasPeptideCarbonNeighbor(atom, index);
+}
+
 /** Per-atom chemical valence metadata produced by Mol*'s `ValenceModelProvider`. */
 export interface AtomValenceHint {
   /** Number of implicit hydrogens to add (`ValenceModel.implicitH`). */
@@ -287,6 +376,7 @@ export function computeHydrogens(
   }
 
   const out: HydrogenPlacement[] = [];
+  let peptideIndex: PeptideChainIndex | null = null;
   for (const atom of atoms) {
     if (!isHeavy(atom)) continue;
     if (filter && !filter.has(atom.key)) continue;
@@ -309,7 +399,8 @@ export function computeHydrogens(
       let valence = VALENCE[elem];
       let target = template[atom.name];
       if (atom.name === 'N') {
-        terminal = heavy.every((n) => n.residueKey === atom.residueKey);
+        if (!peptideIndex) peptideIndex = buildPeptideChainIndex(atoms);
+        terminal = isTrueNTerminus(atom, heavy, peptideIndex);
         if (terminal) {
           valence = 4; // charged N-terminus (PRO: secondary amine)
           target = atom.resn === 'PRO' ? 2 : 3;

@@ -60,7 +60,7 @@
 | `move` | p1 | approximate | `move <dx>, <dy>, <dz>` | 相机自身坐标系平移（Å）：+x 右、+y 上、+z 视线方向，target 随 eye 平移；另接受 PyMOL 的 `move <axis>, <distance>` 简写；零偏移为 no-op；未做 oracle |
 | `scene` | p1 | approximate | `scene store/recall/rename/delete/list[, names]` | 场景快照含相机/裁剪/光照/样式；与 PyMOL scene 数据模型不同，未做 oracle |
 | `view` | p1 | unsupported | — | 未实现，显式报错 |
-| `save` | p1 | approximate | `save <filename.pdb>[, <selection>]` | 浏览器下载所选原子的当前坐标系 PDB 文件（含叠合变换与加氢） |
+| `save` | p1 | approximate | `save <filename.pdb\|filename.cif>[, <selection>]` | 浏览器下载所选原子的当前坐标系 PDB（含 CONECT）或 mmCIF（`.cif`/`.mmcif`）文件（含叠合变换与加氢）；PDB 超出 99999 原子序号或 resSeq `[-999, 9999]` 范围时拒绝并提示改用 `.cif` |
 | `align` | p1 | approximate | `align <mobile>, <target>[, cycles=5][, cutoff=2.0][, fit=backbone 或 ca]` | BLOSUM62 序列比对 + 迭代 Horn-Kabsch 去离群值刚体叠合 |
 | `remove` | p1 | approximate | `remove <selection>` | 从所属对象中删除选中原子（如 `remove solvent`、`remove hetatm`） |
 | `create` | p1 | approximate | `create <name>, <selection>` | 将选中原子复制为新的结构对象 |

@@ -474,8 +474,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'save',
-    usage: 'save <filename.pdb>[, <selection>]',
-    summary: 'Download selected atoms (default all) as a PDB file in their current coordinate frame.',
+    usage: 'save <filename.pdb|filename.cif>[, <selection>]',
+    summary: 'Download selected atoms (default all) as a PDB (with CONECT) or mmCIF (.cif/.mmcif) file in their current coordinate frame.',
     compatibility: 'approximate',
     phase: 'p1',
     handler: saveHandler,

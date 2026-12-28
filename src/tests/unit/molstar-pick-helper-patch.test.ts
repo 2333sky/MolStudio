@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { PickHelper as PickHelperESM } from 'molstar/lib/mol-canvas3d/helper/pick-helper.js';
 import { PickHelper as PickHelperCJS } from 'molstar/lib/commonjs/mol-canvas3d/helper/pick-helper.js';
@@ -64,6 +66,85 @@ describe('Mol* PickHelper sync identify while async PBO read is pending (postins
     expect(script).toContain('node_modules/molstar/lib/mol-canvas3d/helper/pick-helper.js');
     expect(script).toContain('node_modules/molstar/lib/commonjs/mol-canvas3d/helper/pick-helper.js');
     expect(script).toContain('this.dirty || !this.buffers.ready');
+    // CJS must not be silently skipped when missing, and version upgrades must fail loudly.
+    expect(script).not.toContain("rel.includes('/commonjs/')");
+    expect(script).toContain('5.14.0');
+    expect(script).toContain('EXPECTED_MOLSTAR_VERSION');
+  });
+
+  it('--verify passes on installed ESM and CJS Mol* builds and matches pinned Mol* version', () => {
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'node_modules/molstar/package.json'), 'utf8')) as {
+      version: string;
+    };
+    expect(pkg.version).toBe('5.14.0');
+    expect(() =>
+      execFileSync(process.execPath, ['scripts/patch-molstar-pick.mjs', '--verify'], {
+        cwd: process.cwd(),
+        stdio: 'pipe',
+      }),
+    ).not.toThrow();
+  });
+
+  it('refuses missing/unpatched CJS targets and non-5.14.0 Mol* versions in an isolated tree', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'molstar-pick-patch-'));
+    try {
+      const scriptPath = join(tmp, 'scripts/patch-molstar-pick.mjs');
+      mkdirSync(dirname(scriptPath), { recursive: true });
+      copyFileSync(resolve(process.cwd(), 'scripts/patch-molstar-pick.mjs'), scriptPath);
+
+      const pkgDir = join(tmp, 'node_modules/molstar');
+      const relTargets = [
+        'lib/mol-canvas3d/helper/pick-helper.js',
+        'lib/commonjs/mol-canvas3d/helper/pick-helper.js',
+      ];
+      const unpatched = [
+        '    identify(x, y, camera, frame) {',
+        '        this.prepare();',
+        '        if (this.dirty) {',
+        '            this.render();',
+        '        }',
+        '    }',
+        '',
+      ].join('\n');
+      const patched = unpatched.replace('if (this.dirty) {', 'if (this.dirty || !this.buffers.ready) {');
+
+      const writePkg = (version: string) => {
+        mkdirSync(pkgDir, { recursive: true });
+        writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ version }), 'utf8');
+      };
+      const writeTargets = (contents: string) => {
+        for (const rel of relTargets) {
+          const full = join(pkgDir, rel);
+          mkdirSync(dirname(full), { recursive: true });
+          writeFileSync(full, contents, 'utf8');
+        }
+      };
+      const run = (...extra: string[]) =>
+        execFileSync(process.execPath, [scriptPath, ...extra], { cwd: tmp, stdio: 'pipe' });
+
+      writePkg('5.14.0');
+      writeTargets(unpatched);
+      // Normal run patches BOTH ESM and CJS, then --verify passes read-only.
+      run();
+      expect(readFileSync(join(pkgDir, relTargets[1]), 'utf8')).toBe(patched);
+      run('--verify');
+
+      // Missing CJS file must fail --verify (never silently skipped).
+      rmSync(join(pkgDir, relTargets[1]));
+      expect(() => run('--verify')).toThrow();
+
+      // Unpatched CJS file must fail --verify.
+      writeFileSync(join(pkgDir, relTargets[1]), unpatched, 'utf8');
+      expect(() => run('--verify')).toThrow();
+
+      // Wrong Mol* version must fail both --verify and patch mode before touching files.
+      writePkg('5.15.0');
+      writeTargets(patched);
+      expect(() => run('--verify')).toThrow();
+      expect(() => run()).toThrow();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it.each(implementations)('%s: re-renders and reads synchronously when asyncIdentify left buffers unready', (_label, Proto) => {

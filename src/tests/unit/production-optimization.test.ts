@@ -5,11 +5,22 @@ import { safeCsvCell } from '@/tools/csv';
 import { inferCovalentBondPairs } from '@/domain/bonds';
 import { mergePdbAnnotations, parsePdbText } from '@/domain/pdb';
 import { addHydrogensToSource } from '@/domain/sourceTransform';
-import { describeInteractionThresholds } from '@/engine/molstarCore';
+import { describeInteractionThresholds, loadHeadlessStructure } from '@/engine/molstarCore';
+import {
+  canSerializeToPdb,
+  serializeAtomsToMmcif,
+  serializeAtomsToPdb,
+} from '@/commands/handlers/pymolOps';
 import { buildActionFindModifyNodes } from '@/components/object-panel/actionMenuTree';
 import { finalizeAtoms, type AtomBond, type AtomRecord } from '@/domain/atoms';
 import { emptyDomain } from '@/domain/state';
 import { StudioSession } from '@/stores/session';
+
+const fileIoMocks = vi.hoisted(() => ({ downloadBlob: vi.fn() }));
+vi.mock('@/app/fileIo', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/app/fileIo')>()),
+  downloadBlob: fileIoMocks.downloadBlob,
+}));
 
 function mkAtom(partial: Partial<AtomRecord> & { name: string; elem: string; x: number; y: number; z: number }): AtomRecord {
   const chain = partial.chain ?? 'A';
@@ -175,6 +186,258 @@ describe('P0 scientific & security regression fixes', () => {
     expect(merged[0]!.ss).toBe('H');
     expect(merged[1]!.ss).toBe('S');
   });
+
+  it('P1-6: mergePdbAnnotations judges annotations per residue within one chain and distinguishes coil from missing', () => {
+    const fixedLine = (fields: Array<[number, string]>): string => {
+      const chars = Array.from({ length: 80 }, () => ' ');
+      for (const [start, value] of fields) {
+        for (let i = 0; i < value.length; i++) chars[start + i] = value[i]!;
+      }
+      return chars.join('');
+    };
+    const atomRow = (serial: number, resn: string, resSeq: number, segi = ''): string =>
+      fixedLine([
+        [0, 'ATOM  '],
+        [6, String(serial).padStart(5)],
+        [12, 'CA  '],
+        [17, resn.padStart(3)],
+        [21, 'A'],
+        [22, String(resSeq).padStart(4)],
+        [30, (serial * 3.8).toFixed(3).padStart(8)],
+        [38, '   0.000'],
+        [46, '   0.000'],
+        [54, '  1.00'],
+        [60, ' 20.00'],
+        ...(segi ? ([[72, segi]] as Array<[number, string]>) : []),
+        [76, ' C'],
+      ]);
+    const partialChainPdb = [
+      fixedLine([[0, 'HELIX '], [19, 'A'], [21, '   1'], [31, 'A'], [33, '   2']]),
+      fixedLine([[0, 'SHEET '], [21, 'A'], [22, '  10'], [32, 'A'], [33, '  11']]),
+      atomRow(1, 'ALA', 1, 'SEG1'),
+      atomRow(2, 'ALA', 2),
+      atomRow(3, 'ALA', 3),
+      atomRow(4, 'ALA', 4),
+      atomRow(5, 'ALA', 5),
+      atomRow(6, 'ALA', 6),
+      atomRow(7, 'THR', 10),
+      atomRow(8, 'VAL', 11),
+      'END',
+    ].join('\n');
+    const precheck = parsePdbText(partialChainPdb);
+    expect(precheck.ssByResidue.get('A|1')).toBe('H');
+    expect(precheck.ssByResidue.get('A|2')).toBe('H');
+    expect(precheck.ssByResidue.get('A|10')).toBe('S');
+    expect(precheck.ssByResidue.get('A|11')).toBe('S');
+    // Unannotated residues on chain A must be ABSENT (undefined), not filled with '' or 'L'.
+    for (const resSeq of [3, 4, 5, 6]) {
+      expect(precheck.ssByResidue.has(`A|${resSeq}`)).toBe(false);
+      expect(precheck.ssByResidue.get(`A|${resSeq}`)).toBeUndefined();
+    }
+
+    const raw = [
+      { chain: 'A', resSeq: 1, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 0, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'L', id: 1 },
+      { chain: 'A', resSeq: 2, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 3.8, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'S', id: 2 },
+      { chain: 'A', resSeq: 3, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 7.6, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'H', id: 3 },
+      { chain: 'A', resSeq: 4, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 11.4, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'S', id: 4 },
+      { chain: 'A', resSeq: 5, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 15.2, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'L', id: 5 },
+      { chain: 'A', resSeq: 6, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 19, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: '', id: 6 },
+      { chain: 'A', resSeq: 10, insCode: '', resn: 'THR', name: 'CA', altloc: '', elem: 'C', x: 34, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: 'H', id: 7 },
+      { chain: 'A', resSeq: 11, insCode: '', resn: 'VAL', name: 'CA', altloc: '', elem: 'C', x: 38, y: 0, z: 0, isPolymer: true, isSolvent: false, ss: '', id: 8 },
+    ];
+
+    const merged = mergePdbAnnotations(raw, precheck);
+    expect(merged.map((m) => m.ss)).toEqual(['H', 'H', 'H', 'S', 'L', '', 'S', 'S']);
+    expect(merged[0]!.segi).toBe('SEG1'); // SEGID merge still works alongside per-residue SS
+    expect(merged[2]!.segi).toBe('');
+
+    // Explicit coil ('L') or explicit '' in the map overrides atom.ss; absent keys do not.
+    const withExplicitCoil = {
+      ...precheck,
+      ssByResidue: new Map(precheck.ssByResidue).set('A|3', 'L').set('A|4', ''),
+    };
+    const mergedExplicit = mergePdbAnnotations(raw, withExplicitCoil);
+    expect(mergedExplicit[2]!.ss).toBe('L'); // explicit coil overrides DSSP 'H'
+    expect(mergedExplicit[3]!.ss).toBe(''); // explicit '' entry overrides DSSP 'S'
+    expect(mergedExplicit[4]!.ss).toBe('L'); // still missing from map -> keeps atom.ss 'L'
+  });
+});
+
+describe('PDB serial/resSeq limits and mmCIF export (P2-4)', () => {
+  it('refuses serials >99999 and out-of-range resSeq with an explicit mmCIF hint instead of wrapping/truncating', () => {
+    const base = mkAtom({ name: 'CA', elem: 'C', x: 1, y: 2, z: 3 });
+    const mkMany = (n: number) => Array.from({ length: n }, (_, i) => ({ ...base, key: `K${i}`, id: i + 1 }));
+
+    expect(canSerializeToPdb(mkMany(99999))).toBe(true);
+    const okLines = serializeAtomsToPdb(mkMany(99999)).split('\n').filter((l) => l.startsWith('ATOM  '));
+    expect(okLines).toHaveLength(99999);
+    expect(okLines[0]!.slice(6, 11)).toBe('    1');
+    expect(okLines[99998]!.slice(6, 11)).toBe('99999');
+    expect(new Set(okLines.map((l) => l.slice(6, 11))).size).toBe(99999);
+
+    expect(canSerializeToPdb(mkMany(100000))).toBe(false);
+    expect(() => serializeAtomsToPdb(mkMany(100000))).toThrow(
+      /PDB format supports at most 99999 atom serials \(got 100000\).*Use mmCIF instead \(save <name>\.cif\)/,
+    );
+
+    for (const resSeq of [10000, -1000]) {
+      const atoms = [{ ...base, resSeq }];
+      expect(canSerializeToPdb(atoms)).toBe(false);
+      expect(() => serializeAtomsToPdb(atoms)).toThrow(/outside \[-999, 9999\].*Use mmCIF instead/);
+    }
+    const boundary = serializeAtomsToPdb([
+      { ...base, key: 'lo', resSeq: -999, resi: '-999' },
+      { ...base, key: 'hi', resSeq: 9999, resi: '9999' },
+    ]).split('\n').filter((l) => l.startsWith('ATOM  '));
+    expect(boundary.map((l) => l.slice(22, 26))).toEqual(['-999', '9999']);
+  });
+
+  it('serializes mmCIF (_atom_site + _struct_conn) and round-trips coordinates, bonds and special bond orders', async () => {
+    const src = await loadHeadlessStructure('mini', 'pdb', MINI_COMPLEX_PDB.replace('15.000  15.000  15.000', '13.200  10.000  10.000'));
+    const bonds: AtomBond[] = [
+      ...src.table.bonds,
+      { a: 'A:101:LIG:C1', b: 'A:101:LIG:O1', order: 2 },
+      { a: 'A:101:LIG:O1', b: 'A:201:ZN:ZN', order: 1 },
+    ];
+    const cif = serializeAtomsToMmcif(src.table.atoms, bonds);
+    expect(cif.startsWith('data_MolStudio\n')).toBe(true);
+    expect(cif).toContain('_atom_site.auth_seq_id');
+    expect(cif).toContain('_struct_conn.conn_type_id');
+
+    const re = await loadHeadlessStructure('mini-cif', 'mmcif', cif);
+    expect(re.table.atoms.length).toBe(src.table.atoms.length);
+    for (const a of src.table.atoms) {
+      const b = re.table.byKey.get(a.key);
+      expect(b, a.key).toBeDefined();
+      expect(Math.hypot(a.x - b!.x, a.y - b!.y, a.z - b!.z)).toBeLessThan(1e-3);
+      expect(b!.isPolymer).toBe(a.isPolymer);
+      expect(b!.isSolvent).toBe(a.isSolvent);
+      expect(b!.elem).toBe(a.elem);
+    }
+    const pairSet = (list: ReadonlyArray<AtomBond>) =>
+      new Set(list.map((b) => (b.a < b.b ? `${b.a}|${b.b}` : `${b.b}|${b.a}`)));
+    expect(pairSet(re.table.bonds)).toEqual(pairSet(bonds));
+    const c1o1 = re.table.bonds.find(
+      (b) =>
+        (b.a === 'A:101:LIG:C1' && b.b === 'A:101:LIG:O1') ||
+        (b.a === 'A:101:LIG:O1' && b.b === 'A:101:LIG:C1'),
+    );
+    expect(c1o1?.order).toBe(2);
+  });
+
+  it('round-trips high resSeq (>9999) and insertion codes losslessly via mmCIF', async () => {
+    const table = finalizeAtoms('hi', [
+      { chain: 'A', resSeq: 10550, insCode: '', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 0, y: 0, z: 0, isPolymer: true, isSolvent: false },
+      { chain: 'A', resSeq: 10551, insCode: 'B', resn: 'ALA', name: 'CA', altloc: '', elem: 'C', x: 3.8, y: 0, z: 0, isPolymer: true, isSolvent: false },
+    ]);
+    expect(canSerializeToPdb(table.atoms)).toBe(false);
+    const re = await loadHeadlessStructure('hi-cif', 'mmcif', serializeAtomsToMmcif(table.atoms, table.bonds));
+    expect(re.table.atoms.map((a) => [a.key, a.resSeq, a.insCode])).toEqual([
+      ['A:10550:ALA:CA', 10550, ''],
+      ['A:10551B:ALA:CA', 10551, 'B'],
+    ]);
+  });
+
+  it('save downloads .cif/.mmcif as mmCIF (without appending .pdb) and .pdb/extensionless as PDB', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(MINI_COMPLEX_PDB, 'mini');
+    fileIoMocks.downloadBlob.mockClear();
+    vi.stubGlobal('document', {});
+    try {
+      const cifRes = await session.executeCommand('save out.cif');
+      expect(cifRes.status).toBe('ok');
+      expect(cifRes.message).toBe('Saved 17 atoms to out.cif (mmCIF, current coordinates).');
+      const mmcifRes = await session.executeCommand('save out.mmcif');
+      expect(mmcifRes.status).toBe('ok');
+      expect(mmcifRes.message).toContain('to out.mmcif (mmCIF,');
+      const pdbRes = await session.executeCommand('save plain');
+      expect(pdbRes.status).toBe('ok');
+      expect(pdbRes.message).toContain('to plain.pdb (PDB with CONECT,');
+
+      expect(fileIoMocks.downloadBlob.mock.calls.map((c) => c[0])).toEqual(['out.cif', 'out.mmcif', 'plain.pdb']);
+      const [, cifBlob] = fileIoMocks.downloadBlob.mock.calls[0] as [string, Blob];
+      expect(cifBlob.type).toContain('chemical/x-cif');
+      expect(await cifBlob.text()).toContain('_atom_site.Cartn_x');
+      const [, pdbBlob] = fileIoMocks.downloadBlob.mock.calls[2] as [string, Blob];
+      expect(pdbBlob.type).toContain('chemical/x-pdb');
+      expect(await pdbBlob.text()).toContain('ATOM  ');
+    } finally {
+      vi.unstubAllGlobals();
+      fileIoMocks.downloadBlob.mockClear();
+    }
+  });
+
+  it('routes >99999-atom create/remove/save round-trips through mmCIF (or rejects PDB) without serial/key loss', async () => {
+    const names = ['N', 'CA', 'C', 'O', 'CB'];
+    const lines: string[] = [];
+    let count = 0;
+    // 100,050 chemically unique (chain, resSeq, name) atoms across chains A..Y, resSeq 1..1000.
+    for (let c = 0; c < 25 && count < 100050; c++) {
+      const chain = String.fromCharCode(65 + c);
+      for (let r = 1; r <= 1000 && count < 100050; r++) {
+        for (let j = 0; j < names.length && count < 100050; j++) {
+          const serial = (count % 99999) + 1; // input PDB serial column wraps; identity is (chain,resSeq,name)
+          const x = c * 100 + j * 1.4;
+          const y = r * 3.8;
+          lines.push(
+            `ATOM  ${String(serial).padStart(5)} ${names[j]!.padEnd(4)} ALA ${chain}${String(r).padStart(4)}    ` +
+              `${x.toFixed(3).padStart(8)}${y.toFixed(3).padStart(8)}${(0).toFixed(3).padStart(8)}  1.00 20.00           C`,
+          );
+          count++;
+        }
+      }
+    }
+    lines.push('END');
+
+    const session = new StudioSession();
+    await session.openPdbText(`${lines.join('\n')}\n`, 'big');
+    expect(session.getView().objects[0]!.atomCount).toBe(100050);
+
+    const bigObj = (session as any).domain.objects[0];
+    const origKeys = new Set<string>(bigObj.atoms.map((a: AtomRecord) => a.key));
+    expect(origKeys.size).toBe(100050);
+    const bn = bigObj.atoms.find((a: AtomRecord) => a.chain === 'A' && a.resSeq === 1 && a.name === 'N') as AtomRecord;
+    const bca = bigObj.atoms.find((a: AtomRecord) => a.chain === 'A' && a.resSeq === 1 && a.name === 'CA') as AtomRecord;
+    bigObj.bonds.push({ a: bn.key, b: bca.key, order: 2 });
+
+    // Direct PDB save is refused with a clear mmCIF hint; mmCIF save succeeds.
+    const savePdb = await session.executeCommand('save huge.pdb');
+    expect(savePdb.status).toBe('error');
+    expect(savePdb.message).toContain('99999');
+    expect(savePdb.message).toContain('Use mmCIF instead');
+    const saveCif = await session.executeCommand('save huge.cif');
+    expect(saveCif.status).toBe('ok');
+    expect(saveCif.message).toBe('Saved 100050 atoms to huge.cif (mmCIF, current coordinates).');
+
+    // Internal create round-trip must switch to mmCIF and preserve all 100,050 atom keys + explicit bond order.
+    const createRes = await session.executeCommand('create bigcopy, all');
+    expect(createRes.status).toBe('ok');
+    const domainAfterCreate = (session as any).domain;
+    const copyObj = domainAfterCreate.objects.find((o: any) => o.name === 'bigcopy');
+    expect(copyObj.format).toBe('mmcif');
+    expect(copyObj.atoms.length).toBe(100050);
+    expect(copyObj.byKey.size).toBe(100050);
+    for (const k of origKeys) expect(copyObj.byKey.has(k)).toBe(true);
+    const preservedOrder2 = copyObj.bonds.find(
+      (b: AtomBond) => (b.a === bn.key && b.b === bca.key) || (b.a === bca.key && b.b === bn.key),
+    );
+    expect(preservedOrder2?.order).toBe(2);
+
+    // remove keeping 100,045 atoms (>99999) must also round-trip via mmCIF and drop only selected atoms.
+    // Chain U holds the trailing 50 atoms (resSeq 1..10), so chain U & resi 1 is exactly 5 atoms.
+    const removeRes = await session.executeCommand('remove bigcopy and chain U and resi 1');
+    expect(removeRes.status).toBe('ok');
+    expect(removeRes.message).toContain('Removed 5 atoms');
+    const copyAfterRemove = (session as any).domain.objects.find((o: any) => o.name === 'bigcopy');
+    expect(copyAfterRemove.format).toBe('mmcif');
+    expect(copyAfterRemove.atoms.length).toBe(100045);
+    expect(copyAfterRemove.byKey.size).toBe(100045);
+    for (const k of origKeys) {
+      const a = bigObj.byKey.get(k) as AtomRecord;
+      const shouldRemain = !(a.chain === 'U' && a.resSeq === 1);
+      expect(copyAfterRemove.byKey.has(k)).toBe(shouldRemain);
+    }
+  }, 60000);
 });
 
 describe('P2 PyMOL selectors, commands, and A-menu Find/Modify', () => {
