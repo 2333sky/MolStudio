@@ -2922,15 +2922,15 @@ export class MolstarAdapter implements ViewerPort {
       const sphere = this.visibleSceneSphere();
       const vw = Number(camera.viewport?.width);
       const vh = Number(camera.viewport?.height);
+      const near = Number(camera.near);
+      const far = Number(camera.far);
       return {
         ...snap,
         position: Array.from(snap.position as ArrayLike<number>),
         target: Array.from(snap.target as ArrayLike<number>),
         up: Array.from(snap.up as ArrayLike<number>),
-        near: Number(camera.near),
-        far: Number(camera.far),
-        fogNear: Number(camera.fogNear),
-        fogFar: Number(camera.fogFar),
+        ...(Number.isFinite(near) ? { near } : {}),
+        ...(Number.isFinite(far) ? { far } : {}),
         viewportAspect: vw > 0 && vh > 0 ? vw / vh : 1,
         ...(sphere.count > 0 ? { sceneCenter: [...sphere.center], sceneRadius: sphere.radius } : {}),
       };
