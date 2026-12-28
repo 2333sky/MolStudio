@@ -40,10 +40,14 @@ def _read_version(exe_path: str, name: str) -> str:
         check=False,
     )
     out = f"{proc.stdout or ''}\n{proc.stderr or ''}"
+    m = _VERSION_RE.search(out)
+    # APBS 3.5.0 prints "APBS 3.5.0" + banner and exits with non-zero status (observed 13)
+    # on `--version`; accept a parsed version banner for apbs, and require exit 0 otherwise.
+    if m and (proc.returncode == 0 or name == "apbs"):
+        return m.group(0)
     if proc.returncode != 0:
         raise RuntimeError(f"`{name} --version` exited with code {proc.returncode}: {out.strip()[:200]}")
-    m = _VERSION_RE.search(out)
-    return m.group(0) if m else out.strip().splitlines()[0][:80] if out.strip() else "unknown"
+    return out.strip().splitlines()[0][:80] if out.strip() else "unknown"
 
 
 def detect_capabilities(

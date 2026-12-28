@@ -463,6 +463,21 @@ class PipelineAndJobTests(unittest.TestCase):
         self.assertEqual(grid["provenance"]["pdb2pqrVersion"], "3.8.0")
         self.assertEqual(grid["cacheKey"], meta["cacheKey"])
 
+    def test_apbs_version_banner_accepted_despite_nonzero_exit_code(self):
+        import subprocess
+        fake = subprocess.CompletedProcess(
+            args=["apbs", "--version"], returncode=13,
+            stdout="APBS 3.5.0\nVersion APBS 3.5.0\n", stderr="",
+        )
+        with patch.object(capabilities.subprocess, "run", return_value=fake):
+            self.assertEqual(capabilities._read_version("/usr/bin/apbs", "apbs"), "3.5.0")
+        bad = subprocess.CompletedProcess(
+            args=["pdb2pqr", "--version"], returncode=1, stdout="broken\n", stderr="err"
+        )
+        with patch.object(capabilities.subprocess, "run", return_value=bad):
+            with self.assertRaises(RuntimeError):
+                capabilities._read_version("/usr/bin/pdb2pqr", "pdb2pqr")
+
     def test_health_capabilities_and_503_prerequisite_when_missing(self):
         settings = self._settings()
         with patch.object(capabilities, "_resolve_binary", return_value=None):

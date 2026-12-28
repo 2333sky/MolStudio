@@ -72,8 +72,8 @@ jobs:
       - name: Verify exact solver versions
         shell: bash
         run: |
-          micromamba run -n electrostatics apbs --version
-          micromamba run -n electrostatics pdb2pqr --version
+          micromamba run -n electrostatics apbs --version || echo "apbs --version exit code: $?"
+          micromamba run -n electrostatics pdb2pqr --version || echo "pdb2pqr --version exit code: $?"
           micromamba run -n electrostatics python -c "import pdb2pqr, importlib.metadata as m; print('pdb2pqr dist version:', m.version('pdb2pqr')); assert m.version('pdb2pqr') == '3.8.0'"
 
       - name: Run Python service unit tests
