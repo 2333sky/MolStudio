@@ -1,19 +1,11 @@
 {
   "main": {
     "head": "b417ad12435ce1d1fc1ac45024dd224c17981684",
-    "requested_head": "5d6d3deb90e2893bc5bef128719fcf65dc96a80d",
-    "requested_sha": "5d6d3deb90e2893bc5bef128719fcf65dc96a80d",
+    "requested_head": "e9e158cccb6e656c2e83b4edddd775b7b77b2f34",
+    "requested_sha": "e9e158cccb6e656c2e83b4edddd775b7b77b2f34",
     "run_id": 52371750962,
     "sha": "b417ad12435ce1d1fc1ac45024dd224c17981684",
     "status": "last-good"
-  },
-  "pr53": {
-    "head": "405124686d93b67d60370831140f10c5e8539bd1",
-    "requested_head": "405124686d93b67d60370831140f10c5e8539bd1",
-    "requested_sha": "34ea4875be33c83f3be3dd80399b26942cb77422",
-    "run_id": 52380939283,
-    "sha": "34ea4875be33c83f3be3dd80399b26942cb77422",
-    "status": "current"
   },
   "pr54": {
     "head": null,
@@ -22,13 +14,5 @@
     "run_id": null,
     "sha": null,
     "status": "pending"
-  },
-  "pr56": {
-    "head": "6137de21b220b0f384cffc785416d5ba36369995",
-    "requested_head": "6137de21b220b0f384cffc785416d5ba36369995",
-    "requested_sha": "0e13bfb2a66c353d8dd9efb178df16bb1eca45a7",
-    "run_id": 52381301628,
-    "sha": "0e13bfb2a66c353d8dd9efb178df16bb1eca45a7",
-    "status": "current"
   }
 }
