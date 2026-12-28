@@ -44,6 +44,7 @@ import {
   parsePdbText,
 } from '../domain/pdb';
 import {
+  addInterObjectCovalentLink,
   cloneDomain,
   createDomainObject,
   emptyDomain,
@@ -62,6 +63,8 @@ import {
   type AnalysisResultInternal,
   type DomainObject,
   type DomainState,
+  type InterObjectAtomRef,
+  type InterObjectCovalentLink,
   type LigandInstance,
   type NamedSelectionInternal,
 } from '../domain/state';
@@ -940,6 +943,7 @@ export class StudioSession implements StudioApi {
         message: result.message,
         warnings: result.warnings ? [...result.warnings] : [],
         ...(result.protonationReport ? { protonationReport: result.protonationReport } : {}),
+        ...(result.nTerminusReport ? { nTerminusReport: result.nTerminusReport } : {}),
         ...(item.lineNumber !== undefined ? { line: item.lineNumber } : {}),
         ...(item.column !== undefined ? { column: item.column } : {}),
       };
@@ -2440,6 +2444,26 @@ export class StudioSession implements StudioApi {
 
   async openPdbText(text: string, name?: string): Promise<CommandOutcomeView> {
     return await this.loadTextInternal(text, name?.trim() || 'structure', name);
+  }
+
+  /**
+   * Explicitly register a cross-object covalent link between two existing
+   * objects' atoms (never inferred from distance). Undoable domain mutation;
+   * links are runtime-only and not persisted in project schema v1 files.
+   */
+  addInterObjectCovalentLink(
+    a: InterObjectAtomRef,
+    b: InterObjectAtomRef,
+    options?: { source?: InterObjectCovalentLink['source']; order?: number },
+  ): boolean {
+    return this.runDomainMutation((work) =>
+      addInterObjectCovalentLink(work, {
+        a,
+        b,
+        source: options?.source ?? 'explicit',
+        ...(options?.order !== undefined ? { order: options.order } : {}),
+      }),
+    );
   }
 
   private openFilePicker(): void {

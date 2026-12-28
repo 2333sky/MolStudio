@@ -165,7 +165,7 @@ export async function attachStructureSecondaryStructure(
  * from `SecondaryStructureProvider` when attached, falling back to
  * `ModelSecondaryStructure`.
  */
-export function extractStructureData(structure: Structure): ExtractedStructureData {
+export function extractStructureData(structure: Structure, format?: 'pdb' | 'mmcif'): ExtractedStructureData {
   const raw: RawAtom[] = [];
   const unitRanges: ExtractedUnitRange[] = [];
   const rangeByUnit = new Map<Unit, { start: number; unit: Unit.Atomic }>();
@@ -217,6 +217,11 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
       );
       const ss = classifySecondaryStructureFlag(ssFlag);
       const entityType = StructureProperties.entity.type(loc);
+      let labelSeqId: number | undefined;
+      if (format === 'mmcif' && entityType === 'polymer') {
+        const v = Number(StructureProperties.residue.label_seq_id(loc));
+        if (Number.isFinite(v) && v >= 1) labelSeqId = Math.trunc(v);
+      }
       const mtRaw = unit.model.atomicHierarchy.derived.residue.moleculeType[rI];
       const moleculeType = typeof mtRaw === 'number' && Number.isFinite(mtRaw) ? mtRaw : undefined;
       // Use optional chaining on map lookup: StructureProperties.residue.chem_comp_type
@@ -244,6 +249,7 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
         ...(moleculeType !== undefined ? { moleculeType } : {}),
         ...(chemCompType ? { chemCompType } : {}),
         ss,
+        ...(labelSeqId !== undefined ? { labelSeqId } : {}),
       });
     }
   }
@@ -358,7 +364,7 @@ export async function loadHeadlessStructure(
   if (!model) throw new Error('No model was found in the structure.');
   const structure = Structure.ofModel(model);
   await attachStructureSecondaryStructure(structure, SyncRuntimeContext);
-  const { rawAtoms, bonds, unitRanges } = extractStructureData(structure);
+  const { rawAtoms, bonds, unitRanges } = extractStructureData(structure, format);
   if (rawAtoms.length === 0) throw new Error('No atoms were found in the structure.');
   const table = finalizeAtoms(objectId, rawAtoms, bonds);
   const posByKey = new Map<string, { x: number; y: number; z: number }>();

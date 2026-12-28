@@ -1374,7 +1374,7 @@ export class MolstarAdapter implements ViewerPort {
           attachStructureSecondaryStructure(structure, runtime, plugin.managers.asset),
         ),
       );
-      const { rawAtoms, bonds, unitRanges } = this.extractRawAtoms(structure);
+      const { rawAtoms, bonds, unitRanges } = this.extractRawAtoms(structure, params.format);
       if (!rawAtoms.length) throw new Error('No atoms were found in the structure.');
       const table = finalizeAtoms(objectId, rawAtoms, bonds);
       const posByKey = new Map<string, { x: number; y: number; z: number }>();
@@ -1446,12 +1446,12 @@ export class MolstarAdapter implements ViewerPort {
     }
   }
 
-  private extractRawAtoms(structure: Structure): {
+  private extractRawAtoms(structure: Structure, format?: 'pdb' | 'mmcif'): {
     rawAtoms: RawAtom[];
     bonds: RawBond[];
     unitRanges: { unit: Unit; start: number; length: number }[];
   } {
-    return extractStructureData(structure);
+    return extractStructureData(structure, format);
   }
 
   async removeObject(objectId: string): Promise<void> {

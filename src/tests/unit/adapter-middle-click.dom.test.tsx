@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 import { afterEach, describe, expect, it } from 'vitest';
 import { InputObserver } from 'molstar/lib/mol-util/input/input-observer.js';
 import type { AtomRecord } from '@/domain/atoms';

@@ -1,5 +1,5 @@
-/* Second viewport of a revision comparison: same shell as the main viewport,
- * split beside it, with one flat bar naming the comparison and its scale. */
+/* Second viewport of a revision comparison: same flat shell as the main
+ * viewport, with a crisp instrument bar naming the pair, mode and Δ scale. */
 
 .ms-compare {
   position: relative;
@@ -29,23 +29,90 @@
   display: flex;
   flex: none;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--ms-space-2);
-  padding: var(--ms-space-1) var(--ms-space-2);
+  padding: 4px var(--ms-space-2);
   border-bottom: 1px solid var(--ms-border-1);
   background: var(--ms-surface-float);
   font-size: var(--ms-fs-xs);
   color: var(--ms-text-2);
 }
 
-.ms-compare__title {
+.ms-compare__titles {
+  display: flex;
   flex: 1 1 auto;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.ms-compare > .ms-error-text {
+.ms-compare__title {
+  min-width: 0;
+  color: var(--ms-text-1);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ms-compare__meta {
+  color: var(--ms-text-2);
+  font-weight: var(--ms-fw-regular);
+}
+
+.ms-compare__mode {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-xs);
+  background: var(--ms-bg-3);
+  color: var(--ms-text-2);
+  font-family: var(--ms-font-mono);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.ms-compare__mode[data-mode='controlled'] {
+  border-color: rgba(22, 101, 52, 0.24);
+  background: var(--ms-bg-success-soft);
+  color: var(--ms-success);
+}
+
+.ms-compare__bar .ms-btn {
+  flex: none;
+  height: 40px;
+  min-height: 40px;
+}
+
+.ms-compare__bar .ms-icon-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border: 1px solid var(--ms-border-1);
+}
+
+.ms-compare > .ms-compare__alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   flex: none;
   margin: var(--ms-space-2);
+  padding: 8px 10px;
+  border: 1px solid rgba(185, 28, 28, 0.22);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-danger-soft);
+  color: var(--ms-danger-strong);
+  font-size: var(--ms-fs-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ms-compare__alert svg {
+  flex: none;
+  margin-top: 2px;
 }

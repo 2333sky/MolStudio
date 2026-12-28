@@ -1,0 +1,62 @@
+data_covpl
+#
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'Covalent target chain A'
+2 non-polymer 'Covalent ligand LIG'
+#
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.pdbx_PDB_model_num
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+ATOM 1 N N . CYS A 1 1 ? 0.0 4.5 0.0 1.00 20.0 1 1 CYS A N
+ATOM 2 C CA . CYS A 1 1 ? 1.2 3.6 0.0 1.00 20.0 1 1 CYS A CA
+ATOM 3 C C . CYS A 1 1 ? 2.5 4.3 0.0 1.00 20.0 1 1 CYS A C
+ATOM 4 O O . CYS A 1 1 ? 2.6 5.5 0.0 1.00 20.0 1 1 CYS A O
+ATOM 5 C CB . CYS A 1 1 ? 0.62 1.69 0.0 1.00 20.0 1 1 CYS A CB
+ATOM 6 S SG . CYS A 1 1 ? 0.0 0.0 0.0 1.00 20.0 1 1 CYS A SG
+ATOM 7 C CA . ALA A 2 2 ? 10.0 0.0 0.0 1.00 20.0 1 2 ALA A CA
+HETATM 8 C C1 . LIG B 2 . ? 1.8 0.0 0.0 1.00 20.0 1 101 LIG L C1
+HETATM 9 C C2 . LIG B 2 . ? 1.863 -1.449 0.0 1.00 20.0 1 101 LIG L C2
+HETATM 10 C C9 . LIG B 2 . ? 12.1 0.0 0.0 1.00 20.0 1 101 LIG L C9
+#
+loop_
+_struct_conn.id
+_struct_conn.conn_type_id
+_struct_conn.ptnr1_label_asym_id
+_struct_conn.ptnr1_label_seq_id
+_struct_conn.ptnr1_auth_seq_id
+_struct_conn.ptnr1_label_comp_id
+_struct_conn.ptnr1_label_atom_id
+_struct_conn.pdbx_ptnr1_label_alt_id
+_struct_conn.pdbx_ptnr1_PDB_ins_code
+_struct_conn.ptnr2_label_asym_id
+_struct_conn.ptnr2_label_seq_id
+_struct_conn.ptnr2_auth_seq_id
+_struct_conn.ptnr2_label_comp_id
+_struct_conn.ptnr2_label_atom_id
+_struct_conn.pdbx_ptnr2_label_alt_id
+_struct_conn.pdbx_ptnr2_PDB_ins_code
+_struct_conn.pdbx_value_order
+1 covale A 1 1 CYS SG ? ? B . 101 LIG C1 ? ? sing
+2 covale B . 101 LIG C1 ? ? B . 101 LIG C2 ? ? sing
+#

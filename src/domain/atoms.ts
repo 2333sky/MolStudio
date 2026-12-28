@@ -42,6 +42,11 @@ export interface AtomRecord {
   /** Original mmCIF `label_asym_id` from Mol* when available (distinct from `chain` = `auth_asym_id`). */
   labelAsymId?: string;
   /**
+   * Polymer `_atom_site.label_seq_id` for mmCIF only; undefined for PDB
+   * (where Mol* linearizes or omits label_seq_id, making it unreliable as chain context).
+   */
+  labelSeqId?: number;
+  /**
    * Mol* `MoleculeType` numeric value (0=Unknown, 1=Other, 2=Water, 3=Ion, 4=Lipid,
    * 5=Protein, 6=RNA, 7=DNA, 8=PNA, 9=Saccharide; verified against molstar 5.14
    * `model/types.js`), when derived by Mol*; undefined in pure PDB fallback.
@@ -73,6 +78,8 @@ export interface RawAtom {
   occupancy?: number;
   segi?: string;
   labelAsymId?: string;
+  /** Polymer `_atom_site.label_seq_id` for mmCIF only. */
+  labelSeqId?: number;
   /** Mol* `MoleculeType` numeric value (5=Protein, 6=RNA, 7=DNA), when available. */
   moleculeType?: number;
   /** Normalized lowercase CCD `_chem_comp.type` string, when available. */
@@ -209,6 +216,7 @@ export function finalizeAtoms(
       ss: normalizeSecondaryStructure(a.ss),
     };
     if (a.labelAsymId) atom.labelAsymId = a.labelAsymId;
+    if (a.labelSeqId !== undefined) atom.labelSeqId = a.labelSeqId;
     atoms.push(atom);
     byKey.set(key, atom);
     if (!chainSet.has(chain)) {
