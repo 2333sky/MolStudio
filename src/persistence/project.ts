@@ -5,12 +5,19 @@ import {
   normalizeFocusInteractionTypes,
 } from '../domain/constants';
 import { normalizeBackgroundSetting } from '../domain/lighting';
+import {
+  legacyLightingToGraphicsSettings,
+  normalizeGraphicsSettings,
+  syncGraphicsWithViewSettings,
+  type GraphicsSettingsV1,
+} from '../domain/graphicsSettings';
 import { DEFAULT_CLIPPING, normalizeClipping } from '../domain/clipping';
 import {
   normalizeStoredSuperpose,
   type SuperposeMetadata,
 } from '../domain/superpose';
 import {
+  canonicalSceneGraphics,
   cloneScene,
   type CameraSnapshot,
   type SceneObjectStyle,
@@ -104,6 +111,7 @@ export interface ProjectFile {
   savedAt: string;
   projectName: string;
   lighting: LightingSettings;
+  graphics?: GraphicsSettingsV1;
   clipping?: ClippingSettings;
   cameraMode?: CameraProjectionMode;
   stickRadius?: number;
@@ -212,6 +220,7 @@ export function serializeProject(
       preset: state.lighting.preset,
       background: normalizeBackgroundSetting(state.lighting.background),
     },
+    graphics: syncGraphicsWithViewSettings(state.graphics, state.lighting.background, state.cameraMode),
     clipping: { ...state.clipping },
     cameraMode: state.cameraMode,
     stickRadius: state.stickRadius,
@@ -545,7 +554,8 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
         ...(typeof styleRaw.objectColor === 'string' ? { objectColor: styleRaw.objectColor } : {}),
       };
     }
-    return { id, name, createdAt, camera, cameraMode, clipping, stickRadius, lighting, objects };
+    const graphics = canonicalSceneGraphics(entry.graphics, lighting, cameraMode);
+    return { id, name, createdAt, camera, cameraMode, clipping, stickRadius, lighting, graphics, objects };
   });
 }
 
@@ -817,6 +827,13 @@ export function parseProjectJson(text: string): ProjectFile {
     savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : new Date().toISOString(),
     projectName: typeof raw.projectName === 'string' && raw.projectName.trim() ? raw.projectName : 'Untitled',
     lighting,
+    graphics: syncGraphicsWithViewSettings(
+      raw.graphics !== undefined
+        ? normalizeGraphicsSettings(raw.graphics)
+        : legacyLightingToGraphicsSettings(lighting),
+      lighting.background,
+      raw.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
+    ),
     clipping: parseClippingValue(raw.clipping, 'project.clipping'),
     cameraMode: raw.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     stickRadius:
@@ -933,6 +950,13 @@ export function buildDomainFromProject(
       preset: file.lighting.preset,
       background: normalizeBackgroundSetting(file.lighting.background),
     },
+    graphics: syncGraphicsWithViewSettings(
+      file.graphics !== undefined
+        ? normalizeGraphicsSettings(file.graphics)
+        : legacyLightingToGraphicsSettings(file.lighting),
+      file.lighting.background,
+      file.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
+    ),
     clipping: normalizeClipping(file.clipping ?? DEFAULT_CLIPPING),
     cameraMode: file.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     stickRadius: typeof file.stickRadius === 'number' ? file.stickRadius : 0.2,

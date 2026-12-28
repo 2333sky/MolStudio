@@ -95,6 +95,7 @@ export interface ViewerProjection {
   measurements: ViewerMeasurement[];
   background: string;
   lighting: string;
+  graphics?: import('../domain/graphicsSettings').GraphicsSettingsV1;
   clipping: import('../domain/types').ClippingSettings;
   cameraMode: import('../domain/types').CameraProjectionMode;
   stickRadius: number;
