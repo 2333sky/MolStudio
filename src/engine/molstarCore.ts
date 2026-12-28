@@ -61,6 +61,7 @@ const BETA_MASK =
   SecondaryStructureType.SecondaryStructureMmcif.strn;
 
 const AROMATIC_BOND_FLAG = BondType.fromName('aromatic');
+const METAL_COORDINATION_BOND_FLAG = BondType.fromName('metal-coordination');
 
 export interface ExtractedUnitRange {
   unit: Unit;
@@ -259,11 +260,13 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
         const key = `${lo}:${hi}`;
         const order = typeof bond.order === 'number' && bond.order > 0 ? bond.order : undefined;
         const aromatic = BondType.is(bond.type, AROMATIC_BOND_FLAG);
+        const isCoordination = BondType.is(bond.type, METAL_COORDINATION_BOND_FLAG);
         const existingIdx = seen.get(key);
         if (existingIdx !== undefined) {
           const prev = bonds[existingIdx]!;
           if (!prev.aromatic && aromatic) prev.aromatic = true;
           if ((!prev.order || prev.order < (order ?? 0)) && order) prev.order = order;
+          if (isCoordination) prev.kind = 'metal-coordination';
           continue;
         }
         seen.set(key, bonds.length);
@@ -272,6 +275,7 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
           b: hi,
           ...(order ? { order } : {}),
           ...(aromatic ? { aromatic: true } : {}),
+          ...(isCoordination ? { kind: 'metal-coordination' as const } : {}),
         });
       }
     }

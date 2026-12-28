@@ -5,6 +5,7 @@
 import { downloadBlob } from '../../app/fileIo';
 import {
   addKeys,
+  isCovalentBond,
   selectionSize,
   type AtomBond,
   type AtomRecord,
@@ -254,10 +255,12 @@ function cifOptional(value: string | undefined): string {
  * and Mol*'s mmCIF reader does NOT infer metal-coordination bonds geometrically
  * (e.g. 1CA2's 4 Zn coordination bonds would be lost).
  *
- * Known limitation: `conn_type_id` (`metalc` vs `covale`) still uses an element-set
- * heuristic (`ORGANIC_BOND_ELEMS`); metalloid/covalent bonds involving elements
- * outside that set (e.g. Se–C) may be typed `metalc` until typed Mol* `BondType`
- * flags are threaded through (#31 AC3).
+ * `conn_type_id` uses explicit typed `bond.kind` when present: coordination edges
+ * (`kind === 'metal-coordination'`) always serialize as `metalc` so round-trip
+ * re-parsing preserves their typed identity. Bonds without explicit `kind` fall
+ * back to the `ORGANIC_BOND_ELEMS` element heuristic (`metalc` vs `covale`).
+ * Note PDB `CONECT` has no coordination flag; lossless typed round-trip outside
+ * in-memory `mergePreservedBonds` uses mmCIF.
  */
 export function serializeAtomsToMmcif(
   atoms: ReadonlyArray<AtomRecord>,
@@ -431,10 +434,13 @@ export function serializeAtomsToMmcif(
         !a2.isPolymer ||
         a1.residueKey !== a2.residueKey ||
         Boolean(bond.aromatic) ||
-        (bond.order !== undefined && bond.order > 1);
+        (bond.order !== undefined && bond.order > 1) ||
+        bond.kind === 'metal-coordination';
       if (!isSpecial) continue;
       const isMetal =
-        !ORGANIC_BOND_ELEMS.has(a1.elem.trim().toUpperCase()) || !ORGANIC_BOND_ELEMS.has(a2.elem.trim().toUpperCase());
+        bond.kind === 'metal-coordination' ||
+        !ORGANIC_BOND_ELEMS.has(a1.elem.trim().toUpperCase()) ||
+        !ORGANIC_BOND_ELEMS.has(a2.elem.trim().toUpperCase());
       const connType = isMetal ? 'metalc' : 'covale';
       n++;
       const order = bond.order === 2 ? 'doub' : bond.order === 3 ? 'trip' : bond.order === 1 ? 'sing' : '?';
@@ -695,6 +701,7 @@ function collectSelectionWithBonds(
           b,
           ...(bond.order !== undefined ? { order: bond.order } : {}),
           ...(bond.aromatic ? { aromatic: true } : {}),
+          ...(bond.kind ? { kind: bond.kind } : {}),
         });
       }
     }
@@ -862,6 +869,9 @@ export const clashesHandler: CommandHandler = (ctx, args): CommandRunResult => {
   for (const obj of ctx.state.objects) {
     const adj = new Map<string, Set<string>>();
     for (const b of obj.bonds) {
+      // Only covalent bonds exclude 1-2/1-3 contacts; a metal coordination bridge
+      // must not mask clashes between two coordinating donors (#31 AC4).
+      if (!isCovalentBond(b)) continue;
       if (!adj.has(b.a)) adj.set(b.a, new Set());
       if (!adj.has(b.b)) adj.set(b.b, new Set());
       adj.get(b.a)!.add(b.b);

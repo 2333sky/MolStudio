@@ -1,6 +1,7 @@
 import {
   addKeys,
   cloneSelection,
+  isCovalentBond,
   selectionSize,
   type AtomRecord,
   type AtomSelection,
@@ -43,9 +44,11 @@ function flattenSelection(ctx: CommandContext, sel: AtomSelection): FlatAtom[] {
   return out;
 }
 
-function buildAdjacency(obj: DomainObject): Map<string, string[]> {
+export function buildAdjacency(obj: DomainObject): Map<string, string[]> {
   const adj = new Map<string, string[]>();
   for (const bond of obj.bonds) {
+    // Donor-H...acceptor angle geometry uses covalent neighbors only, never metal coordination.
+    if (!isCovalentBond(bond)) continue;
     let a = adj.get(bond.a);
     if (!a) { a = []; adj.set(bond.a, a); }
     a.push(bond.b);

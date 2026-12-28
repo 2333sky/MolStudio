@@ -33,7 +33,10 @@
  * (JSON-serializable string/number/boolean values).
  */
 import type { AtomBond, AtomRecord } from '../domain/atoms';
+import { isMetalCoordinationBond } from '../domain/atoms';
 import { buildSpatialGrid } from '../domain/spatialGrid';
+
+export { isMetalCoordinationBond };
 
 export type HisStateId = 'HID' | 'HIE' | 'HIP';
 export type AspStateId = 'protonated' | 'deprotonated';
@@ -361,11 +364,6 @@ function isHeavyAtom(a: AtomRecord): boolean {
 
 function altlocCompatible(a: AtomRecord, b: AtomRecord): boolean {
   return !a.altloc || !b.altloc || a.altloc === b.altloc;
-}
-
-/** True when a bond object carries typed `kind: 'metal-coordination'` (PR-C1 field). */
-export function isMetalCoordinationBond(bond: AtomBond): boolean {
-  return (bond as AtomBond & { kind?: string }).kind === 'metal-coordination';
 }
 
 /**
