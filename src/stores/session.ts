@@ -472,6 +472,25 @@ export class StudioSession implements StudioApi {
     return { text: obj.sourceText, name: obj.name, revision: obj.revision };
   }
 
+  structureSnapshot(objectId: string): {
+    text: string;
+    format: 'pdb' | 'mmcif';
+    name: string;
+    revision: number;
+  } {
+    const obj = this.domain.objects.find(candidate => candidate.id === objectId);
+    if (!obj) throw new Error(`Structure object '${objectId}' not found`);
+    if (obj.superpose) {
+      throw new Error(
+        `'${obj.name}' carries a Superpose fit. Restore its coordinates before running a TMol job.`,
+      );
+    }
+    if (obj.format !== 'pdb' && obj.format !== 'mmcif') {
+      throw new Error('Expected an untransformed PDB or mmCIF object');
+    }
+    return { text: obj.sourceText, format: obj.format, name: obj.name, revision: obj.revision };
+  }
+
   getView(): StudioViewState {
     return deriveView({
       domain: this.domain,
