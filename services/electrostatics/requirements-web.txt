@@ -1,0 +1,6 @@
+# Web-only dependencies for conda/micromamba environments that already provide
+# exact `apbs=3.5.0` and `pdb2pqr=3.8.0` (and numpy pulled in by pdb2pqr).
+fastapi==0.115.12
+uvicorn==0.34.3
+httpx==0.28.1
+pydantic==2.10.6

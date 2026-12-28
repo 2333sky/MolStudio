@@ -1,0 +1,630 @@
+"""Offline unit tests for the electrostatics service (run on macOS without APBS/PDB2PQR).
+
+Run from services/electrostatics:
+  /tmp/ms-es-venv/bin/python -m unittest -v test_electrostatics
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+import capabilities
+import solver
+from cachekey import canonical_json, compute_cache_key
+from dxgrid import BOHR_TO_ANGSTROM, parse_dx, trilinear_interpolate
+from params import (
+    HARD_MAX_GRID_VOXELS,
+    PrepParamsModel,
+    SolverParamsModel,
+    validate_dime_voxels,
+)
+from server import JobManager, ServiceSettings, create_app
+
+FIXTURE_PDB = Path(__file__).resolve().parent / "fixtures" / "1crn.pdb"
+
+
+def make_dx_text(
+    dims=(3, 3, 2),
+    origin=(10.0, 20.0, 30.0),
+    deltas=((1.5, 0.0, 0.0), (0.0, 2.5, 0.0), (0.0, 0.0, 3.5)),
+    values=None,
+    dtype="double",
+    rank=0,
+    units="kT/e",
+    array_keyword=True,
+) -> str:
+    nx, ny, nz = dims
+    n = nx * ny * nz
+    if values is None:
+        values = [float(i) * 0.25 - 3.0 for i in range(n)]
+    lines = [
+        "# synthetic OpenDX test grid",
+        f"object 1 class gridpositions counts {nx} {ny} {nz}",
+        f"origin {origin[0]} {origin[1]} {origin[2]}",
+        f"delta {deltas[0][0]} {deltas[0][1]} {deltas[0][2]}",
+        f"delta {deltas[1][0]} {deltas[1][1]} {deltas[1][2]}",
+        f"delta {deltas[2][0]} {deltas[2][1]} {deltas[2][2]}",
+        f"object 2 class gridconnections counts {nx} {ny} {nz}",
+    ]
+    if array_keyword:
+        rank_part = f" rank {rank}" + (" shape 1" if rank == 1 else "")
+        lines.append(f"object 3 class array type {dtype}{rank_part} items {n} data follows")
+    else:
+        lines.append("field = data")
+    for i in range(0, len(values), 4):
+        lines.append(" ".join(f"{v:.10g}" for v in values[i : i + 4]))
+    if array_keyword:
+        lines.append('attribute "dep" string "positions"')
+        lines.append('object "regular positions regular connections" class field')
+        lines.append('component "positions" value 1')
+        lines.append('component "connections" value 2')
+        lines.append('component "data" value 3')
+    if units is not None:
+        lines.append(f'attribute "units" string "{units}"')
+    return "\n".join(lines) + "\n"
+
+
+class DxParserTests(unittest.TestCase):
+    def test_basic_counts_origin_delta_and_z_fastest_values(self):
+        text = make_dx_text()
+        g = parse_dx(text)
+        self.assertEqual(g["dimensions"], (3, 3, 2))
+        self.assertEqual(g["origin"], (10.0, 20.0, 30.0))
+        self.assertEqual(g["spacing"], (1.5, 2.5, 3.5))
+        self.assertEqual(g["units"], "kT/e")
+        self.assertEqual(len(g["values"]), 18)
+        # Node (i=1, j=0, k=1) must be linear index (1*3 + 0)*2 + 1 = 7
+        self.assertEqual(g["values"][(1 * 3 + 0) * 2 + 1], g["values"][7])
+
+    def test_bohr_length_units_conversion_factor(self):
+        text = make_dx_text()
+        g = parse_dx(text, length_units="bohr")
+        self.assertAlmostEqual(BOHR_TO_ANGSTROM, 0.529177210903, places=15)
+        for a, b in zip(g["origin"], (10.0 * BOHR_TO_ANGSTROM, 20.0 * BOHR_TO_ANGSTROM, 30.0 * BOHR_TO_ANGSTROM)):
+            self.assertAlmostEqual(a, b, places=12)
+        self.assertAlmostEqual(g["spacing"][0], 1.5 * BOHR_TO_ANGSTROM, places=12)
+
+    def test_units_attribute_variants_and_absent_default(self):
+        self.assertEqual(parse_dx(make_dx_text(units="e/kT"))["units"], "kT/e")
+        self.assertEqual(parse_dx(make_dx_text(units="kT / e"))["units"], "kT/e")
+        g_absent = parse_dx(make_dx_text(units=None))
+        self.assertEqual(g_absent["units"], "kT/e")
+        self.assertIsNone(g_absent["unitsHeader"])
+        with self.assertRaises(ValueError):
+            parse_dx(make_dx_text(units="bogus-unit"))
+
+    def test_rank1_float_and_field_equals_data_forms(self):
+        g1 = parse_dx(make_dx_text(dtype="float", rank=1))
+        self.assertEqual(len(g1["values"]), 18)
+        g2 = parse_dx(make_dx_text(array_keyword=False))
+        self.assertEqual(g2["values"], parse_dx(make_dx_text())["values"])
+
+    def test_rejects_non_axis_aligned_and_nonpositive_spacing(self):
+        with self.assertRaises(ValueError):
+            parse_dx(make_dx_text(deltas=((1.5, 0.4, 0.0), (0.0, 2.5, 0.0), (0.0, 0.0, 3.5))))
+        with self.assertRaises(ValueError):
+            parse_dx(make_dx_text(deltas=((-1.5, 0.0, 0.0), (0.0, 2.5, 0.0), (0.0, 0.0, 3.5))))
+        with self.assertRaises(ValueError):
+            parse_dx(make_dx_text(deltas=((0.0, 2.5, 0.0), (1.5, 0.0, 0.0), (0.0, 0.0, 3.5))))
+
+    def test_rejects_nan_infinity_and_count_mismatch(self):
+        for bad in ("nan", "NaN", "inf", "-inf", "Infinity"):
+            text = make_dx_text().replace("-3", bad, 1)
+            with self.assertRaises(ValueError, msg=bad):
+                parse_dx(text)
+        with self.assertRaises(ValueError):
+            parse_dx(make_dx_text(values=[1.0] * 17))
+        with self.assertRaises(ValueError):
+            parse_dx(make_dx_text(values=[1.0] * 19))
+        with self.assertRaises(ValueError):
+            parse_dx(make_dx_text().replace("items 18", "items 17"))
+        with self.assertRaises(ValueError):
+            parse_dx("")
+
+
+class TrilinearTests(unittest.TestCase):
+    def setUp(self):
+        self.dims = (4, 5, 6)  # deliberately non-cubic to expose index transpose bugs
+        self.origin = (-2.0, 1.0, 0.5)
+        self.spacing = (0.8, 0.6, 1.1)
+        nx, ny, nz = self.dims
+
+        def make_grid(fn):
+            vals = [0.0] * (nx * ny * nz)
+            for i in range(nx):
+                for j in range(ny):
+                    for k in range(nz):
+                        x = self.origin[0] + i * self.spacing[0]
+                        y = self.origin[1] + j * self.spacing[1]
+                        z = self.origin[2] + k * self.spacing[2]
+                        vals[(i * ny + j) * nz + k] = fn(x, y, z)
+            return {"dimensions": self.dims, "origin": self.origin, "spacing": self.spacing, "values": vals}
+
+        self.linear_fn = lambda x, y, z: 2.5 * x - 1.25 * y + 0.75 * z + 3.0
+        self.linear_grid = make_grid(self.linear_fn)
+        self.quad_fn = lambda x, y, z: x * x + 3.0 * y * y - 2.0 * z * z
+        self.quad_grid = make_grid(self.quad_fn)
+
+    def test_linear_field_corners_midpoints_edges_interior(self):
+        nx, ny, nz = self.dims
+
+        def pt(i, j, k):
+            return (
+                self.origin[0] + i * self.spacing[0],
+                self.origin[1] + j * self.spacing[1],
+                self.origin[2] + k * self.spacing[2],
+            )
+
+        cases = [
+            pt(0, 0, 0),  # min corner
+            pt(nx - 1, ny - 1, nz - 1),  # max corner
+            pt(1, 0, 0),  # node
+        ]
+        # Midpoints and edges
+        x0, x1 = pt(0, 0, 0)[0], pt(3, 0, 0)[0]
+        y0, y2 = pt(0, 0, 0)[1], pt(0, 2, 0)[1]
+        cases += [
+            (x0 + 0.5 * self.spacing[0], self.origin[1], self.origin[2]),
+            (0.5 * (x0 + x1), 0.5 * (y0 + y2), self.origin[2] + 1.7 * self.spacing[2]),
+            (self.origin[0] + 1.37 * self.spacing[0], self.origin[1] + 2.63 * self.spacing[1], self.origin[2] + 4.21 * self.spacing[2]),
+        ]
+        for x, y, z in cases:
+            got = trilinear_interpolate(self.linear_grid, x, y, z)
+            self.assertAlmostEqual(got, self.linear_fn(x, y, z), delta=1e-5)
+
+    def test_quadratic_field_at_nodes_and_piecewise_linear_midpoint(self):
+        nx, ny, nz = self.dims
+        for i in range(nx):
+            for j in range(ny):
+                for k in range(nz):
+                    x = self.origin[0] + i * self.spacing[0]
+                    y = self.origin[1] + j * self.spacing[1]
+                    z = self.origin[2] + k * self.spacing[2]
+                    self.assertAlmostEqual(
+                        trilinear_interpolate(self.quad_grid, x, y, z), self.quad_fn(x, y, z), delta=1e-5
+                    )
+        # Between x0 and x1 (y,z on nodes) trilinear of x^2 gives average of endpoint squares
+        x0, x1 = self.origin[0], self.origin[0] + self.spacing[0]
+        xm = 0.5 * (x0 + x1)
+        y = self.origin[1] + 2 * self.spacing[1]
+        z = self.origin[2] + 3 * self.spacing[2]
+        expected = 0.5 * (self.quad_fn(x0, y, z) + self.quad_fn(x1, y, z))
+        self.assertAlmostEqual(trilinear_interpolate(self.quad_grid, xm, y, z), expected, delta=1e-12)
+
+    def test_single_spike_index_order_and_bounds(self):
+        dims = (4, 3, 5)
+        vals = [0.0] * (4 * 3 * 5)
+        # spike at i=2, j=1, k=3 -> index (2*3 + 1)*5 + 3 = 38
+        vals[(2 * 3 + 1) * 5 + 3] = 42.0
+        g = {"dimensions": dims, "origin": (0.0, 0.0, 0.0), "spacing": (1.0, 1.0, 1.0), "values": vals}
+        self.assertAlmostEqual(trilinear_interpolate(g, 2.0, 1.0, 3.0), 42.0, places=12)
+        self.assertAlmostEqual(trilinear_interpolate(g, 1.5, 1.0, 3.0), 21.0, places=12)
+        with self.assertRaises(ValueError):
+            trilinear_interpolate(g, -0.01, 1.0, 3.0)
+        with self.assertRaises(ValueError):
+            trilinear_interpolate(g, 3.1, 1.0, 3.0)
+        self.assertAlmostEqual(trilinear_interpolate(g, -5.0, 1.0, 3.0, outside="clamp"), 0.0, places=12)
+        with self.assertRaises(ValueError):
+            trilinear_interpolate(g, float("nan"), 1.0, 1.0)
+
+
+class SerializationTests(unittest.TestCase):
+    def test_pdb2pqr_argv_maps_all_params(self):
+        a = solver.build_pdb2pqr_argv(
+            "input.pdb", "protein.pqr", PrepParamsModel(forcefield="AMBER", ph=7.0, drop_water=True), executable="pdb2pqr"
+        )
+        self.assertIsInstance(a, list)
+        self.assertEqual(a[:3], ["pdb2pqr", "input.pdb", "protein.pqr"])
+        self.assertIn("--ff", a)
+        self.assertEqual(a[a.index("--ff") + 1], "AMBER")
+        self.assertEqual(a[a.index("--with-ph") + 1], "7")
+        self.assertIn("--drop-water", a)
+        self.assertEqual(a[a.index("--titration-state-method") + 1], "propka")
+
+        b = solver.build_pdb2pqr_argv(
+            "in x.pdb", "out.pqr", PrepParamsModel(forcefield="CHARMM", ph=5.25, drop_water=False)
+        )
+        self.assertNotEqual(a, b)
+        self.assertEqual(b[b.index("--ff") + 1], "CHARMM")
+        self.assertEqual(b[b.index("--with-ph") + 1], "5.25")
+        self.assertNotIn("--drop-water", b)
+        self.assertIn("in x.pdb", b)  # single list element, no shell splitting
+
+    def test_apbs_in_every_param_changes_config(self):
+        base_sp = SolverParamsModel()
+        bbox_min, bbox_max = (0.0, 0.0, 0.0), (20.0, 22.0, 24.0)
+        base_box = solver.resolve_box_lengths(base_sp, bbox_min, bbox_max)
+        base_text = solver.render_apbs_input("protein.pqr", base_sp, base_box)
+        self.assertIn("    mg-auto\n", base_text)
+        self.assertIn("    pdie 2\n", base_text)
+        self.assertIn("    temp 298.15\n", base_text)
+        self.assertIn("    ion charge -1.0 conc 0.15 radius 1.815\n", base_text)
+        self.assertIn("    write pot dx pot\n", base_text)
+
+        cases = [
+            SolverParamsModel(pdie=4.5),
+            SolverParamsModel(sdie=60.0),
+            SolverParamsModel(temperature=310.0),
+            SolverParamsModel(ionic_strength=0.0),
+            SolverParamsModel(ionic_strength=0.3),
+            SolverParamsModel(dime=(81, 81, 81)),
+            SolverParamsModel(fglen=(70.0, 72.0, 74.0)),
+            SolverParamsModel(cglen=(110.0, 110.0, 112.0)),
+            SolverParamsModel(bcfl="mdh"),
+            SolverParamsModel(srad=1.2),
+            SolverParamsModel(method="mg-manual"),
+        ]
+        for sp in cases:
+            sp.validate_method_consistency()
+            box = solver.resolve_box_lengths(sp, bbox_min, bbox_max)
+            txt = solver.render_apbs_input("protein.pqr", sp, box)
+            self.assertNotEqual(txt, base_text, msg=str(sp))
+        manual_sp = SolverParamsModel(method="mg-manual", spacing=(1.1, 1.2, 1.3))
+        manual_txt = solver.render_apbs_input(
+            "protein.pqr", manual_sp, solver.resolve_box_lengths(manual_sp, bbox_min, bbox_max)
+        )
+        self.assertIn("    mg-manual\n", manual_txt)
+        self.assertIn("    grid 1.1 1.2 1.3\n", manual_txt)
+        self.assertIn("    ion", base_text)
+        self.assertNotIn("    ion ", solver.render_apbs_input(
+            "protein.pqr", SolverParamsModel(ionic_strength=0.0), base_box
+        ))
+
+    def test_param_validation_and_no_inert_params(self):
+        with self.assertRaises(ValueError):
+            SolverParamsModel(method="mg-auto", spacing=(1.0, 1.0, 1.0)).validate_method_consistency()
+        with self.assertRaises(ValidationError):
+            SolverParamsModel.model_validate({"pdie": 2, "inertFlag": 123})  # extra=forbid
+        with self.assertRaises(ValidationError):
+            PrepParamsModel.model_validate({"forcefield": "AMBER; touch /tmp/pwn"})
+        with self.assertRaises(ValidationError):
+            SolverParamsModel.model_validate({"dime": [65.5, 65, 65]})
+        with self.assertRaises(ValidationError):
+            PrepParamsModel.model_validate({"ph": 15.0})
+        self.assertEqual(validate_dime_voxels((65, 65, 65), 300000), 65**3)
+        with self.assertRaises(ValueError):
+            validate_dime_voxels((200, 200, 200), 4_000_000)
+        with self.assertRaises(ValueError):
+            validate_dime_voxels((513, 513, 513), HARD_MAX_GRID_VOXELS)
+
+    def test_cache_key_vector_and_sensitivity(self):
+        prep = {"forcefield": "AMBER", "ph": 7.0, "dropWater": True, "titrationStateMethod": "propka"}
+        solver_params = {
+            "temperature": 298.15, "pdie": 2.0, "dime": [65, 65, 65], "method": "mg-auto",
+            "sdie": 78.54, "ionicStrength": 0.15, "bcfl": "sdh", "srad": 1.4,
+        }
+        k = compute_cache_key("sha256:test-fp-001", prep, "APBS", "3.5.0", solver_params, 1)
+        self.assertEqual(k, "eb5d38891ba31cae18ce5a698c0819d4f3c89fd5ce2cf0ee39bb86e9b30e10cd")
+        # Key order independence
+        prep2 = dict(reversed(list(prep.items())))
+        sp2 = dict(reversed(list(solver_params.items())))
+        self.assertEqual(compute_cache_key("sha256:test-fp-001", prep2, "APBS", "3.5.0", sp2, 1), k)
+        # Sensitivity to each component
+        self.assertNotEqual(compute_cache_key("sha256:other", prep, "APBS", "3.5.0", solver_params, 1), k)
+        self.assertNotEqual(compute_cache_key("sha256:test-fp-001", {**prep, "ph": 8.0}, "APBS", "3.5.0", solver_params, 1), k)
+        self.assertNotEqual(compute_cache_key("sha256:test-fp-001", prep, "APBS", "3.4.0", solver_params, 1), k)
+        self.assertNotEqual(compute_cache_key("sha256:test-fp-001", prep, "APBS", "3.5.0", {**solver_params, "pdie": 3}, 1), k)
+
+
+class SubprocessSecurityTests(unittest.TestCase):
+    def test_popen_called_with_list_and_shell_false(self):
+        calls = []
+
+        class FakeProc:
+            pid = 999999
+            returncode = 0
+
+            def poll(self):
+                return 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        with patch("subprocess.Popen", side_effect=lambda args, **kw: (calls.append((args, kw)) or FakeProc())):
+            with tempfile.TemporaryDirectory() as td:
+                solver.run_managed_subprocess(["apbs", "calculation.in"], stage="solve", workdir=td, timeout_seconds=5)
+        self.assertEqual(len(calls), 1)
+        args, kw = calls[0]
+        self.assertIsInstance(args, list)
+        self.assertIs(kw["shell"], False)
+
+    def test_real_shell_metacharacters_do_not_execute(self):
+        marker = Path(tempfile.gettempdir()) / f"ms-es-injection-{os.getpid()}-{time.time_ns()}.txt"
+        payload = f"; touch {marker} #"
+        argv = [
+            sys.executable,
+            "-c",
+            "import sys; print('ok', len(sys.argv))",
+            payload,
+            "$(touch " + str(marker) + ")",
+            "`touch " + str(marker) + "`",
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            solver.run_managed_subprocess(argv, stage="prep", workdir=td, timeout_seconds=10)
+        self.assertFalse(marker.exists(), "shell metacharacters must not execute")
+
+    def test_real_timeout_kills_subprocess(self):
+        with tempfile.TemporaryDirectory() as td:
+            t0 = time.monotonic()
+            with self.assertRaises(solver.SolverTimeoutError):
+                solver.run_managed_subprocess(
+                    [sys.executable, "-c", "import time; time.sleep(15)"],
+                    stage="solve",
+                    workdir=td,
+                    timeout_seconds=0.3,
+                )
+            self.assertLess(time.monotonic() - t0, 5.0)
+
+    def test_real_cancel_event_kills_subprocess_group(self):
+        with tempfile.TemporaryDirectory() as td:
+            ev = threading.Event()
+            err_box = []
+
+            def target():
+                try:
+                    solver.run_managed_subprocess(
+                        [sys.executable, "-c", "import time; time.sleep(15)"],
+                        stage="solve",
+                        workdir=td,
+                        timeout_seconds=20,
+                        cancel_event=ev,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    err_box.append(exc)
+
+            t = threading.Thread(target=target)
+            t.start()
+            time.sleep(0.2)
+            t0 = time.monotonic()
+            ev.set()
+            t.join(timeout=5)
+            self.assertFalse(t.is_alive(), "cancelled subprocess did not terminate promptly")
+            self.assertLess(time.monotonic() - t0, 5.0)
+            self.assertEqual(len(err_box), 1)
+            self.assertIsInstance(err_box[0], solver.SolverCancelledError)
+
+
+def _fake_grid(prep, sp, fingerprint, versions):
+    sp_params = sp.to_canonical_box({"fglen": (50.0, 50.0, 50.0), "cglen": (80.0, 80.0, 80.0), "glen": (50.0, 50.0, 50.0)})
+    ck = compute_cache_key(fingerprint, prep.to_canonical(), "APBS", versions.get("apbs") or "3.5.0", sp_params, 1)
+    return {
+        "formatVersion": 1,
+        "origin": [0.0, 0.0, 0.0],
+        "spacing": [1.0, 1.0, 1.0],
+        "dimensions": [2, 2, 2],
+        "units": "kT/e",
+        "values": [1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0],
+        "structureFingerprint": fingerprint,
+        "prepParams": prep.to_canonical(),
+        "solver": {"name": "APBS", "version": versions.get("apbs") or "3.5.0", "parameters": sp_params},
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "cacheKey": ck,
+    }
+
+
+class PipelineAndJobTests(unittest.TestCase):
+    def _settings(self, **kw) -> ServiceSettings:
+        defaults = dict(max_atoms=1000, max_structure_bytes=500_000, max_grid_voxels=500_000, timeout_seconds=30.0)
+        defaults.update(kw)
+        return ServiceSettings(**defaults)
+
+    def _available_caps(self, **kw):
+        return {
+            "available": True,
+            "missing": [],
+            "reasons": [],
+            "versions": {"apbs": "3.5.0", "pdb2pqr": "3.8.0"},
+            "limits": self._settings().public_limits(),
+            **kw,
+        }
+
+    def test_full_pipeline_with_fake_subprocess_cleans_tempdir(self):
+        dx_text = make_dx_text(dims=(3, 3, 2))
+        seen_workdirs = []
+        real_tmpdir = tempfile.TemporaryDirectory
+
+        def fake_run(argv, *, stage, workdir, **kw):
+            seen_workdirs.append(workdir)
+            if stage == "prep":
+                with open(os.path.join(workdir, solver.PQR_FILENAME), "w") as fh:
+                    fh.write("ATOM 1 N PRO 1 0.0 0.0 0.0 0.0 1.5\n")
+            else:
+                self.assertTrue(os.path.isfile(os.path.join(workdir, solver.APBS_IN_FILENAME)))
+                with open(os.path.join(workdir, solver.DX_FILENAME), "w") as fh:
+                    fh.write(dx_text)
+
+        structure = FIXTURE_PDB.read_text()
+        with patch.object(solver, "run_managed_subprocess", side_effect=fake_run):
+            grid, dx_out, meta = solver.run_electrostatics_pipeline(
+                structure,
+                PrepParamsModel(),
+                SolverParamsModel(),
+                versions={"apbs": "3.5.0", "pdb2pqr": "3.8.0"},
+            )
+        self.assertEqual(len(seen_workdirs), 2)
+        self.assertEqual(seen_workdirs[0], seen_workdirs[1])
+        self.assertFalse(os.path.exists(seen_workdirs[0]), "TemporaryDirectory must be cleaned up")
+        self.assertEqual(dx_out, dx_text)
+        self.assertEqual(grid["dimensions"], [3, 3, 2])
+        self.assertEqual(len(grid["values"]), 18)
+        self.assertEqual(grid["units"], "kT/e")
+        self.assertEqual(grid["solver"]["name"], "APBS")
+        self.assertEqual(grid["provenance"]["pdb2pqrVersion"], "3.8.0")
+        self.assertEqual(grid["cacheKey"], meta["cacheKey"])
+
+    def test_health_capabilities_and_503_prerequisite_when_missing(self):
+        settings = self._settings()
+        with patch.object(capabilities, "_resolve_binary", return_value=None):
+            capabilities.reset_capability_cache()
+            caps = capabilities.detect_capabilities(limits=settings.public_limits(), force_refresh=True)
+        self.assertFalse(caps["available"])
+        self.assertIn("apbs", caps["missing"])
+        self.assertIn("pdb2pqr", caps["missing"])
+        self.assertTrue(len(caps["reasons"]) >= 2)
+
+        app = create_app(settings, capability_provider=lambda **kw: caps)
+        client = TestClient(app)
+        for path in ("/health", "/healthz", "/capabilities", "/v1/electrostatics/capabilities"):
+            r = client.get(path)
+            self.assertEqual(r.status_code, 200, path)
+            self.assertFalse(r.json()["available"])
+        body = {"structure": FIXTURE_PDB.read_text(), "format": "pdb"}
+        r = client.post("/v1/electrostatics/jobs", json=body)
+        self.assertEqual(r.status_code, 503)
+        j = r.json()
+        self.assertEqual(j["error"], "solver_unavailable")
+        self.assertFalse(j["available"])
+        self.assertIn("apbs", j["missing"])
+        self.assertNotIn("grid", j)
+        capabilities.reset_capability_cache()
+
+    def test_job_success_cache_hit_and_param_invalidation(self):
+        calls = []
+
+        def fake_runner(structure, prep, sp, **kw):
+            calls.append((prep.forcefield, prep.ph, sp.pdie))
+            kw["on_stage"]("solve")
+            grid = _fake_grid(prep, sp, kw["structure_fingerprint"], kw["versions"])
+            return grid, "DX TEXT"
+
+        settings = self._settings()
+        mgr = JobManager(settings, runner=fake_runner, capability_provider=lambda **kw: self._available_caps())
+        app = create_app(settings, manager=mgr, capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(app)
+        pdb = FIXTURE_PDB.read_text()
+
+        r1 = client.post("/v1/electrostatics/jobs", json={"structure": pdb, "prep": {"ph": 7.0}})
+        self.assertEqual(r1.status_code, 202, r1.text)
+        job_id = r1.json()["jobId"]
+        snap = self._wait(mgr, job_id)
+        self.assertEqual(snap["status"], "succeeded", snap)
+        self.assertEqual(snap["grid"]["formatVersion"], 1)
+        self.assertEqual(snap["grid"]["units"], "kT/e")
+        self.assertEqual(snap["grid"]["solver"]["version"], "3.5.0")
+        dx_resp = client.get(f"/v1/electrostatics/jobs/{job_id}/dx")
+        self.assertEqual(dx_resp.status_code, 200)
+        self.assertEqual(dx_resp.text, "DX TEXT")
+
+        # Same params -> cache hit, solver NOT called again
+        r2 = client.post("/v1/electrostatics/jobs", json={"structure": pdb, "prep": {"ph": 7.0}})
+        self.assertEqual(r2.status_code, 200)
+        self.assertTrue(r2.json()["cacheHit"])
+        self.assertEqual(r2.json()["jobId"], job_id)
+        self.assertEqual(len(calls), 1)
+
+        # Change solver pdie -> new cacheKey and solver re-run
+        r3 = client.post("/v1/electrostatics/jobs", json={"structure": pdb, "prep": {"ph": 7.0}, "solver": {"pdie": 4.0}})
+        self.assertEqual(r3.status_code, 202)
+        self.assertNotEqual(r3.json()["cacheKey"], r1.json()["cacheKey"])
+        self.assertEqual(self._wait(mgr, r3.json()["jobId"])["status"], "succeeded")
+        self.assertEqual(len(calls), 2)
+
+    def test_cancel_and_late_result_never_overwrite_cancelled(self):
+        started = threading.Event()
+
+        def slow_runner(structure, prep, sp, **kw):
+            started.set()
+            ev: threading.Event = kw["cancel_event"]
+            # Simulate a solver that ignores cancel briefly and returns late
+            time.sleep(0.4)
+            return _fake_grid(prep, sp, kw["structure_fingerprint"], kw["versions"]), "LATE DX"
+
+        settings = self._settings()
+        mgr = JobManager(settings, runner=slow_runner, capability_provider=lambda **kw: self._available_caps())
+        app = create_app(settings, manager=mgr, capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(app)
+        r = client.post("/v1/electrostatics/jobs", json={"structure": FIXTURE_PDB.read_text()})
+        job_id = r.json()["jobId"]
+        self.assertTrue(started.wait(timeout=3))
+        rc = client.post(f"/v1/electrostatics/jobs/{job_id}/cancel")
+        self.assertEqual(rc.status_code, 200)
+        self.assertEqual(rc.json()["status"], "cancelled")
+        time.sleep(0.6)
+        final = client.get(f"/v1/electrostatics/jobs/{job_id}").json()
+        self.assertEqual(final["status"], "cancelled")
+        self.assertIsNone(final["grid"])
+        self.assertEqual(client.get(f"/v1/electrostatics/jobs/{job_id}/dx").status_code, 409)
+        # Idempotent cancel
+        self.assertEqual(client.post(f"/v1/electrostatics/jobs/{job_id}/cancel").status_code, 200)
+        # DELETE alias also cancels/returns
+        self.assertEqual(client.request("DELETE", f"/v1/electrostatics/jobs/{job_id}").json()["status"], "cancelled")
+
+    def test_failure_and_limit_errors_have_no_fake_grid(self):
+        def fail_runner(structure, prep, sp, **kw):
+            raise solver.SolverError("subprocess_failed", "solve", "APBS failed", "boom stderr")
+
+        settings = self._settings(max_atoms=10, max_grid_voxels=200_000)
+        mgr = JobManager(settings, runner=fail_runner, capability_provider=lambda **kw: self._available_caps())
+        app = create_app(settings, manager=mgr, capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(app)
+        pdb = FIXTURE_PDB.read_text()
+
+        # Atom limit (1crn has 327 atoms > 10)
+        r_atoms = client.post("/v1/electrostatics/jobs", json={"structure": pdb})
+        self.assertEqual(r_atoms.status_code, 400)
+        self.assertEqual(r_atoms.json()["error"], "atom_limit_exceeded")
+
+        # Dime voxel cap exceeded (65^3 = 274625 > 200000), separate atom limit
+        settings_dim = self._settings(max_atoms=1000, max_grid_voxels=200_000)
+        client_dim = TestClient(create_app(settings_dim, manager=JobManager(settings_dim, runner=fail_runner, capability_provider=lambda **kw: self._available_caps()), capability_provider=lambda **kw: self._available_caps()))
+        r_dim = client_dim.post("/v1/electrostatics/jobs", json={"structure": pdb, "solver": {"dime": [65, 65, 65]}})
+        self.assertEqual(r_dim.status_code, 400)
+        self.assertEqual(r_dim.json()["error"], "invalid_grid_parameters")
+
+        # Invalid parameter type / extra inert param -> uniform 422 error shape
+        r_422 = client.post("/v1/electrostatics/jobs", json={"structure": pdb, "solver": {"pdie": -1}})
+        self.assertEqual(r_422.status_code, 422)
+        self.assertEqual(r_422.json()["error"], "invalid_parameters")
+        self.assertIn("message", r_422.json())
+
+        # Unknown job endpoints
+        self.assertEqual(client.get("/v1/electrostatics/jobs/nope").status_code, 404)
+        self.assertEqual(client.post("/v1/electrostatics/jobs/nope/cancel").status_code, 404)
+        self.assertEqual(client.get("/v1/electrostatics/jobs/nope/dx").status_code, 404)
+
+        # Solver failure with generous limits -> failed with explicit error and grid=None
+        mgr2 = JobManager(self._settings(), runner=fail_runner, capability_provider=lambda **kw: self._available_caps())
+        client2 = TestClient(create_app(self._settings(), manager=mgr2, capability_provider=lambda **kw: self._available_caps()))
+        r2 = client2.post("/v1/electrostatics/jobs", json={"structure": pdb})
+        snap = self._wait(mgr2, r2.json()["jobId"])
+        self.assertEqual(snap["status"], "failed")
+        self.assertEqual(snap["error"]["code"], "subprocess_failed")
+        self.assertIsNone(snap["grid"])
+
+    def test_structure_byte_limit_and_non_pdb_atom_count(self):
+        settings = self._settings(max_structure_bytes=10_000)
+        mgr = JobManager(settings, runner=lambda *a, **k: None, capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(create_app(settings, manager=mgr, capability_provider=lambda **kw: self._available_caps()))
+        big = "ATOM      1  N   PRO A   1       0.000   0.000   0.000  1.00  0.00           N\n" * 300
+        r = client.post("/v1/electrostatics/jobs", json={"structure": big})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["error"], "structure_too_large")
+        r2 = client.post("/v1/electrostatics/jobs", json={"structure": "REMARK only no atoms\n"})
+        self.assertEqual(r2.status_code, 400)
+        self.assertEqual(r2.json()["error"], "invalid_structure")
+
+    @staticmethod
+    def _wait(mgr: JobManager, job_id: str, timeout: float = 5.0) -> dict:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            snap = mgr.get(job_id)
+            assert snap is not None
+            if snap["status"] in JobManager.TERMINAL:
+                return snap
+            time.sleep(0.01)
+        return mgr.get(job_id)  # type: ignore[return-value]
+
+
+if __name__ == "__main__":
+    unittest.main()

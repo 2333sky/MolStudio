@@ -1,0 +1,122 @@
+name: Electrostatics Solver Reference
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/electrostatics/**'
+      - 'src/domain/electrostatics/**'
+      - 'src/tests/unit/electrostatics*.test.ts'
+      - '.github/workflows/electrostatics.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/electrostatics/**'
+      - 'src/domain/electrostatics/**'
+      - 'src/tests/unit/electrostatics*.test.ts'
+      - '.github/workflows/electrostatics.yml'
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: 'Bootstrap reference fixture (upload candidate APBS artifact instead of comparing)'
+        required: false
+        type: choice
+        options: ['false', 'true']
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: electrostatics-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+
+jobs:
+  solver-reference:
+    name: Real PDB2PQR + APBS reference (linux-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup micromamba with pinned APBS 3.5.0 and PDB2PQR 3.8.0
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: electrostatics
+          init-shell: bash
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          create-args: python=3.12 apbs=3.5.0 pdb2pqr=3.8.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install web-only Python requirements (keep conda pdb2pqr/apbs untouched)
+        shell: bash
+        run: micromamba run -n electrostatics python -m pip install -r services/electrostatics/requirements-web.txt
+
+      - name: Verify exact solver versions
+        shell: bash
+        run: |
+          micromamba run -n electrostatics apbs --version
+          micromamba run -n electrostatics pdb2pqr --version
+          micromamba run -n electrostatics python -c "import pdb2pqr, importlib.metadata as m; print('pdb2pqr dist version:', m.version('pdb2pqr')); assert m.version('pdb2pqr') == '3.8.0'"
+
+      - name: Run Python service unit tests
+        shell: bash
+        run: |
+          cd services/electrostatics
+          micromamba run -n electrostatics python -m unittest -v test_electrostatics
+
+      - name: Check reference fixture presence (bootstrap Pass 1 branch)
+        id: check-ref
+        shell: bash
+        run: |
+          BOOTSTRAP="${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap || 'false' }}"
+          if [ ! -f services/electrostatics/fixtures/reference_apbs.json ] || [ "$BOOTSTRAP" = "true" ]; then
+            echo "needs_bootstrap=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs_bootstrap=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate candidate reference from real solvers (bootstrap only)
+        if: steps.check-ref.outputs.needs_bootstrap == 'true'
+        shell: bash
+        run: |
+          micromamba run -n electrostatics python services/electrostatics/generate_reference.py --out-dir /tmp/es-ref-candidate
+
+      - name: Upload candidate reference artifacts (bootstrap only)
+        if: steps.check-ref.outputs.needs_bootstrap == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: electrostatics-reference-candidate
+          path: /tmp/es-ref-candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Compare fresh real APBS output against committed reference (AC5)
+        if: steps.check-ref.outputs.needs_bootstrap != 'true'
+        shell: bash
+        run: |
+          cd services/electrostatics
+          micromamba run -n electrostatics env ES_REQUIRE_SOLVER=1 python -m unittest -v test_reference
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run TypeScript grid parser / trilinear / reference tests
+        run: npx vitest run src/tests/unit/electrostatics*.test.ts --minWorkers=1 --maxWorkers=2
