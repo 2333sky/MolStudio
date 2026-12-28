@@ -50,6 +50,7 @@ export interface E2EState {
   ghostEcho: string | null;
   profile: Record<string, unknown>;
   lighting: Record<string, unknown>;
+  graphics?: Record<string, any> | null;
   clipping: { enabled: boolean; mode: string; near: number; far: number };
   cameraMode: string;
   stickRadius: number;
@@ -130,6 +131,7 @@ export async function getState(page: Page): Promise<E2EState> {
       ghostEcho: s.ghostEcho ?? null,
       profile: { mousePreset: s.profile?.mousePreset },
       lighting: { preset: s.lighting?.preset, background: s.lighting?.background },
+      graphics: s.graphics ? JSON.parse(JSON.stringify(s.graphics)) : null,
       clipping: {
         enabled: Boolean(s.clipping?.enabled),
         mode: s.clipping?.mode ?? 'slab',
