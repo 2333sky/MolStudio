@@ -41,6 +41,14 @@ export interface AtomRecord {
   segi: string;
   /** Original mmCIF `label_asym_id` from Mol* when available (distinct from `chain` = `auth_asym_id`). */
   labelAsymId?: string;
+  /**
+   * Mol* `MoleculeType` numeric value (0=Unknown, 1=Other, 2=Water, 3=Ion, 4=Lipid,
+   * 5=Protein, 6=RNA, 7=DNA, 8=PNA, 9=Saccharide; verified against molstar 5.14
+   * `model/types.js`), when derived by Mol*; undefined in pure PDB fallback.
+   */
+  moleculeType?: number;
+  /** Normalized lowercase CCD `_chem_comp.type` string (e.g. `'rna linking'`, `'dna linking'`), when available. */
+  chemCompType?: string;
   /** Secondary structure code; `''` when unassigned. */
   ss: SecondaryStructureCode;
 }
@@ -65,6 +73,10 @@ export interface RawAtom {
   occupancy?: number;
   segi?: string;
   labelAsymId?: string;
+  /** Mol* `MoleculeType` numeric value (5=Protein, 6=RNA, 7=DNA), when available. */
+  moleculeType?: number;
+  /** Normalized lowercase CCD `_chem_comp.type` string, when available. */
+  chemCompType?: string;
   ss?: string;
 }
 
@@ -192,6 +204,8 @@ export function finalizeAtoms(
       bfactor: a.bfactor ?? 0,
       occupancy: Number.isFinite(a.occupancy) ? Number(a.occupancy) : 1,
       segi: a.segi ?? '',
+      ...(a.moleculeType !== undefined ? { moleculeType: a.moleculeType } : {}),
+      ...(a.chemCompType !== undefined ? { chemCompType: a.chemCompType } : {}),
       ss: normalizeSecondaryStructure(a.ss),
     };
     if (a.labelAsymId) atom.labelAsymId = a.labelAsymId;
