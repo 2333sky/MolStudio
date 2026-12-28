@@ -16,12 +16,12 @@
     "status": "pending"
   },
   "pr52": {
-    "head": null,
+    "head": "3b6f053fbee5c7b3a2a0a4715a0f950ea4868ad2",
     "requested_head": "3b6f053fbee5c7b3a2a0a4715a0f950ea4868ad2",
     "requested_sha": "1c3ea1f79f865297ab6ab88612b8321441d360b3",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52379148681,
+    "sha": "1c3ea1f79f865297ab6ab88612b8321441d360b3",
+    "status": "current"
   },
   "pr53": {
     "head": null,
