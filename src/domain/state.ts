@@ -39,6 +39,20 @@ export interface LigandInstance {
   resn: string;
 }
 
+/**
+ * Provenance of an object's bond topology:
+ * - `'authoritative'`: bonds represent the complete declared topology, including an
+ *   explicitly empty graph (`bonds: []`) for structures whose atoms are expected to
+ *   be isolated. `bymolecule` walks the provided graph as-is and never infers edges.
+ * - `'inferred'`: topology was produced by load-time geometric inference (e.g. PDB
+ *   fallback). `bymolecule` uses the provided graph directly when present and only
+ *   falls back to local inference when no graph is provided.
+ * - `'unavailable'`: no usable bond topology is available. `neighbor`/`bound_to` keep
+ *   throwing for missing bond connectivity, while `bymolecule` builds a local
+ *   temporary geometric inference graph without mutating stored topology.
+ */
+export type BondTopologyStatus = 'authoritative' | 'inferred' | 'unavailable';
+
 export interface DomainObject {
   id: string;
   name: string;
@@ -51,6 +65,8 @@ export interface DomainObject {
   byKey: Map<string, AtomRecord>;
   /** Runtime-only bond graph (covalent + typed metal-coordination via `kind`; never serialized; project schema stays v1). */
   bonds: ReadonlyArray<AtomBond>;
+  /** Provenance of `bonds`; defaults to `'authoritative'` in `createDomainObject`. */
+  bondTopologyStatus?: BondTopologyStatus;
   chains: string[];
   residueCount: number;
   hasLigand: boolean;
@@ -64,6 +80,7 @@ export interface DomainObject {
 export interface StructureLoadInfo {
   table: AtomTable;
   bonds?: ReadonlyArray<AtomBond>;
+  bondTopologyStatus?: BondTopologyStatus;
   warnings: string[];
   title?: string;
   hasLigand: boolean;
@@ -106,6 +123,7 @@ export function createDomainObject(params: {
     atoms: info.table.atoms,
     byKey: info.table.byKey,
     bonds: info.bonds ?? info.table.bonds ?? [],
+    bondTopologyStatus: info.bondTopologyStatus ?? 'authoritative',
     chains: info.table.chains,
     residueCount: info.table.residueCount,
     hasLigand: info.hasLigand || ligandInstances.length > 0,
