@@ -2,9 +2,10 @@ import type { AtomBond, AtomRecord } from '../domain/atoms';
 import {
   cloneSelection,
   emptySelection,
+  isCovalentBond,
   type AtomSelection,
 } from '../domain/atoms';
-import type { DomainState } from '../domain/state';
+import type { BondTopologyStatus, DomainState } from '../domain/state';
 import { inferCovalentBondPairs } from '../domain/bonds';
 import { buildSpatialGrid } from '../domain/spatialGrid';
 import type { ResiPoint, SelectionExpr, ResiTerm } from './expression';
@@ -17,8 +18,21 @@ export interface SelectionSourceObject {
   id: string;
   name?: string;
   atoms: AtomRecord[];
-  /** Undirected bond graph keyed by AtomKey. Undefined means unavailable. */
+  /** Undirected bond graph keyed by AtomKey (includes metal coordination). Undefined means unavailable. */
   bondNeighbors?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Covalent-only adjacency (excludes `metal-coordination` edges). Undefined means not provided separately. */
+  covalentNeighbors?: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * Provenance of the bond topology:
+   * - `'unavailable'`: `bymolecule` infers a local temporary covalent graph (even if
+   *   `bondNeighbors`/`covalentNeighbors` were passed); `createSelectionEvalContext`
+   *   leaves both neighbor maps `undefined` so `neighbor`/`bound_to` throw.
+   * - `'authoritative'` / `'inferred'` / `undefined`: a provided graph (including an
+   *   explicitly empty `Map` or a size-0 graph from dangling-only bonds) is used
+   *   as-is by `bymolecule`; geometric inference only runs when neither
+   *   `covalentNeighbors` nor `bondNeighbors` is provided.
+   */
+  bondTopologyStatus?: BondTopologyStatus;
 }
 
 export interface SelectionEvalContext {
@@ -313,35 +327,47 @@ export function isBackboneAtom(a: AtomRecord): boolean {
   return PROTEIN_BACKBONE_ATOMS.has(a.name);
 }
 
+/**
+ * Build a temporary covalent adjacency graph from atom geometry. Used strictly
+ * inside `byMolecule` (never cached or written back to `bondNeighbors` /
+ * `covalentNeighbors`) so `neighbor`/`bound_to` missing-graph semantics stay intact.
+ */
+function inferBondGraphForAtoms(atoms: AtomRecord[]): Map<string, Set<string>> {
+  const inferred = inferCovalentBondPairs(atoms);
+  const built = new Map<string, Set<string>>();
+  for (const pair of inferred) {
+    const a = atoms[pair.a]!;
+    const b = atoms[pair.b]!;
+    let sa = built.get(a.key);
+    if (!sa) {
+      sa = new Set();
+      built.set(a.key, sa);
+    }
+    sa.add(b.key);
+    let sb = built.get(b.key);
+    if (!sb) {
+      sb = new Set();
+      built.set(b.key, sb);
+    }
+    sb.add(a.key);
+  }
+  return built;
+}
+
 function byMolecule(selection: AtomSelection, ctx: EvalContext): AtomSelection {
   const out: AtomSelection = new Map();
   for (const obj of ctx.objects) {
     const seed = selection.get(obj.id);
     if (!seed || seed.size === 0) continue;
-    let graph = obj.bondNeighbors;
-    if (!graph) {
-      // Infer geometric covalent bonds on-the-fly for bondless fixtures so
-      // `bymolecule` does not silently degrade to the raw seed selection.
-      const inferred = inferCovalentBondPairs(obj.atoms);
-      const built = new Map<string, Set<string>>();
-      for (const pair of inferred) {
-        const a = obj.atoms[pair.a]!;
-        const b = obj.atoms[pair.b]!;
-        let sa = built.get(a.key);
-        if (!sa) {
-          sa = new Set();
-          built.set(a.key, sa);
-        }
-        sa.add(b.key);
-        let sb = built.get(b.key);
-        if (!sb) {
-          sb = new Set();
-          built.set(b.key, sb);
-        }
-        sb.add(a.key);
-      }
-      graph = built;
-    }
+    // `bymolecule` walks covalent connectivity only (AC4), never crossing metal
+    // coordination edges; `neighbor`/`bound_to` keep the full `bondNeighbors` graph.
+    const provided = obj.covalentNeighbors ?? obj.bondNeighbors;
+    // Only infer when topology is explicitly 'unavailable' or no graph was provided.
+    // A provided graph (even an empty Map) is never replaced or augmented by inference.
+    const graph =
+      obj.bondTopologyStatus === 'unavailable' || provided === undefined
+        ? inferBondGraphForAtoms(obj.atoms)
+        : provided;
     const visited = new Set<string>(seed);
     const queue: string[] = [...seed];
     while (queue.length > 0) {
@@ -578,7 +604,13 @@ export function selectionEmpty(): AtomSelection {
 interface BondGraphCacheEntry {
   bonds: ReadonlyArray<AtomBond>;
   length: number;
-  graph: Map<string, Set<string>>;
+  all: Map<string, Set<string>>;
+  covalent: Map<string, Set<string>>;
+}
+
+interface BondGraphs {
+  all: Map<string, Set<string>>;
+  covalent: Map<string, Set<string>>;
 }
 
 const bondGraphCache = new WeakMap<AtomRecord[], BondGraphCacheEntry>();
@@ -591,35 +623,39 @@ const bondGraphCache = new WeakMap<AtomRecord[], BondGraphCacheEntry>();
  * bonds array reference when connectivity changes; recording length also
  * catches push/pop length changes on the same reference, whereas in-place
  * same-length edits of a bonds array are outside the topology contract.
+ * Builds `all` (covalent + metal coordination) and `covalent` graphs together.
  */
 function buildBondGraph(
   atoms: AtomRecord[],
   bonds: ReadonlyArray<AtomBond> | undefined,
-): Map<string, Set<string>> | undefined {
+): BondGraphs | undefined {
   if (!bonds) return undefined;
   const cached = bondGraphCache.get(atoms);
   if (cached && cached.bonds === bonds && cached.length === bonds.length) {
-    return cached.graph;
+    return { all: cached.all, covalent: cached.covalent };
   }
   const known = new Set(atoms.map((a) => a.key));
-  const graph = new Map<string, Set<string>>();
+  const all = new Map<string, Set<string>>();
+  const covalent = new Map<string, Set<string>>();
+  const addEdge = (map: Map<string, Set<string>>, from: string, to: string) => {
+    let set = map.get(from);
+    if (!set) {
+      set = new Set();
+      map.set(from, set);
+    }
+    set.add(to);
+  };
   for (const bond of bonds) {
     if (!known.has(bond.a) || !known.has(bond.b)) continue;
-    let a = graph.get(bond.a);
-    if (!a) {
-      a = new Set();
-      graph.set(bond.a, a);
+    addEdge(all, bond.a, bond.b);
+    addEdge(all, bond.b, bond.a);
+    if (isCovalentBond(bond)) {
+      addEdge(covalent, bond.a, bond.b);
+      addEdge(covalent, bond.b, bond.a);
     }
-    a.add(bond.b);
-    let b = graph.get(bond.b);
-    if (!b) {
-      b = new Set();
-      graph.set(bond.b, b);
-    }
-    b.add(bond.a);
   }
-  bondGraphCache.set(atoms, { bonds, length: bonds.length, graph });
-  return graph;
+  bondGraphCache.set(atoms, { bonds, length: bonds.length, all, covalent });
+  return { all, covalent };
 }
 
 /**
@@ -630,12 +666,21 @@ function buildBondGraph(
 export function createSelectionEvalContext(
   state: Pick<DomainState, 'objects' | 'currentSelection' | 'selections'>,
 ): SelectionEvalContext {
-  const objects: SelectionSourceObject[] = state.objects.map((obj) => ({
-    id: obj.id,
-    name: obj.name,
-    atoms: obj.atoms,
-    bondNeighbors: buildBondGraph(obj.atoms, obj.bonds),
-  }));
+  const objects: SelectionSourceObject[] = state.objects.map((obj) => {
+    const bondTopologyStatus = obj.bondTopologyStatus ?? 'authoritative';
+    const graphs = buildBondGraph(
+      obj.atoms,
+      bondTopologyStatus === 'unavailable' ? undefined : obj.bonds,
+    );
+    return {
+      id: obj.id,
+      name: obj.name,
+      atoms: obj.atoms,
+      bondNeighbors: graphs?.all,
+      covalentNeighbors: graphs?.covalent,
+      bondTopologyStatus,
+    };
+  });
   const resolveNamed = (name: string): AtomSelection | undefined => {
     const lower = name.toLowerCase();
     const named = state.selections.find(

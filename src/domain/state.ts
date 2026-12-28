@@ -44,6 +44,20 @@ export interface LigandInstance {
   resn: string;
 }
 
+/**
+ * Provenance of an object's bond topology:
+ * - `'authoritative'`: bonds represent the complete declared topology, including an
+ *   explicitly empty graph (`bonds: []`) for structures whose atoms are expected to
+ *   be isolated. `bymolecule` walks the provided graph as-is and never infers edges.
+ * - `'inferred'`: topology was produced by load-time geometric inference (e.g. PDB
+ *   fallback). `bymolecule` uses the provided graph directly when present and only
+ *   falls back to local inference when no graph is provided.
+ * - `'unavailable'`: no usable bond topology is available. `neighbor`/`bound_to` keep
+ *   throwing for missing bond connectivity, while `bymolecule` builds a local
+ *   temporary geometric inference graph without mutating stored topology.
+ */
+export type BondTopologyStatus = 'authoritative' | 'inferred' | 'unavailable';
+
 export interface DomainObject {
   id: string;
   name: string;
@@ -54,8 +68,10 @@ export interface DomainObject {
   revision: number;
   atoms: AtomRecord[];
   byKey: Map<string, AtomRecord>;
-  /** Runtime-only bond graph (never serialized; project schema stays v1). */
+  /** Runtime-only bond graph (covalent + typed metal-coordination via `kind`; never serialized; project schema stays v1). */
   bonds: ReadonlyArray<AtomBond>;
+  /** Provenance of `bonds`; defaults to `'authoritative'` in `createDomainObject`. */
+  bondTopologyStatus?: BondTopologyStatus;
   chains: string[];
   residueCount: number;
   hasLigand: boolean;
@@ -69,6 +85,7 @@ export interface DomainObject {
 export interface StructureLoadInfo {
   table: AtomTable;
   bonds?: ReadonlyArray<AtomBond>;
+  bondTopologyStatus?: BondTopologyStatus;
   warnings: string[];
   title?: string;
   hasLigand: boolean;
@@ -105,9 +122,7 @@ export interface InterObjectCovalentLink {
 
 /** True unless a bond is explicitly typed as a metal-coordination edge. */
 export function isCovalentBond(bond: AtomBond): boolean {
-  // `kind` is an optional typed-bond field (PR-C1); access structurally so this
-  // also compiles when only untyped AtomBond edges are present.
-  return (bond as AtomBond & { kind?: string }).kind !== 'metal-coordination';
+  return bond.kind !== 'metal-coordination';
 }
 
 function canonicalLinkEndpoints(
@@ -226,6 +241,7 @@ export function createDomainObject(params: {
     atoms: info.table.atoms,
     byKey: info.table.byKey,
     bonds: info.bonds ?? info.table.bonds ?? [],
+    bondTopologyStatus: info.bondTopologyStatus ?? 'authoritative',
     chains: info.table.chains,
     residueCount: info.table.residueCount,
     hasLigand: info.hasLigand || ligandInstances.length > 0,
@@ -698,7 +714,7 @@ export function structureSignature(obj: Pick<DomainObject, 'atoms' | 'bonds'>): 
   const bondLines = bonds
     .map((b) => {
       const pair = b.a < b.b ? `${b.a}\t${b.b}` : `${b.b}\t${b.a}`;
-      return `${pair}\t${b.order ?? ''}\t${b.aromatic ? 1 : 0}`;
+      return `${pair}\t${b.order ?? ''}\t${b.aromatic ? 1 : 0}\t${b.kind ?? ''}`;
     })
     .sort();
   const payload = `${atomLines.join('\n')}\n--\n${bondLines.join('\n')}`;
