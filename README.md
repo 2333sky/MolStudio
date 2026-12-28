@@ -176,6 +176,8 @@ CI 状态以实际 workflow 运行记录为准；如需强制禁止红灯合并�
 
 ## 科学限制与已知边界
 
+- **`h_add` 质子化/互变异构默认模型是化学启发式，不是 pKa 求解器**：固定 pH 7 模板与金属配位启发式（His 避开配位 N 的 `HID`/`HIE`、配位 Cys 默认 `thiolate` 0 H）不保证生物主导微观态。可用 `h_add [selection], protonation=<selector>:<state>[;...]`（支持 `HID`/`HIE`/`HIP`、ASP/GLU `protonated`/`deprotonated`、CYS `thiol`/`thiolate`、LYS `protonated`/`neutral` 及 `ASH`/`GLH`/`CYM`/`LYN` 等别名）显式覆盖，结果通过 `protonationReport` 返回每残基状态、形式电荷期望、假设与 warning；外部 pKa 工具可经 `ExternalProtonationProvider` / `externalSuggestions` 接入。详见 `docs/support-matrix.md`。
+
 - **不是 PyMOL 的完整兼容实现**：只实现并验证了文档列出的确定性命令子集，不执行任意 Python，不承诺 PSE 兼容或 ray 像素级复刻。
 - **Interactions 有两种引擎，不是同一种计算**：挂载 3D 视口时默认使用 Mol\* 原生非共价相互作用引擎（`molstar-nci`，按对象独立计算、从不跨对象配对，距离为两端特征代表原子的最近距离）；无视口或显式 `engine=geometric` 时使用 heavy-atom 几何筛选（`contacts-heuristic`，无形式电荷、无取向/角度判定）。结果标题、参数与警告会标明实际使用的引擎；原生返回空数组是"零命中"结果，不会静默回退到几何筛选。
 - **原生 cutoff 不是统一分类标准**：请求的 cutoff 只是交给每个 provider 的上限，各 provider 用自己的阈值分类（例如 hydrogen-bonds 为 3.5 Å），所以结果记录 `cutoffRequested` + `cutoffProviderCap` + `threshold.*` 与语义说明，不再写单一的"生效 cutoff"；报告的距离是两个特征代表原子的最近距离，可能与 provider 的特征距离不同。接触角会记录方法：显式 D–H···A 角（`explicit-hydrogen`）或重原子替代角（`heavy-atom-surrogate`）。

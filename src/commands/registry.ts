@@ -360,12 +360,12 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'h_add',
-    usage: 'h_add [selection]',
-    summary: 'Add hydrogen atoms (standard amino acids at pH 7, water, and valence rules for ligands; metals skipped).',
+    usage: 'h_add [selection][, protonation=<rules>]',
+    summary: 'Add hydrogen atoms (pH 7 templates, metal-coordination heuristics, optional protonation=<rules> overrides; heuristic, not a pKa solver).',
     compatibility: 'extension',
     phase: 'extension',
     details:
-      'Protonates the heavy atoms matched by the selection (default all) in whole objects: template protonation for the 20 standard amino acids (charged LYS/ARG/N-terminus, neutral ASP/GLU/C-terminus, HIS on NE2), two hydrogens per water, and distance-based valence rules for other C/N/O/S atoms. New atoms are appended to the stored source and reloaded, so representations, colors and selections survive.',
+      'Protonates the heavy atoms matched by the selection (default all) in whole objects: template protonation for the 20 standard amino acids (charged LYS/ARG/N-terminus, neutral ASP/GLU/C-terminus, HIS on NE2), metal-coordination-aware HIS tautomers (HID when NE2 coordinates, HIE when ND1 coordinates, ambiguous both-0 when both) and metal-bound CYS thiolate (0 H, expected -1 charge), two hydrogens per water, and valence rules for ligands. Optional protonation=<selector>:<state>[;<selector>:<state>...] overrides titratable residues (HIS HID/HIE/HIP; ASP, GLU protonated/deprotonated (ASH/GLH aliases); CYS thiol/thiolate (CYM); LYS protonated/neutral (LYN)). Overrides strip prior H on those residues, recompute H and write formal charges (mmCIF pdbx_formal_charge; PDB columns 79-80 text). Returns a structured protonationReport on the command outcome. This is a heuristic model, not a pKa solver or external titration guarantee.',
     handler: hAddHandler,
   },
   {

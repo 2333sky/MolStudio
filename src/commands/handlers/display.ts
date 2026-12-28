@@ -26,8 +26,19 @@ import type { RepKind } from '../../domain/types';
 import { hashText } from '../../domain/hash';
 import { mergePreservedBonds } from '../../domain/bondMerge';
 import { applyTransformToAtoms, atomPosition, invertTransform, transformPoint, type Mat3, type Vec3 } from '../../domain/rigid';
-import { addHydrogensToSource } from '../../domain/sourceTransform';
+import {
+  addHydrogensToSource,
+  applyFormalChargesToSource,
+  stripHydrogensFromSource,
+  type SourceFormalChargeUpdate,
+} from '../../domain/sourceTransform';
 import { computeHydrogens } from '../../tools/hydrogens';
+import {
+  assignProtonationStates,
+  parseProtonationStateToken,
+  type ProtonationDecision,
+  type ResidueStateOverride,
+} from '../../tools/protonation';
 import { countSelectionResidues } from '../../selection/evaluate';
 import { applyThemeColors, isColorTheme, type ColorTheme } from '../../tools/colorThemes';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
@@ -1204,21 +1215,107 @@ export function formatLabelForAtom(atom: AtomRecord, objectName: string, templat
   return parsed.clear ? '' : parsed.format(atom, objectName);
 }
 
+const H_ADD_USAGE = 'h_add [selection][, protonation=<rules>]';
+
+/**
+ * Parse `h_add [selection][, protonation=<selector>:<state>[;<selector>:<state>...]]`
+ * (plus optional `coordination=off|auto`). Returns overrides and selection text.
+ */
+function parseHAddArgs(
+  args: string[],
+  ctx: CommandContext,
+): {
+  expr: string;
+  overrides: ResidueStateOverride[];
+  coordinationPolicy: 'auto' | 'off';
+  resolveSelector: (selector: string) => ReadonlySet<string>;
+} {
+  guardArgs(args, 0, 8, H_ADD_USAGE);
+  let raw = args.map((a) => argText(a)).join(', ').trim();
+  let coordinationPolicy: 'auto' | 'off' = 'auto';
+  raw = raw.replace(/(?:^|,)\s*coordination\s*=\s*(auto|off)\s*(?=,|$)/gi, (_m, mode: string, offset: number) => {
+    coordinationPolicy = mode.toLowerCase() === 'off' ? 'off' : 'auto';
+    return offset === 0 ? '' : ',';
+  }).replace(/^,\s*/, '').trim();
+
+  const overrides: ResidueStateOverride[] = [];
+  let expr = raw || 'all';
+  const pIdx = raw.search(/\bprotonation\s*=/i);
+  if (pIdx >= 0) {
+    const m = /protonation\s*=/i.exec(raw.slice(pIdx))!;
+    expr = raw.slice(0, pIdx).replace(/,\s*$/, '').trim() || 'all';
+    let rulesRaw = raw.slice(pIdx + m.index + m[0].length).trim();
+    if (
+      (rulesRaw.startsWith('"') && rulesRaw.endsWith('"')) ||
+      (rulesRaw.startsWith("'") && rulesRaw.endsWith("'"))
+    ) {
+      rulesRaw = rulesRaw.slice(1, -1).trim();
+    }
+    for (const chunk of rulesRaw.split(';')) {
+      const rule = chunk.trim();
+      if (!rule) continue;
+      const colon = rule.lastIndexOf(':');
+      let selector: string | undefined;
+      let stateToken: string;
+      if (colon < 0) {
+        // `protonation=HIE` shorthand applies state to titratable residues in selection.
+        stateToken = rule;
+      } else {
+        selector = rule.slice(0, colon).trim();
+        stateToken = rule.slice(colon + 1).trim();
+        if (!selector || !stateToken) throw new Error(`Usage: ${H_ADD_USAGE} (invalid override rule '${rule}').`);
+      }
+      // Validate state name early so unknown states like XYZ_BAD fail loudly.
+      parseProtonationStateToken(stateToken);
+      overrides.push(selector ? { selector, state: stateToken } : { state: stateToken });
+    }
+  }
+  // Validate override tokens/state combinations early where selector matches.
+  const resolveSelector = (selector: string): ReadonlySet<string> => {
+    try {
+      const resolved = ctx.resolveSelection(selector);
+      const keys = new Set<string>();
+      for (const set of resolved.values()) for (const k of set) keys.add(k);
+      return keys;
+    } catch (err) {
+      const simple = selector.trim();
+      if (/^\d+[A-Za-z]?$/.test(simple)) {
+        const keys = new Set<string>();
+        for (const obj of ctx.state.objects) {
+          for (const atom of obj.atoms) if (atom.resi === simple) keys.add(atom.key);
+        }
+        return keys;
+      }
+      throw err;
+    }
+  };
+  return { expr: expr || 'all', overrides, coordinationPolicy, resolveSelector };
+}
+
 export const hAddHandler: CommandHandler = async (ctx, args) => {
-  guardArgs(args, 0, 1, 'h_add [selection]');
-  const expr = args.length ? argText(args[0]) : 'all';
+  const { expr, overrides, coordinationPolicy, resolveSelector } = parseHAddArgs(args, ctx);
   const members = ctx.resolveSelection(expr || 'all');
   const state = ctx.state;
   const targets = state.objects.filter((obj) => (members.get(obj.id)?.size ?? 0) > 0);
   if (targets.length === 0) {
     return { status: 'noop', message: 'h_add: selection matched no atoms.' };
   }
+  // Catch selector typos on overrides even when matched object scope is small.
+  for (const ov of overrides) {
+    if (ov.selector && !ov.selector.includes('|')) resolveSelector(ov.selector);
+  }
+
   let total = 0;
+  let removedTotal = 0;
+  let chargeEdits = 0;
+  let replacedObjects = 0;
   const touched: string[] = [];
-  const warnings: string[] = [];
+  const warnings = new Set<string>();
+  const protonationReport: ProtonationDecision[] = [];
+
   for (const obj of targets) {
     if (obj.format === 'unknown') {
-      warnings.push(`Skipped '${obj.name}': hydrogen addition supports PDB and mmCIF structures only.`);
+      warnings.add(`Skipped '${obj.name}': hydrogen addition supports PDB and mmCIF structures only.`);
       continue;
     }
     const filter = members.get(obj.id)!;
@@ -1232,9 +1329,117 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
         })
       : obj.atoms;
     const valenceHints = (await ctx.computeValenceHints?.(obj.id)) ?? undefined;
-    const placements = computeHydrogens(frameAtoms, obj.bonds, filter, valenceHints, { warnings });
-    if (placements.length === 0) continue;
-    const appended = addHydrogensToSource(obj.format, obj.sourceText, placements);
+
+    // Layer 2 pre-pass (pure, no collectors): decide which titratable residues
+    // need a full rebuild (explicit user overrides). ComputeHydrogens below is
+    // the single pass that populates protonationReport and warnings.
+    const preDecisions = overrides.length > 0
+      ? assignProtonationStates(frameAtoms, obj.bonds, {
+          overrides,
+          coordinationPolicy,
+          filter,
+          resolveSelector,
+        })
+      : [];
+    const rebuildDecisions = preDecisions.filter((d) => d.source === 'user-override');
+
+    if (rebuildDecisions.length === 0) {
+      // Default / pure coordination / external-suggestion path: append-only, no
+      // stripping, no source formal charge edits (keeps repeat h_add a noop).
+      const reportSlice: ProtonationDecision[] = [];
+      const warnCollector: string[] = [];
+      const placements = computeHydrogens(frameAtoms, obj.bonds, filter, valenceHints, {
+        warnings: warnCollector,
+        protonation: {
+          coordinationPolicy,
+          resolveSelector,
+          filter,
+          protonationReport: reportSlice,
+        },
+      });
+      for (const w of warnCollector) warnings.add(w);
+      protonationReport.push(...reportSlice);
+
+      if (placements.length === 0) continue;
+      const appended = addHydrogensToSource(obj.format, obj.sourceText, placements);
+      if (appended.text === obj.sourceText) continue;
+      const parsed = await ctx.parseStructure({
+        objectId: obj.id,
+        name: obj.name,
+        format: obj.format,
+        sourceText: appended.text,
+        sourceUrl: obj.sourceUrl,
+        sourceHash: hashText(appended.text),
+        revision: obj.revision + 1,
+      });
+      const nextObject = parsed.object;
+      nextObject.bonds = mergePreservedBonds(nextObject.bonds, obj.bonds, nextObject.byKey);
+      if (obj.superpose) {
+        nextObject.atoms = applyTransformToAtoms(nextObject.atoms, obj.superpose.transform);
+        nextObject.byKey = new Map(nextObject.atoms.map((atom) => [atom.key, atom]));
+        nextObject.superpose = obj.superpose;
+      }
+      const idx = state.objects.findIndex((o) => o.id === obj.id);
+      if (idx < 0) throw new Error(`Object '${obj.name}' disappeared while adding hydrogens.`);
+      state.objects[idx] = nextObject;
+      total += appended.added;
+      replacedObjects++;
+      touched.push(`'${obj.name}' (+${appended.added})`);
+      for (const warning of parsed.warnings) warnings.add(warning);
+      continue;
+    }
+
+    // Override / external-provider rebuild path: strip old H on affected
+    // residues, rewrite formal charges (including clearing stale charges with
+    // '0'), then let Layer 3 place the target H counts and append new H rows.
+    const rebuildKeys = new Set(rebuildDecisions.map((d) => d.residueKey));
+    const stripRes = stripHydrogensFromSource(obj.format, obj.sourceText, {
+      residues: rebuildDecisions.map((d) => ({
+        chain: d.chain,
+        resSeq: d.resSeq,
+        insCode: d.insCode,
+      })),
+    });
+    const chargeUpdates: SourceFormalChargeUpdate[] = [];
+    for (const d of rebuildDecisions) {
+      for (const [atomName, charge] of Object.entries(d.perAtomFormalCharges)) {
+        const atom = frameAtoms.find((a) => a.residueKey === d.residueKey && a.name === atomName && !a.isHydrogen);
+        if (!atom) continue;
+        chargeUpdates.push({
+          ...(atom.id > 0 ? { id: atom.id } : {}),
+          name: atom.name,
+          chain: atom.chain,
+          resSeq: atom.resSeq,
+          insCode: atom.insCode,
+          altloc: atom.altloc,
+          charge,
+        });
+      }
+    }
+    const charged = applyFormalChargesToSource(obj.format, stripRes.text, chargeUpdates);
+    const inputAtoms = frameAtoms.filter((a) => !(rebuildKeys.has(a.residueKey) && a.isHydrogen));
+    const inputKeySet = new Set(inputAtoms.map((a) => a.key));
+    const inputBonds = obj.bonds.filter((b) => inputKeySet.has(b.a) && inputKeySet.has(b.b));
+    const effectiveFilter = new Set(filter);
+    for (const a of inputAtoms) if (rebuildKeys.has(a.residueKey)) effectiveFilter.add(a.key);
+
+    const reportSlice: ProtonationDecision[] = [];
+    const warnCollector: string[] = [];
+    const placements = computeHydrogens(inputAtoms, inputBonds, effectiveFilter, valenceHints, {
+      warnings: warnCollector,
+      protonation: {
+        overrides,
+        coordinationPolicy,
+        resolveSelector,
+        filter: effectiveFilter,
+        protonationReport: reportSlice,
+      },
+    });
+    for (const w of warnCollector) warnings.add(w);
+    protonationReport.push(...reportSlice);
+
+    const appended = addHydrogensToSource(obj.format, charged.text, placements);
+    if (appended.text === obj.sourceText) continue;
     const parsed = await ctx.parseStructure({
       objectId: obj.id,
       name: obj.name,
@@ -1245,7 +1450,6 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
       revision: obj.revision + 1,
     });
     const nextObject = parsed.object;
-    // Preserve metal-coordination / CONECT / explicit bond topology across reparse.
     nextObject.bonds = mergePreservedBonds(nextObject.bonds, obj.bonds, nextObject.byKey);
     if (obj.superpose) {
       nextObject.atoms = applyTransformToAtoms(nextObject.atoms, obj.superpose.transform);
@@ -1256,21 +1460,31 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
     if (idx < 0) throw new Error(`Object '${obj.name}' disappeared while adding hydrogens.`);
     state.objects[idx] = nextObject;
     total += appended.added;
-    touched.push(`'${obj.name}' (+${appended.added})`);
-    for (const warning of parsed.warnings) warnings.push(warning);
+    removedTotal += stripRes.removed;
+    chargeEdits += charged.updated;
+    replacedObjects++;
+    touched.push(`'${obj.name}' (+${appended.added}, -${stripRes.removed} H, charges ${charged.updated})`);
+    for (const warning of parsed.warnings) warnings.add(warning);
   }
-  if (total === 0) {
+
+  if (replacedObjects === 0) {
     return {
       status: 'noop',
       message: 'h_add: no hydrogens to add (already protonated, or no eligible C/N/O/S atoms).',
-      warnings: warnings.length ? warnings : undefined,
+      warnings: warnings.size ? [...warnings] : undefined,
+      ...(protonationReport.length ? { protonationReport } : {}),
     };
   }
   ctx.markChanged();
+  const message =
+    total > 0
+      ? `Added ${total} hydrogen atoms: ${touched.join(', ')}.`
+      : `Updated protonation states (0 hydrogens added, ${removedTotal} removed, ${chargeEdits} formal-charge updates): ${touched.join(', ')}.`;
   return {
     status: 'ok',
-    message: `Added ${total} hydrogen atoms: ${touched.join(', ')}.`,
-    warnings: warnings.length ? warnings : undefined,
+    message,
+    warnings: warnings.size ? [...warnings] : undefined,
+    ...(protonationReport.length ? { protonationReport } : {}),
   };
 };
 

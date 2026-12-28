@@ -510,9 +510,9 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'h_add',
     stage: 'EXT',
-    summary: 'Add hydrogens (pH 7 templates + valence rules, MolStudio extension)',
-    syntax: 'h_add [selection]',
-    example: 'h_add polymer',
+    summary: 'Add hydrogens (pH 7 templates + metal heuristics + protonation=<rules>, MolStudio extension)',
+    syntax: 'h_add [selection][, protonation=<rules>]',
+    example: 'h_add polymer, protonation=chain A and resi 94:HID',
     args: ['selection'],
   },
   {
