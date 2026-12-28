@@ -186,7 +186,11 @@ export interface TmolClientOptions {
   /** Base URL of the backend, e.g. `http://127.0.0.1:8000`. */
   baseUrl: string;
   fetch?: TmolFetch;
-  /** Per-request timeout in ms (0 disables it). */
+  /**
+   * Per-request timeout in ms (0 disables it). When omitted, the default 30 s
+   * timeout is automatically extended with a network margin for long-polls
+   * whose `waitSeconds` would otherwise exhaust the budget.
+   */
   timeoutMs?: number;
   /** Extra headers sent with every request (auth, tenant, …). */
   headers?: Record<string, string>;
@@ -206,6 +210,12 @@ export interface TmolExecuteOptions {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_POLL_MS = 20 * 60_000;
+/**
+ * Extra budget added on top of a long-poll `wait_s` window (only when the
+ * caller left `timeoutMs` at its default) so a full-length server hold does
+ * not collide with the client's own timeout.
+ */
+export const LONG_POLL_MARGIN_MS = 5_000;
 
 let defaultFetch: TmolFetch | null = null;
 
@@ -661,6 +671,7 @@ export class TmolClient {
   readonly baseUrl: string;
   private readonly fetchImpl: TmolFetch;
   private readonly timeoutMs: number;
+  private readonly explicitTimeoutMs?: number;
   private readonly extraHeaders: Record<string, string>;
 
   constructor(options: TmolClientOptions) {
@@ -673,12 +684,15 @@ export class TmolClient {
     this.baseUrl = baseUrl;
     this.fetchImpl = fetchImpl;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.explicitTimeoutMs = options.timeoutMs;
     this.extraHeaders = options.headers ?? {};
   }
 
   /**
    * One HTTP round trip against the backend. Returns the decoded JSON body
    * (`null` for an empty body) and throws `TmolHttpError` on a non-2xx reply.
+   * The timeout and the caller's signal stay active until the response body
+   * has been fully read and decoded, including non-2xx bodies.
    */
   async request(
     path: string,
@@ -686,6 +700,7 @@ export class TmolClient {
     body?: unknown,
     idempotencyKey?: string,
     signal?: AbortSignal,
+    timeoutMsOverride?: number,
   ): Promise<unknown> {
     // A call whose signal is already aborted must not reach the backend: the
     // request would be sent anyway and its answer discarded.
@@ -699,47 +714,49 @@ export class TmolClient {
     }
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
 
-    const controller = this.timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
-    const timer =
-      controller && this.timeoutMs > 0
-        ? setTimeout(() => controller.abort(), this.timeoutMs)
-        : null;
+    const effectiveTimeoutMs = timeoutMsOverride ?? this.timeoutMs;
+    const controller = effectiveTimeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), effectiveTimeoutMs) : null;
     const onAbort = () => controller?.abort();
     signal?.addEventListener('abort', onAbort);
 
-    let response: TmolResponseLike;
     try {
-      response = await this.fetchImpl(url, {
+      const response: TmolResponseLike = await this.fetchImpl(url, {
         method,
         headers,
         ...(payload !== undefined ? { body: payload } : {}),
         ...(controller ? { signal: controller.signal } : signal ? { signal } : {}),
       });
+      const text = await response.text();
+      let decoded: unknown = null;
+      if (text.trim()) {
+        try {
+          decoded = JSON.parse(text);
+        } catch {
+          decoded = text;
+        }
+      }
+
+      if (!response.ok) {
+        const status = response.status;
+        const fallback = `TMol backend returned HTTP ${status}${response.statusText ? ` ${response.statusText}` : ''}.`;
+        throw new TmolHttpError(errorMessageFrom(decoded, fallback), status, decoded);
+      }
+      return decoded;
     } catch (error) {
       if (signal?.aborted) throw new TmolCancelledError();
+      // Keep HTTP errors (status, body for stale-revision detection) and other
+      // deliberate client errors untouched rather than wrapping them below.
+      if (error instanceof TmolError) throw error;
+      if (controller?.signal.aborted) {
+        throw new TmolError(`TMol request to ${this.baseUrl} timed out after ${effectiveTimeoutMs} ms`);
+      }
       const reason = error instanceof Error ? error.message : String(error);
       throw new TmolError(`TMol backend ${this.baseUrl} is unreachable: ${reason}`);
     } finally {
       if (timer !== null) clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
     }
-
-    const text = await response.text();
-    let decoded: unknown = null;
-    if (text.trim()) {
-      try {
-        decoded = JSON.parse(text);
-      } catch {
-        decoded = text;
-      }
-    }
-
-    if (!response.ok) {
-      const status = response.status;
-      const fallback = `TMol backend returned HTTP ${status}${response.statusText ? ` ${response.statusText}` : ''}.`;
-      throw new TmolHttpError(errorMessageFrom(decoded, fallback), status, decoded);
-    }
-    return decoded;
   }
 
   async capabilities(): Promise<TmolCapabilities> {
@@ -805,9 +822,26 @@ export class TmolClient {
     };
   }
 
+  /**
+   * Long-polls a job for up to `waitSeconds` (clamped to 0..30 s). When the
+   * caller did not set an explicit `timeoutMs`, the request timeout is
+   * enlarged to `wait * 1000 + LONG_POLL_MARGIN_MS` if needed so a server
+   * that holds the full window still has network/serialization margin.
+   */
   async status(jobId: string, waitSeconds = 2, signal?: AbortSignal): Promise<TmolJobStatus> {
     const wait = Math.max(0, Math.min(30, waitSeconds));
-    const body = await this.request(`/v1/jobs/${encodeURIComponent(jobId)}?wait_s=${wait}`, 'GET', undefined, undefined, signal);
+    const timeoutMsOverride =
+      this.explicitTimeoutMs === undefined && wait > 0
+        ? Math.max(this.timeoutMs, wait * 1000 + LONG_POLL_MARGIN_MS)
+        : undefined;
+    const body = await this.request(
+      `/v1/jobs/${encodeURIComponent(jobId)}?wait_s=${wait}`,
+      'GET',
+      undefined,
+      undefined,
+      signal,
+      timeoutMsOverride,
+    );
     return parseJobStatus(jobId, body);
   }
 

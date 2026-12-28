@@ -1,0 +1,3217 @@
+{
+  "schemaVersion": 1,
+  "spike": "PR-E0 Mol* 5.14.0 Canvas3D & postprocessing pixel non-inertness",
+  "issue": 22,
+  "generatedAt": "2026-12-28T19:50:07.033Z",
+  "gitCommit": "094f72ad9a05807c649b35c6c556b6555e06e07b",
+  "molstarVersion": "5.14.0",
+  "runtime": {
+    "node": "v22.22.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "chromiumExecutable": "/Users/cyq/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "chromiumVersion": "151.0.7922.34",
+    "port": 5404
+  },
+  "methodology": {
+    "structure": "tests/e2e/fixtures/1hsg.pdb (cartoon representation, fixed camera reset, no selection marks)",
+    "viewport": {
+      "width": 800,
+      "height": 600,
+      "deviceScaleFactor": 1
+    },
+    "pixelCapture": "canvas.toDataURL(\"image/png\") from WebGL canvas (Mol* preserveDrawingBuffer=true) after >=4 rendered frames, decoded via browser Image + 2D canvas getImageData",
+    "baseline": "Each case resets to deterministic baseline via immer draft setProps then applies its instruction(s). Baseline: multiSample.mode=off; postprocessing.enabled=true with occlusion/shadow/outline/dof/antialiasing/sharpening/bloom all off and background variant horizontalGradient equal colors #808080; renderer ambientIntensity 0.4, ambientColor white, light [{inclination:150,azimuth:320,color:white,intensity:0.6}], exposure 1, backgroundColor 0x808080; cameraFog off; illumination off.",
+    "diffFractionDefinition": "Fraction of pixels where max(|dR|,|dG|,|dB|) exceeds threshold (Gt0 / Gt2 / Gt10), channel values in 0..255. meanAbsDelta is mean over pixels of mean(|dR|,|dG|,|dB|).",
+    "structureMaskDefinition": "Pixels whose baseline Rec.709 luma differs from the baseline corner background pixel luma by >25 (used for structureMeanLuminanceB and structure clip fractions of image B (the case image; A is the reference)).",
+    "nonInertCriterion": "diffFractionGt2 > max(0.001, 3 * noiseFloor.diffFractionGt2) = 0.001",
+    "nonInertThreshold": 0.001,
+    "structurePixelCount": 20411,
+    "baselineStructureSummary": {
+      "structureMeanLuminance": 78.6829,
+      "structureWhiteClipFraction": 0,
+      "structureBlackCrushFraction": 0
+    }
+  },
+  "gpuAndWebGL": {
+    "isWebGL2": true,
+    "glVersionString": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "shadingLanguageVersion": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+    "vendor": "Google Inc. (Apple)",
+    "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+    "extensions": {
+      "textureFloat": true,
+      "colorBufferFloat": true,
+      "depthTexture": true,
+      "drawBuffers": true
+    },
+    "illuminationSupported": true,
+    "illuminationEnabledAtDefaults": false,
+    "preserveDrawingBuffer": true,
+    "canvasCssSize": [
+      798,
+      598
+    ],
+    "canvasBufferSize": [
+      798,
+      598
+    ],
+    "propsRendererHasInteriorDarkeningKeyInitially": false,
+    "rendererParamsKeys": [
+      "backgroundColor",
+      "pickingAlphaThreshold",
+      "colorMarker",
+      "highlightColor",
+      "selectColor",
+      "dimColor",
+      "highlightStrength",
+      "selectStrength",
+      "dimStrength",
+      "markerPriority",
+      "xrayEdgeFalloff",
+      "celSteps",
+      "exposure",
+      "light",
+      "ambientColor",
+      "ambientIntensity",
+      "enableAnimation"
+    ],
+    "postprocessingKeys": [
+      "enabled",
+      "occlusion",
+      "shadow",
+      "outline",
+      "dof",
+      "antialiasing",
+      "sharpening",
+      "background",
+      "bloom"
+    ],
+    "canvasPropsTopLevelKeys": [
+      "camera",
+      "cameraFog",
+      "cameraClipping",
+      "cameraResetDurationMs",
+      "cameraResetEasing",
+      "cameraResetTrajectory",
+      "sceneRadiusFactor",
+      "transparentBackground",
+      "checkeredTransparentBackground",
+      "dpoitIterations",
+      "pickPadding",
+      "userInteractionReleaseMs",
+      "viewport",
+      "postprocessing",
+      "marking",
+      "multiSample",
+      "illumination",
+      "hiZ",
+      "renderer",
+      "trackball",
+      "interaction",
+      "handle",
+      "pointer",
+      "xr"
+    ]
+  },
+  "illuminationPass": {
+    "isSupportedSignature": "IlluminationPass.isSupported(webgl: WebGLContext): boolean",
+    "supportedInThisBrowser": true,
+    "isEnabledStaticSignature": "IlluminationPass.isEnabled(webgl: WebGLContext, props: IlluminationProps): boolean",
+    "enabledAtMolStarDefaultProps": false
+  },
+  "noiseFloorBaselineRepeat": {
+    "width": 798,
+    "height": 598,
+    "pixelCount": 477204,
+    "diffFractionGt0": 0,
+    "diffFractionGt2": 0,
+    "diffFractionGt10": 0,
+    "meanAbsDelta": 0,
+    "rmsDelta": 0,
+    "maxAbsDelta": 0,
+    "meanLuminanceB": 126.0916,
+    "structureMeanLuminanceB": 78.6829,
+    "whiteClipFractionB": 0,
+    "blackCrushFractionB": 0,
+    "structureWhiteClipFractionB": 0,
+    "structureBlackCrushFractionB": 0
+  },
+  "nonInertCasesVsBaseline": [
+    "outline-on",
+    "outline-scale-3-threshold-0.6",
+    "outline-color-red",
+    "occlusion-on",
+    "occlusion-radius-10-bias-1.4",
+    "occlusion-radius-6-only",
+    "shadow-on-default",
+    "shadow-steps-32-maxDist-20",
+    "ambientIntensity-0.05",
+    "ambientIntensity-0.45-small-step",
+    "ambientIntensity-1.2",
+    "ambientColor-red",
+    "key-light-inclination-60",
+    "key-light-azimuth-40",
+    "key-light-intensity-0",
+    "key-light-intensity-0.7-small-step",
+    "key-light-color-blue",
+    "exposure-1.8",
+    "exposure-1.05-small-step",
+    "background-horizontalGradient-solid-blue",
+    "background-radialGradient",
+    "antialiasing-smaa",
+    "antialiasing-fxaa",
+    "sharpening-on",
+    "sharpening-only-background-off",
+    "sharpening-sharpness-0.8-vs-0.5",
+    "bloom-on-luminosity",
+    "bloom-luminosity-strength-1.5",
+    "dof-on-sphere",
+    "dof-only-background-off",
+    "cameraFog-on-intensity-85",
+    "cameraFog-intensity-65-vs-85",
+    "cameraFog-color-from-renderer-backgroundColor",
+    "partial-setProps-light-partial-element"
+  ],
+  "inertLikeCasesVsBaseline": [
+    "interiorDarkening-draft-0",
+    "interiorDarkening-partial-0.8",
+    "celSteps-2-non-cel-cartoon",
+    "background-variant-off",
+    "bloom-on-default-emissive",
+    "cameraFog-on-default-intensity-15",
+    "postprocessing-enabled-false"
+  ],
+  "cases": [
+    {
+      "id": "outline-on",
+      "description": "postprocessing.outline on (scale 1, threshold 0.33, black)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.outline = { name: 'on', params: { scale: 1, threshold: 0.33, color: 0x000000, includeTransparent: false } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "on",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.019656,
+        "diffFractionGt2": 0.019656,
+        "diffFractionGt10": 0.019656,
+        "meanAbsDelta": 2.3711,
+        "rmsDelta": 17.4791,
+        "maxAbsDelta": 218,
+        "meanLuminanceB": 123.6876,
+        "structureMeanLuminanceB": 74.4981,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0.019656,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0.051982
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "outline-scale-3-threshold-0.6",
+      "description": "outline scale 3, threshold 0.6 vs outline-on",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.outline = { name: 'on', params: { scale: 3, threshold: 0.6, color: 0x000000, includeTransparent: false } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "on",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.069794,
+        "diffFractionGt2": 0.069794,
+        "diffFractionGt10": 0.069794,
+        "meanAbsDelta": 7.207,
+        "rmsDelta": 29.9915,
+        "maxAbsDelta": 219,
+        "meanLuminanceB": 118.4308,
+        "structureMeanLuminanceB": 37.3455,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0.069794,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0.53285
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "outline-on",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.05031,
+          "diffFractionGt2": 0.05031,
+          "diffFractionGt10": 0.05031,
+          "meanAbsDelta": 4.8481,
+          "rmsDelta": 24.3982,
+          "maxAbsDelta": 219,
+          "meanLuminanceB": 118.4308,
+          "structureMeanLuminanceB": 37.3455,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0.069794,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0.53285
+        }
+      ]
+    },
+    {
+      "id": "outline-color-red",
+      "description": "outline color 0xff0000 vs default black outline-on",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.outline = { name: 'on', params: { scale: 1, threshold: 0.33, color: 0xff0000, includeTransparent: false } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "on",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.019656,
+        "diffFractionGt2": 0.019656,
+        "diffFractionGt10": 0.019656,
+        "meanAbsDelta": 2.3705,
+        "rmsDelta": 17.4748,
+        "maxAbsDelta": 244,
+        "meanLuminanceB": 124.7532,
+        "structureMeanLuminanceB": 77.3162,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "outline-on",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.019656,
+          "diffFractionGt2": 0.019656,
+          "diffFractionGt10": 0.019656,
+          "meanAbsDelta": 1.6708,
+          "rmsDelta": 20.6409,
+          "maxAbsDelta": 255,
+          "meanLuminanceB": 124.7532,
+          "structureMeanLuminanceB": 77.3162,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "occlusion-on",
+      "description": "postprocessing.occlusion on with Mol* defaults (samples 32, radius 5, bias 0.8)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.occlusion = { name: 'on', params: { samples: 32, multiScale: { name: 'off', params: {} }, radius: 5, bias: 0.8, blurKernelSize: 15, blurDepthBias: 0.5, resolutionScale: 1, color: 0x000000, transparentThreshold: 0.4 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "on",
+        "occlusionParamsKeys": [
+          "samples",
+          "multiScale",
+          "radius",
+          "bias",
+          "blurKernelSize",
+          "blurDepthBias",
+          "resolutionScale",
+          "color",
+          "transparentThreshold"
+        ],
+        "occlusionParams": {
+          "samples": 32,
+          "multiScale": {
+            "name": "off",
+            "params": {}
+          },
+          "radius": 5,
+          "bias": 0.8,
+          "blurKernelSize": 15,
+          "blurDepthBias": 0.5,
+          "resolutionScale": 1,
+          "color": 0,
+          "transparentThreshold": 0.4
+        },
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.059218,
+        "diffFractionGt2": 0.041982,
+        "diffFractionGt10": 0.022829,
+        "meanAbsDelta": 0.3921,
+        "rmsDelta": 2.8872,
+        "maxAbsDelta": 78,
+        "meanLuminanceB": 125.6395,
+        "structureMeanLuminanceB": 72.4264,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "occlusion-radius-10-bias-1.4",
+      "description": "AO radius 10, bias 1.4 vs occlusion-on",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.occlusion = { name: 'on', params: { samples: 32, multiScale: { name: 'off', params: {} }, radius: 10, bias: 1.4, blurKernelSize: 15, blurDepthBias: 0.5, resolutionScale: 1, color: 0x000000, transparentThreshold: 0.4 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "on",
+        "occlusionParamsKeys": [
+          "samples",
+          "multiScale",
+          "radius",
+          "bias",
+          "blurKernelSize",
+          "blurDepthBias",
+          "resolutionScale",
+          "color",
+          "transparentThreshold"
+        ],
+        "occlusionParams": {
+          "samples": 32,
+          "multiScale": {
+            "name": "off",
+            "params": {}
+          },
+          "radius": 10,
+          "bias": 1.4,
+          "blurKernelSize": 15,
+          "blurDepthBias": 0.5,
+          "resolutionScale": 1,
+          "color": 0,
+          "transparentThreshold": 0.4
+        },
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.040264,
+        "diffFractionGt2": 0.005027,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0.0281,
+        "rmsDelta": 0.2284,
+        "maxAbsDelta": 10,
+        "meanLuminanceB": 126.0559,
+        "structureMeanLuminanceB": 78.272,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "occlusion-on",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.056577,
+          "diffFractionGt2": 0.04049,
+          "diffFractionGt10": 0.021511,
+          "meanAbsDelta": 0.364,
+          "rmsDelta": 2.6922,
+          "maxAbsDelta": 73,
+          "meanLuminanceB": 126.0559,
+          "structureMeanLuminanceB": 78.272,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "occlusion-radius-6-only",
+      "description": "AO radius only 5 -> 6 (sensitivity to 1-unit radius step)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.occlusion = { name: 'on', params: { samples: 32, multiScale: { name: 'off', params: {} }, radius: 6, bias: 0.8, blurKernelSize: 15, blurDepthBias: 0.5, resolutionScale: 1, color: 0x000000, transparentThreshold: 0.4 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "on",
+        "occlusionParamsKeys": [
+          "samples",
+          "multiScale",
+          "radius",
+          "bias",
+          "blurKernelSize",
+          "blurDepthBias",
+          "resolutionScale",
+          "color",
+          "transparentThreshold"
+        ],
+        "occlusionParams": {
+          "samples": 32,
+          "multiScale": {
+            "name": "off",
+            "params": {}
+          },
+          "radius": 6,
+          "bias": 0.8,
+          "blurKernelSize": 15,
+          "blurDepthBias": 0.5,
+          "resolutionScale": 1,
+          "color": 0,
+          "transparentThreshold": 0.4
+        },
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.0587,
+        "diffFractionGt2": 0.038443,
+        "diffFractionGt10": 0.017787,
+        "meanAbsDelta": 0.2922,
+        "rmsDelta": 2.2085,
+        "maxAbsDelta": 68,
+        "meanLuminanceB": 125.7551,
+        "structureMeanLuminanceB": 74.0591,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "occlusion-on",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.047542,
+          "diffFractionGt2": 0.024891,
+          "diffFractionGt10": 0.004199,
+          "meanAbsDelta": 0.1101,
+          "rmsDelta": 0.8783,
+          "maxAbsDelta": 43,
+          "meanLuminanceB": 125.7551,
+          "structureMeanLuminanceB": 74.0591,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "shadow-on-default",
+      "description": "postprocessing.shadow on with defaults (steps 1, maxDistance 3, tolerance 1)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.shadow = { name: 'on', params: { steps: 1, maxDistance: 3, tolerance: 1 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "on",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.008326,
+        "diffFractionGt2": 0.008326,
+        "diffFractionGt10": 0.008326,
+        "meanAbsDelta": 0.3505,
+        "rmsDelta": 4.9505,
+        "maxAbsDelta": 131,
+        "meanLuminanceB": 125.6875,
+        "structureMeanLuminanceB": 71.782,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "shadow-steps-32-maxDist-20",
+      "description": "shadow steps 32, maxDistance 20, tolerance 0.8 vs shadow-on-default",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.shadow = { name: 'on', params: { steps: 32, maxDistance: 20, tolerance: 0.8 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "on",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.051739,
+        "diffFractionGt2": 0.051739,
+        "diffFractionGt10": 0.051739,
+        "meanAbsDelta": 2.313,
+        "rmsDelta": 12.6898,
+        "maxAbsDelta": 131,
+        "meanLuminanceB": 123.3556,
+        "structureMeanLuminanceB": 38.8305,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "shadow-on-default",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.043422,
+          "diffFractionGt2": 0.043422,
+          "diffFractionGt10": 0.043422,
+          "meanAbsDelta": 1.963,
+          "rmsDelta": 11.6861,
+          "maxAbsDelta": 131,
+          "meanLuminanceB": 123.3556,
+          "structureMeanLuminanceB": 38.8305,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "ambientIntensity-0.05",
+      "description": "renderer.ambientIntensity 0.4 -> 0.05",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.ambientIntensity = 0.05;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.05,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.062068,
+        "diffFractionGt2": 0.062068,
+        "diffFractionGt10": 0.062068,
+        "meanAbsDelta": 2.2202,
+        "rmsDelta": 10.7368,
+        "maxAbsDelta": 76,
+        "meanLuminanceB": 123.4276,
+        "structureMeanLuminanceB": 36.3159,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "ambientIntensity-0.45-small-step",
+      "description": "renderer.ambientIntensity 0.4 -> 0.45 (small 0.05 step)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.ambientIntensity = 0.45;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.45,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.062068,
+        "diffFractionGt2": 0.062068,
+        "diffFractionGt10": 0.018342,
+        "meanAbsDelta": 0.3175,
+        "rmsDelta": 1.5371,
+        "maxAbsDelta": 11,
+        "meanLuminanceB": 126.4727,
+        "structureMeanLuminanceB": 84.7533,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "ambientIntensity-1.2",
+      "description": "renderer.ambientIntensity 0.4 -> 1.2 (high ambient / washout probe)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.ambientIntensity = 1.2;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 1.2,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.062068,
+        "diffFractionGt2": 0.062068,
+        "diffFractionGt10": 0.062068,
+        "meanAbsDelta": 4.3985,
+        "rmsDelta": 20.8645,
+        "maxAbsDelta": 165,
+        "meanLuminanceB": 131.6097,
+        "structureMeanLuminanceB": 169.8814,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "ambientColor-red",
+      "description": "renderer.ambientColor 0xffffff -> 0xff0000",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.ambientColor = 0xff0000;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16711680,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.062068,
+        "diffFractionGt2": 0.062068,
+        "diffFractionGt10": 0.062068,
+        "meanAbsDelta": 1.7602,
+        "rmsDelta": 9.687,
+        "maxAbsDelta": 64,
+        "meanLuminanceB": 123.5493,
+        "structureMeanLuminanceB": 39.1556,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "interiorDarkening-draft-0",
+      "description": "renderer.interiorDarkening = 0 via immer draft (key absent in 5.14.0)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.interiorDarkening = 0;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0,
+        "diffFractionGt2": 0,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0,
+        "rmsDelta": 0,
+        "maxAbsDelta": 0,
+        "meanLuminanceB": 126.0916,
+        "structureMeanLuminanceB": 78.6829,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "interiorDarkening-partial-0.8",
+      "description": "renderer.interiorDarkening = 0.8 via plain partial setProps",
+      "instructions": [
+        {
+          "op": "partial",
+          "props": {
+            "renderer": {
+              "interiorDarkening": 0.8
+            }
+          }
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0,
+        "diffFractionGt2": 0,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0,
+        "rmsDelta": 0,
+        "maxAbsDelta": 0,
+        "meanLuminanceB": 126.0916,
+        "structureMeanLuminanceB": 78.6829,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "key-light-inclination-60",
+      "description": "renderer.light[0].inclination 150 -> 60 deg (draft nested path set)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.light[0].inclination = 60;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 60,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.056301,
+        "diffFractionGt2": 0.055731,
+        "diffFractionGt10": 0.053334,
+        "meanAbsDelta": 1.9606,
+        "rmsDelta": 11.0209,
+        "maxAbsDelta": 132,
+        "meanLuminanceB": 123.7546,
+        "structureMeanLuminanceB": 51.5483,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "key-light-azimuth-40",
+      "description": "renderer.light[0].azimuth 320 -> 40 deg",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.light[0].azimuth = 40;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 40,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.059826,
+        "diffFractionGt2": 0.057541,
+        "diffFractionGt10": 0.048772,
+        "meanAbsDelta": 1.0015,
+        "rmsDelta": 5.6941,
+        "maxAbsDelta": 81,
+        "meanLuminanceB": 126.3281,
+        "structureMeanLuminanceB": 88.6358,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "key-light-intensity-0",
+      "description": "renderer.light[0].intensity 0.6 -> 0 (ambient only)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.light[0].intensity = 0;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.056301,
+        "diffFractionGt2": 0.055884,
+        "diffFractionGt10": 0.054119,
+        "meanAbsDelta": 2.1216,
+        "rmsDelta": 11.7055,
+        "maxAbsDelta": 132,
+        "meanLuminanceB": 123.5482,
+        "structureMeanLuminanceB": 49.1763,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "key-light-intensity-0.7-small-step",
+      "description": "renderer.light[0].intensity 0.6 -> 0.7 (0.1 step)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.light[0].intensity = 0.7;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.7
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.055905,
+        "diffFractionGt2": 0.052963,
+        "diffFractionGt10": 0.029593,
+        "meanAbsDelta": 0.356,
+        "rmsDelta": 1.9554,
+        "maxAbsDelta": 22,
+        "meanLuminanceB": 126.5153,
+        "structureMeanLuminanceB": 83.6003,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "key-light-color-blue",
+      "description": "renderer.light[0].color -> 0x2266ff",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.light[0].color = 0x2266ff;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 2254591,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.056221,
+        "diffFractionGt2": 0.05563,
+        "diffFractionGt10": 0.052705,
+        "meanAbsDelta": 1.1378,
+        "rmsDelta": 7.7611,
+        "maxAbsDelta": 115,
+        "meanLuminanceB": 124.5216,
+        "structureMeanLuminanceB": 60.0717,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "exposure-1.8",
+      "description": "renderer.exposure 1 -> 1.8",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.exposure = 1.8;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1.8,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.063204,
+        "diffFractionGt2": 0.063204,
+        "diffFractionGt10": 0.063204,
+        "meanAbsDelta": 3.3632,
+        "rmsDelta": 15.9609,
+        "maxAbsDelta": 114,
+        "meanLuminanceB": 130.2593,
+        "structureMeanLuminanceB": 138.4684,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "exposure-1.05-small-step",
+      "description": "renderer.exposure 1 -> 1.05 (0.05 step)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.exposure = 1.05;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1.05,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.063204,
+        "diffFractionGt2": 0.063204,
+        "diffFractionGt10": 0.001855,
+        "meanAbsDelta": 0.2352,
+        "rmsDelta": 1.1684,
+        "maxAbsDelta": 11,
+        "meanLuminanceB": 126.3731,
+        "structureMeanLuminanceB": 82.5703,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "celSteps-2-non-cel-cartoon",
+      "description": "renderer.celSteps 5 -> 2 on default non-celShaded cartoon (expected material-gated)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.renderer.celSteps = 2;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0,
+        "diffFractionGt2": 0,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0,
+        "rmsDelta": 0,
+        "maxAbsDelta": 0,
+        "meanLuminanceB": 126.0916,
+        "structureMeanLuminanceB": 78.6829,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "background-horizontalGradient-solid-blue",
+      "description": "postprocessing.background horizontalGradient top=bottom=#1a202c (solid color recipe; variant has no \"solid\")",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.background.variant = { name: 'horizontalGradient', params: { topColor: 0x1a202c, bottomColor: 0x1a202c, ratio: 0.5, coverage: 'viewport' } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.937932,
+        "diffFractionGt2": 0.937932,
+        "diffFractionGt10": 0.93792,
+        "meanAbsDelta": 88.1045,
+        "rmsDelta": 91.2797,
+        "maxAbsDelta": 102,
+        "meanLuminanceB": 35.729,
+        "structureMeanLuminanceB": 78.396,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "background-radialGradient",
+      "description": "postprocessing.background radialGradient center/edge",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.background.variant = { name: 'radialGradient', params: { centerColor: 0x334155, edgeColor: 0x020617, ratio: 0.6, coverage: 'viewport' } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "radialGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.937932,
+        "diffFractionGt2": 0.937932,
+        "diffFractionGt10": 0.93792,
+        "meanAbsDelta": 83.6118,
+        "rmsDelta": 87.3643,
+        "maxAbsDelta": 117,
+        "meanLuminanceB": 38.9712,
+        "structureMeanLuminanceB": 78.3712,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "background-variant-off",
+      "description": "postprocessing.background variant off (canvas CSS/renderer.backgroundColor fallback)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.background.variant = { name: 'off', params: {} };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "off",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.81575,
+        "diffFractionGt2": 0,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0.4633,
+        "rmsDelta": 0.6806,
+        "maxAbsDelta": 1,
+        "meanLuminanceB": 125.6292,
+        "structureMeanLuminanceB": 78.6829,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "antialiasing-smaa",
+      "description": "postprocessing.antialiasing smaa (Mol* default AA when postprocessing enabled)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.antialiasing = { name: 'smaa', params: { edgeThreshold: 0.1, maxSearchSteps: 16 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "smaa",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.020415,
+        "diffFractionGt2": 0.019132,
+        "diffFractionGt10": 0.014564,
+        "meanAbsDelta": 0.2978,
+        "rmsDelta": 3.1998,
+        "maxAbsDelta": 129,
+        "meanLuminanceB": 126.1895,
+        "structureMeanLuminanceB": 81.7676,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "antialiasing-fxaa",
+      "description": "postprocessing.antialiasing fxaa defaults",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.antialiasing = { name: 'fxaa', params: { edgeThresholdMin: 0.0312, edgeThresholdMax: 0.063, iterations: 12, subpixelQuality: 0.3 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "fxaa",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.029612,
+        "diffFractionGt2": 0.018575,
+        "diffFractionGt10": 0.010905,
+        "meanAbsDelta": 0.1959,
+        "rmsDelta": 2.003,
+        "maxAbsDelta": 77,
+        "meanLuminanceB": 126.1177,
+        "structureMeanLuminanceB": 80.507,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "sharpening-on",
+      "description": "postprocessing.sharpening on (sharpness 0.5, denoise true) with background pass active",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.sharpening = { name: 'on', params: { sharpness: 0.5, denoise: true } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "on",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.719281,
+        "diffFractionGt2": 0.030413,
+        "diffFractionGt10": 0.00838,
+        "meanAbsDelta": 0.7144,
+        "rmsDelta": 1.8339,
+        "maxAbsDelta": 63,
+        "meanLuminanceB": 126.1496,
+        "structureMeanLuminanceB": 78.1092,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "sharpening-only-background-off",
+      "description": "sharpening on with background variant off and AO/shadow/outline/bloom off (PostprocessingPass.isEnabled gating probe)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.sharpening = { name: 'on', params: { sharpness: 0.8, denoise: true } }; draft.postprocessing.background.variant = { name: 'off', params: {} };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "on",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "off",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.865504,
+        "diffFractionGt2": 0.031475,
+        "diffFractionGt10": 0.01202,
+        "meanAbsDelta": 0.7167,
+        "rmsDelta": 2.3081,
+        "maxAbsDelta": 79,
+        "meanLuminanceB": 125.7123,
+        "structureMeanLuminanceB": 77.9919,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "sharpening-sharpness-0.8-vs-0.5",
+      "description": "sharpening sharpness 0.8 vs sharpening-on (0.5)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.sharpening = { name: 'on', params: { sharpness: 0.8, denoise: true } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "on",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.946899,
+        "diffFractionGt2": 0.031643,
+        "diffFractionGt10": 0.012033,
+        "meanAbsDelta": 1.0543,
+        "rmsDelta": 2.4242,
+        "maxAbsDelta": 82,
+        "meanLuminanceB": 126.1744,
+        "structureMeanLuminanceB": 77.9863,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "sharpening-on",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.494248,
+          "diffFractionGt2": 0.011917,
+          "diffFractionGt10": 0.002571,
+          "meanAbsDelta": 0.3399,
+          "rmsDelta": 0.7869,
+          "maxAbsDelta": 21,
+          "meanLuminanceB": 126.1744,
+          "structureMeanLuminanceB": 77.9863,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "bloom-on-default-emissive",
+      "description": "postprocessing.bloom on Mol* default (strength 1, mode emissive) vs bloom off",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.bloom = { name: 'on', params: { strength: 1, radius: 0, threshold: 0, mode: 'emissive', transparency: true } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "on",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0,
+        "diffFractionGt2": 0,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0,
+        "rmsDelta": 0,
+        "maxAbsDelta": 0,
+        "meanLuminanceB": 126.0916,
+        "structureMeanLuminanceB": 78.6829,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "bloom-on-luminosity",
+      "description": "bloom mode luminosity (strength 1, radius 0, threshold 0) vs bloom off baseline",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.bloom = { name: 'on', params: { strength: 1, radius: 0, threshold: 0, mode: 'luminosity', transparency: true } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "on",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.455155,
+        "diffFractionGt2": 0.171694,
+        "diffFractionGt10": 0.108235,
+        "meanAbsDelta": 2.945,
+        "rmsDelta": 10.3732,
+        "maxAbsDelta": 137,
+        "meanLuminanceB": 129.1912,
+        "structureMeanLuminanceB": 113.0909,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "bloom-luminosity-strength-1.5",
+      "description": "bloom mode luminosity, strength 1.5, radius 0.5, threshold 0.2 vs bloom-on-luminosity and bloom-on-default-emissive",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.bloom = { name: 'on', params: { strength: 1.5, radius: 0.5, threshold: 0.2, mode: 'luminosity', transparency: true } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "on",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.311418,
+        "diffFractionGt2": 0.130489,
+        "diffFractionGt10": 0.048675,
+        "meanAbsDelta": 1.0153,
+        "rmsDelta": 3.7022,
+        "maxAbsDelta": 52,
+        "meanLuminanceB": 127.0664,
+        "structureMeanLuminanceB": 88.8782,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "bloom-on-luminosity",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.46573,
+          "diffFractionGt2": 0.154611,
+          "diffFractionGt10": 0.085546,
+          "meanAbsDelta": 2.0234,
+          "rmsDelta": 6.9471,
+          "maxAbsDelta": 86,
+          "meanLuminanceB": 127.0664,
+          "structureMeanLuminanceB": 88.8782,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        },
+        {
+          "referenceCase": "bloom-on-default-emissive",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.311418,
+          "diffFractionGt2": 0.130489,
+          "diffFractionGt10": 0.048675,
+          "meanAbsDelta": 1.0153,
+          "rmsDelta": 3.7022,
+          "maxAbsDelta": 52,
+          "meanLuminanceB": 127.0664,
+          "structureMeanLuminanceB": 88.8782,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "dof-on-sphere",
+      "description": "postprocessing.dof on (mode sphere, blurSize 16, blurSpread 2.5, PPM 8) with background pass active",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.dof = { name: 'on', params: { blurSize: 16, blurSpread: 2.5, inFocus: 0, PPM: 8, center: 'camera-target', mode: 'sphere' } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "on",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.898842,
+        "diffFractionGt2": 0.18333,
+        "diffFractionGt10": 0.155256,
+        "meanAbsDelta": 4.842,
+        "rmsDelta": 14.4855,
+        "maxAbsDelta": 146,
+        "meanLuminanceB": 125.8694,
+        "structureMeanLuminanceB": 108.1867,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "dof-only-background-off",
+      "description": "dof on with background variant off and other passes off (pipeline gating probe)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.dof = { name: 'on', params: { blurSize: 16, blurSpread: 2.5, inFocus: 0, PPM: 8, center: 'camera-target', mode: 'sphere' } }; draft.postprocessing.background.variant = { name: 'off', params: {} };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "on",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "off",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.895592,
+        "diffFractionGt2": 0.185348,
+        "diffFractionGt10": 0.156399,
+        "meanAbsDelta": 4.8646,
+        "rmsDelta": 14.4888,
+        "maxAbsDelta": 146,
+        "meanLuminanceB": 125.6286,
+        "structureMeanLuminanceB": 107.9269,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "cameraFog-on-default-intensity-15",
+      "description": "cameraFog on with Mol* default intensity 15 (tests whether default cameraFog is visually perceptible)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.cameraFog = { name: 'on', params: { intensity: 15 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "on",
+          "params": {
+            "intensity": 15
+          }
+        },
+        "cameraStateFog": 15,
+        "cameraFogNear": 111.73722201903337,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.000111,
+        "diffFractionGt2": 0.000054,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0.0002,
+        "rmsDelta": 0.0224,
+        "maxAbsDelta": 6,
+        "meanLuminanceB": 126.0917,
+        "structureMeanLuminanceB": 78.6853,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "cameraFog-on-intensity-85",
+      "description": "cameraFog on intensity 85 (fogNearFactor=(85-50)/50=0.7 -> fog starts in front of target) vs baseline",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.cameraFog = { name: 'on', params: { intensity: 85 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "on",
+          "params": {
+            "intensity": 85
+          }
+        },
+        "cameraStateFog": 85,
+        "cameraFogNear": 64.52135575151704,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.060481,
+        "diffFractionGt2": 0.057896,
+        "diffFractionGt10": 0.041561,
+        "meanAbsDelta": 1.2996,
+        "rmsDelta": 8.2457,
+        "maxAbsDelta": 117,
+        "meanLuminanceB": 126.8216,
+        "structureMeanLuminanceB": 93.7458,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "cameraFog-intensity-65-vs-85",
+      "description": "cameraFog intensity 65 vs 85 (fogNearFactor 0.3 vs 0.7)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.cameraFog = { name: 'on', params: { intensity: 65 } };"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "on",
+          "params": {
+            "intensity": 65
+          }
+        },
+        "cameraStateFog": 65,
+        "cameraFogNear": 78.0116032565217,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.033189,
+        "diffFractionGt2": 0.03105,
+        "diffFractionGt10": 0.022177,
+        "meanAbsDelta": 0.7397,
+        "rmsDelta": 6.1035,
+        "maxAbsDelta": 112,
+        "meanLuminanceB": 126.4799,
+        "structureMeanLuminanceB": 86.5672,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "cameraFog-on-intensity-85",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0.060481,
+          "diffFractionGt2": 0.057896,
+          "diffFractionGt10": 0.040257,
+          "meanAbsDelta": 0.5602,
+          "rmsDelta": 3.0255,
+          "maxAbsDelta": 31,
+          "meanLuminanceB": 126.4799,
+          "structureMeanLuminanceB": 86.5672,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "cameraFog-color-from-renderer-backgroundColor",
+      "description": "cameraFog intensity 85 + renderer.backgroundColor 0x2040c0 while postprocessing bg stays grey #808080 (checks uFogColor source)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.cameraFog = { name: 'on', params: { intensity: 85 } }; draft.renderer.backgroundColor = 0x2040c0;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "on",
+          "params": {
+            "intensity": 85
+          }
+        },
+        "cameraStateFog": 85,
+        "cameraFogNear": 64.52135575151704,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.060481,
+        "diffFractionGt2": 0.057896,
+        "diffFractionGt10": 0.041561,
+        "meanAbsDelta": 1.2996,
+        "rmsDelta": 8.2457,
+        "maxAbsDelta": 117,
+        "meanLuminanceB": 126.8216,
+        "structureMeanLuminanceB": 93.7458,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": [
+        {
+          "referenceCase": "cameraFog-on-intensity-85",
+          "width": 798,
+          "height": 598,
+          "pixelCount": 477204,
+          "diffFractionGt0": 0,
+          "diffFractionGt2": 0,
+          "diffFractionGt10": 0,
+          "meanAbsDelta": 0,
+          "rmsDelta": 0,
+          "maxAbsDelta": 0,
+          "meanLuminanceB": 126.8216,
+          "structureMeanLuminanceB": 93.7458,
+          "whiteClipFractionB": 0,
+          "blackCrushFractionB": 0,
+          "structureWhiteClipFractionB": 0,
+          "structureBlackCrushFractionB": 0
+        }
+      ]
+    },
+    {
+      "id": "postprocessing-enabled-false",
+      "description": "postprocessing.enabled = false (all passes already off and bg matches renderer.backgroundColor)",
+      "instructions": [
+        {
+          "op": "draft",
+          "code": "draft.postprocessing.enabled = false;"
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.81575,
+        "diffFractionGt2": 0,
+        "diffFractionGt10": 0,
+        "meanAbsDelta": 0.4633,
+        "rmsDelta": 0.6806,
+        "maxAbsDelta": 1,
+        "meanLuminanceB": 125.6292,
+        "structureMeanLuminanceB": 78.6829,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "partial-setProps-light-partial-element",
+      "description": "plain partial setProps({ renderer: { light: [{ inclination: 60 }] } }) — drops light color/intensity/azimuth?",
+      "instructions": [
+        {
+          "op": "partial",
+          "props": {
+            "renderer": {
+              "light": [
+                {
+                  "inclination": 60
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "readback": {
+        "occlusionName": "off",
+        "occlusionParamsKeys": [],
+        "occlusionParams": {},
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 60
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": false,
+      "renderErrorCount": 0,
+      "renderErrorSamples": [],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.062068,
+        "diffFractionGt2": 0.062068,
+        "diffFractionGt10": 0.062068,
+        "meanAbsDelta": 4.5025,
+        "rmsDelta": 22.632,
+        "maxAbsDelta": 216,
+        "meanLuminanceB": 120.6846,
+        "structureMeanLuminanceB": 3.6097,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0.062068,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0.992798
+      },
+      "metricsVsReferences": []
+    },
+    {
+      "id": "partial-setProps-occlusion-incomplete-params",
+      "description": "plain partial setProps({ postprocessing: { occlusion: { name: \"on\", params: { radius: 10 } } } }) — drops sibling params incl. multiScale (expected render crash)",
+      "instructions": [
+        {
+          "op": "partial",
+          "props": {
+            "postprocessing": {
+              "occlusion": {
+                "name": "on",
+                "params": {
+                  "radius": 10
+                }
+              }
+            }
+          }
+        }
+      ],
+      "readback": {
+        "occlusionName": "on",
+        "occlusionParamsKeys": [
+          "radius"
+        ],
+        "occlusionParams": {
+          "radius": 10
+        },
+        "outlineName": "off",
+        "shadowName": "off",
+        "antialiasingName": "off",
+        "sharpeningName": "off",
+        "bloomName": "off",
+        "dofName": "off",
+        "cameraFog": {
+          "name": "off",
+          "params": {}
+        },
+        "cameraStateFog": 0,
+        "cameraFogNear": 121.85490764778687,
+        "cameraFogFar": 121.85490764778687,
+        "cameraNear": 54.40367012276353,
+        "cameraFar": 121.85490764778687,
+        "backgroundVariant": "horizontalGradient",
+        "rendererKeysWithInterior": [],
+        "ambientIntensity": 0.4,
+        "ambientColor": 16777215,
+        "exposure": 1,
+        "light0": {
+          "inclination": 150,
+          "azimuth": 320,
+          "color": 16777215,
+          "intensity": 0.6
+        },
+        "illuminationEnabled": false
+      },
+      "extraFrames": null,
+      "expectRenderCrash": true,
+      "renderErrorCount": 4,
+      "renderErrorSamples": [
+        "TypeError: Cannot read properties of undefined (reading 'name')"
+      ],
+      "metricsVsBaseline": {
+        "width": 798,
+        "height": 598,
+        "pixelCount": 477204,
+        "diffFractionGt0": 0.062068,
+        "diffFractionGt2": 0.062068,
+        "diffFractionGt10": 0.062068,
+        "meanAbsDelta": 4.5025,
+        "rmsDelta": 22.632,
+        "maxAbsDelta": 216,
+        "meanLuminanceB": 120.6846,
+        "structureMeanLuminanceB": 3.6097,
+        "whiteClipFractionB": 0,
+        "blackCrushFractionB": 0.062068,
+        "structureWhiteClipFractionB": 0,
+        "structureBlackCrushFractionB": 0.992798
+      },
+      "metricsVsReferences": []
+    }
+  ],
+  "illuminationCase": {
+    "id": "illumination-on-24-frames",
+    "description": "illumination.enabled = true (progressive path tracing, 24 draw frames after baseline) vs baseline",
+    "readback": {
+      "illuminationEnabledInProps": true,
+      "isSupported": true
+    },
+    "metricsVsBaseline": {
+      "width": 798,
+      "height": 598,
+      "pixelCount": 477204,
+      "diffFractionGt0": 0.062091,
+      "diffFractionGt2": 0.061615,
+      "diffFractionGt10": 0.040785,
+      "meanAbsDelta": 0.6438,
+      "rmsDelta": 3.4665,
+      "maxAbsDelta": 107,
+      "meanLuminanceB": 125.4048,
+      "structureMeanLuminanceB": 68.6788,
+      "whiteClipFractionB": 0,
+      "blackCrushFractionB": 0,
+      "structureWhiteClipFractionB": 0,
+      "structureBlackCrushFractionB": 0
+    }
+  },
+  "selfBaselineCheck": {
+    "width": 798,
+    "height": 598,
+    "pixelCount": 477204,
+    "diffFractionGt0": 0,
+    "diffFractionGt2": 0,
+    "diffFractionGt10": 0,
+    "meanAbsDelta": 0,
+    "rmsDelta": 0,
+    "maxAbsDelta": 0,
+    "meanLuminanceB": 126.0916,
+    "structureMeanLuminanceB": 78.6829,
+    "whiteClipFractionB": 0,
+    "blackCrushFractionB": 0,
+    "structureWhiteClipFractionB": 0,
+    "structureBlackCrushFractionB": 0
+  },
+  "expectedCrashCases": [
+    {
+      "id": "partial-setProps-occlusion-incomplete-params",
+      "renderErrorCount": 4,
+      "renderErrorSamples": [
+        "TypeError: Cannot read properties of undefined (reading 'name')"
+      ]
+    }
+  ],
+  "unexpectedPageErrors": []
+}

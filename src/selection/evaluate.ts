@@ -518,15 +518,32 @@ export function selectionEmpty(): AtomSelection {
   return emptySelection();
 }
 
-const bondGraphCache = new WeakMap<AtomRecord[], Map<string, Set<string>>>();
+interface BondGraphCacheEntry {
+  bonds: ReadonlyArray<AtomBond>;
+  length: number;
+  graph: Map<string, Set<string>>;
+}
 
+const bondGraphCache = new WeakMap<AtomRecord[], BondGraphCacheEntry>();
+
+/**
+ * Topology graph cache keyed by `atoms` array identity and validated by
+ * immutable topology identity (`bonds` array reference plus its length when
+ * cached), matching the ReadonlyArray<AtomBond> copy-on-write contract used by
+ * finalizeAtoms and structureSignature (state.ts). Callers must pass a new
+ * bonds array reference when connectivity changes; recording length also
+ * catches push/pop length changes on the same reference, whereas in-place
+ * same-length edits of a bonds array are outside the topology contract.
+ */
 function buildBondGraph(
   atoms: AtomRecord[],
   bonds: ReadonlyArray<AtomBond> | undefined,
 ): Map<string, Set<string>> | undefined {
   if (!bonds) return undefined;
   const cached = bondGraphCache.get(atoms);
-  if (cached) return cached;
+  if (cached && cached.bonds === bonds && cached.length === bonds.length) {
+    return cached.graph;
+  }
   const known = new Set(atoms.map((a) => a.key));
   const graph = new Map<string, Set<string>>();
   for (const bond of bonds) {
@@ -544,7 +561,7 @@ function buildBondGraph(
     }
     b.add(bond.a);
   }
-  bondGraphCache.set(atoms, graph);
+  bondGraphCache.set(atoms, { bonds, length: bonds.length, graph });
   return graph;
 }
 

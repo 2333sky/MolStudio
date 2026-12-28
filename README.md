@@ -17,6 +17,8 @@ npm run build       # tsc --noEmit && vite build
 npm run preview     # 预览 dist/
 ```
 
+`npm install` / `npm ci` 会通过 `postinstall` 自动为精确锁定的 `molstar@5.14.0` 应用 PickHelper 同步拾取补丁并清理 Vite 预打包缓存；若使用 `--ignore-scripts` 跳过安装脚本，需手动执行 `node scripts/patch-molstar-pick.mjs`（详见 [`docs/molstar-pick-patch.md`](docs/molstar-pick-patch.md)）。
+
 打开页面即加载真实 Mol\* 引擎，没有 mock 或 demo 分支：所有 UI 状态只来自真实的 `StudioSession`。
 
 ## 功能概览
@@ -135,6 +137,7 @@ npm run test:e2e             # Playwright 端到端（真实 Chromium + 真实 M
 | [`docs/workspace-pi-science.md`](docs/workspace-pi-science.md) | 工作区共享、Agent 工具与 pi-science 接入 |
 | [`docs/rail-extensions.md`](docs/rail-extensions.md) | 左栏工具扩展注册表 |
 | [`docs/verification.md`](docs/verification.md) | 历次验证记录、命令与耗时 |
+| [`docs/molstar-pick-patch.md`](docs/molstar-pick-patch.md) | Mol* PickHelper 私有补丁根因、升级核对清单与上游跟踪 |
 | [`docs/screenshots/README.md`](docs/screenshots/README.md) | 集成截图说明 |
 
 ## CI（GitHub Actions）
