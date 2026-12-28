@@ -220,6 +220,14 @@ export interface TmolComparisonRow {
 export const REU_CAVEAT =
   'REU is the score unit of the energy function the provider reports; it is not an experimental ΔG and not a binding affinity.';
 
+/**
+ * Scope note for verified heterogeneous `score`/`gradients` runs. Sits beside
+ * `REU_CAVEAT` and states what the pose does and does not cover; it never
+ * describes an energy score as an affinity or association thermodynamic quantity.
+ */
+export const HETEROGENEOUS_SCORE_CAVEAT =
+  'REU is the score unit of the energy function the provider reports; it is not an experimental ΔG and not a binding affinity. This score sums beta2016 terms over the verified mapped pose components only (solvent waters and unsupported ligands/cofactors/modified residues are not part of the pose); it does not estimate complex association thermodynamics.';
+
 /** One comparison of two results; see `compareResults` for what it refuses. */
 export interface TmolComparison {
   /** False when the two results are not a like-for-like comparison. */

@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "description": "Component and complex fixtures for MolStudio #26 PR-F1 TMol heterogeneous support (protein-ligand complex rejection fixture, metalloprotein Zn/Ca score fixtures, canonical DNA and protein-DNA complex fixtures).",
+  "generated_for": "issue #26 PR-F1",
+  "coordinate_modifications": "none (row subsetting only; coordinates verbatim)",
+  "original_sources": {
+    "1BNA.cif": {
+      "pdb_id": "1BNA",
+      "url": "https://files.rcsb.org/download/1BNA.cif",
+      "sha256": "76d550f32963de46f4f3c63caacb530f91a24f333fbc4312766d240b14e8cf30",
+      "bytes": 100712
+    },
+    "1BNA.pdb": {
+      "pdb_id": "1BNA",
+      "url": "https://files.rcsb.org/download/1BNA.pdb",
+      "sha256": "df42f1506792f191b957227b061360652adcf6f813eb69d9ec553067ea584670",
+      "bytes": 76464
+    },
+    "1CA2.cif": {
+      "pdb_id": "1CA2",
+      "url": "https://files.rcsb.org/download/1CA2.cif",
+      "sha256": "8e6392a25c03fe10addfd11baabc0c4190129ab2f005e62d05fe768b2f8f3280",
+      "bytes": 279033
+    },
+    "4ICB.cif": {
+      "pdb_id": "4ICB",
+      "url": "https://files.rcsb.org/download/4ICB.cif",
+      "sha256": "8fcfe2a8e3607215a2c175b757141f66149f97b2d9dcf9cffaf35789c0849540",
+      "bytes": 123642
+    },
+    "4ICB.pdb": {
+      "pdb_id": "4ICB",
+      "url": "https://files.rcsb.org/download/4ICB.pdb",
+      "sha256": "c11372dfebdf6f6fe13adeefcee59170df4e2846b3ca81f9ede78fe0c3adb716",
+      "bytes": 90477
+    },
+    "1LMB.cif": {
+      "pdb_id": "1LMB",
+      "url": "https://files.rcsb.org/download/1LMB.cif",
+      "sha256": "d7a7078d944fffea2f882a56224ed0c34dcec1d3867e3ad8d27c903a7a9f8e21",
+      "bytes": 302180
+    },
+    "repo:tests/e2e/fixtures/1hsg.cif": {
+      "repo_path": "tests/e2e/fixtures/1hsg.cif",
+      "url": "https://files.rcsb.org/download/1HSG.cif",
+      "sha256": "d2ba73b5c4be05c45275571bbb4dd042347927f91c6c05038c0df5d1ce23c268",
+      "bytes": 212124
+    },
+    "repo:tests/e2e/fixtures/1hsg.pdb": {
+      "repo_path": "tests/e2e/fixtures/1hsg.pdb",
+      "url": "https://files.rcsb.org/download/1HSG.pdb",
+      "sha256": "d430675c358060808ef614002cfdcfcfa824714d89f1240adf5749d2ba60fed2",
+      "bytes": 168075
+    },
+    "repo:tests/fixtures/scientific/1ca2.pdb": {
+      "repo_path": "tests/fixtures/scientific/1ca2.pdb",
+      "url": "https://files.rcsb.org/download/1CA2.pdb",
+      "sha256": "b2bcf8ff9c56d33f5285af13f34a011840b953b2d184af6b6222d532d3f60b17",
+      "bytes": 215865
+    }
+  },
+  "committed_fixtures": [
+    {
+      "file": "1bna_dna.cif",
+      "pdb_id": "1BNA",
+      "format": "cif",
+      "sha256": "eff73de2c35e951643e1e75d07f555b12c23e34abc3d3097d0563beeb16c9b8d",
+      "bytes": 41149,
+      "method": "canonical B-DNA duplex, copied verbatim from F0 fixtures/spike/1bna_dna.cif (24 DA/DC/DG/DT instances)"
+    },
+    {
+      "file": "1bna_dna.pdb",
+      "pdb_id": "1BNA",
+      "format": "pdb",
+      "sha256": "78cbd96c93ef3734358c3727ba4e161b319eea7204db50c5ffbcb84be713ee7c",
+      "bytes": 39370,
+      "method": "canonical B-DNA duplex, copied verbatim from F0 fixtures/spike/1bna_dna.pdb"
+    },
+    {
+      "file": "1ca2_zn_context.cif",
+      "pdb_id": "1CA2",
+      "format": "cif",
+      "sha256": "27c079b2361f54d113980bba7e929e4c4d26773b15cecfd281bab9dcc25c764c",
+      "bytes": 13776,
+      "method": "Zn2+ metalloprotein context (chain A residues 110-126 + ZN 262, His119 coordination), copied verbatim from F0 fixtures/spike/1ca2_zn_context.cif"
+    },
+    {
+      "file": "1ca2_zn_context.pdb",
+      "pdb_id": "1CA2",
+      "format": "pdb",
+      "sha256": "8c9c548f941d351b096524ae3d601ed5a52a2dc84070e8381293a3caecb5c312",
+      "bytes": 12316,
+      "method": "Zn2+ metalloprotein context PDB, copied verbatim from F0 fixtures/spike/1ca2_zn_context.pdb"
+    },
+    {
+      "file": "4icb_ca_context.cif",
+      "pdb_id": "4ICB",
+      "format": "cif",
+      "sha256": "b7ef8013a4211657af9a2e8d010f8201d4c2e8e824abffca131c90e4579d9e13",
+      "bytes": 12596,
+      "method": "Ca2+ metalloprotein context (protein + 2 CA ions), copied verbatim from F0 fixtures/spike/4icb_ca_context.cif"
+    },
+    {
+      "file": "4icb_ca_context.pdb",
+      "pdb_id": "4ICB",
+      "format": "pdb",
+      "sha256": "9a63e2b5df9b82a68c382b843daffa9cc2ebc1806c82125b33ad996c023dbe56",
+      "bytes": 11668,
+      "method": "Ca2+ metalloprotein context PDB, copied verbatim from F0 fixtures/spike/4icb_ca_context.pdb"
+    },
+    {
+      "file": "1lmb_protein_dna.cif",
+      "pdb_id": "1LMB",
+      "format": "cif",
+      "sha256": "4d7ec3471d23e1e588dbb9491b7ef16469602e1f8b91321754ab3d807fd57a31",
+      "bytes": 200169,
+      "method": "RCSB 1LMB.cif filtered to model 1 _atom_site rows with label_comp_id in 20 standard amino acids or DA/DC/DG/DT and label_alt_id missing (.); row tokens preserved; no coordinate changes"
+    },
+    {
+      "file": "1hsg_chainA_mk1.cif",
+      "pdb_id": "1HSG",
+      "format": "cif",
+      "sha256": "a23450766d1a10168147facc29fb34e0ea0595425bc202386f5f3c9c45af0c63",
+      "bytes": 61454,
+      "method": "repo tests/e2e/fixtures/1hsg.cif filter: (group_PDB=ATOM and auth_asym_id=A) or label_comp_id=MK1, plus _struct_conn rows whose auth partners both survive; coordinates unchanged"
+    },
+    {
+      "file": "1hsg_chainA_mk1.pdb",
+      "pdb_id": "1HSG",
+      "format": "pdb",
+      "sha256": "ca2dc85d2b2bb1a334c3df49ad99e84bc08ecad1f18c95dce4a6d22f158a1556",
+      "bytes": 64966,
+      "method": "repo tests/e2e/fixtures/1hsg.pdb filter: chain A ATOM or MK1 HETATM lines (waters and other chains omitted); coordinates unchanged"
+    },
+    {
+      "file": "1hsg_chainA_protein.cif",
+      "pdb_id": "1HSG",
+      "format": "cif",
+      "sha256": "d0a0cc139d86c3bb63e54eec83d39806d63615a00b3d8e91586f50a1f2b39f76",
+      "bytes": 57859,
+      "method": "repo tests/e2e/fixtures/1hsg.cif filter: group_PDB=ATOM and auth_asym_id=A only (protein-only boundary structure, MK1 and waters omitted); coordinates unchanged"
+    }
+  ]
+}
