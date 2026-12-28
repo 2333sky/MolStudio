@@ -1,0 +1,422 @@
+{
+  "schemaVersion": 1,
+  "generator": "services/electrostatics/generate_reference.py",
+  "generatedAt": "2026-12-28T20:06:14.907173+00:00",
+  "provenanceNote": "Real PDB2PQR + APBS OpenDX potential grid on 1CRN crambin. Potentials in kT/e, coordinates in Angstrom. Trilinear interpolation index order is z-fastest ((i*ny + j)*nz + k). No fabricated or Coulomb-approximation values.",
+  "environment": {
+    "apbsVersion": "3.5.0",
+    "pdb2pqrVersion": "3.8.0",
+    "platform": "Linux-x86_64",
+    "pythonVersion": "3.12.16",
+    "ompNumThreads": "1"
+  },
+  "inputFixture": {
+    "path": "services/electrostatics/fixtures/1crn.pdb",
+    "sourceUrl": "https://files.rcsb.org/download/1CRN.pdb",
+    "sha256": "42199a30a0701864a2a5cc76cd7f35cc544cd0e65fbcf63e03c166543249b811"
+  },
+  "prepParams": {
+    "forcefield": "AMBER",
+    "ph": 7.0,
+    "dropWater": true,
+    "titrationStateMethod": "propka"
+  },
+  "solverParameters": {
+    "method": "mg-auto",
+    "dime": [
+      49,
+      49,
+      49
+    ],
+    "pdie": 2.0,
+    "sdie": 78.54,
+    "ionicStrength": 0.15,
+    "temperature": 298.15,
+    "bcfl": "sdh",
+    "srad": 1.4,
+    "fglen": [
+      60.0,
+      60.0,
+      60.0
+    ],
+    "cglen": [
+      90.0,
+      90.0,
+      90.0
+    ]
+  },
+  "cacheKey": "2639dfaa5f0508ce3ad41d729f18387511b165ac41325c88a58180a1c4b37d23",
+  "structureFingerprint": "sha256:42199a30a0701864a2a5cc76cd7f35cc544cd0e65fbcf63e03c166543249b811",
+  "commands": {
+    "pdb2pqrArgv": [
+      "pdb2pqr",
+      "input.pdb",
+      "protein.pqr",
+      "--ff",
+      "AMBER",
+      "--titration-state-method",
+      "propka",
+      "--with-ph",
+      "7",
+      "--log-level",
+      "INFO",
+      "--drop-water"
+    ],
+    "apbsArgv": [
+      "apbs",
+      "calculation.in"
+    ],
+    "apbsInput": "read\n    mol pqr protein.pqr\nend\nelec\n    mg-auto\n    dime 49 49 49\n    cglen 90 90 90\n    fglen 60 60 60\n    cgcent mol 1\n    fgcent mol 1\n    mol 1\n    lpbe\n    bcfl sdh\n    pdie 2\n    sdie 78.54\n    srfm smol\n    chgm spl2\n    sdens 0.1\n    srad 1.4\n    swin 0.3\n    temp 298.15\n    ion charge -1.0 conc 0.15 radius 1.815\n    ion charge 1.0 conc 0.15 radius 1.875\n    calcenergy total\n    calcforce no\n    write pot dx pot\nend\nquit\n"
+  },
+  "dx": {
+    "sha256": "8426391c185e3e93cc187a152310a8cbfa9a5c197436f17ca5e042881a7b363c",
+    "bytes": 1621995,
+    "lengthUnits": "angstrom",
+    "units": "kT/e",
+    "unitsHeader": null,
+    "dimensions": [
+      49,
+      49,
+      49
+    ],
+    "origin": [
+      -19.5825,
+      -19.805,
+      -23.4545
+    ],
+    "spacing": [
+      1.25,
+      1.25,
+      1.25
+    ],
+    "statistics": {
+      "min": -159.4927,
+      "max": 149.6137,
+      "mean": 0.11096301454263797,
+      "absmax": 159.4927
+    },
+    "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)"
+  },
+  "probes": [
+    {
+      "fractional": [
+        0.137,
+        0.219,
+        0.353
+      ],
+      "point": [
+        -11.362499999999999,
+        -6.664999999999999,
+        -2.2744999999999997
+      ],
+      "potential": 0.0015262090289295358
+    },
+    {
+      "fractional": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "point": [
+        10.4175,
+        10.195,
+        6.5455000000000005
+      ],
+      "potential": 15.97773
+    },
+    {
+      "fractional": [
+        0.823,
+        0.741,
+        0.619
+      ],
+      "point": [
+        29.797499999999996,
+        24.654999999999994,
+        13.685500000000001
+      ],
+      "potential": 0.06911805520353798
+    },
+    {
+      "fractional": [
+        0.211,
+        0.863,
+        0.437
+      ],
+      "point": [
+        -6.922499999999999,
+        31.975,
+        2.7654999999999994
+      ],
+      "potential": 0.00028615042228848797
+    },
+    {
+      "fractional": [
+        0.619,
+        0.257,
+        0.773
+      ],
+      "point": [
+        17.5575,
+        -4.385,
+        22.925499999999996
+      ],
+      "potential": -0.03579487942065664
+    },
+    {
+      "fractional": [
+        0.333,
+        0.471,
+        0.629
+      ],
+      "point": [
+        0.3975000000000044,
+        8.454999999999998,
+        14.285500000000003
+      ],
+      "potential": 0.19617177113302128
+    },
+    {
+      "fractional": [
+        0.509,
+        0.493,
+        0.531
+      ],
+      "point": [
+        10.957500000000003,
+        9.775000000000002,
+        8.4055
+      ],
+      "potential": 12.195595018028076
+    },
+    {
+      "fractional": [
+        0.913,
+        0.119,
+        0.443
+      ],
+      "point": [
+        35.197500000000005,
+        -12.665,
+        3.125499999999999
+      ],
+      "potential": 0.0005375469627606023
+    },
+    {
+      "fractional": [
+        0.083,
+        0.517,
+        0.917
+      ],
+      "point": [
+        -14.6025,
+        11.215000000000003,
+        31.56550000000001
+      ],
+      "potential": -0.005591627908685312
+    },
+    {
+      "fractional": [
+        0.277,
+        0.601,
+        0.139
+      ],
+      "point": [
+        -2.9624999999999986,
+        16.255000000000003,
+        -15.1145
+      ],
+      "potential": 0.0065792226896264384
+    },
+    {
+      "fractional": [
+        0.731,
+        0.389,
+        0.859
+      ],
+      "point": [
+        24.2775,
+        3.535,
+        28.0855
+      ],
+      "potential": -0.061495558671308806
+    },
+    {
+      "fractional": [
+        0.449,
+        0.883,
+        0.277
+      ],
+      "point": [
+        7.357499999999998,
+        33.175000000000004,
+        -6.8344999999999985
+      ],
+      "potential": 0.03412132107797504
+    },
+    {
+      "fractional": [
+        0.167,
+        0.373,
+        0.511
+      ],
+      "point": [
+        -9.5625,
+        2.5749999999999993,
+        7.205499999999997
+      ],
+      "potential": 0.00752594603375973
+    },
+    {
+      "fractional": [
+        0.587,
+        0.157,
+        0.691
+      ],
+      "point": [
+        15.6375,
+        -10.385,
+        18.0055
+      ],
+      "potential": 0.012493188224742411
+    },
+    {
+      "fractional": [
+        0.907,
+        0.671,
+        0.083
+      ],
+      "point": [
+        34.837500000000006,
+        20.455,
+        -18.4745
+      ],
+      "potential": 0.007151947961917952
+    },
+    {
+      "fractional": [
+        0.381,
+        0.793,
+        0.921
+      ],
+      "point": [
+        3.2775,
+        27.775,
+        31.8055
+      ],
+      "potential": -0.032944206550522895
+    }
+  ],
+  "nodeProbes": [
+    {
+      "indices": [
+        0,
+        0,
+        0
+      ],
+      "point": [
+        -19.5825,
+        -19.805,
+        -23.4545
+      ],
+      "potential": -6.001994e-05
+    },
+    {
+      "indices": [
+        1,
+        0,
+        0
+      ],
+      "point": [
+        -18.3325,
+        -19.805,
+        -23.4545
+      ],
+      "potential": -7.027344e-05
+    },
+    {
+      "indices": [
+        0,
+        1,
+        0
+      ],
+      "point": [
+        -19.5825,
+        -18.555,
+        -23.4545
+      ],
+      "potential": -8.279436e-05
+    },
+    {
+      "indices": [
+        0,
+        0,
+        1
+      ],
+      "point": [
+        -19.5825,
+        -19.805,
+        -22.2045
+      ],
+      "potential": -5.668684e-05
+    },
+    {
+      "indices": [
+        10,
+        20,
+        30
+      ],
+      "point": [
+        -7.0825,
+        5.195,
+        14.0455
+      ],
+      "potential": 0.0533406
+    },
+    {
+      "indices": [
+        24,
+        24,
+        24
+      ],
+      "point": [
+        10.4175,
+        10.195,
+        6.5455000000000005
+      ],
+      "potential": 15.97773
+    },
+    {
+      "indices": [
+        17,
+        31,
+        23
+      ],
+      "point": [
+        1.6675000000000004,
+        18.945,
+        5.2955000000000005
+      ],
+      "potential": -2.356748
+    },
+    {
+      "indices": [
+        48,
+        48,
+        48
+      ],
+      "point": [
+        40.417500000000004,
+        40.195,
+        36.545500000000004
+      ],
+      "potential": -0.0002808991
+    }
+  ],
+  "tolerance": {
+    "abs": 0.001,
+    "rel": 0.01,
+    "crossLanguageAbs": 1e-05,
+    "rationale": "APBS OpenDX writes values as %.6e (7 significant digits; max decimal rounding relative error 5e-7). Probes interpolate the exact parsed .dx values, so TS trilinear on the committed .dx must match within 1e-5 kT/e (float64 math ~1e-12 expected). Fresh APBS runs are compared with abs=1e-3 kT/e, rel=1e-2 to absorb small BLAS/OpenMP floating-point reduction differences across runners while remaining far tighter than physical parameter changes (pdie/sdie/ionic strength)."
+  }
+}

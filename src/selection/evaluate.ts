@@ -239,11 +239,66 @@ function byObject(selected: AtomSelection, ctx: EvalContext): AtomSelection {
 }
 
 const PROTEIN_BACKBONE_ATOMS = new Set(['N', 'CA', 'C', 'O', 'OXT']);
-const NUCLEIC_BACKBONE_ATOMS = new Set([
+// Heavy-atom sugar-phosphate backbone sets. DNA lacks the 2'-OH group (its 2'
+// position carries hydrogens only), so O2' belongs to RNA backbone but never to
+// DNA backbone. Modified nucleotides sharing this chemistry use the same sets;
+// non-standard substituent/bridge atom names outside these sets stay in sidechain.
+const RNA_BACKBONE_ATOMS = new Set([
   'P', 'OP1', 'OP2', 'O1P', 'O2P', "O5'", "C5'", "C4'", "C3'", "O3'", "O4'", "C1'", "C2'", "O2'",
+]);
+const DNA_BACKBONE_ATOMS = new Set([
+  'P', 'OP1', 'OP2', 'O1P', 'O2P', "O5'", "C5'", "C4'", "C3'", "O3'", "O4'", "C1'", "C2'",
 ]);
 const DNA_RESN = new Set(['DA', 'DC', 'DG', 'DT', 'DI', 'DU']);
 const RNA_RESN = new Set(['A', 'C', 'G', 'U', 'I', 'ADE', 'CYT', 'GUA', 'URA']);
+
+// Numeric Mol* MoleculeType values verified against molstar 5.14
+// `mol-model/structure/model/types.js` (avoid ambient enum value imports under isolatedModules).
+const MOL_TYPE_OTHER = 1;
+const MOL_TYPE_RNA = 6;
+const MOL_TYPE_DNA = 7;
+
+// CCD `_chem_comp.type` values Mol* maps to MoleculeType.DNA / MoleculeType.RNA
+// (`DNAComponentTypeNames` / `RNAComponentTypeNames` in Mol* 5.14 types.js).
+const DNA_CHEM_COMP_TYPES = new Set([
+  'dna linking', 'l-dna linking', 'dna oh 5 prime terminus', 'dna oh 3 prime terminus',
+]);
+const RNA_CHEM_COMP_TYPES = new Set([
+  'rna linking', 'l-rna linking', 'rna oh 5 prime terminus', 'rna oh 3 prime terminus',
+]);
+
+export type PolymerChemKind = 'dna' | 'rna' | 'other';
+
+/**
+ * Classify a polymer atom's nucleic-acid chemistry (`'dna'`, `'rna'`, or `'other'`).
+ * Callers (`isBackboneAtom`, `nucleic`/`dna`/`rna`) additionally gate on `a.isPolymer`.
+ *
+ * Evidence priority:
+ * 1. Explicit CCD `chemCompType` (lowercased/trimmed `_chem_comp.type`) matching the
+ *    Mol* DNA/RNA linking or terminus sets -> `'dna'` / `'rna'`.
+ * 2. Mol*-derived `moleculeType`: 7 -> `'dna'`, 6 -> `'rna'`; any other defined value
+ *    outside `{0 Unknown, 1 Other}` (e.g. 5 protein, 2 water) -> `'other'`, preventing
+ *    residue-name fallback guessing on known non-nucleic components.
+ * 3. Name-set fallback (`DNA_RESN` / `RNA_RESN`) only when `moleculeType` is absent
+ *    (`undefined`) or uninformative (`0` Unknown / `1` Other): preserves legacy
+ *    behavior for pure PDB fallback and metadata-free AtomRecords.
+ */
+export function polymerChemKindOf(a: AtomRecord): PolymerChemKind {
+  const compType = a.chemCompType?.trim().toLowerCase();
+  if (compType) {
+    if (DNA_CHEM_COMP_TYPES.has(compType)) return 'dna';
+    if (RNA_CHEM_COMP_TYPES.has(compType)) return 'rna';
+  }
+  if (a.moleculeType !== undefined) {
+    if (a.moleculeType === MOL_TYPE_DNA) return 'dna';
+    if (a.moleculeType === MOL_TYPE_RNA) return 'rna';
+    if (a.moleculeType !== MOL_TYPE_OTHER && a.moleculeType !== 0) return 'other';
+  }
+  if (DNA_RESN.has(a.resn)) return 'dna';
+  if (RNA_RESN.has(a.resn)) return 'rna';
+  return 'other';
+}
+
 const METAL_ELEMENTS = new Set([
   'LI', 'NA', 'K', 'RB', 'CS', 'BE', 'MG', 'CA', 'SR', 'BA',
   'SC', 'TI', 'V', 'CR', 'MN', 'FE', 'CO', 'NI', 'CU', 'ZN',
@@ -253,9 +308,11 @@ const METAL_ELEMENTS = new Set([
   'HF', 'TA', 'W', 'RE', 'OS', 'IR', 'PT', 'AU', 'HG', 'U',
 ]);
 
-function isBackboneAtom(a: AtomRecord): boolean {
+export function isBackboneAtom(a: AtomRecord): boolean {
   if (!a.isPolymer) return false;
-  if (DNA_RESN.has(a.resn) || RNA_RESN.has(a.resn)) return NUCLEIC_BACKBONE_ATOMS.has(a.name);
+  const kind = polymerChemKindOf(a);
+  if (kind === 'dna') return DNA_BACKBONE_ATOMS.has(a.name);
+  if (kind === 'rna') return RNA_BACKBONE_ATOMS.has(a.name);
   return PROTEIN_BACKBONE_ATOMS.has(a.name);
 }
 
@@ -332,11 +389,11 @@ function evaluate(expr: SelectionExpr, ctx: EvalContext): AtomSelection {
       return out;
     }
     case 'nucleic':
-      return allAtoms(ctx.objects, (a) => a.isPolymer && (DNA_RESN.has(a.resn) || RNA_RESN.has(a.resn)));
+      return allAtoms(ctx.objects, (a) => a.isPolymer && polymerChemKindOf(a) !== 'other');
     case 'dna':
-      return allAtoms(ctx.objects, (a) => a.isPolymer && DNA_RESN.has(a.resn));
+      return allAtoms(ctx.objects, (a) => a.isPolymer && polymerChemKindOf(a) === 'dna');
     case 'rna':
-      return allAtoms(ctx.objects, (a) => a.isPolymer && RNA_RESN.has(a.resn));
+      return allAtoms(ctx.objects, (a) => a.isPolymer && polymerChemKindOf(a) === 'rna');
     case 'backbone':
       return allAtoms(ctx.objects, isBackboneAtom);
     case 'sidechain':

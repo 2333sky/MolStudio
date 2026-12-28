@@ -209,7 +209,8 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
       const occRaw = Number(StructureProperties.atom.occupancy(loc));
       const occupancy = Number.isFinite(occRaw) ? occRaw : 1;
 
-      const residueIndex = unitSecondaryStructure ? unit.residueIndex[element] : undefined;
+      const rI = unit.residueIndex[element];
+      const residueIndex = unitSecondaryStructure ? rI : undefined;
       const ssFlag = Number(
         unitSecondaryStructure && residueIndex !== undefined
           ? unitSecondaryStructure.type[unitSecondaryStructure.getIndex(residueIndex)]
@@ -217,6 +218,12 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
       );
       const ss = classifySecondaryStructureFlag(ssFlag);
       const entityType = StructureProperties.entity.type(loc);
+      const mtRaw = unit.model.atomicHierarchy.derived.residue.moleculeType[rI];
+      const moleculeType = typeof mtRaw === 'number' && Number.isFinite(mtRaw) ? mtRaw : undefined;
+      // Use optional chaining on map lookup: StructureProperties.residue.chem_comp_type
+      // dereferences `.get(compId).type` without a null check when a CCD entry is absent.
+      const compTypeRaw = unit.model.properties.chemicalComponentMap.get(resn)?.type;
+      const chemCompType = compTypeRaw ? String(compTypeRaw).trim().toLowerCase() : undefined;
       raw.push({
         id,
         chain,
@@ -235,6 +242,8 @@ export function extractStructureData(structure: Structure): ExtractedStructureDa
         occupancy,
         segi,
         labelAsymId: segi,
+        ...(moleculeType !== undefined ? { moleculeType } : {}),
+        ...(chemCompType ? { chemCompType } : {}),
         ss,
       });
     }

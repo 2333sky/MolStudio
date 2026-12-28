@@ -16,3 +16,16 @@ oracle (`tests/oracle/selection-oracle.json`) and were verified on 2026-12-17.
 
 The synthetic fixtures were authored for MOL-24-2-CORE and are released with the
 repository under its license.
+
+## Nucleic-acid and modified-nucleotide fixtures (issue #33)
+
+Unmodified mmCIF downloads from RCSB PDB (`https://files.rcsb.org/download/<ID>.cif`),
+downloaded on 2026-12-29. These fixtures are used only by
+`src/tests/unit/selection-nucleic-backbone.test.ts` (not the PyMOL oracle loop);
+their SHA-256 values are also asserted there.
+
+| File | PDB entry & title | `_entity_poly.type` / `_chem_comp.type` verified | SHA-256 |
+| --- | --- | --- | --- |
+| `1bna.cif` | [1BNA](https://www.rcsb.org/structure/1BNA) — B-DNA dodecamer `d(CGCGAATTCGCG)2` (DNA-only) | `polydeoxyribonucleotide`; `DA/DC/DG/DT` = `DNA linking` (normalized `dna linking`, Mol* `moleculeType` 7); `HOH` = `non-polymer` (`moleculeType` 2) | `76d550f32963de46f4f3c63caacb530f91a24f333fbc4312766d240b14e8cf30` |
+| `1zbi.cif` | [1ZBI](https://www.rcsb.org/structure/1ZBI) — RNase H catalytic domain D132N in complex with 12-mer RNA/DNA hybrid (mixed protein + RNA chain C + DNA chain D; protein chains A, B) | entity 1 `polyribonucleotide` (`A/C/G/U` = `RNA linking`, `moleculeType` 6); entity 2 `polydeoxyribonucleotide` (`DA/DC/DG/DT` = `DNA linking`, `moleculeType` 7); entity 3 `polypeptide(L)` (`l-peptide linking`/`peptide linking`, `moleculeType` 5) | `5ba4af29ce4be52459ffb8bbf6d5e81e87724ae5613309a9a12f82b975c87785` |
+| `1ehz.cif` | [1EHZ](https://www.rcsb.org/structure/1EHZ) — yeast phenylalanine tRNA at 1.93 Å (contains `PSU`, `5MC`, `H2U`, `5MU`, etc. as polymer `HETATM`) | `polyribonucleotide`; `PSU` (pseudouridine) and `5MC` (5-methylcytidine) have CCD `_chem_comp.type` `'RNA linking'` (normalized `rna linking`, `moleculeType` 6) and `isPolymer === true` via Mol* mmCIF `_entity_poly` | `3021dd2b6461f850bb66d6748d3c22a5e1bb6cc891c625c15d793f38215b28ab` |
