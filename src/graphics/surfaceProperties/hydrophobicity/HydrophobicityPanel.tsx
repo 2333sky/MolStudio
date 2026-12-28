@@ -33,8 +33,8 @@ function formatTick(value: number): string {
   return value > 0 ? `+${fixed}` : fixed;
 }
 
-function useViewportAnchor(enabled: boolean): { left: number; top: number } | null {
-  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
+function useViewportAnchor(enabled: boolean): { left: number; bottom: number } | null {
+  const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return undefined;
     const update = () => {
@@ -50,9 +50,9 @@ function useViewportAnchor(enabled: boolean): { left: number; top: number } | nu
       }
       const width = 248;
       const left = Math.max(rect.left + 8, Math.min(rect.right - width - 16, rect.right - width - 24));
-      const top = Math.max(rect.top + 8, rect.bottom - 220);
+      const bottom = Math.max(12, window.innerHeight - rect.bottom + 12);
       setAnchor((prev) =>
-        prev && prev.left === left && prev.top === top ? prev : { left, top },
+        prev && prev.left === left && prev.bottom === bottom ? prev : { left, bottom },
       );
     };
     update();
@@ -193,7 +193,7 @@ export default function HydrophobicityPanel({ extension }: RailPanelProps) {
       <div className="ms-hydrophob-unmapped-row">
         <span
           className="ms-hydrophob-unmapped-swatch"
-          data-testid="hydrophob-unmapped-swatch"
+          {...(floating ? {} : { 'data-testid': 'hydrophob-unmapped-swatch' })}
           style={{ backgroundColor: UNMAPPED_HYDROPHOBICITY_COLOR }}
         />
         <span className="ms-hydrophob-unmapped-text">
@@ -382,10 +382,16 @@ export default function HydrophobicityPanel({ extension }: RailPanelProps) {
       </ToolPanel>
       {active && showLegend && anchor && typeof document !== 'undefined'
         ? createPortal(
-            <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 39 }}>
-              <div style={{ position: 'absolute', left: anchor.left, top: anchor.top }}>
-                {legendCard(true)}
-              </div>
+            <div
+              style={{
+                position: 'fixed',
+                left: anchor.left,
+                bottom: anchor.bottom,
+                pointerEvents: 'none',
+                zIndex: 39,
+              }}
+            >
+              {legendCard(true)}
             </div>,
             document.body,
           )

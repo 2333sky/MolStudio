@@ -235,8 +235,7 @@
 
 /* Floating viewport legend (pointer-transparent) — only mounted while active. */
 .ms-hydrophob-floating {
-  position: fixed;
-  z-index: 40;
+  position: relative;
   pointer-events: none;
   width: 248px;
   padding: 10px 12px;
