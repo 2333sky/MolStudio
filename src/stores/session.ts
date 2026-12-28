@@ -24,6 +24,7 @@ import {
   selectionUnion,
   type AtomRecord,
   type AtomSelection,
+  type AtomTable,
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
 import {
@@ -165,6 +166,8 @@ import {
   validatePmlImport,
 } from '../scripting/pml';
 import type { HeadlessLoadedStructure } from '../engine/molstarCore';
+import { headlessComputeClient } from '../engine/headlessComputeClient';
+import type { AtomValenceHint } from '../tools/hydrogens';
 import type {
   ViewerAtomHit,
   ViewerCallbacks,
@@ -216,6 +219,14 @@ const DEFAULT_PROFILE: InteractionProfile = {
 interface UndoEntry {
   domain: DomainState;
   activeResultId: string | null;
+}
+
+interface SessionHeadlessValue {
+  objectId: string;
+  valenceHints: Map<string, AtomValenceHint>;
+  table?: AtomTable;
+  /** Present only when the load ran inline on the main thread. */
+  inlineRecord?: HeadlessLoadedStructure;
 }
 
 interface MeasurePickRef {
@@ -429,7 +440,7 @@ export class StudioSession implements StudioApi {
   private loadedViewerIds = new Set<string>();
   private headlessStructures = new Map<
     string,
-    { signature: string; promise: Promise<HeadlessLoadedStructure> }
+    { signature: string; inline: boolean; promise: Promise<SessionHeadlessValue> }
   >();
   private molstarCorePromise: Promise<typeof import('../engine/molstarCore')> | null = null;
   private headlessThresholds: ((cutoff: number) => ViewerInteractionThreshold[]) | null = null;
@@ -1242,12 +1253,26 @@ export class StudioSession implements StudioApi {
           if (this.viewer !== v || !this.viewerReady || !v.computeInteractions) return null;
           return v.computeInteractions(cloneSelection(ligand), cutoff);
         }
+        const ligandSelection = cloneSelection(ligand);
+        if (headlessComputeClient.canUseWorker()) {
+          const sources: Array<{ objectId: string; format: 'pdb' | 'mmcif'; sourceText: string; signature: string }> = [];
+          for (const objId of ligand.keys()) {
+            const obj = findObject(state, objId);
+            if (!obj || obj.format === 'unknown' || (ligandSelection.get(objId)?.size ?? 0) === 0) continue;
+            const source = this.viewerSourceFor(obj);
+            sources.push({ objectId: obj.id, format: source.format, sourceText: source.sourceText, signature: source.signature });
+          }
+          if (sources.length === 0) return null;
+          // Keep describeInteractionThresholds populated without running compute on main thread.
+          void this.loadMolstarCore().catch(() => {});
+          return headlessComputeClient.interactions(sources, ligandSelection, cutoff);
+        }
         const loaded = new Map<string, HeadlessLoadedStructure>();
         for (const objId of ligand.keys()) {
           const obj = findObject(state, objId);
           if (!obj || (ligand.get(objId)?.size ?? 0) === 0) continue;
-          const record = await this.headlessStructureFor(state, obj);
-          if (record) loaded.set(objId, record);
+          const record = await this.headlessRecordFor(state, obj, true);
+          if (record?.inlineRecord) loaded.set(objId, record.inlineRecord);
         }
         if (loaded.size === 0) return null;
         const core = await this.loadMolstarCore();
@@ -1271,7 +1296,7 @@ export class StudioSession implements StudioApi {
         }
         const obj = findObject(state, objectId);
         if (!obj) return null;
-        const record = await this.headlessStructureFor(state, obj);
+        const record = await this.headlessRecordFor(state, obj);
         return record ? new Map(record.valenceHints) : null;
       },
       getCameraSnapshot: () => {
@@ -1356,13 +1381,18 @@ export class StudioSession implements StudioApi {
         this.loadedViewerIds.add(params.objectId);
         this.viewerSignatures.set(params.objectId, this.viewerSignature(created.object));
         this.headlessStructures.delete(params.objectId);
+        headlessComputeClient.invalidate(params.objectId);
       }
       return created;
     }
     if (!canUseViewer) {
-      const core = await import('../engine/molstarCore');
-      const headless = await core.loadHeadlessStructure(params.objectId, 'mmcif', params.sourceText);
-      const hasLigand = headless.table.atoms.some((atom) => atom.isOrganic);
+      const signature = `${params.sourceHash ?? ''}:${params.revision ?? 0}`;
+      const headless = await headlessComputeClient.load(params.objectId, 'mmcif', params.sourceText, signature, {
+        includeTable: true,
+      });
+      const table = headless.table;
+      if (!table) throw new Error('Headless load did not return an atom table.');
+      const hasLigand = table.atoms.some((atom) => atom.isOrganic);
       const hasPlddt =
         /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000)) ||
         /_ma_qa_metric_local\./.test(params.sourceText);
@@ -1377,7 +1407,7 @@ export class StudioSession implements StudioApi {
         sourceHash: params.sourceHash,
         revision: params.revision,
         info: {
-          table: headless.table,
+          table,
           warnings,
           hasLigand,
           hasPlddt,
@@ -1385,8 +1415,14 @@ export class StudioSession implements StudioApi {
       });
       if (!probe) {
         this.headlessStructures.set(params.objectId, {
-          signature: `${params.sourceHash ?? ''}:${params.revision ?? 0}`,
-          promise: Promise.resolve(headless),
+          signature,
+          inline: !!headless.inlineRecord,
+          promise: Promise.resolve({
+            objectId: headless.objectId,
+            valenceHints: headless.valenceHints,
+            table,
+            ...(headless.inlineRecord ? { inlineRecord: headless.inlineRecord } : {}),
+          }),
         });
       }
       return created;
@@ -1427,6 +1463,7 @@ export class StudioSession implements StudioApi {
       this.loadedViewerIds.add(params.objectId);
       this.viewerSignatures.set(params.objectId, this.viewerSignature(created.object));
       this.headlessStructures.delete(params.objectId);
+      headlessComputeClient.invalidate(params.objectId);
     }
     return created;
   }
@@ -1683,33 +1720,52 @@ export class StudioSession implements StudioApi {
   }
 
   /**
-   * Cached headless Mol* `Structure` for `obj`, keyed by `viewerSignature(obj)`
-   * (revision + sourceHash + structureSignature + superpose transform) so edits,
-   * transforms, and undo/redo never read a stale parsed structure.
+   * Cached headless compute result for `obj` (valence hints always; inline Mol*
+   * `HeadlessLoadedStructure` only when the worker is unavailable), keyed by
+   * `viewerSignature(obj)` so edits/transforms/undo never read stale data.
    */
-  private async headlessStructureFor(
+  private async headlessRecordFor(
     state: DomainState,
     obj: DomainObject,
-  ): Promise<HeadlessLoadedStructure | null> {
+    forceInline = false,
+  ): Promise<SessionHeadlessValue | null> {
     if (obj.format === 'unknown') return null;
     const liveIds = new Set(state.objects.map((o) => o.id));
     for (const id of Array.from(this.headlessStructures.keys())) {
-      if (!liveIds.has(id)) this.headlessStructures.delete(id);
+      if (!liveIds.has(id)) {
+        this.headlessStructures.delete(id);
+        headlessComputeClient.invalidate(id);
+      }
     }
     const source = this.viewerSourceFor(obj);
     const cached = this.headlessStructures.get(obj.id);
-    if (cached && cached.signature === source.signature) {
+    if (cached && cached.signature === source.signature && (!forceInline || cached.inline)) {
       return cached.promise;
     }
-    const promise = this.loadMolstarCore()
-      .then((core) => core.loadHeadlessStructure(obj.id, source.format, source.sourceText))
-      .catch((err) => {
-        if (this.headlessStructures.get(obj.id)?.promise === promise) {
-          this.headlessStructures.delete(obj.id);
-        }
-        throw err;
-      });
-    this.headlessStructures.set(obj.id, { signature: source.signature, promise });
+    const promise = (forceInline
+      ? this.loadMolstarCore().then(async (core): Promise<SessionHeadlessValue> => {
+          const rec = await core.loadHeadlessStructure(obj.id, source.format, source.sourceText);
+          return { objectId: rec.objectId, valenceHints: rec.valenceHints, table: rec.table, inlineRecord: rec };
+        })
+      : headlessComputeClient
+          .load(obj.id, source.format, source.sourceText, source.signature, { includeTable: false })
+          .then((result): SessionHeadlessValue => ({
+            objectId: result.objectId,
+            valenceHints: result.valenceHints,
+            ...(result.table ? { table: result.table } : {}),
+            ...(result.inlineRecord ? { inlineRecord: result.inlineRecord } : {}),
+          }))
+    ).catch((err) => {
+      if (this.headlessStructures.get(obj.id)?.promise === promise) {
+        this.headlessStructures.delete(obj.id);
+      }
+      throw err;
+    });
+    this.headlessStructures.set(obj.id, {
+      signature: source.signature,
+      inline: forceInline || (!headlessComputeClient.canUseWorker()),
+      promise,
+    });
     return promise;
   }
 
@@ -3155,6 +3211,7 @@ export class StudioSession implements StudioApi {
     this.loadedViewerIds.delete(objectId);
     this.viewerSignatures.delete(objectId);
     this.headlessStructures.delete(objectId);
+    headlessComputeClient.invalidate(objectId);
     this.runDomainMutation((work) => {
       const idx = work.objects.findIndex((o) => o.id === objectId);
       if (idx < 0) return false;

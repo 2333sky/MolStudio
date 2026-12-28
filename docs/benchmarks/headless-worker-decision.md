@@ -58,9 +58,9 @@ Because `computeInteractions` needs the live Mol* `Structure` on whichever threa
   - Patching `ss` into `table.atoms` does not cleanly restore `SecondaryStructureProvider` internal property maps on main-thread `structure`, risking subtle divergence for any future consumer.
 
 ### Route B — Whole headless pipeline + NCI in a persistent Worker; worker holds `Structure` cache (chosen)
-- **Load request** `{ id, kind: 'load', objectId, format, sourceText, signature, includeTable }`: worker runs the exact existing `core.loadHeadlessStructure` chain in the worker global scope, stores `HeadlessLoadedStructure` in a **worker-side LRU cache** keyed by `${objectId}\0${signature}`, and returns only cloneable data: `{ objectId, table (optional), valenceHints: Map<string, AtomValenceHint> }`. Mol* `Structure`/`Unit` never cross `postMessage`.
-- **NCI request** `{ id, kind: 'interactions', objects: [{ objectId, format, sourceText, signature }], ligand: [objectId, string[]][], cutoff }`: worker loads-or-reuses cached `HeadlessLoadedStructure` per object and calls the exact existing `core.computeHeadlessInteractions` batch function, returning `ViewerNativeInteraction[]` (plain JSON objects). Calling the identical batch function guarantees identical dedupe and global sort order vs the sync path.
-- **Cache control**: worker cache keyed by `(objectId, signature)` with bounded size (LRU eviction) plus `invalidate` messages when session invalidates an object id. Signature includes revision/sourceHash/structureSignature/superpose transform (`viewerSignature`), so edits/transforms/undo never read stale worker data.
+- **Load request** `{ type: 'headless-load', id, source: { objectId, format, sourceText, signature }, includeTable }`: worker runs the exact existing `core.loadHeadlessStructure` chain in the worker global scope, stores `HeadlessLoadedStructure` in a **worker-side bounded LRU cache** (default 6 entries, keyed by `objectId` with `signature` match check), and returns only cloneable data: `{ objectId, table (when includeTable), valenceHints: Map<string, AtomValenceHint> }`. Mol* `Structure`/`Unit` never cross `postMessage`.
+- **NCI request** `{ type: 'headless-interactions', id, sources: [{ objectId, format, sourceText, signature }], ligand: [[objectId, string[]]], cutoff }`: worker loads-or-reuses cached `HeadlessLoadedStructure` per object and calls the exact existing `core.computeHeadlessInteractions` batch function, returning `ViewerNativeInteraction[]` (plain objects). Calling the identical batch function guarantees identical dedupe and global sort order vs the sync path.
+- **Cache control**: worker cache keyed by `(objectId, signature)` with bounded size (LRU eviction, max 6) plus `headless-invalidate` messages (`{ type: 'headless-invalidate', id, objectId? }`) sent by session whenever an object is removed, reloaded, superseded, or pruned. Signature is session `viewerSignature` (revision + sourceHash + structureSignature + superpose transform), so edits/transforms/undo never read stale worker data.
 - **Main-thread residual cost**: structured-clone serialization of returned `AtomTable` only for the non-viewer `parseStructureFor` table load (`includeTable: true`); `computeInteractions`/`computeValenceHints` never transfer `AtomTable`. NCI results are small (`26`–`38` contacts in benchmark tiers, even complex ligands typically tens/hundreds of rows).
 - **Downside accepted**: worker retains its own Mol* `Structure` copies (memory in worker heap instead of main thread; bounded LRU size). Worker cannot be shared with `MolstarAdapter`'s viewer structure — which was already separate, so nothing is lost.
 
@@ -68,13 +68,39 @@ Because `computeInteractions` needs the live Mol* `Structure` on whichever threa
 
 Following Vite's `new Worker(new URL('./headlessCompute.worker.ts', import.meta.url), { type: 'module' })` pattern (as in `src/tmol/analysisClient.ts`):
 
-- **Request-id pairing**: monotonically increasing numeric `id`; replies `{ id, ok: true, result }` or `{ id, ok: false, error: { message, name, stack } }` matched against a `pending` map; unknown/duplicate/stale ids ignored.
-- **Stale result guard**: per-object epoch/signature checks in session headless cache — a late reply for an invalidated/superseded signature never overwrites a newer cache entry; cached promises are removed on rejection only if they are still the active cache entry.
-- **Cancellation**: `AbortSignal` support removes the pending entry immediately and sends `{ id, kind: 'cancel' }` so the worker skips posting results for cancelled ids (and prunes cancelled-id set size); replies for cancelled requests are ignored on the main thread.
-- **Error serialization & propagation**: worker wraps thrown `Error` as `{ message, name, stack }`; client rehydrates `Error` with original message and rejects **compute errors** (e.g. invalid mmCIF) directly — deterministic input errors must not be silently retried on main thread.
-- **Graceful fallback for infrastructure failures**: `Worker` undefined (Node unit tests), constructor throw, `postMessage` throw, worker `onerror`/`messageerror` crash, or response timeout → client terminates and disables that worker, and executes the same computation inline on main thread (`loadHeadlessStructure` / `computeHeadlessInteractions`), preserving behavior. Unit tests cover both policies explicitly.
-- **Public sync API untouched**: `loadHeadlessStructure`, `computeHeadlessInteractions`, and `computeStructureValenceHints` in `src/engine/molstarCore.ts` keep their exact signatures and synchronous-on-main-thread behavior for all direct callers and unit tests.
+- **Request-id pairing**: monotonically increasing numeric `id`; replies `{ type: 'headless-response', id, ok: true, kind, result }` or `{ type: 'headless-response', id, ok: false, error: { message, name, stack } }` matched against a `pending` map; unknown/duplicate/stale/malformed-type ids ignored (mismatched `kind` on a live id is treated as an infrastructure failure).
+- **Stale result guard**: per-object signature checks in session headless cache — a late reply for an invalidated/superseded signature never overwrites a newer cache entry; cached promises are removed on rejection only if they are still the active cache entry. Non-viewer cache entries store whether they came from worker or inline so an inline NCI fallback never mistakes a worker-only cache entry for a live `Structure`.
+- **Cancellation**: `AbortSignal` support removes the pending entry immediately and sends `{ type: 'headless-cancel', id, targetId }` so the worker skips posting results for cancelled ids (bounded cancelled-id set of 256 ids, ids never reused); replies for cancelled requests are ignored on the main thread.
+- **Error serialization & propagation**: worker wraps thrown `Error` as `{ message, name, stack }`; client rehydrates `Error` with original `name`/`message`/`stack` and rejects **compute errors** (`ok: false`) directly — deterministic input errors are not silently retried on main thread and do not disable the worker.
+- **Graceful fallback for infrastructure failures**: `Worker` undefined (Node unit tests), constructor throw, `postMessage` throw, worker `onerror`/`onmessageerror` crash, malformed/mismatched reply, or response timeout (120 s) → client terminates and disables that worker, and executes every currently pending request inline on main thread (`loadHeadlessStructure` / `computeHeadlessInteractions`), preserving behavior. Unit tests cover both policies explicitly.
+- **Public sync API untouched**: `loadHeadlessStructure`, `computeHeadlessInteractions`, and `computeStructureValenceHints` in `src/engine/molstarCore.ts` keep their exact signatures and synchronous-on-main-thread behavior for all direct callers and unit tests (`src/engine/molstarCore.ts` and `src/engine/molstarAdapter.ts` are unmodified in this branch).
 
-## 6. Equivalence & production verification (filled in D4b commit)
+## 6. Equivalence & production verification (post-worker, 2026-12-29)
 
-See post-implementation verification results appended below after Worker implementation lands in this branch.
+Raw JSON: [`headless-worker-preview-2026-12-29.json`](./headless-worker-preview-2026-12-29.json).
+
+### Production build & `vite preview` (Chromium 151.0.7922.34, port 15427, no HMR)
+
+- `npm run build` (`tsc --noEmit && vite build`) emitted self-contained module worker chunk `dist/assets/headlessCompute.worker-BddETZ_g.js` (1,011,380 bytes ≈ 1,011.38 kB) **without any `vite.config.ts` change**; served HTTP `200` by `vite preview` and observed executing in Playwright `page.on('worker')`.
+- Real-worker deep equality vs sync (`1hsg.pdb` with deposited `HELIX`/`SHEET` records stripped so Kabsch–Sander DSSP runs):
+  - `ss` arrays identical across all 1,686 atoms (computed helix `'H'` = 70, sheet `'S'` = 759 — proving real DSSP, not deposited-record reuse).
+  - Full `AtomTable` deep-equal (`atoms`, `bonds`, `chains`, `residueCount`), all 1,686 `valenceHints` entries (`implicitH`, `charge`, `idealGeometry`) deep-equal, and NCI at cutoff 5 deep-equal (30 contacts).
+  - `inlineRecord` undefined on worker responses (proving the worker answered, not inline fallback); `pendingCount()` 0 and worker still healthy after completion.
+- Dev-server Playwright spec `tests/e2e/headless-worker.spec.ts` additionally verifies `StudioSession` headless scheduling end-to-end: `interactions resn MK1, 5` rows and `h_add` atom coordinates from a worker-backed session deep-equal a forced-inline session (`2 passed`).
+
+### Main-thread blocking before vs after (production build, 1 warm-up + 6 measured cold-cache runs, cutoff 5)
+
+Worker blocking runs call `client.invalidate(objectId)` before each measured run so worker `Structure` compute is cold, and use the same rAF + `PerformanceObserver('longtask')` monitor as D4a. Worker NCI runs here select all atoms with `resn === ligandResn` (318 FAD keys / 124 ATP keys, producing 201 / 95 contacts — a superset of D4a's single-ligand-instance NCI selection).
+
+| Tier | Metric | Before (main thread, D4a) | After (worker, main thread measured) |
+| --- | --- | --- | --- |
+| Medium `3HYW` (22,002 atoms) | Load+NCI wall median [p90] | 261.5 ms (continuous run) | 238.9 ms [268.1 ms] (load 132.1 ms + NCI 104.4 ms) |
+| Medium `3HYW` | Runs with any longtask / >200 ms | 6/6 / 6/6 | **0/6 / 0/6** (max longtask 0 ms; worst single run max 0 ms) |
+| Medium `3HYW` | Max rAF gap per run, median (worst) | 261.7 ms (271.3 ms) | **19.5 ms (24.6 ms)** |
+| Medium `3HYW` | Estimated dropped frames per run (D4a mean / worker median) | 14.2 | **0.0** |
+| Large `6FVV` (110,420 atoms) | Load+NCI wall median [p90] | 1,029.6 ms [1,052.9 ms] | 1,022.8 ms [1,125.4 ms] (load 662.6 ms [771.2] + NCI 353.1 ms [373.4]) |
+| Large `6FVV` | Runs with any longtask / >200 ms | 6/6 / 6/6 (max 1,053 ms) | **0/6 / 0/6** (max longtask median 0 ms, worst single run 0 ms) |
+| Large `6FVV` | Max rAF gap per run, median (worst) | 1,030.6 ms (1,053.0 ms) | **53.7 ms (57.2 ms)** |
+| Large `6FVV` | Estimated dropped frames per run (D4a mean / worker median) | 60.5 | **2.0** |
+
+Worker compute wall time is comparable to (not slower than) main-thread compute (load 662.6 ms vs 657.2 ms on `6FVV`), while the ~1.05 s single browser longtask and ~60 dropped frames per large-structure headless compute are eliminated from the main thread.
