@@ -49,7 +49,7 @@
 | `pocket` | extension | extension | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | MolStudio 配体邻域扩展（5 Å heavy-atom/byres）；`scope=reference-objects`（默认）只在参考对象内搜索，`scope=all-objects`（或裸 `all_objects`）回到全部对象并提示共享坐标系；每行记录距离两端的原子（最近参考原子 + 最近环境原子） |
 | `interactions` | extension | extension | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | MolStudio 相互作用扩展：`engine=native` 用 Mol* 原生 NCI 引擎（需视口），`engine=geometric` 用 heavy-atom 几何筛选（无氢原子时警告）；结果标注实际引擎；几何筛选每类都标为 candidate，默认不跨对象配对，`scope=all_objects` 需同时 `engine=geometric` |
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
-| `h_add` | extension | extension | `h_add [selection][, protonation=<rules>]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 金属配位启发式 + 可选质子化态覆盖 + 价键规则）；启发式而非 pKa 求解器，非 PyMOL 同一质子化引擎 |
+| `h_add` | extension | extension | `h_add [selection][, protonation=<rules>][, n_terminus=<policy>]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 金属配位启发式 + 可选质子化态覆盖 + `n_terminus=<auto/force-terminal/non-terminal>` N 端策略与 `auto` 歧义告警 + 价键规则）；启发式而非 pKa 求解器，非 PyMOL 同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
 | `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / gradients / repack / minimize / relax / mutate / batch / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color / jobs / compare，连接 MolStudio 原生 `services/tmol` 服务，协议 `molstudio.compute/1`）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
 | `set` | p1 | approximate | `set <setting>, <value>[, <selection>]` | 全局白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；原子级 `<rep>_color`（`cartoon_color` / `stick_color` / `sphere_color` / `surface_color` / `line_color` / `ribbon_color` / `label_color` / `dot_color` / `mesh_color`）可带选区，`-1` 表示跟随原子颜色 |
@@ -63,10 +63,17 @@
 | `save` | p1 | approximate | `save <filename.pdb\|filename.cif>[, <selection>]` | 浏览器下载所选原子的当前坐标系 PDB（含 CONECT）或 mmCIF（`.cif`/`.mmcif`）文件（含叠合变换与加氢）；PDB 超出 99999 原子序号或 resSeq `[-999, 9999]` 范围时拒绝并提示改用 `.cif` |
 | `align` | p1 | approximate | `align <mobile>, <target>[, cycles=5][, cutoff=2.0][, fit=backbone 或 ca]` | BLOSUM62 序列比对 + 迭代 Horn-Kabsch 去离群值刚体叠合 |
 | `remove` | p1 | approximate | `remove <selection>` | 从所属对象中删除选中原子（如 `remove solvent`、`remove hetatm`） |
-| `create` | p1 | approximate | `create <name>, <selection>` | 将选中原子复制为新的结构对象 |
-| `extract` | p1 | approximate | `extract <name>, <selection>` | 将选中原子提取为新对象并从源对象中移除 |
+| `create` | p1 | approximate | `create <name>, <selection>` | 将选中原子复制为新的结构对象（复制语义：源对象及其内部共价键保持不变，默认不自动建立“副本 ↔ 源对象”跨对象共价 link；需要时可用 `addInterObjectCovalentLink` 显式登记） |
+| `extract` | p1 | approximate | `extract <name>, <selection>` | 将选中原子提取为新对象并从源对象中移除；被切断的显式共价键（不含 `metal-coordination` 配位边）自动记录为运行时跨对象共价 link（`source: 'cut-bond'`，存于 `DomainState.interObjectBonds`，不写入任一对象的 `obj.bonds`） |
 | `get_area` | p1 | approximate | `get_area [selection][, solvent 或 molecular]` | Shrake–Rupley 表面积计算（Å²，默认 1.4 Å 探针 SASA，附极性/非极性分解） |
-| `clashes` | extension | extension | `clashes [selection][, cutoff=2.2]` | 非键重原子空间冲突检测（排除 1–2 / 1–3 键连对与冲突 altloc） |
+| `clashes` | extension | extension | `clashes [selection][, cutoff=2.2]` | 非键重原子空间冲突检测（排除共价 1–2 / 1–3 对与冲突 altloc；1–2/1–3 按统一共价拓扑图计算：各对象共价 `obj.bonds` + 已记录跨对象共价 link，含跨对象混合路径；绝不按距离猜跨对象共价 link） |
+
+跨对象共价 link 说明（#32）：
+
+- 数据模型：`DomainState.interObjectBonds`（`InterObjectCovalentLink[]`，端点顺序规范化、去重、幂等添加）；仅跨对象边，同对象共价键仍存于各对象 `obj.bonds`。`metal-coordination` 金属配位键既不会由 `extract` 生成共价 link，也不进入 clash 的共价 1–2/1–3 邻接图。
+- 显式入口：`addInterObjectCovalentLink(state, link)`（`source: 'explicit'` 或 `'metadata'`）以及 `session.addInterObjectCovalentLink(a, b, options?)` 方法；支持分别独立加载的蛋白与共价抑制剂对象之间显式登记。未新增 CLI 命令名。
+- 排除与限制：1–2 = 共价拓扑距离 1 条键，1–3 = 共价拓扑距离 2 条键（跨对象 link 与对象内共价键可混合成 2 跳路径）；1–4（3 跳）及普通非键跨对象接触仍照常报告。若场景有多个对象但没有有效跨对象 link，subtitle 注明已应用的 link 数（0）并在结果 warnings 中明确提示“独立加载对象之间的共价键不会仅凭距离推断”。跨对象 altloc/同名残基排除保持原有行为（仅同对象内排除）。
+- 生命周期：`cloneDomain` 深拷贝（undo/redo 与命令事务自动保留）；`removeObject` 及 `remove`/部分移除后会 prune 失效 link；与 `obj.bonds` 一致属于运行时拓扑，**不写入 v1 project 文件**（重开 project 时从各对象 `sourceText` 重解析 `obj.bonds`，`extract`/显式建立的跨对象 link 不持久化）。Scene 快照只保存相机/样式，不影响该拓扑。
 
 ## 选择表达式矩阵
 
@@ -166,7 +173,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `pocket` | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 重原子邻域几何；默认参考对象内，`all_objects` 回到全部对象；每行记录距离两端原子；详见 `docs/verification.md` |
 | `interactions` | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 两种引擎（`native` / `geometric`）分别标注；几何筛选每类标为 candidate、无氢时警告、默认不跨对象；原生记录请求 cutoff 与各 provider 阈值，空数组是零命中结果 |
 | `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white` |
-| `h_add` | `h_add [selection][, protonation=<rules>]` | extension | 单元测试（模板计数/几何/命名、金属配位 HIS/CYS、HID/HIE/HIP 与 ASP/GLU/CYS/LYS 覆盖、形式电荷写回、report、PDB/mmCIF 源追加、undo、noop、选区过滤） | 默认 20 种标准氨基酸 pH 7 启发式模板 + 金属配位感知（His 避开配位 N 选 HID/HIE，Cys 配位默认 thiolate 0 H）+ 水 2 H + 配体价键规则；`protonation=<selector>:<state>[;...]` 覆盖可滴定残基并重建这些残基的 H 与形式电荷；结果带 `protonationReport`；无覆盖的默认追加路径已饱和时 noop |
+| `h_add` | `h_add [selection][, protonation=<rules>][, n_terminus=<policy>]` | extension | 单元测试（模板计数/几何/命名、金属配位 HIS/CYS、HID/HIE/HIP 与 ASP/GLU/CYS/LYS 覆盖、N 端 auto/force-terminal/non-terminal 策略与截断片段 fixture、形式电荷写回、report、PDB/mmCIF 源追加、undo、noop、选区过滤） | 默认 20 种标准氨基酸 pH 7 启发式模板 + 金属配位感知（His 避开配位 N 选 HID/HIE，Cys 配位默认 thiolate 0 H）+ 水 2 H + 配体价键规则；`protonation=<selector>:<state>[;...]` 覆盖可滴定残基并重建这些残基的 H 与形式电荷；`n_terminus`（`<policy>` 为 `auto` / `force-terminal` / `non-terminal`）配置 N 端归属，`auto` 在非 1 编号首残基边界发歧义 warning，`nTerminusReport` 记录逐 N 决策；结果带 `protonationReport`；无覆盖的默认追加路径已饱和时 noop（warning 与 `nTerminusReport` 仍返回） |
 | `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |
 | `set` | `set orthoscopic, on 或 off` | approximate | 单元测试 | 映射到 Mol* 透视/正交相机模式；不是 PyMOL `orthoscopic` 数值等价 |
 | `set` | `set bg_rgb, [r, g, b]` | approximate | 单元测试 | 每分量 0..1，转 hex 写入浅色主题背景；不改变主题明暗 |
@@ -202,7 +209,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
   - HIS 仅 NE2 配位金属 → `HID`（ND1 加 `HD1`、NE2 为 0 H）；仅 ND1 配位 → `HIE`（NE2 加 `HE2`、ND1 为 0 H）；ND1 与 NE2 同时配位 → 保守双 0 H，标记 `ambiguous: true` 与 `unsupportedReason` 并发出 warning。
   - CYS 的 SG 配位金属 → 默认按 `thiolate`（0 H）处理并给出 thiolate 假设 warning；期望 SG 形式电荷 -1 记录在 `protonationReport`，同时明确提示中性 Cys–SH 金属配体也存在，可用 `thiol` 覆盖。
   - 非配位 His/Cys 保持默认模板（HIE / thiol），金属本身不加 H，水分子保持 104.5° / 0.97 Å 并避开附近金属。
-- **命令语法**：`h_add [selection][, protonation=<rules>]`（另支持可选 `coordination=off`）。
+- **命令语法**：`h_add [selection][, protonation=<rules>][, n_terminus=<policy>]`（另支持可选 `coordination=off`；`n_terminus` 与 `protonation` 可按任意顺序组合，也支持省略 selection 直接写 `h_add n_terminus=non-terminal`）。
   - `<rules>` 为分号分隔的 `<selector>:<state>`（例：`h_add chain A, protonation=chain A and resi 94:HID; resi 96:HIE`）。`<selector>` 支持选择表达式、`chain|resi` 键或纯残基号；简写 `protonation=HIE` 作用于选区内所有匹配残基。
   - 支持残基与状态名（`stateId` 与别名）：
     - HIS：`HID` / `HIE` / `HIP`（净电荷分别为 0 / 0 / +1；HIP 的 +1 按 CCD 约定记在 NE2）。
@@ -215,7 +222,13 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
   - 每次 `h_add` 的 outcome（`CommandOutcomeView.protonationReport`）携带 JSON 可序列化的 `ProtonationDecision[]`；无覆盖的默认运行只在报告中记录形式电荷期望，不改动源文件电荷列，保证二次默认 `h_add` 幂等。
   - 带用户覆盖（`user-override`）的残基会把 `perAtomFormalCharges`（包括用于清除旧电荷的 `0`）写回源文本：mmCIF 写 `_atom_site.pdbx_formal_charge`（整数 token `'1'`/`'-1'`/`'0'`，缺列时自动插入 tag 和 `'?'` 默认值，Mol* 可正确读回），PDB 按规范写第 78–80 列（`[78:80]`，`1+`/`1-`/` 0`；注意 Mol* 的 PDB 解析器忽略该列，故 PDB 断言应检查源文本列，mmCIF 可检查解析后的属性）。这些变更正常进入 undo/redo 与 `markChanged`。
 - **外部 pKa / 质子化工具扩展点**（不内置外部二进制依赖）：实现 `ExternalProtonationProvider`（`name` + `assign(input)`，支持异步），先 `await suggestProtonationWithProvider(provider, atoms)` 得到 `ExternalProtonationSuggestion[]` 再传给 `ProtonationOptions.externalSuggestions`（或同步 `externalProvider`）。不支持的外部状态会回退默认模板并在 `unsupportedReason` / `warnings` 中记录。
-- **后续 #36（N 端质子化策略）扩展接缝**：通过 `ProtonationOptions`（`ComputeHydrogensOptions.protonation`）传入策略选项、`warnings` 收集告警、`ProtonationDecision.metadata`（仅 string/number/boolean）记录策略元数据；本次未实现 N 端策略本身。
+- **N 端质子化策略（#36，`ComputeHydrogensOptions.nTerminus`）**：
+  - `nTerminus?: 'auto' | 'force-terminal' | 'non-terminal'`（默认 `'auto'`；非法值抛 `Error`），配套 `nTerminusReport?: NTerminusDecision[]` 收集器、可选 `nTerminusWarnings` 收集器与只读检查函数 `inspectNTerminalAssignments`（纯 `computeHydrogens` 仅在显式传入 `nTerminus` 时把 N 端 warning 写入 `options.warnings`，以免污染旧有仅收集质子化 warning 的调用方；`h_add` 始终显式传入并汇入 outcome warnings/consoleLog）；CLI `n_terminus=<policy>` 同步把 `NTerminusDecision[]` 放进 `outcome.nTerminusReport`（同时写入 `warnings` → `consoleLog`），并在可滴定残基的 `ProtonationDecision.metadata` 记录 `nTerminusPolicy` / `nTerminusTerminal` / `nTerminusAmbiguous`。
+  - 三种策略语义：
+    - `auto`：严格保持旧 `isTrueNTerminus` H 数量与命名（完整链真 N 端、缺失 loop 内部断链、链 B resSeq=5 的 `b5` 均不变）。歧义判定：`terminal === true` 且序列起始位置非 1（优先用 mmCIF `_atom_site.label_seq_id` 即 `AtomRecord.labelSeqId === 1`；PDB 无 `labelSeqId` 时回退 `resSeq === 1`）时 `ambiguous = true` 并发一条 warning（按 `residueKey` 去重）。因此：resSeq=1 起始或 mmCIF `label_seq_id=1`（即便 `auth_seq_id=101`）的真 N 端不告警；截断片段首残基 resSeq/label_seq_id=20、或链 B 首残基 resSeq=5 告警但 H 仍为末端胺；有前驱残基的缺失 loop 断链内部 N（`a10` VAL 等）保持酰胺 `H` 且不告警。
+    - `force-terminal`：仅对局部无跨残基共价重原子邻居且无几何肽 C 邻居（0.4–1.95 Å）的 N（`localBoundaryCandidate`）强制末端胺；若链内存在更早残基（缺失 loop 断链），发覆盖保护 warning。已连肽键的内部酰胺 N 不强制。
+    - `non-terminal`：全部 backbone N 强制非末端（普通氨基酸取 `AA_TEMPLATE` 默认 `N: 1` 得 `'H'`，PRO 为 `N: 0` 得 0 个 H，不硬写 target=1）；report/warning 在 `k === 0` 早退之前发射，二次 `h_add` noop 仍带 warning 与 report。
+  - `labelSeqId` 元数据贯通：仅在 `format === 'mmcif' && entityType === 'polymer'` 时由 `extractStructureData` 读取 `label_seq_id`（≥1 整数）并经 `finalizeAtoms` 写入 `AtomRecord.labelSeqId`；PDB 一律不填（Mol* 会把 PDB `label_seq_id` 线性化重置为 1，不可作为序列上下文）。
 
 ## P2 明确不做：`super` / `cealign`
 
