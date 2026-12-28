@@ -58,19 +58,20 @@ NODE_PROBE_INDICES: list[list[int]] = [
     [0, 1, 0],
     [0, 0, 1],
     [10, 20, 30],
-    [32, 32, 32],
-    [17, 41, 23],
-    [64, 64, 64],
+    [24, 24, 24],
+    [17, 31, 23],
+    [48, 48, 48],
 ]
 
 
 def reference_models() -> tuple[PrepParamsModel, SolverParamsModel]:
+    # 49^3 = 117,649 voxels keeps the real uncompressed OpenDX fixture < 2 MB.
     prep = PrepParamsModel(
         forcefield="AMBER", ph=7.0, drop_water=True, titration_state_method="propka"
     )
     solver = SolverParamsModel(
         method="mg-auto",
-        dime=(65, 65, 65),
+        dime=(49, 49, 49),
         pdie=2.0,
         sdie=78.54,
         ionic_strength=0.15,

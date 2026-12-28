@@ -124,7 +124,7 @@ Parameter → solver mapping (all exposed parameters are genuinely passed throug
 - `solver.method` (`mg-auto` | `mg-manual`) → APBS `.in` `elec` block keyword; `mg-manual` uses `glen`/`dime`.
 - `solver.dime` (`[nx, ny, nz]`, each `9..513`, `nx*ny*nz <= min(ES_MAX_GRID_VOXELS, 64_000_000)`) → `dime nx ny nz`.
 - `solver.pdie` (>0) → `pdie <value>`; `solver.sdie` (>0) → `sdie <value>`; `solver.temperature` (>0) → `temp <value>`.
-- `solver.ionicStrength` (`0..10` M) → `ion charge 1 conc <I> radius 1.0` (0 writes `0.0`).
+- `solver.ionicStrength` (`0..10` M) → symmetric monovalent salt pair `ion charge -1.0 conc <I> radius 1.815` (Cl−) and `ion charge 1.0 conc <I> radius 1.875` (Na+); omitted when `0`.
 - `solver.bcfl` (`sdh` | `mdh` | `dir` | `zer`) → `bcfl <value>`; `solver.srad` (>0) → `srad <value>`.
 - `solver.fglen`/`solver.cglen` (Angstrom, positive) → `fglen`/`cglen` (for `mg-auto`); auto defaults when null:
   `fglen_i = max(span_i + 36, 40)`, `cglen_i = max(fglen_i, span_i + 70)`.
@@ -238,8 +238,9 @@ and renders integer-valued numbers without `.0` (`2.0` → `"2"`, `0.15` → `"0
 - Real reference generation (requires `apbs=3.5.0` and `pdb2pqr=3.8.0` on `PATH`):
   `python services/electrostatics/generate_reference.py --out-dir /tmp/es-ref-out`
   Outputs `reference_apbs.json`, `pot.dx` and `pot.dx.gz` from real `1CRN` PDB2PQR + APBS runs
-  (fixed `AMBER`, `pH 7.0`, `mg-auto`, `dime 65 65 65`, `pdie 2.0`, `sdie 78.54`, `ionicStrength 0.15 M`,
-  `temperature 298.15`, `fglen 60 60 60`, `cglen 90 90 90`, `bcfl sdh`, `srad 1.4`). Exits non-zero if solvers are unavailable.
+  (fixed `AMBER`, `pH 7.0`, `mg-auto`, `dime 49 49 49` — ~1.6 MB uncompressed OpenDX, `pdie 2.0`, `sdie 78.54`,
+  `ionicStrength 0.15 M`, `temperature 298.15`, `fglen 60 60 60`, `cglen 90 90 90`, `bcfl sdh`, `srad 1.4`).
+  Exits non-zero if solvers are unavailable.
 - Real reference comparison in CI (`ES_REQUIRE_SOLVER=1` turns any missing solver or missing fixture into failure):
   `cd services/electrostatics && ES_REQUIRE_SOLVER=1 python -m unittest -v test_reference`
 - CI workflow `.github/workflows/electrostatics.yml` uses pinned `mamba-org/setup-micromamba` and all
