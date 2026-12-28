@@ -307,19 +307,101 @@ export function scanPoints(
   return points;
 }
 
+/** Single atomic DOM read of the snap label; '' when the label is not mounted. */
+function readSnapLabel(page: Page): Promise<string> {
+  return page
+    .getByTestId('snap-label')
+    .evaluateAll((els) => (els.length ? (els[0]?.textContent ?? '').trim() : ''));
+}
+
+/** Two animation frames so pointermove -> store publish -> React commit lands. */
+function waitForHoverFrames(page: Page): Promise<unknown> {
+  return page.evaluate(
+    () =>
+      Promise.race([
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+        // Guard against rAF throttling if the browser tab is backgrounded.
+        new Promise<void>((resolve) => setTimeout(resolve, 100)),
+      ]),
+  );
+}
+
+/**
+ * Scan candidate points with a real mouse move until the snap label satisfies
+ * `accept`. Caller-provided `points` run first (so high-priority targeted
+ * candidates can be prepended); if none match, a finer step-8 / padding-8 pass
+ * covers viewport edges that coarse padded grids exclude.
+ *
+ * The pointer is never moved away after a match is found: callers rely on the
+ * mouse remaining parked on the returned `{ x, y }`.
+ */
 export async function findSnap(
   page: Page,
   accept: (label: string) => boolean,
   points: Array<{ x: number; y: number }>,
 ): Promise<{ x: number; y: number; label: string } | null> {
+  const keyOf = (p: { x: number; y: number }) => `${Math.round(p.x)},${Math.round(p.y)}`;
+  const seen = new Set<string>();
+  const primary: Array<{ x: number; y: number }> = [];
   for (const point of points) {
-    await page.mouse.move(point.x, point.y);
-    await page.waitForTimeout(24);
-    const snap = page.getByTestId('snap-label');
-    if ((await snap.count()) === 0) continue;
-    const label = (await snap.innerText()).trim();
-    if (label && accept(label)) return { ...point, label };
+    const key = keyOf(point);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    primary.push(point);
   }
+
+  let fine: Array<{ x: number; y: number }> = [];
+  const box = await viewportBox(page).catch(() => null);
+  if (box) {
+    const grid = scanPoints(box, 8, 8).filter((point) => {
+      const key = keyOf(point);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    // Skip points covered by UI chrome and bound the fine fallback size so
+    // negative searches (expecting no snap) stay fast.
+    const onCanvas = await page
+      .evaluate((candidates) => {
+        const flags = candidates.map((p) => {
+          const el = document.elementFromPoint(p.x, p.y);
+          return el?.tagName === 'CANVAS';
+        });
+        return flags;
+      }, grid)
+      .catch(() => grid.map(() => true));
+    fine = grid.filter((_, i) => onCanvas[i]).slice(0, 500);
+  }
+
+  let attempts = 0;
+  let lastLabel = '';
+  let previousLabel = '';
+  for (const stage of [primary, fine]) {
+    for (const point of stage) {
+      attempts += 1;
+      await page.mouse.move(point.x, point.y);
+      await waitForHoverFrames(page);
+      let label = await readSnapLabel(page);
+      if (!label && previousLabel) {
+        // Give a transitioning label a brief bounded window to settle on the
+        // new hover target instead of racing an uncommitted DOM state.
+        await expect
+          .poll(() => readSnapLabel(page), { timeout: 120, intervals: [20, 40, 60] })
+          .toBeTruthy()
+          .catch(() => {});
+        label = await readSnapLabel(page);
+      }
+      lastLabel = label;
+      previousLabel = label;
+      if (label && accept(label)) {
+        console.log(`[findSnap] matched '${label}' after ${attempts} point(s) at (${point.x}, ${point.y})`);
+        return { ...point, label };
+      }
+    }
+  }
+  console.warn(`[findSnap] no match after ${attempts} point(s); last label: ${JSON.stringify(lastLabel)}`);
   return null;
 }
 
