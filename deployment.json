@@ -6,5 +6,13 @@
     "run_id": 52371750962,
     "sha": "b417ad12435ce1d1fc1ac45024dd224c17981684",
     "status": "current"
+  },
+  "pr43": {
+    "head": null,
+    "requested_head": "114d55418ab78e23217f26484df938409a413791",
+    "requested_sha": "ee4eb6e52dd2c916088aefb618dbc705d78ccca4",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
   }
 }
