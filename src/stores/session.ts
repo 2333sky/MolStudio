@@ -151,6 +151,18 @@ import {
   type ProjectFile,
 } from '../persistence/project';
 import { deriveOutliner, deriveProjection, deriveView } from './derive';
+import {
+  backgroundToHex,
+  isLegacyLightingPresetId,
+  legacyLightingToGraphicsSettings,
+  mergeGraphicsSettingsPatch,
+  syncGraphicsWithViewSettings,
+  type GraphicsSettingsPatch,
+} from '../domain/graphicsSettings';
+import {
+  applyGraphicsPreset,
+  findGraphicsPreset,
+} from '../graphics/presets';
 import { DEFAULT_CLIPPING, clipCommandLine, clippingEquals, normalizeClipping } from '../domain/clipping';
 import {
   cloneCameraSnapshot,
@@ -3430,6 +3442,53 @@ export class StudioSession implements StudioApi {
     });
   }
 
+  applyGraphicsPreset(id: string): void {
+    const def = findGraphicsPreset(id);
+    if (!def) {
+      this.showToast('error', `Unknown graphics preset '${id}'.`);
+      return;
+    }
+    this.runDomainMutation((work) => {
+      const next = applyGraphicsPreset(work.graphics, def);
+      const synced = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
+      work.graphics = synced;
+      if (isLegacyLightingPresetId(def.id)) {
+        work.lighting.preset = def.id;
+      }
+      return JSON.stringify(work.graphics) !== JSON.stringify(this.domain.graphics)
+        || (isLegacyLightingPresetId(def.id) && this.domain.lighting.preset !== def.id);
+    });
+  }
+
+  updateGraphicsSettings(patch: GraphicsSettingsPatch): void {
+    this.runDomainMutation((work) => {
+      const next = mergeGraphicsSettingsPatch(work.graphics, patch);
+      if (patch.background?.color) {
+        const hex = backgroundToHex(patch.background.color);
+        work.lighting.background = hex;
+      }
+      if (patch.camera?.projection) {
+        work.cameraMode = patch.camera.projection === 'orthographic' ? 'orthographic' : 'perspective';
+      }
+      work.graphics = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
+      return JSON.stringify(work.graphics) !== JSON.stringify(this.domain.graphics)
+        || work.lighting.background !== this.domain.lighting.background
+        || work.cameraMode !== this.domain.cameraMode;
+    });
+  }
+
+  resetGraphicsSettings(): void {
+    this.runDomainMutation((work) => {
+      work.lighting = { preset: 'classic', background: 'white' };
+      work.graphics = syncGraphicsWithViewSettings(
+        legacyLightingToGraphicsSettings(work.lighting),
+        work.lighting.background,
+        work.cameraMode,
+      );
+      return true;
+    });
+  }
+
   async setBackground(color: string): Promise<void> {
     await this.runGuiCommand(`bg_color ${quoteWord(color)}`);
   }
@@ -3706,6 +3765,29 @@ export class StudioSession implements StudioApi {
   /** Camera of the main viewport, for a second viewport to line up with. */
   cameraSnapshot(): unknown {
     return this.liveCameraSnapshot();
+  }
+
+  /** Live camera state (including Mol* near/far distances) for Side View. */
+  getLiveCameraState(): Record<string, unknown> | null {
+    if (!this.viewer || !this.viewerReady) return null;
+    try {
+      const state = this.viewer.getLiveCameraState
+        ? this.viewer.getLiveCameraState()
+        : this.viewer.getCameraSnapshot();
+      return state && typeof state === 'object' ? (state as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Immediate non-animated camera update that bypasses queued framing and domain undo. */
+  setLiveCameraState(patch: Record<string, unknown>): void {
+    if (!this.viewer || !this.viewerReady || !patch) return;
+    try {
+      this.viewer.setLiveCameraState?.(patch);
+    } catch {
+      // Live camera navigation is best-effort while the viewer is unavailable.
+    }
   }
 
   async renameScene(sceneId: string, name: string): Promise<void> {

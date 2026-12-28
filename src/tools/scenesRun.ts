@@ -1,5 +1,6 @@
 import type { DomainState } from '../domain/state';
 import {
+  canonicalSceneGraphics,
   cloneCameraSnapshot,
   cloneScene,
   isCameraSnapshot,
@@ -8,6 +9,7 @@ import {
 } from '../domain/scenes';
 import { ensureRepColors, findObject, nextId, REP_KINDS } from '../domain/state';
 import type { RepKind } from '../domain/types';
+import { syncGraphicsWithViewSettings } from '../domain/graphicsSettings';
 
 /** Build a complete scene snapshot of the visual domain state plus a live camera (if available). */
 export function snapshotScene(state: DomainState, name: string, rawCamera: unknown): SceneRecord {
@@ -41,6 +43,7 @@ export function snapshotScene(state: DomainState, name: string, rawCamera: unkno
     clipping: { ...state.clipping },
     stickRadius: state.stickRadius,
     lighting: { ...state.lighting },
+    graphics: canonicalSceneGraphics(state.graphics, state.lighting, state.cameraMode),
     objects,
   };
 }
@@ -71,6 +74,11 @@ export function applySceneToState(state: DomainState, scene: SceneRecord): void 
   state.cameraMode = source.cameraMode;
   state.stickRadius = source.stickRadius;
   state.lighting = { ...source.lighting };
+  state.graphics = syncGraphicsWithViewSettings(
+    source.graphics ?? state.graphics,
+    source.lighting.background,
+    source.cameraMode,
+  );
   for (const [objectId, style] of Object.entries(source.objects)) {
     const live = findObject(state, objectId);
     if (!live) continue;

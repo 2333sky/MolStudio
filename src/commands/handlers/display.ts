@@ -22,6 +22,15 @@ import {
   type DomainState,
 } from '../../domain/state';
 import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
+import {
+  isLegacyLightingPresetId,
+  syncGraphicsWithViewSettings,
+} from '../../domain/graphicsSettings';
+import {
+  applyGraphicsPreset,
+  findGraphicsPreset,
+  isPresetModified,
+} from '../../graphics/presets';
 import type { RepKind } from '../../domain/types';
 import { hashText } from '../../domain/hash';
 import { mergePreservedBonds } from '../../domain/bondMerge';
@@ -655,6 +664,7 @@ export const bgColorHandler: CommandHandler = (ctx, args) => {
     return { status: 'noop', message: `Background is already ${value}.` };
   }
   state.lighting.background = value;
+  state.graphics = syncGraphicsWithViewSettings(state.graphics, value, state.cameraMode);
   ctx.markChanged();
   return { status: 'ok', message: `Background set to ${value}.` };
 };
@@ -666,18 +676,27 @@ export const styleHandler: CommandHandler = (ctx, args) => {
   const value = argText(args[1]);
   if (prop === 'lighting') {
     const preset = value.toLowerCase();
-    const match = LIGHTING_PRESETS.find((p) => p.id === preset);
-    if (!match) {
+    const legacyMatch = LIGHTING_PRESETS.find((p) => p.id === preset);
+    const def = findGraphicsPreset(preset);
+    if (!def) {
       throw new Error(
-        `Unknown lighting preset '${value}'. Supported presets: ${LIGHTING_PRESETS.map((p) => p.id).join(', ')}.`,
+        `Unknown lighting preset '${value}'. Supported presets: ${[...LIGHTING_PRESETS.map((p) => p.id), 'chimerax-simple', 'chimerax-single-shadow', 'chimerax-soft', 'chimerax-full', 'chimerax-flat'].join(', ')}.`,
       );
     }
-    if (state.lighting.preset === match.id) {
-      return { status: 'noop', message: `Lighting preset is already '${match.id}'.` };
+    const graphics = syncGraphicsWithViewSettings(state.graphics, state.lighting.background, state.cameraMode);
+    if (
+      (legacyMatch ? state.lighting.preset === legacyMatch.id : true) &&
+      graphics.preset?.id === def.id &&
+      !isPresetModified(graphics, def)
+    ) {
+      return { status: 'noop', message: `Lighting preset is already '${def.id}'.` };
     }
-    state.lighting.preset = match.id;
+    state.graphics = applyGraphicsPreset(graphics, def);
+    if (legacyMatch && isLegacyLightingPresetId(legacyMatch.id)) {
+      state.lighting.preset = legacyMatch.id;
+    }
     ctx.markChanged();
-    return { status: 'ok', message: `Lighting preset set to '${match.id}'.` };
+    return { status: 'ok', message: `Lighting preset set to '${def.id}'.` };
   }
   if (prop === 'background') {
     const bg = parseBackground(value, state.customColors);
@@ -685,6 +704,7 @@ export const styleHandler: CommandHandler = (ctx, args) => {
       return { status: 'noop', message: `Background is already ${bg}.` };
     }
     state.lighting.background = bg;
+    state.graphics = syncGraphicsWithViewSettings(state.graphics, bg, state.cameraMode);
     ctx.markChanged();
     return { status: 'ok', message: `Background set to ${bg}.` };
   }

@@ -15,8 +15,10 @@ import type {
   TmolBatchResult,
   TmolBatchTask,
   TmolCapabilities,
+  TmolComponentSupport,
   TmolConvergence,
   TmolConvergenceRun,
+  TmolEnergyCoverage,
   TmolGroupScore,
   TmolIdentity,
   TmolInputFormat,
@@ -292,7 +294,21 @@ function pickArray(source: Record<string, unknown>, keys: string[]): unknown[] {
 function errorMessageFrom(body: unknown, fallback: string): string {
   const record = asRecord(body);
   const message = pickString(record, ['detail', 'error', 'message', 'title']);
-  return message ?? fallback;
+  if (message) return message;
+  // FastAPI validation errors put a list of {msg, ...} objects in `detail`;
+  // surface the field messages instead of hiding them behind a generic label.
+  if (Array.isArray(record.detail)) {
+    const msgs = record.detail
+      .map((item) => (isRecord(item) ? pickString(item, ['msg', 'message']) : null))
+      .filter((msg): msg is string => Boolean(msg));
+    if (msgs.length > 0) return msgs.join('; ');
+  }
+  const detailRecord = isRecord(record.detail) ? record.detail : null;
+  if (detailRecord) {
+    const inner = pickString(detailRecord, ['message', 'error']);
+    if (inner) return inner;
+  }
+  return fallback;
 }
 
 /**
@@ -330,6 +346,8 @@ function parseResidueRef(value: unknown): TmolResidueRef | null {
   const authSeq = pickNumber(record, ['auth_seq', 'authSeq']);
   const labelChain = pickString(record, ['label_chain', 'labelChain']);
   const labelSeq = pickNumber(record, ['label_seq', 'labelSeq']);
+  const chemCompId = pickString(record, ['chem_comp_id', 'chemCompId']);
+  const componentKind = pickString(record, ['component_kind', 'componentKind']);
   return {
     chain,
     resi,
@@ -339,6 +357,8 @@ function parseResidueRef(value: unknown): TmolResidueRef | null {
     ...(authSeq !== null ? { authSeq } : {}),
     ...(labelChain !== null ? { labelChain } : {}),
     ...(labelSeq !== null ? { labelSeq } : {}),
+    ...(chemCompId !== null ? { chemCompId } : {}),
+    ...(componentKind !== null ? { componentKind } : {}),
   };
 }
 
@@ -497,6 +517,7 @@ function parseResult(value: unknown): TmolJobResult {
   const pairMatrix = parsePairMatrix(record.pair_matrix);
   const convergence = parseConvergence(record.convergence);
   const parameters = parseParameters(record.parameters);
+  const energyCoverage = parseEnergyCoverage(record.energy_coverage);
 
   return {
     ...(typeof record.operation === 'string' ? { operation: record.operation } : {}),
@@ -526,6 +547,34 @@ function parseResult(value: unknown): TmolJobResult {
     parseMs: pickNumber(record, ['parse_ms']),
     peakRssBytes: pickNumber(record, ['peak_rss_bytes']),
     peakAllocatedBytes: pickNumber(record, ['peak_allocated_bytes']),
+    ...(typeof record.score_scope === 'string' ? { scoreScope: record.score_scope } : {}),
+    ...(energyCoverage ? { energyCoverage } : {}),
+    ...(typeof record.score_caveat === 'string' ? { scoreCaveat: record.score_caveat } : {}),
+  };
+}
+
+function parseEnergyCoverage(value: unknown): TmolEnergyCoverage | undefined {
+  if (!isRecord(value)) return undefined;
+  const countsRecord = isRecord(value.instance_counts) ? value.instance_counts : undefined;
+  const instanceCounts: Record<string, number> | undefined = countsRecord
+    ? Object.fromEntries(
+        Object.entries(countsRecord).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
+      )
+    : undefined;
+  const solventIncluded = typeof value.solvent_included === 'boolean' ? value.solvent_included : undefined;
+  return {
+    ...(pickStringArray(value, ['component_kinds', 'componentKinds']).length > 0
+      ? { componentKinds: pickStringArray(value, ['component_kinds', 'componentKinds']) }
+      : {}),
+    ...(instanceCounts ? { instanceCounts } : {}),
+    ...(pickStringArray(value, ['nonzero_terms', 'nonzeroTerms']).length > 0
+      ? { nonzeroTerms: pickStringArray(value, ['nonzero_terms', 'nonzeroTerms']) }
+      : {}),
+    ...(typeof value.na_torsion === 'number' ? { naTorsion: value.na_torsion } : {}),
+    ...(typeof value.na_torsion_well === 'number' ? { naTorsionWell: value.na_torsion_well } : {}),
+    ...(typeof value.metal_coordination === 'number' ? { metalCoordination: value.metal_coordination } : {}),
+    ...(solventIncluded !== undefined ? { solventIncluded } : {}),
+    ...(typeof value.note === 'string' ? { note: value.note } : {}),
   };
 }
 
@@ -646,6 +695,7 @@ function parseWorkers(value: unknown): TmolWorkerInfo[] | undefined {
 export function parseCapabilities(body: unknown): TmolCapabilities {
   const record = asRecord(body);
   const workers = parseWorkers(record.workers);
+  const componentSupport = parseComponentSupport(record.component_support);
   return {
     ...(typeof record.protocol === 'string' ? { protocol: record.protocol } : {}),
     version: pickString(record, ['version', 'api_version', 'tmol_version']) ?? 'unknown',
@@ -658,7 +708,25 @@ export function parseCapabilities(body: unknown): TmolCapabilities {
     maxAtoms: pickNumber(record, ['max_atoms']),
     maxBatch: pickNumber(record, ['max_batch']),
     ...(workers ? { workers } : {}),
+    ...(componentSupport ? { componentSupport } : {}),
   };
+}
+
+function parseComponentSupport(value: unknown): Record<string, TmolComponentSupport> | undefined {
+  if (!isRecord(value)) return undefined;
+  const out: Record<string, TmolComponentSupport> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!isRecord(raw)) continue;
+    out[key] = {
+      status: pickString(raw, ['status']) ?? 'unknown',
+      supportedOperations: pickStringArray(raw, ['supported_operations']),
+      batchSupported: typeof raw.batch_supported === 'boolean' ? raw.batch_supported : null,
+      scope: pickString(raw, ['scope']),
+      reason: pickString(raw, ['reason']),
+      energyTerms: pickString(raw, ['energy_terms']),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function newIdempotencyKey(): string {

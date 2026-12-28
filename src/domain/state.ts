@@ -18,6 +18,11 @@ import type { SceneRecord } from './scenes';
 import { cloneScene } from './scenes';
 import { DEFAULT_CLIPPING } from './clipping';
 import { normalizeStoredSuperpose, type SuperposeMetadata } from './superpose';
+import {
+  cloneGraphicsSettings,
+  legacyLightingToGraphicsSettings,
+  type GraphicsSettingsV1,
+} from './graphicsSettings';
 
 export const REP_KINDS: RepKind[] = [
   'cartoon',
@@ -427,6 +432,7 @@ export interface DomainState {
   overlays: OverlayInternal[];
   customColors: Map<string, string>;
   lighting: LightingSettings;
+  graphics: GraphicsSettingsV1;
   clipping: ClippingSettings;
   cameraMode: CameraProjectionMode;
   stickRadius: number;
@@ -461,6 +467,7 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     overlays: [],
     customColors: new Map(),
     lighting: { preset: 'classic', background: DEFAULT_BACKGROUND },
+    graphics: legacyLightingToGraphicsSettings({ preset: 'classic', background: DEFAULT_BACKGROUND }),
     clipping: { ...DEFAULT_CLIPPING },
     cameraMode: 'perspective',
     stickRadius: 0.2,
@@ -539,6 +546,7 @@ export function cloneDomain(s: DomainState): DomainState {
     })),
     customColors: new Map(s.customColors),
     lighting: { ...s.lighting },
+    graphics: cloneGraphicsSettings(s.graphics),
     clipping: { ...s.clipping },
     cameraMode: s.cameraMode,
     stickRadius: s.stickRadius,

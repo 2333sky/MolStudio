@@ -245,7 +245,7 @@ TMol 面板打开时，在 3D 视图里右键点击残基会打开径向菜单�
 - 第二视口只显示被固定的修订，不参与选择、命令与 Undo/Redo；方法不同的比较在表与视口里都被拒绝，`mode=controlled` 拒绝得更多（见 §8）。
 - **任务运行期间场景被改动**：命令事务的 `ctx.state` 是提交前克隆的私有工作副本，看不到并发提交（另一个命令、PyMOL 点击、载入）。会话因此维护提交纪元（commit epoch，每次写入 `domain` 都自增）：任务结束后命令层先用 `ctx.isStale()` 快速失败（“the scene changed while the job ran; nothing was changed”，不下载构件、不写回），会话层的 `flush()` 也会拒绝写入被超越的工作副本——宁可丢掉该批次的部分改动，也不覆盖已提交的状态。
 
-非蛋白/异质组分（配体、水、离子、辅因子、修饰残基、核酸）的当前拒绝边界与上游 TMol 1.1.0 CPU 实测支持矩阵见 [TMol 组分支持矩阵](tmol-component-support.md)（#26 Phase 0 / F0）。
+异质组分的运行时策略与支持矩阵（#26 PR-F1）见 [TMol 组分支持矩阵](tmol-component-support.md) §0（其中 §1–§4 保留 F0 未改 `engine.py` 时的基线实测）：标准蛋白全部操作不变；严格双射且原子身份核验通过的规范 DNA（`DA/DC/DG/DT`，单独或与蛋白共存）以及蛋白复合物中的单物种冻结 `ZN`/`CA` 离子仅支持 `score`/`gradients`，异质组分上的 `repack`/`minimize`/`relax`/`edit` 一律以明确原因拒绝；水、配体（如 MK1）、辅因子（HEM/ATP）、修饰残基（MSE/SEP/PTR）、RNA 及其他离子（CL/NA/MG、混金属、DNA+离子）在解析/预检阶段以保留旧基串并附具体原因的信息拒绝（REST 422 或 `inspect` `ok:false`），绝不静默丢弃后返回冒充复合物的分数。异质分数带 `score_scope`/`energy_coverage`/`score_caveat`：数值为映射后位势的 REU 势能量（不含溶剂水），**不估计复合物结合热力学**（`not a binding affinity`）；虚拟 `V*` 原子不外泄，mmCIF 输出保留源 `_struct_conn` `metalc` 配位记录并通过写回核验。前端 `src/tmol/`（types/client/analysis）解析 `componentSupport`、异质覆盖元数据与后端错误原因，`tmol score` 命令与面板后台打分均原样提交 `sourceText`（保留 HETATM）；面板内专门的异质覆盖卡片展示由 TMOL-UI 合并后的后续工作承接。
 
 ## 12. 测试
 

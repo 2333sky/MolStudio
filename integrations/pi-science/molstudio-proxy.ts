@@ -7,7 +7,7 @@ export function scoreProxy(): ProxyOptions {
   const token = path ? readFileSync(path, 'utf8').trim() : process.env.TMOL_TOKEN;
   if (!token || !/^[!-~]{32,}$/.test(token)) throw new Error('Missing or invalid TMOL token');
   return {
-    target: process.env.TMOL_UPSTREAM_URL || 'http://127.0.0.1:8788',
+    target: process.env.TMOL_UPSTREAM_URL || process.env.TMOL_PROXY_TARGET || 'http://127.0.0.1:8788',
     rewrite: p => p.slice('/compute'.length),
     bypass(req) {
       const host = req.headers.host ?? '';
