@@ -13,7 +13,13 @@
 
 import { tmolEnabled } from '../../app/extensionHost';
 import { ACTION_OPERATION } from '../../tmol/params';
-import { compareResults, formatBytes, planBatches, type TmolComparisonRow } from '../../tmol/analysis';
+import {
+  HETEROGENEOUS_SCORE_CAVEAT,
+  compareResults,
+  formatBytes,
+  planBatches,
+  type TmolComparisonRow,
+} from '../../tmol/analysis';
 import { addKeys, normalizeResi, type AtomSelection, type AtomRecord } from '../../domain/atoms';
 import {
   addResult,
@@ -658,6 +664,13 @@ async function runAction(
     await assertInputStillOnDisplay(ctx, command, obj, inputDigest);
 
     const warnings: string[] = [];
+    // Heterogeneous scores carry their coverage scope so a table never reads
+    // like a solvent-inclusive or association-thermodynamic quantity.
+    if (result.scoreCaveat) warnings.push(result.scoreCaveat);
+    else if (result.scoreScope) warnings.push(HETEROGENEOUS_SCORE_CAVEAT);
+    if (result.energyCoverage?.note && result.energyCoverage.note !== result.scoreCaveat) {
+      warnings.push(result.energyCoverage.note);
+    }
     let shownObject = obj;
     let nextHistory: TmolRevisionHistory | null = null;
 

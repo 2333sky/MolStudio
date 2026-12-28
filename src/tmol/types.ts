@@ -143,6 +143,17 @@ export interface TmolCapabilities {
   maxBatch: number | null;
   /** Resident workers the provider reports, when it reports them. */
   workers?: TmolWorkerInfo[];
+  /** Per-component runtime policy and energy coverage advertised by `/v1/capabilities`. */
+  componentSupport?: Record<string, TmolComponentSupport>;
+}
+
+export interface TmolComponentSupport {
+  status: string;
+  supportedOperations: string[];
+  batchSupported: boolean | null;
+  scope: string | null;
+  reason: string | null;
+  energyTerms: string | null;
 }
 
 /** One resident native worker as the provider describes it. */
@@ -194,6 +205,8 @@ export interface TmolResidueRef {
   authSeq?: number;
   labelChain?: string;
   labelSeq?: number;
+  chemCompId?: string;
+  componentKind?: string;
 }
 
 export interface TmolResidueScore extends TmolResidueRef {
@@ -320,6 +333,21 @@ export interface TmolJobResult {
   peakRssBytes?: number | null;
   /** CUDA allocator peak, when the job ran on a GPU. */
   peakAllocatedBytes?: number | null;
+  /** Scope label for heterogeneous mapped-pose scores; absent on pure protein runs. */
+  scoreScope?: string;
+  energyCoverage?: TmolEnergyCoverage;
+  scoreCaveat?: string;
+}
+
+export interface TmolEnergyCoverage {
+  componentKinds?: string[];
+  instanceCounts?: Record<string, number>;
+  nonzeroTerms?: string[];
+  naTorsion?: number;
+  naTorsionWell?: number;
+  metalCoordination?: number;
+  solventIncluded?: boolean;
+  note?: string;
 }
 
 /** One input of a `tmol.batch` job, reported on its own. */
