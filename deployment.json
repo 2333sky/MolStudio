@@ -16,12 +16,12 @@
     "status": "last-good"
   },
   "pr38": {
-    "head": null,
+    "head": "db4ba9edc9ede8e17d1da786082c33ba6f9d5f54",
     "requested_head": "db4ba9edc9ede8e17d1da786082c33ba6f9d5f54",
     "requested_sha": "e53892af297b4d245eaddcf3f655de11265bd1fa",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52367976364,
+    "sha": "e53892af297b4d245eaddcf3f655de11265bd1fa",
+    "status": "current"
   },
   "pr39": {
     "head": "448e12abe0ea22414c2bacb94f8cf90edbb2fcdb",
@@ -32,12 +32,12 @@
     "status": "current"
   },
   "pr40": {
-    "head": null,
+    "head": "4e594997cb2179bab5384c3aaef0682b9cec5793",
     "requested_head": "4e594997cb2179bab5384c3aaef0682b9cec5793",
     "requested_sha": "746b6bd2450db224d43b1fd2a46ea670cf48dfa5",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52368863196,
+    "sha": "746b6bd2450db224d43b1fd2a46ea670cf48dfa5",
+    "status": "current"
   },
   "pr41": {
     "head": null,
