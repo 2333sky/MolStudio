@@ -29,11 +29,15 @@ import {
 import { hashText } from '../domain/hash';
 import {
   APP_VERSION,
-  DEFAULT_FOCUS_INTERACTION_TYPES,
   MULTI_MODEL_WARNING,
   REP_COLOR_SETTINGS,
-  normalizeFocusInteractionTypes,
 } from '../domain/constants';
+import {
+  computeProfilePatch,
+  loadStoredProfile,
+  persistProfile,
+  sanitizeProfile,
+} from './session/profilePersistence';
 import { detectMmcifModelCountAsync } from '../domain/mmcif';
 import {
   mergePdbAnnotations,
@@ -76,7 +80,6 @@ import type {
   InteractionProfile,
   LightingPreset,
   MeasurementKind,
-  MousePreset,
   PickGranularity,
   RepKind,
   SelectMode,
@@ -184,8 +187,6 @@ const CONSOLE_LIMIT = 500;
 const TOAST_DURATION_MS = 4000;
 /** Maximum interval between two PyMOL clicks on the same target that counts as a double-click. */
 export const PYMOL_DBLCLICK_MS = 250;
-const PROFILE_STORAGE_KEY = 'molstudio.profile';
-
 const BACKBONE_NAMES = new Set(['N', 'CA', 'C', 'O', 'OXT']);
 const MEASURE_REQUIRED: Record<MeasurementKind, number> = { distance: 2, angle: 3, dihedral: 4 };
 const PICK_GRANULARITIES: PickGranularity[] = ['atom', 'residue', 'chain', 'object'];
@@ -205,16 +206,6 @@ const TOOL_IDS: ToolId[] = [
   'sasa',
 ];
 const DRAWER_TABS: DrawerTab[] = ['console', 'results', 'script'];
-
-const DEFAULT_PROFILE: InteractionProfile = {
-  mousePreset: 'modern',
-  autoExpandDrawerOnCliUse: true,
-  showGhostCommandEcho: true,
-  // Opt-in: the CA magnet snap + sidechain X-ray peek replace the atom the user
-  // actually points at, so a measurement pick is never the clicked atom.
-  enableXRayMeasurePeek: false,
-  focusInteractionTypes: [...DEFAULT_FOCUS_INTERACTION_TYPES],
-};
 
 interface UndoEntry {
   domain: DomainState;
@@ -291,48 +282,6 @@ function isToolId(value: unknown): value is ToolId {
 
 function isDrawerTab(value: unknown): value is DrawerTab {
   return typeof value === 'string' && (DRAWER_TABS as string[]).includes(value);
-}
-
-function sanitizeProfile(raw: unknown): InteractionProfile {
-  const profile: InteractionProfile = {
-    ...DEFAULT_PROFILE,
-    focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes],
-  };
-  if (!raw || typeof raw !== 'object') return profile;
-  const rec = raw as Record<string, unknown>;
-  if (rec.mousePreset === 'modern' || rec.mousePreset === 'pymol') profile.mousePreset = rec.mousePreset;
-  if (typeof rec.autoExpandDrawerOnCliUse === 'boolean') profile.autoExpandDrawerOnCliUse = rec.autoExpandDrawerOnCliUse;
-  if (typeof rec.showGhostCommandEcho === 'boolean') profile.showGhostCommandEcho = rec.showGhostCommandEcho;
-  if (typeof rec.enableXRayMeasurePeek === 'boolean') profile.enableXRayMeasurePeek = rec.enableXRayMeasurePeek;
-  if (Array.isArray(rec.focusInteractionTypes)) {
-    profile.focusInteractionTypes = normalizeFocusInteractionTypes(rec.focusInteractionTypes);
-  }
-  return profile;
-}
-
-function loadStoredProfile(): InteractionProfile {
-  try {
-    if (typeof localStorage === 'undefined') {
-      return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
-    }
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) {
-      return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
-    }
-    return sanitizeProfile(JSON.parse(raw));
-  } catch {
-    return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
-  }
-}
-
-function persistProfile(profile: InteractionProfile): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-    }
-  } catch {
-    // Persistence is best-effort.
-  }
 }
 
 function describeLoaded(object: DomainObject, name: string): string {
@@ -3326,38 +3275,8 @@ export class StudioSession implements StudioApi {
   }
 
   setProfile(patch: Partial<InteractionProfile>): void {
-    const next: InteractionProfile = {
-      ...this.profile,
-      focusInteractionTypes: [...this.profile.focusInteractionTypes],
-    };
-    let presetChanged = false;
-    let focusTypesChanged = false;
-    if (patch.mousePreset === 'modern' || patch.mousePreset === 'pymol') {
-      if (next.mousePreset !== patch.mousePreset) {
-        this.commitPendingPyMolClick();
-        presetChanged = true;
-      }
-      next.mousePreset = patch.mousePreset as MousePreset;
-    }
-    if (typeof patch.autoExpandDrawerOnCliUse === 'boolean') {
-      next.autoExpandDrawerOnCliUse = patch.autoExpandDrawerOnCliUse;
-    }
-    if (typeof patch.showGhostCommandEcho === 'boolean') {
-      next.showGhostCommandEcho = patch.showGhostCommandEcho;
-    }
-    if (typeof patch.enableXRayMeasurePeek === 'boolean') {
-      next.enableXRayMeasurePeek = patch.enableXRayMeasurePeek;
-    }
-    if (Array.isArray(patch.focusInteractionTypes)) {
-      const normalized = normalizeFocusInteractionTypes(patch.focusInteractionTypes);
-      if (
-        normalized.length !== next.focusInteractionTypes.length ||
-        normalized.some((t, i) => t !== next.focusInteractionTypes[i])
-      ) {
-        focusTypesChanged = true;
-      }
-      next.focusInteractionTypes = normalized;
-    }
+    const { next, presetChanged, focusTypesChanged } = computeProfilePatch(this.profile, patch);
+    if (presetChanged) this.commitPendingPyMolClick();
     this.profile = next;
     persistProfile(next);
     if (presetChanged && this.viewer) {
