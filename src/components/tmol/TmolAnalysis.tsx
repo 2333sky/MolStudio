@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from 'lucide-react';
+import { classNames } from '@/app/format';
 import { downloadText } from '@/app/fileIo';
 import { studioApi } from '@/stores/studioStore';
 import { scoreColor } from '@/tmol/colors';
@@ -42,6 +43,7 @@ import {
   copyToClipboard,
   divergingBar,
   formatFixed,
+  formatSigned,
   provenanceEntries,
   safeRange,
   shortHash,
@@ -117,7 +119,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
     otherRevisions.length > 0 ? (
       <div className="ms-tmol__compare" aria-label="Revision comparison settings">
         <label className="ms-field" htmlFor="tmol-compare-revision">
-          <span className="ms-field__label">Compare with</span>
+          <span className="ms-field__label">Revision</span>
           <select
             id="tmol-compare-revision"
             className="ms-select"
@@ -137,7 +139,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
           </select>
         </label>
         <label className="ms-field" htmlFor="tmol-compare-mode">
-          <span className="ms-field__label">Comparison</span>
+          <span className="ms-field__label">Mode</span>
           <select
             id="tmol-compare-mode"
             className="ms-select"
@@ -314,12 +316,35 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
   };
   const provRows = provenanceEntries(result, snapshot?.jobId ?? null);
   const downgraded = mode === 'controlled' && comparison?.mode === 'exploratory';
+  const activeTerms = view.terms.filter((term) => Number.isFinite(term.value) && term.value !== 0);
+  const topTerms = activeTerms.slice(0, 12);
+  const termScale = topTerms.reduce((max, term) => Math.max(max, Math.abs(term.value)), 0) || 1;
+  const showTermWeights = view.terms.some((term) => term.weight !== null && term.weight !== undefined);
+  const deltaSummary = comparison?.rows.length
+    ? comparison.rows.reduce(
+        (acc, row) => {
+          const delta = row.delta ?? 0;
+          const abs = Math.abs(Number.isFinite(delta) ? delta : 0);
+          return { sum: acc.sum + abs, max: Math.max(acc.max, abs) };
+        },
+        { sum: 0, max: 0 },
+      )
+    : { sum: 0, max: 0 };
+  const meanAbsDelta = comparison?.rows.length ? deltaSummary.sum / comparison.rows.length : 0;
 
   return (
     <section className="ms-tmol-scope ms-tmol__section ms-tmol-analysis" data-testid="tmol-analysis">
       <div className="ms-tmol__card-head">
         <h3 className="ms-tmol__card-title">Analysis</h3>
-        <span className="ms-tmol__tag">{result.scoreFunction}</span>
+        <div className="ms-tmol__tag-row">
+          {result.identity?.verified ? (
+            <span className="ms-tmol__tag ms-tmol__tag--ok" title="Residue identity authority verified by TMol">
+              <ShieldCheck size={11} aria-hidden="true" />
+              verified
+            </span>
+          ) : null}
+          <span className="ms-tmol__tag">{result.scoreFunction}</span>
+        </div>
       </div>
 
       {/* Headline energy readout */}
@@ -359,34 +384,36 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
           type="button"
           className="ms-btn ms-btn--sm"
           data-testid="tmol-export-csv"
+          title="Export per-residue scores and provenance as CSV"
           onClick={() => {
             const file = buildResidueCsv(result, provenance);
             downloadText(file.filename, file.text, file.mime);
           }}
         >
           <Download size={13} aria-hidden="true" />
-          Export residues (CSV)
+          Residues CSV
         </button>
         <button
           type="button"
           className="ms-btn ms-btn--sm"
           data-testid="tmol-export-json"
+          title="Export complete result and provenance as JSON"
           onClick={() => {
             const file = buildResultJson(result, provenance);
             downloadText(file.filename, file.text, file.mime);
           }}
         >
           <FileJson size={13} aria-hidden="true" />
-          Export result (JSON)
+          Result JSON
         </button>
       </div>
 
       <details className="ms-tmol-details" data-testid="tmol-provenance">
         <summary className="ms-tmol-details__summary">
-          <span>Provenance &amp; reproducibility</span>
+          <span className="ms-tmol-details__title">Provenance</span>
           <span className="ms-tmol-details__meta">
             {result.scoreFunction}
-            {result.seed !== null && result.seed !== undefined ? ` · seed ${result.seed}` : ''}
+            {result.seed !== null && result.seed !== undefined ? ` · s${result.seed}` : ''}
           </span>
         </summary>
         <dl className="ms-tmol__prov">
@@ -467,12 +494,12 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
               </strong>
               <span>
                 {downgraded
-                  ? 'Requested controlled mode could not be guaranteed.'
+                  ? 'Controlled conditions were not met.'
                   : comparison.comparable
                     ? comparison.mode === 'controlled'
-                      ? 'Identical method, parameters and verified numbering.'
-                      : 'Differences between methods are listed in notes.'
-                    : 'Like-for-like comparison is not valid for this pair.'}
+                      ? 'Same method, parameters and numbering.'
+                      : 'Method differences listed below.'
+                    : 'Like-for-like comparison is not valid.'}
               </span>
             </div>
           </div>
@@ -493,6 +520,64 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
               {comparison.reasons.join(' ')}
             </p>
           )}
+
+          {comparison.comparable ? (
+            <div className="ms-tmol__delta-panel">
+              <div className="ms-tmol__delta-kpis">
+                <div>
+                  <span className="ms-tmol__delta-kpi-label">Δ total</span>
+                  <span className="ms-tmol__delta-kpi-value" data-sign={(comparison.totalDelta ?? 0) > 0 ? 'pos' : (comparison.totalDelta ?? 0) < 0 ? 'neg' : 'zero'}>
+                    {formatSigned(comparison.totalDelta)}
+                  </span>
+                </div>
+                <div>
+                  <span className="ms-tmol__delta-kpi-label">mean |Δ|</span>
+                  <span className="ms-tmol__delta-kpi-sub">{fixed(meanAbsDelta, 3)}</span>
+                </div>
+                <div>
+                  <span className="ms-tmol__delta-kpi-label">max |Δ|</span>
+                  <span className="ms-tmol__delta-kpi-sub">{fixed(deltaSummary.max, 3)}</span>
+                </div>
+              </div>
+              {comparison.rows.length > 0 ? (
+                <div className="ms-tmol__delta-strip">
+                  <svg
+                    viewBox="0 0 300 40"
+                    preserveAspectRatio="none"
+                    role="img"
+                    aria-label={`Per-residue Δ profile for ${comparison.rows.length} residues, scale ±${fixed(comparison.range)}`}
+                    data-testid="tmol-delta-chart"
+                  >
+                    {(() => {
+                      const slot = barSlot(comparison.rows.length, 300);
+                      return comparison.rows.map((row, position) => {
+                        const delta = row.delta ?? 0;
+                        const bar = divergingBar(delta, safeRange(comparison.range), 20, 16);
+                        // Keep tiny non-zero deltas visible as a 1px tick on the zero line.
+                        const height = delta !== 0 && bar.height < 1 ? 1 : bar.height;
+                        const y = delta < 0 ? 20 : 20 - height;
+                        return (
+                          <rect
+                            key={`${row.chain}|${row.resi}|${position}`}
+                            x={(position * slot.slot + (slot.slot - slot.width) / 2).toFixed(2)}
+                            y={y.toFixed(2)}
+                            width={Math.max(0.5, slot.width).toFixed(2)}
+                            height={height.toFixed(2)}
+                            fill={scoreColor(delta, safeRange(comparison.range))}
+                            onPointerEnter={() => hoverRow(row)}
+                            onPointerLeave={() => hoverRow(null)}
+                          >
+                            <title>{`${row.label} · Δ ${formatSigned(row.delta, 3)} REU`}</title>
+                          </rect>
+                        );
+                      });
+                    })()}
+                    <line x1={0} x2={300} y1={20} y2={20} className="ms-tmol-chart__zero" />
+                  </svg>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {comparison.comparable ? (
             <div className="ms-tmol__change-stats">
@@ -564,7 +649,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
                               style={{ background: row.color }}
                               aria-hidden="true"
                             />
-                            {fixed(row.delta, 3)}
+                            {formatSigned(row.delta, 3)}
                           </span>
                         </td>
                       </tr>
@@ -592,7 +677,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
                   Next
                 </button>
                 <span className="ms-tmol__meta ms-tmol__mono" data-tone="muted">
-                  page {compareTable.page} of {compareTable.pages} · {compareTable.total} residues
+                  page {compareTable.page} of {compareTable.pages} · {compareTable.total}
                 </span>
               </div>
             </>
@@ -608,6 +693,13 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
           </span>
         </div>
         <div className="ms-tmol__chart-frame">
+          <div className="ms-tmol__chart-plot">
+            <div className="ms-tmol__chart-y" aria-hidden="true">
+              <span style={{ top: `${((CENTER_Y - HALF) / CHART_H) * 100}%` }}>+{fixed(energyRange)}</span>
+              <span style={{ top: `${(CENTER_Y / CHART_H) * 100}%` }}>0</span>
+              <span style={{ top: `${((CENTER_Y + HALF) / CHART_H) * 100}%` }}>−{fixed(energyRange)}</span>
+            </div>
+            <div className="ms-tmol__chart-main">
           <svg
             className="ms-tmol-chart"
             viewBox={`0 0 ${CHART_W} ${CHART_H}`}
@@ -618,6 +710,8 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
           >
             <line x1={0} x2={CHART_W} y1={CENTER_Y - HALF} y2={CENTER_Y - HALF} className="ms-tmol-chart__bound" />
             <line x1={0} x2={CHART_W} y1={CENTER_Y + HALF} y2={CENTER_Y + HALF} className="ms-tmol-chart__bound" />
+            <line x1={0} x2={CHART_W} y1={CENTER_Y - HALF / 2} y2={CENTER_Y - HALF / 2} className="ms-tmol-chart__grid" />
+            <line x1={0} x2={CHART_W} y1={CENTER_Y + HALF / 2} y2={CENTER_Y + HALF / 2} className="ms-tmol-chart__grid" />
             {bars.map((point, position) => {
               const bar = divergingBar(point.value, energyRange, CENTER_Y, HALF);
               return (
@@ -639,10 +733,13 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
             })}
             <line x1={0} x2={CHART_W} y1={CENTER_Y} y2={CENTER_Y} className="ms-tmol-chart__zero" />
           </svg>
-          <div className="ms-tmol__chart-axis" aria-hidden="true">
-            <span>+{fixed(energyRange)}</span>
-            <span>0</span>
-            <span>−{fixed(energyRange)}</span>
+              {bars.length > 0 ? (
+                <div className="ms-tmol__chart-x" aria-hidden="true">
+                  <span>{bars[0].label}</span>
+                  <span>{bars[bars.length - 1].label}</span>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
         <div className="ms-tmol__readout" data-testid="tmol-energy-readout">
@@ -693,7 +790,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
               data-testid="tmol-gradient-chart"
             >
               {gradientBars.map((point, position) => {
-                // Gradient norms are magnitudes; draw them upward on a neutral blue scale.
+                // Gradient norms are non-negative magnitudes: single-hue accent scale.
                 const bar = divergingBar(Math.abs(point.value), gradientRange, CHART_H - 6, CHART_H - 12);
                 return (
                   <rect
@@ -702,7 +799,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
                     y={bar.y.toFixed(2)}
                     width={Math.max(0.4, gradientSlot.width).toFixed(2)}
                     height={bar.height.toFixed(2)}
-                    fill={scoreColor(point.value, view.gradientRange)}
+                    className={classNames('ms-tmol-chart__mag', hovered === point.index && 'is-hovered')}
                     data-index={point.index}
                     onPointerEnter={() => hover(point)}
                     onPointerLeave={() => hover(null)}
@@ -711,6 +808,7 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
                   </rect>
                 );
               })}
+              <line x1={0} x2={CHART_W} y1={CHART_H - 6} y2={CHART_H - 6} className="ms-tmol-chart__zero" />
             </svg>
           </div>
         </div>
@@ -790,27 +888,75 @@ export default function TmolAnalysis({ objectId, objectName, revisionIndex = nul
       ) : null}
 
       <div className="ms-tmol__subgroup">
-        <span className="ms-tmol__subhead">Weighted terms</span>
-        <div className="ms-tmol__table-wrap">
-          <table className="ms-tmol__table" data-testid="tmol-terms">
-            <thead>
-              <tr>
-                <th scope="col">Term</th>
-                <th scope="col" className="ms-tmol__num">Value</th>
-                <th scope="col" className="ms-tmol__num">Weight</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.terms.map((term) => (
-                <tr key={term.name}>
-                  <td className="ms-tmol__mono">{term.name}</td>
-                  <td className="ms-tmol__num">{fixed(term.value, 3)}</td>
-                  <td className="ms-tmol__num">{fixed(term.weight, 3)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="ms-tmol__subhead-row">
+          <span className="ms-tmol__subhead">Energy term decomposition</span>
+          <span className="ms-tmol__axis-legend">
+            {activeTerms.length > 0
+              ? `${activeTerms.length} non-zero · scale ±${fixed(termScale, 2)}`
+              : 'all terms zero'}
+          </span>
         </div>
+        {topTerms.length > 0 ? (
+          <div
+            className="ms-tmol__term-bars"
+            data-testid="tmol-term-bars"
+            role="group"
+            aria-label={`Largest weighted energy terms, scale ±${fixed(termScale, 2)} REU`}
+          >
+            {topTerms.map((term) => {
+              const pct = Math.min(50, (Math.abs(term.value) / termScale) * 50);
+              return (
+                <div
+                  className="ms-tmol__term-row"
+                  key={term.name}
+                  title={`${term.name}: ${formatSigned(term.value, 3)} REU`}
+                >
+                  <span className="ms-tmol__term-name">{term.name}</span>
+                  <span className="ms-tmol__term-track" aria-hidden="true">
+                    <span
+                      className="ms-tmol__term-fill"
+                      data-sign={term.value < 0 ? 'neg' : 'pos'}
+                      style={
+                        term.value < 0
+                          ? { right: '50%', width: `${pct.toFixed(2)}%` }
+                          : { left: '50%', width: `${pct.toFixed(2)}%` }
+                      }
+                    />
+                  </span>
+                  <span className="ms-tmol__term-val">{formatSigned(term.value, 2)}</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        <details className="ms-tmol-details" open>
+          <summary className="ms-tmol-details__summary">
+            <span className="ms-tmol-details__title">Term values</span>
+            <span className="ms-tmol-details__meta">
+              {view.terms.length} terms{activeTerms.length !== view.terms.length ? ` · ${activeTerms.length} non-zero` : ''}
+            </span>
+          </summary>
+          <div className="ms-tmol__table-wrap ms-tmol__table-wrap--flush">
+            <table className="ms-tmol__table" data-testid="tmol-terms">
+              <thead>
+                <tr>
+                  <th scope="col">Term</th>
+                  <th scope="col" className="ms-tmol__num">{showTermWeights ? 'Value' : 'Weighted REU'}</th>
+                  {showTermWeights ? <th scope="col" className="ms-tmol__num">Weight</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {view.terms.map((term) => (
+                  <tr key={term.name}>
+                    <td className="ms-tmol__mono">{term.name}</td>
+                    <td className="ms-tmol__num">{fixed(term.value, 3)}</td>
+                    {showTermWeights ? <td className="ms-tmol__num">{fixed(term.weight, 3)}</td> : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       </div>
 
       <div className="ms-tmol__subgroup">

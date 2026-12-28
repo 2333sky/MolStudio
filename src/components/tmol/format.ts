@@ -143,13 +143,19 @@ export function provenanceEntries(
     entries.push({ id: 'inputFormat', label: 'Input format', value: result.inputFormat.toUpperCase(), mono: true });
   }
   if (jobId) {
-    entries.push({ id: 'jobId', label: 'Job ID', value: jobId, mono: true });
+    entries.push({
+      id: 'jobId',
+      label: 'Job ID',
+      value: jobId.length > 20 ? shortHash(jobId, 12) : jobId,
+      copyValue: jobId,
+      mono: true,
+    });
   }
   if (result.inputSha256) {
     entries.push({
       id: 'inputSha256',
       label: 'Input SHA-256',
-      value: shortHash(result.inputSha256, 16),
+      value: shortHash(result.inputSha256, 12),
       copyValue: result.inputSha256,
       mono: true,
     });
@@ -265,6 +271,13 @@ export function preflightChecks(input: PreflightInput): PreflightCheck[] {
       state: 'pending',
       label: 'Backend preflight not run',
       detail: 'Run Inspect to verify residues, chains and numbering.',
+    });
+  } else if (report.atomCount !== object.atomCount) {
+    checks.push({
+      id: 'inspect',
+      state: 'pending',
+      label: 'Structure changed since preflight',
+      detail: `Preflight covered ${report.atomCount} atoms; current structure has ${object.atomCount}. Re-run Inspect.`,
     });
   } else if (report.ok) {
     checks.push({

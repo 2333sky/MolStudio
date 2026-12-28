@@ -195,4 +195,20 @@ describe('TMol readiness preflight checks', () => {
     expect(inspectCheck?.state).toBe('blocker');
     expect(inspectCheck?.detail).toBeUndefined();
   });
+
+  it('marks preflight pending with an explanation when atom count changed since inspection', () => {
+    const checks = preflightChecks({
+      configured: true,
+      capabilityState: 'ready',
+      capabilities: { operations: ['tmol.score'], maxAtoms: 10_000 },
+      object: { id: 'obj', name: 'minimized', atomCount: 1024, residueCount: 60 },
+      inspect: report,
+      inspectObjectId: 'obj',
+    });
+    const inspectCheck = checks.find((check) => check.id === 'inspect');
+    expect(inspectCheck?.state).toBe('pending');
+    expect(inspectCheck?.label).toContain('Structure changed');
+    expect(inspectCheck?.detail).toContain('900');
+    expect(inspectCheck?.detail).toContain('1024');
+  });
 });

@@ -287,7 +287,6 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   };
 
   const engine = engineLine();
-  const activeMeta = ACTION_META[activeAction];
 
   return (
     <ToolPanel toolId={extension.id as ToolId} title={extension.label} icon={extension.icon}>
@@ -434,16 +433,26 @@ export default function TmolPanel({ extension }: RailPanelProps) {
 
           <ul className="ms-tmol__preflight" data-testid="tmol-preflight" aria-label="Readiness checks">
             {checks.map((check) => (
-              <li key={check.id} className="ms-tmol__check" data-state={check.state}>
+              <li
+                key={check.id}
+                className="ms-tmol__check"
+                data-state={check.state}
+                title={check.detail ?? check.label}
+              >
                 <span className="ms-tmol__check-icon" aria-hidden="true">
                   {checkIcon(check.state)}
                 </span>
-                <span className="ms-tmol__check-body">
-                  <span className="ms-tmol__check-label">{check.label}</span>
-                  {check.detail ? (
-                    <span className="ms-tmol__check-detail">{check.detail}</span>
-                  ) : null}
+                <span className="ms-tmol__check-label">{check.label}</span>
+                <span className="ms-tmol__check-badge" aria-hidden="true">
+                  {check.state === 'pass'
+                    ? 'pass'
+                    : check.state === 'warning'
+                      ? 'warn'
+                      : check.state === 'blocker'
+                        ? 'fail'
+                        : 'wait'}
                 </span>
+                {check.detail ? <span className="ms-tmol__sr-only">{check.detail}</span> : null}
               </li>
             ))}
           </ul>
@@ -471,7 +480,15 @@ export default function TmolPanel({ extension }: RailPanelProps) {
           <div className="ms-tmol__job" role="status" aria-live="polite" data-state={job.state}>
             <div className="ms-tmol__job-top">
               <span className="ms-tmol__job-pill" data-state={job.state}>
-                <LoaderCircle size={13} className="ms-spin-icon" aria-hidden="true" />
+                {job.state === 'running' || job.state === 'queued' ? (
+                  <LoaderCircle size={13} className="ms-spin-icon" aria-hidden="true" />
+                ) : job.state === 'succeeded' ? (
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                ) : job.state === 'failed' ? (
+                  <CircleAlert size={13} aria-hidden="true" />
+                ) : (
+                  <Clock3 size={13} aria-hidden="true" />
+                )}
                 {job.state}
               </span>
               <span className="ms-tmol__job-summary">
@@ -509,7 +526,8 @@ export default function TmolPanel({ extension }: RailPanelProps) {
                 type="button"
                 className="ms-btn ms-btn--sm ms-tmol__cancel"
                 aria-label="Cancel job"
-                title="Cancel job"
+                title={job.state === 'running' || job.state === 'queued' ? 'Cancel job' : 'Job is not running'}
+                disabled={job.state !== 'running' && job.state !== 'queued'}
                 onClick={() => cancelActiveTmolJob()}
               >
                 <X size={14} aria-hidden="true" />
@@ -570,15 +588,6 @@ export default function TmolPanel({ extension }: RailPanelProps) {
               );
             })}
           </div>
-          <p className="ms-tmol__scope-note" aria-live="polite">
-            <Info size={12} aria-hidden="true" />
-            <span>
-              {activeMeta.scope}
-              {activeAction === 'mutate' && !mutationReady
-                ? ' — needs residue and target below'
-                : ''}
-            </span>
-          </p>
         </section>
 
         {/* Typed parameters */}
@@ -643,7 +652,8 @@ export default function TmolPanel({ extension }: RailPanelProps) {
                   id="tmol-iterations"
                   className="ms-input ms-input--sm ms-input--mono"
                   inputMode="numeric"
-                  placeholder="Backend default"
+                  placeholder="Default"
+                  title="Backend default when empty"
                   value={settings.max_iterations ?? ''}
                   onChange={(event) => setSettings({ max_iterations: numeric(event.target.value) })}
                 />
@@ -654,7 +664,8 @@ export default function TmolPanel({ extension }: RailPanelProps) {
                   id="tmol-repeats"
                   className="ms-input ms-input--sm ms-input--mono"
                   inputMode="numeric"
-                  placeholder="Backend default"
+                  placeholder="Default"
+                  title="Backend default when empty"
                   value={settings.num_repeats ?? ''}
                   onChange={(event) => setSettings({ num_repeats: numeric(event.target.value) })}
                 />
@@ -665,7 +676,8 @@ export default function TmolPanel({ extension }: RailPanelProps) {
                   id="tmol-shell"
                   className="ms-input ms-input--sm ms-input--mono"
                   inputMode="decimal"
-                  placeholder="Mutation shell"
+                  placeholder="Default"
+                  title="Mutation shell radius in Å (backend default when empty)"
                   value={settings.shell_angstrom ?? ''}
                   onChange={(event) => setSettings({ shell_angstrom: numeric(event.target.value) })}
                 />
@@ -723,7 +735,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
             <span>{error}</span>
           </div>
         ) : null}
-        {message ? <p className="ms-tmol__notice">{message}</p> : null}
+        {message ? <p className="ms-hint ms-tmol__notice">{message}</p> : null}
 
         {/* Revision graph */}
         <section className="ms-tmol__card" aria-label="Revisions">
