@@ -2,9 +2,25 @@
  * Template + valence protonation engine (PyMOL-style `h_add`).
  *
  * Standard amino acids at pH 7 use fixed protonation templates (charged
- * LYS/ARG, deprotonated ASP/GLU, HIS protonated on NE2); water gets two
- * hydrogens. Everything else (ligands, modified polymers, nucleic acids) falls
- * back to Mol*'s ValenceModel or valence rules with formal/distance bond orders.
+ * LYS/ARG, deprotonated ASP/GLU); water gets two hydrogens. Everything else
+ * (ligands, modified polymers, nucleic acids) falls back to Mol*'s ValenceModel
+ * or valence rules with formal/distance bond orders.
+ *
+ * Metal-coordination-aware default heuristic (three conceptual layers):
+ *  1. Coordination perception (`findMetalCoordinatingDonors`): geometric N/O/S
+ *     donors within [1.5, 3.0] Å of a metal atom (altloc-compatible) — computed
+ *     geometrically so results are identical whether or not `bonds` contains
+ *     metal coordination edges. Metal neighbors are excluded from covalent
+ *     `heavy`/`existingH`/`orders`/`dirs` so they are never mistaken for
+ *     hydrogens or covalent bond directions.
+ *  2. Target H / tautomer assignment: coordinating His uses HID-like tautomer
+ *     when NE2 coordinates (ND1 gets HD1, NE2 gets 0 H); ND1-coordinating His
+ *     (with NE2 not coordinating) keeps NE2 protonated (HE2, ND1 = 0 H); both
+ *     coordinating -> both 0 H + warning. Coordinating CYS SG is treated as
+ *     thiolate (0 H; formal charge is not modeled on AtomRecord — user override
+ *     / microstate model deferred to #27). Non-coordinating His/Cys unchanged.
+ *  3. 3D placement: existing standard bond lengths and hydrogenDirections
+ *     geometry (water 104.5°, away from nearby metal ions).
  *
  * Geometry: sp/sp2/sp3 hybridization is inferred from bond orders and
  * coordination; new N–H/C–H/O–H/S–H bonds use standard lengths and ideal
@@ -22,6 +38,8 @@ export interface HydrogenPlacement {
   parentId: number;
   parentName: string;
   chain: string;
+  /** Altloc of the parent atom (propagated to appended H rows for altloc isolation). */
+  altloc?: string;
   resSeq: number;
   insCode: string;
   resn: string;
@@ -44,7 +62,7 @@ const AA_TEMPLATE: Record<string, Record<string, number>> = {
   GLN: { N: 1, CA: 1, CB: 2, CG: 2, NE2: 2 },
   GLU: { N: 1, CA: 1, CB: 2, CG: 2 },
   GLY: { N: 1, CA: 2 },
-  HIS: { N: 1, CA: 1, CB: 2, CD2: 1, CE1: 1, NE2: 1 },
+  HIS: { N: 1, CA: 1, CB: 2, CD2: 1, CE1: 1, NE2: 1, ND1: 0 },
   ILE: { N: 1, CA: 1, CB: 1, CG1: 2, CG2: 3, CD1: 3 },
   LEU: { N: 1, CA: 1, CB: 2, CG: 1, CD1: 3, CD2: 3 },
   LYS: { N: 1, CA: 1, CB: 2, CG: 2, CD: 2, CE: 2, NZ: 3 },
@@ -59,6 +77,27 @@ const AA_TEMPLATE: Record<string, Record<string, number>> = {
 };
 
 const VALENCE: Record<string, number> = { C: 4, N: 3, O: 2, S: 2 };
+/** Metal elements (aligned with `src/selection/evaluate.ts` METAL_ELEMENTS; P and halogens are not metals). */
+const METAL_ELEMENTS = new Set([
+  'LI', 'NA', 'K', 'RB', 'CS', 'BE', 'MG', 'CA', 'SR', 'BA',
+  'SC', 'TI', 'V', 'CR', 'MN', 'FE', 'CO', 'NI', 'CU', 'ZN',
+  'Y', 'ZR', 'NB', 'MO', 'TC', 'RU', 'RH', 'PD', 'AG', 'CD',
+  'AL', 'GA', 'IN', 'SN', 'TL', 'PB', 'BI',
+  'LA', 'CE', 'PR', 'ND', 'SM', 'EU', 'GD', 'TB', 'DY', 'HO', 'ER', 'TM', 'YB', 'LU',
+  'HF', 'TA', 'W', 'RE', 'OS', 'IR', 'PT', 'AU', 'HG', 'U',
+]);
+function isMetalElem(elem: string): boolean {
+  return METAL_ELEMENTS.has(elem.toUpperCase());
+}
+/**
+ * Geometric metal-coordination donor window (Å). Upper bound 3.0 matches Mol*'s
+ * `ContactProviderParams['metal-coordination']` `distanceMax` default (not the
+ * 4.0 Å NeighborSearch count window); lower bound excludes overlaps.
+ */
+const METAL_COORD_MIN_DISTANCE = 1.5;
+const METAL_COORD_MAX_DISTANCE = 3.0;
+const METAL_COORD_MIN_SQ = METAL_COORD_MIN_DISTANCE * METAL_COORD_MIN_DISTANCE;
+const METAL_COORD_MAX_SQ = METAL_COORD_MAX_DISTANCE * METAL_COORD_MAX_DISTANCE;
 const H_LENGTH: Record<string, number> = { C: 1.09, N: 1.01, O: 0.97, S: 1.34 };
 /**
  * C(prev)–N distance ceiling (Å) treated as peptide connectivity when the bond
@@ -342,6 +381,44 @@ export interface AtomValenceHint {
 }
 
 /**
+ * Layer 1 (coordination perception): geometric N/O/S donors coordinating a metal
+ * atom within [1.5, 3.0] Å, respecting altloc mutual exclusivity. Independent of
+ * whether `bonds` includes metal coordination edges.
+ */
+export function findMetalCoordinatingDonors(atoms: ReadonlyArray<AtomRecord>): ReadonlySet<string> {
+  const metals = atoms.filter((a) => isMetalElem(a.elem));
+  const donorKeys = new Set<string>();
+  if (metals.length === 0) return donorKeys;
+  const grid = buildSpatialGrid(metals, METAL_COORD_MAX_DISTANCE);
+  for (const a of atoms) {
+    const elem = a.elem.toUpperCase();
+    if (elem !== 'N' && elem !== 'O' && elem !== 'S') continue;
+    if (!isHeavy(a)) continue;
+    const hits = grid.find(a.x, a.y, a.z, METAL_COORD_MAX_DISTANCE);
+    for (let i = 0; i < hits.count; i++) {
+      const m = metals[hits.indices[i]!];
+      if (!m) continue;
+      if (a.altloc && m.altloc && a.altloc !== m.altloc) continue;
+      const dx = a.x - m.x;
+      const dy = a.y - m.y;
+      const dz = a.z - m.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= METAL_COORD_MIN_SQ && d2 <= METAL_COORD_MAX_SQ) {
+        donorKeys.add(a.key);
+        break;
+      }
+    }
+  }
+  return donorKeys;
+}
+
+/** Options for `computeHydrogens`; optional and backward compatible. */
+export interface ComputeHydrogensOptions {
+  /** Optional sink collecting chemical assumption / ambiguous-state warnings. */
+  warnings?: string[];
+}
+
+/**
  * Compute hydrogen placements for an object's atoms (coordinates may already
  * be transformed into any frame; placements come back in the same frame).
  *
@@ -350,13 +427,15 @@ export interface AtomValenceHint {
  * `valenceHints` from Mol*'s `ValenceModelProvider` are supplied, non-polymer
  * ligands and modified/non-standard polymer residues reuse Mol*'s chemical
  * `implicitH` and `idealGeometry` directly.
- * When `filter` is given only those heavy atoms are protonated.
+ * When `filter` is given only those heavy atoms are protonated. Metal-coordinating
+ * CYS SG is assumed thiolate (0 H; formal charge not modeled, see `warnings`).
  */
 export function computeHydrogens(
   atoms: ReadonlyArray<AtomRecord>,
   bonds: ReadonlyArray<AtomBond>,
   filter?: ReadonlySet<string>,
   valenceHints?: ReadonlyMap<string, AtomValenceHint>,
+  options?: ComputeHydrogensOptions,
 ): HydrogenPlacement[] {
   const byKey = new Map(atoms.map((a) => [a.key, a]));
   const neighbors = new Map<string, { atom: AtomRecord; order?: number; aromatic?: boolean }[]>();
@@ -375,6 +454,26 @@ export function computeHydrogens(
     residueNames.get(a.residueKey)!.add(a.name.toUpperCase());
   }
 
+  // Layer 1: metal donors + per-residue ring N lookup (altloc handled per target atom).
+  const coordDonorKeys = findMetalCoordinatingDonors(atoms);
+  const metalAtomList = coordDonorKeys.size > 0 ? atoms.filter((a) => isMetalElem(a.elem)) : [];
+  const hisRingNByResidue = new Map<string, { nd1: AtomRecord[]; ne2: AtomRecord[] }>();
+  if (coordDonorKeys.size > 0) {
+    for (const a of atoms) {
+      if (a.resn !== 'HIS' || (a.name !== 'ND1' && a.name !== 'NE2')) continue;
+      let entry = hisRingNByResidue.get(a.residueKey);
+      if (!entry) {
+        entry = { nd1: [], ne2: [] };
+        hisRingNByResidue.set(a.residueKey, entry);
+      }
+      if (a.name === 'ND1') entry.nd1.push(a);
+      else entry.ne2.push(a);
+    }
+  }
+  const warnedHisResidues = new Set<string>();
+  const warnedCysKeys = new Set<string>();
+
+  // Layer 2 + 3: target H / tautomer assignment then 3D geometry placement.
   const out: HydrogenPlacement[] = [];
   let peptideIndex: PeptideChainIndex | null = null;
   for (const atom of atoms) {
@@ -383,9 +482,12 @@ export function computeHydrogens(
     const elem = atom.elem.toUpperCase();
     if (!(elem in VALENCE)) continue; // metals / P / halogens: skip
     const all = neighbors.get(atom.key) ?? [];
-    const heavyEntries = all.filter((entry) => isHeavy(entry.atom));
+    // Covalent neighbors only: metal coordination neighbors are constraints, not
+    // covalent bonds, explicit H counts, bond orders, or placement directions.
+    const covalentAll = all.filter((entry) => !isMetalElem(entry.atom.elem));
+    const heavyEntries = covalentAll.filter((entry) => isHeavy(entry.atom));
     const heavy = heavyEntries.map((entry) => entry.atom);
-    const existingH = all.length - heavy.length;
+    const existingH = covalentAll.length - heavy.length;
     const orders = heavyEntries.map((entry) =>
       entry.aromatic ? 1.5 : entry.order !== undefined && entry.order > 0 ? entry.order : bondOrder(atom, entry.atom),
     );
@@ -398,6 +500,36 @@ export function computeHydrogens(
     if (template && atom.name in template) {
       let valence = VALENCE[elem];
       let target = template[atom.name];
+      if (atom.resn === 'HIS' && (atom.name === 'ND1' || atom.name === 'NE2') && coordDonorKeys.size > 0) {
+        const ring = hisRingNByResidue.get(atom.residueKey);
+        const compatible = (n: AtomRecord): boolean => !atom.altloc || !n.altloc || atom.altloc === n.altloc;
+        const nd1Coord = (ring?.nd1 ?? []).some((n) => compatible(n) && coordDonorKeys.has(n.key));
+        const ne2Coord = (ring?.ne2 ?? []).some((n) => compatible(n) && coordDonorKeys.has(n.key));
+        if (nd1Coord && ne2Coord) {
+          target = 0;
+          if (!warnedHisResidues.has(atom.residueKey)) {
+            warnedHisResidues.add(atom.residueKey);
+            options?.warnings?.push(
+              `h_add: HIS ${atom.chain}:${atom.resi} has both ND1 and NE2 metal-coordinating; left both 0 H (ambiguous microstate; microstate override is not supported yet).`,
+            );
+          }
+        } else if (ne2Coord) {
+          // NE2 coordinates Zn (HID-like): protonate ND1 (HD1), keep NE2 0 H.
+          target = atom.name === 'ND1' ? 1 : 0;
+        } else if (nd1Coord) {
+          // ND1 coordinates metal: keep ND1 0 H and NE2 protonated (HE2).
+          target = atom.name === 'ND1' ? 0 : 1;
+        }
+      } else if (atom.resn === 'CYS' && atom.name === 'SG' && coordDonorKeys.has(atom.key)) {
+        // Thiolate coordination assumption: no S-H on coordinating SG.
+        target = 0;
+        if (!warnedCysKeys.has(atom.key)) {
+          warnedCysKeys.add(atom.key);
+          options?.warnings?.push(
+            `h_add: CYS ${atom.chain}:${atom.resi} SG is metal-coordinating; treated as thiolate (0 H on SG; formal charge not modeled and microstate override is not supported yet).`,
+          );
+        }
+      }
       if (atom.name === 'N') {
         if (!peptideIndex) peptideIndex = buildPeptideChainIndex(atoms);
         terminal = isTrueNTerminus(atom, heavy, peptideIndex);
@@ -429,7 +561,32 @@ export function computeHydrogens(
 
     const geometry = (usedValenceHint && hint?.idealGeometry) || geometryOf(orders, heavy.length + k);
     const waterAngle = atom.isSolvent && heavy.length === 0;
-    const dirs = hydrogenDirections(heavy.map((n) => unit(sub(pos(n), pos(atom)))), k, geometry, waterAngle);
+    let dirs = hydrogenDirections(heavy.map((n) => unit(sub(pos(n), pos(atom)))), k, geometry, waterAngle);
+    if (waterAngle && coordDonorKeys.size > 0) {
+      // Keep isolated water H directions pointing away from nearby metal neighbors
+      // (default [c, s, 0] frame is arbitrary and could point an O-H at the metal).
+      // Include geometric metals from the coordination window (bonds may omit metal edges).
+      const metalAtoms = metalAtomList.filter(
+        (m) => m.key !== atom.key && (!atom.altloc || !m.altloc || atom.altloc === m.altloc) && dist(atom, m) <= METAL_COORD_MAX_DISTANCE,
+      );
+      const metalDirs = metalAtoms.map((m) => unit(sub(pos(m), pos(atom))));
+      if (metalDirs.length > 0) {
+        // Orient water plane so H bisector opposes the resultant metal direction.
+        const sumM = metalDirs.reduce<Vec3>((acc, u) => add(acc, u), [0, 0, 0] as Vec3);
+        const away = norm(sumM) < 1e-6 ? null : unit(scale(sumM, -1));
+        if (away) {
+          const { p } = perpendicular(away);
+          const half = ((104.5 / 2) * Math.PI) / 180;
+          // O-H bonds make 52.25 deg with the away-from-metal bisector (104.5 deg between them).
+          const ch = Math.cos(half);
+          const sh = Math.sin(half);
+          dirs = [
+            add(scale(away, ch), scale(p, sh)),
+            add(scale(away, ch), scale(p, -sh)),
+          ];
+        }
+      }
+    }
     const length = H_LENGTH[elem];
     const used = residueNames.get(atom.residueKey)!;
     const names = hydrogenNames(atom, dirs.length, terminal, used);
@@ -440,6 +597,7 @@ export function computeHydrogens(
         parentId: atom.id,
         parentName: atom.name,
         chain: atom.chain,
+        altloc: atom.altloc,
         resSeq: atom.resSeq,
         insCode: atom.insCode,
         resn: atom.resn,

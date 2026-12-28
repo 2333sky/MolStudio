@@ -333,6 +333,9 @@ export function parsePdbRawAtomsFallback(text: string): RawAtom[] {
 /**
  * Pure fallback for headless/unit use when no Mol* viewer is mounted. The app
  * path never uses it; it exists so session logic can be tested without WebGL.
+ * Its bond graph contains only geometrically inferred non-metal covalent bonds
+ * (no PDB CONECT records and no Mol* metal-coordination bonds); callers needing
+ * metal coordination edges must supply the Mol* bond table explicitly.
  */
 export function parsePdbStructureFallback(text: string, objectId: string): ParsedStructure {
   const scan = scanPdb(text);
