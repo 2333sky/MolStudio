@@ -63,10 +63,17 @@
 | `save` | p1 | approximate | `save <filename.pdb\|filename.cif>[, <selection>]` | 浏览器下载所选原子的当前坐标系 PDB（含 CONECT）或 mmCIF（`.cif`/`.mmcif`）文件（含叠合变换与加氢）；PDB 超出 99999 原子序号或 resSeq `[-999, 9999]` 范围时拒绝并提示改用 `.cif` |
 | `align` | p1 | approximate | `align <mobile>, <target>[, cycles=5][, cutoff=2.0][, fit=backbone 或 ca]` | BLOSUM62 序列比对 + 迭代 Horn-Kabsch 去离群值刚体叠合 |
 | `remove` | p1 | approximate | `remove <selection>` | 从所属对象中删除选中原子（如 `remove solvent`、`remove hetatm`） |
-| `create` | p1 | approximate | `create <name>, <selection>` | 将选中原子复制为新的结构对象 |
-| `extract` | p1 | approximate | `extract <name>, <selection>` | 将选中原子提取为新对象并从源对象中移除 |
+| `create` | p1 | approximate | `create <name>, <selection>` | 将选中原子复制为新的结构对象（复制语义：源对象及其内部共价键保持不变，默认不自动建立“副本 ↔ 源对象”跨对象共价 link；需要时可用 `addInterObjectCovalentLink` 显式登记） |
+| `extract` | p1 | approximate | `extract <name>, <selection>` | 将选中原子提取为新对象并从源对象中移除；被切断的显式共价键（不含 `metal-coordination` 配位边）自动记录为运行时跨对象共价 link（`source: 'cut-bond'`，存于 `DomainState.interObjectBonds`，不写入任一对象的 `obj.bonds`） |
 | `get_area` | p1 | approximate | `get_area [selection][, solvent 或 molecular]` | Shrake–Rupley 表面积计算（Å²，默认 1.4 Å 探针 SASA，附极性/非极性分解） |
-| `clashes` | extension | extension | `clashes [selection][, cutoff=2.2]` | 非键重原子空间冲突检测（排除 1–2 / 1–3 键连对与冲突 altloc） |
+| `clashes` | extension | extension | `clashes [selection][, cutoff=2.2]` | 非键重原子空间冲突检测（排除共价 1–2 / 1–3 对与冲突 altloc；1–2/1–3 按统一共价拓扑图计算：各对象共价 `obj.bonds` + 已记录跨对象共价 link，含跨对象混合路径；绝不按距离猜跨对象共价 link） |
+
+跨对象共价 link 说明（#32）：
+
+- 数据模型：`DomainState.interObjectBonds`（`InterObjectCovalentLink[]`，端点顺序规范化、去重、幂等添加）；仅跨对象边，同对象共价键仍存于各对象 `obj.bonds`。`metal-coordination` 金属配位键既不会由 `extract` 生成共价 link，也不进入 clash 的共价 1–2/1–3 邻接图。
+- 显式入口：`addInterObjectCovalentLink(state, link)`（`source: 'explicit'` 或 `'metadata'`）以及 `session.addInterObjectCovalentLink(a, b, options?)` 方法；支持分别独立加载的蛋白与共价抑制剂对象之间显式登记。未新增 CLI 命令名。
+- 排除与限制：1–2 = 共价拓扑距离 1 条键，1–3 = 共价拓扑距离 2 条键（跨对象 link 与对象内共价键可混合成 2 跳路径）；1–4（3 跳）及普通非键跨对象接触仍照常报告。若场景有多个对象但没有有效跨对象 link，subtitle 注明已应用的 link 数（0）并在结果 warnings 中明确提示“独立加载对象之间的共价键不会仅凭距离推断”。跨对象 altloc/同名残基排除保持原有行为（仅同对象内排除）。
+- 生命周期：`cloneDomain` 深拷贝（undo/redo 与命令事务自动保留）；`removeObject` 及 `remove`/部分移除后会 prune 失效 link；与 `obj.bonds` 一致属于运行时拓扑，**不写入 v1 project 文件**（重开 project 时从各对象 `sourceText` 重解析 `obj.bonds`，`extract`/显式建立的跨对象 link 不持久化）。Scene 快照只保存相机/样式，不影响该拓扑。
 
 ## 选择表达式矩阵
 
