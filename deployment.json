@@ -30,5 +30,21 @@
     "run_id": null,
     "sha": null,
     "status": "pending"
+  },
+  "pr40": {
+    "head": null,
+    "requested_head": "4e594997cb2179bab5384c3aaef0682b9cec5793",
+    "requested_sha": "746b6bd2450db224d43b1fd2a46ea670cf48dfa5",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
+  },
+  "pr41": {
+    "head": null,
+    "requested_head": "85e5890782c5952321064262d4f7f9cdfcb57ccf",
+    "requested_sha": "d058c7bc80edbb60422f816704a3e993e2dd5012",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
   }
 }
