@@ -11,6 +11,7 @@ import {
   type DomainObject,
   type DomainState,
 } from '../domain/state';
+import { syncGraphicsWithViewSettings } from '../domain/graphicsSettings';
 import type {
   AnalysisResultView,
   ChainSequenceView,
@@ -467,6 +468,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     xrayPeek: input.xrayPeek,
     profile: input.profile,
     lighting: { ...domain.lighting },
+    graphics: syncGraphicsWithViewSettings(domain.graphics, domain.lighting.background, domain.cameraMode),
     clipping: { ...domain.clipping },
     cameraMode: domain.cameraMode,
     stickRadius: domain.stickRadius,
@@ -685,6 +687,7 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     measurements,
     background: domain.lighting.background,
     lighting: domain.lighting.preset as LightingPreset,
+    graphics: syncGraphicsWithViewSettings(domain.graphics, domain.lighting.background, domain.cameraMode),
     clipping: { ...domain.clipping },
     cameraMode: domain.cameraMode,
     stickRadius: domain.stickRadius,

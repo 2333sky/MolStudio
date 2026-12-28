@@ -28,11 +28,15 @@ import {
 import { hashText } from '../domain/hash';
 import {
   APP_VERSION,
-  DEFAULT_FOCUS_INTERACTION_TYPES,
   MULTI_MODEL_WARNING,
   REP_COLOR_SETTINGS,
-  normalizeFocusInteractionTypes,
 } from '../domain/constants';
+import {
+  computeProfilePatch,
+  loadStoredProfile,
+  persistProfile,
+  sanitizeProfile,
+} from './session/profilePersistence';
 import { detectMmcifModelCountAsync } from '../domain/mmcif';
 import {
   mergePdbAnnotations,
@@ -78,7 +82,6 @@ import type {
   InteractionProfile,
   LightingPreset,
   MeasurementKind,
-  MousePreset,
   PickGranularity,
   RepKind,
   SelectMode,
@@ -143,6 +146,18 @@ import {
 } from '../graphics/electrostatics/sampling';
 import { emitElectrostaticsSceneRecalled } from '../graphics/electrostatics/lifecycle';
 import type { PaletteId } from '../graphics/electrostatics/palette';
+import {
+  backgroundToHex,
+  isLegacyLightingPresetId,
+  legacyLightingToGraphicsSettings,
+  mergeGraphicsSettingsPatch,
+  syncGraphicsWithViewSettings,
+  type GraphicsSettingsPatch,
+} from '../domain/graphicsSettings';
+import {
+  applyGraphicsPreset,
+  findGraphicsPreset,
+} from '../graphics/presets';
 import { DEFAULT_CLIPPING, clipCommandLine, clippingEquals, normalizeClipping } from '../domain/clipping';
 import {
   cloneCameraSnapshot,
@@ -176,13 +191,12 @@ import {
   buildPmlDocument,
   validatePmlImport,
 } from '../scripting/pml';
-import type { HeadlessLoadedStructure } from '../engine/molstarCore';
+import { SessionHeadlessCompute } from './session/headlessCompute';
 import type {
   ViewerAtomHit,
   ViewerCallbacks,
   ViewerContextMenuInfo,
   ViewerInteractionPointer,
-  ViewerInteractionThreshold,
   ViewerPointerInfo,
   ViewerPort,
 } from '../engine/types';
@@ -193,8 +207,6 @@ const CONSOLE_LIMIT = 500;
 const TOAST_DURATION_MS = 4000;
 /** Maximum interval between two PyMOL clicks on the same target that counts as a double-click. */
 export const PYMOL_DBLCLICK_MS = 250;
-const PROFILE_STORAGE_KEY = 'molstudio.profile';
-
 const BACKBONE_NAMES = new Set(['N', 'CA', 'C', 'O', 'OXT']);
 const MEASURE_REQUIRED: Record<MeasurementKind, number> = { distance: 2, angle: 3, dihedral: 4 };
 const PICK_GRANULARITIES: PickGranularity[] = ['atom', 'residue', 'chain', 'object'];
@@ -214,16 +226,6 @@ const TOOL_IDS: ToolId[] = [
   'sasa',
 ];
 const DRAWER_TABS: DrawerTab[] = ['console', 'results', 'script'];
-
-const DEFAULT_PROFILE: InteractionProfile = {
-  mousePreset: 'modern',
-  autoExpandDrawerOnCliUse: true,
-  showGhostCommandEcho: true,
-  // Opt-in: the CA magnet snap + sidechain X-ray peek replace the atom the user
-  // actually points at, so a measurement pick is never the clicked atom.
-  enableXRayMeasurePeek: false,
-  focusInteractionTypes: [...DEFAULT_FOCUS_INTERACTION_TYPES],
-};
 
 interface UndoEntry {
   domain: DomainState;
@@ -292,48 +294,6 @@ function isToolId(value: unknown): value is ToolId {
 
 function isDrawerTab(value: unknown): value is DrawerTab {
   return typeof value === 'string' && (DRAWER_TABS as string[]).includes(value);
-}
-
-function sanitizeProfile(raw: unknown): InteractionProfile {
-  const profile: InteractionProfile = {
-    ...DEFAULT_PROFILE,
-    focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes],
-  };
-  if (!raw || typeof raw !== 'object') return profile;
-  const rec = raw as Record<string, unknown>;
-  if (rec.mousePreset === 'modern' || rec.mousePreset === 'pymol') profile.mousePreset = rec.mousePreset;
-  if (typeof rec.autoExpandDrawerOnCliUse === 'boolean') profile.autoExpandDrawerOnCliUse = rec.autoExpandDrawerOnCliUse;
-  if (typeof rec.showGhostCommandEcho === 'boolean') profile.showGhostCommandEcho = rec.showGhostCommandEcho;
-  if (typeof rec.enableXRayMeasurePeek === 'boolean') profile.enableXRayMeasurePeek = rec.enableXRayMeasurePeek;
-  if (Array.isArray(rec.focusInteractionTypes)) {
-    profile.focusInteractionTypes = normalizeFocusInteractionTypes(rec.focusInteractionTypes);
-  }
-  return profile;
-}
-
-function loadStoredProfile(): InteractionProfile {
-  try {
-    if (typeof localStorage === 'undefined') {
-      return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
-    }
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) {
-      return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
-    }
-    return sanitizeProfile(JSON.parse(raw));
-  } catch {
-    return { ...DEFAULT_PROFILE, focusInteractionTypes: [...DEFAULT_PROFILE.focusInteractionTypes] };
-  }
-}
-
-function persistProfile(profile: InteractionProfile): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-    }
-  } catch {
-    // Persistence is best-effort.
-  }
 }
 
 function describeLoaded(object: DomainObject, name: string): string {
@@ -439,12 +399,9 @@ export class StudioSession implements StudioApi {
   private mounting = false;
   private mountToken = 0;
   private loadedViewerIds = new Set<string>();
-  private headlessStructures = new Map<
-    string,
-    { signature: string; promise: Promise<HeadlessLoadedStructure> }
-  >();
-  private molstarCorePromise: Promise<typeof import('../engine/molstarCore')> | null = null;
-  private headlessThresholds: ((cutoff: number) => ViewerInteractionThreshold[]) | null = null;
+  private readonly headlessCompute = new SessionHeadlessCompute({
+    viewerSourceFor: (obj) => this.viewerSourceFor(obj),
+  });
   private viewerSyncQueued = false;
   private viewerSyncPromise: Promise<void> | null = null;
   private queuedSyncState: DomainState | null = null;
@@ -1255,16 +1212,7 @@ export class StudioSession implements StudioApi {
           if (this.viewer !== v || !this.viewerReady || !v.computeInteractions) return null;
           return v.computeInteractions(cloneSelection(ligand), cutoff);
         }
-        const loaded = new Map<string, HeadlessLoadedStructure>();
-        for (const objId of ligand.keys()) {
-          const obj = findObject(state, objId);
-          if (!obj || (ligand.get(objId)?.size ?? 0) === 0) continue;
-          const record = await this.headlessStructureFor(state, obj);
-          if (record) loaded.set(objId, record);
-        }
-        if (loaded.size === 0) return null;
-        const core = await this.loadMolstarCore();
-        return core.computeHeadlessInteractions(loaded, cloneSelection(ligand), cutoff);
+        return this.headlessCompute.computeInteractions(state, ligand, cutoff);
       },
       describeInteractionThresholds: (cutoff) => {
         const v = this.viewer;
@@ -1272,7 +1220,7 @@ export class StudioSession implements StudioApi {
           if (!v.describeInteractionThresholds) return null;
           return v.describeInteractionThresholds(cutoff);
         }
-        return this.headlessThresholds ? this.headlessThresholds(cutoff) : null;
+        return this.headlessCompute.describeInteractionThresholds(cutoff);
       },
       computeValenceHints: async (objectId) => {
         const v = this.viewer;
@@ -1282,10 +1230,7 @@ export class StudioSession implements StudioApi {
           if (this.viewer !== v || !this.viewerReady || !v.computeValenceHints) return null;
           return v.computeValenceHints(objectId);
         }
-        const obj = findObject(state, objectId);
-        if (!obj) return null;
-        const record = await this.headlessStructureFor(state, obj);
-        return record ? new Map(record.valenceHints) : null;
+        return this.headlessCompute.computeValenceHints(state, objectId);
       },
       getCameraSnapshot: () => {
         if (!this.viewer || !this.viewerReady) return null;
@@ -1370,19 +1315,12 @@ export class StudioSession implements StudioApi {
       if (!probe) {
         this.loadedViewerIds.add(params.objectId);
         this.viewerSignatures.set(params.objectId, this.viewerSignature(created.object));
-        this.headlessStructures.delete(params.objectId);
+        this.headlessCompute.invalidate(params.objectId);
       }
       return created;
     }
     if (!canUseViewer) {
-      const core = await import('../engine/molstarCore');
-      const headless = await core.loadHeadlessStructure(params.objectId, 'mmcif', params.sourceText);
-      const hasLigand = headless.table.atoms.some((atom) => atom.isOrganic);
-      const hasPlddt =
-        /alphafold|esmfold/i.test(params.sourceText.slice(0, 4000)) ||
-        /_ma_qa_metric_local\./.test(params.sourceText);
-      const warnings: string[] = [];
-      if ((await detectMmcifModelCountAsync(params.sourceText)) > 1) warnings.push(MULTI_MODEL_WARNING);
+      const { table, warnings, hasLigand, hasPlddt } = await this.headlessCompute.loadNonViewerMmcif(params, probe);
       const created = createDomainObject({
         id: params.objectId,
         name: params.name,
@@ -1392,19 +1330,13 @@ export class StudioSession implements StudioApi {
         sourceHash: params.sourceHash,
         revision: params.revision,
         info: {
-          table: headless.table,
+          table,
           bondTopologyStatus: 'authoritative',
           warnings,
           hasLigand,
           hasPlddt,
         },
       });
-      if (!probe) {
-        this.headlessStructures.set(params.objectId, {
-          signature: `${params.sourceHash ?? ''}:${params.revision ?? 0}`,
-          promise: Promise.resolve(headless),
-        });
-      }
       return created;
     }
     const loaded = await v!.loadObject(loadId, {
@@ -1443,7 +1375,7 @@ export class StudioSession implements StudioApi {
     if (!probe) {
       this.loadedViewerIds.add(params.objectId);
       this.viewerSignatures.set(params.objectId, this.viewerSignature(created.object));
-      this.headlessStructures.delete(params.objectId);
+      this.headlessCompute.invalidate(params.objectId);
     }
     return created;
   }
@@ -1687,47 +1619,6 @@ export class StudioSession implements StudioApi {
       ? `rigid:${sp.transform.rotation.join(',')}:${sp.transform.translation.join(',')}`
       : 'original';
     return `rev:${obj.revision}|${obj.sourceHash ?? ''}:${structureSignature(obj)}|${transform}`;
-  }
-
-  private loadMolstarCore(): Promise<typeof import('../engine/molstarCore')> {
-    if (!this.molstarCorePromise) {
-      this.molstarCorePromise = import('../engine/molstarCore').then((mod) => {
-        this.headlessThresholds = mod.describeInteractionThresholds;
-        return mod;
-      });
-    }
-    return this.molstarCorePromise;
-  }
-
-  /**
-   * Cached headless Mol* `Structure` for `obj`, keyed by `viewerSignature(obj)`
-   * (revision + sourceHash + structureSignature + superpose transform) so edits,
-   * transforms, and undo/redo never read a stale parsed structure.
-   */
-  private async headlessStructureFor(
-    state: DomainState,
-    obj: DomainObject,
-  ): Promise<HeadlessLoadedStructure | null> {
-    if (obj.format === 'unknown') return null;
-    const liveIds = new Set(state.objects.map((o) => o.id));
-    for (const id of Array.from(this.headlessStructures.keys())) {
-      if (!liveIds.has(id)) this.headlessStructures.delete(id);
-    }
-    const source = this.viewerSourceFor(obj);
-    const cached = this.headlessStructures.get(obj.id);
-    if (cached && cached.signature === source.signature) {
-      return cached.promise;
-    }
-    const promise = this.loadMolstarCore()
-      .then((core) => core.loadHeadlessStructure(obj.id, source.format, source.sourceText))
-      .catch((err) => {
-        if (this.headlessStructures.get(obj.id)?.promise === promise) {
-          this.headlessStructures.delete(obj.id);
-        }
-        throw err;
-      });
-    this.headlessStructures.set(obj.id, { signature: source.signature, promise });
-    return promise;
   }
 
   /** Source text and format actually loaded into Mol* (transformed after Superpose). */
@@ -3191,7 +3082,7 @@ export class StudioSession implements StudioApi {
     // the bookkeeping so a superposed object reloads via viewerSourceFor.
     this.loadedViewerIds.delete(objectId);
     this.viewerSignatures.delete(objectId);
-    this.headlessStructures.delete(objectId);
+    this.headlessCompute.invalidate(objectId);
     this.runDomainMutation((work) => {
       const idx = work.objects.findIndex((o) => o.id === objectId);
       if (idx < 0) return false;
@@ -3306,38 +3197,8 @@ export class StudioSession implements StudioApi {
   }
 
   setProfile(patch: Partial<InteractionProfile>): void {
-    const next: InteractionProfile = {
-      ...this.profile,
-      focusInteractionTypes: [...this.profile.focusInteractionTypes],
-    };
-    let presetChanged = false;
-    let focusTypesChanged = false;
-    if (patch.mousePreset === 'modern' || patch.mousePreset === 'pymol') {
-      if (next.mousePreset !== patch.mousePreset) {
-        this.commitPendingPyMolClick();
-        presetChanged = true;
-      }
-      next.mousePreset = patch.mousePreset as MousePreset;
-    }
-    if (typeof patch.autoExpandDrawerOnCliUse === 'boolean') {
-      next.autoExpandDrawerOnCliUse = patch.autoExpandDrawerOnCliUse;
-    }
-    if (typeof patch.showGhostCommandEcho === 'boolean') {
-      next.showGhostCommandEcho = patch.showGhostCommandEcho;
-    }
-    if (typeof patch.enableXRayMeasurePeek === 'boolean') {
-      next.enableXRayMeasurePeek = patch.enableXRayMeasurePeek;
-    }
-    if (Array.isArray(patch.focusInteractionTypes)) {
-      const normalized = normalizeFocusInteractionTypes(patch.focusInteractionTypes);
-      if (
-        normalized.length !== next.focusInteractionTypes.length ||
-        normalized.some((t, i) => t !== next.focusInteractionTypes[i])
-      ) {
-        focusTypesChanged = true;
-      }
-      next.focusInteractionTypes = normalized;
-    }
+    const { next, presetChanged, focusTypesChanged } = computeProfilePatch(this.profile, patch);
+    if (presetChanged) this.commitPendingPyMolClick();
     this.profile = next;
     persistProfile(next);
     if (presetChanged && this.viewer) {
@@ -3366,6 +3227,53 @@ export class StudioSession implements StudioApi {
   setLightingPreset(preset: LightingPreset): void {
     void this.runGuiCommand(`style lighting, ${preset}`).catch((error) => {
       this.showToast('error', errorMessage(error));
+    });
+  }
+
+  applyGraphicsPreset(id: string): void {
+    const def = findGraphicsPreset(id);
+    if (!def) {
+      this.showToast('error', `Unknown graphics preset '${id}'.`);
+      return;
+    }
+    this.runDomainMutation((work) => {
+      const next = applyGraphicsPreset(work.graphics, def);
+      const synced = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
+      work.graphics = synced;
+      if (isLegacyLightingPresetId(def.id)) {
+        work.lighting.preset = def.id;
+      }
+      return JSON.stringify(work.graphics) !== JSON.stringify(this.domain.graphics)
+        || (isLegacyLightingPresetId(def.id) && this.domain.lighting.preset !== def.id);
+    });
+  }
+
+  updateGraphicsSettings(patch: GraphicsSettingsPatch): void {
+    this.runDomainMutation((work) => {
+      const next = mergeGraphicsSettingsPatch(work.graphics, patch);
+      if (patch.background?.color) {
+        const hex = backgroundToHex(patch.background.color);
+        work.lighting.background = hex;
+      }
+      if (patch.camera?.projection) {
+        work.cameraMode = patch.camera.projection === 'orthographic' ? 'orthographic' : 'perspective';
+      }
+      work.graphics = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
+      return JSON.stringify(work.graphics) !== JSON.stringify(this.domain.graphics)
+        || work.lighting.background !== this.domain.lighting.background
+        || work.cameraMode !== this.domain.cameraMode;
+    });
+  }
+
+  resetGraphicsSettings(): void {
+    this.runDomainMutation((work) => {
+      work.lighting = { preset: 'classic', background: 'white' };
+      work.graphics = syncGraphicsWithViewSettings(
+        legacyLightingToGraphicsSettings(work.lighting),
+        work.lighting.background,
+        work.cameraMode,
+      );
+      return true;
     });
   }
 
@@ -3646,6 +3554,29 @@ export class StudioSession implements StudioApi {
   /** Camera of the main viewport, for a second viewport to line up with. */
   cameraSnapshot(): unknown {
     return this.liveCameraSnapshot();
+  }
+
+  /** Live camera state (including Mol* near/far distances) for Side View. */
+  getLiveCameraState(): Record<string, unknown> | null {
+    if (!this.viewer || !this.viewerReady) return null;
+    try {
+      const state = this.viewer.getLiveCameraState
+        ? this.viewer.getLiveCameraState()
+        : this.viewer.getCameraSnapshot();
+      return state && typeof state === 'object' ? (state as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Immediate non-animated camera update that bypasses queued framing and domain undo. */
+  setLiveCameraState(patch: Record<string, unknown>): void {
+    if (!this.viewer || !this.viewerReady || !patch) return;
+    try {
+      this.viewer.setLiveCameraState?.(patch);
+    } catch {
+      // Live camera navigation is best-effort while the viewer is unavailable.
+    }
   }
 
   async renameScene(sceneId: string, name: string): Promise<void> {

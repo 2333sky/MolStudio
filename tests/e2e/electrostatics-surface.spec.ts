@@ -223,7 +223,7 @@ async function openEsPanel(page: Page): Promise<void> {
 
 async function inspectSurface(page: Page, objectId: string) {
   return page.evaluate(async (objId) => {
-    const mod = await import(/* @vite-ignore */ '/src/stores/studioStore.ts');
+    const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
     const session = mod.session as any;
     const adapter = session.viewer;
     const plugin = adapter.plugin;

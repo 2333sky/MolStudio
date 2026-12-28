@@ -12,8 +12,8 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from credentials import token
-from engine import (BATCH_OPERATIONS, MAX_ATOMS, MAX_BATCH, MAX_RESIDUES, OPERATIONS,
-                    inspect, validate)
+from engine import (BATCH_OPERATIONS, COMPONENT_SUPPORT, MAX_ATOMS, MAX_BATCH, MAX_RESIDUES,
+                    OPERATIONS, inspect, validate)
 from pool import Worker, devices, number
 from storage import Queue
 from workspace import router
@@ -103,7 +103,8 @@ async def capabilities():
                 workers=[dict(**(w.info or {"device": w.device}), processed=w.count,
                               busy=w.current is not None, fault=w.fault) for w in workers],
                 formats=["pdb", "cif"], protocol=PROTOCOL,
-                max_residues=MAX_RESIDUES, max_atoms=MAX_ATOMS, max_batch=MAX_BATCH)
+                max_residues=MAX_RESIDUES, max_atoms=MAX_ATOMS, max_batch=MAX_BATCH,
+                component_support=COMPONENT_SUPPORT)
 
 
 class Structure(BaseModel):

@@ -75,19 +75,19 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
 
     // 6. Mol* surface theme attached, non-degenerate color spread, domain overpaint suppressed.
     const surfaceCheck = await page.evaluate(async () => {
-      const mod = await import(/* @vite-ignore */ '/src/stores/studioStore.ts');
+      const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
       const session = mod.session as any;
       const adapter = session.viewer;
       const plugin = adapter.plugin;
       const themeState = adapter.getElectrostaticsSurfaceThemeState();
-      const storeMod = await import(/* @vite-ignore */ '/src/graphics/electrostatics/store.ts');
+      const storeMod = await import(/* @vite-ignore */ String('/src/graphics/electrostatics/store.ts'));
       const applied = storeMod.useElectrostaticsStore.getState().applied;
       let themeName: string | null = null;
       for (const objId of themeState.objectIds) {
         const rep = plugin.state.data.cells.get(`ms/proj/${objId}/surface/rep`);
         if (rep?.transform?.params?.colorTheme?.name) themeName = rep.transform.params.colorTheme.name;
       }
-      const samplerMod = await import(/* @vite-ignore */ '/src/domain/electrostatics/index.ts');
+      const samplerMod = await import(/* @vite-ignore */ String('/src/domain/electrostatics/index.ts'));
       const colors = new Set<number>();
       const [ox, oy, oz] = applied.grid.origin as number[];
       const [sx, sy, sz] = applied.grid.spacing as number[];
@@ -162,7 +162,7 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
     await expect
       .poll(async () =>
         page.evaluate(async () => {
-          const mod = await import(/* @vite-ignore */ '/src/stores/studioStore.ts');
+          const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
           const adapter = (mod.session as any).viewer;
           return adapter.getElectrostaticsSurfaceThemeState().active;
         }),

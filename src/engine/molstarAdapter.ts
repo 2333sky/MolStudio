@@ -38,6 +38,17 @@ import 'molstar/build/viewer/molstar.css';
 
 import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
 import { normalizeBackgroundSetting } from '../domain/lighting';
+import {
+  defaultGraphicsSettings,
+  legacyLightingToGraphicsSettings,
+  normalizeGraphicsSettings,
+  syncGraphicsWithViewSettings,
+  type GraphicsSettingsV1,
+} from '../domain/graphicsSettings';
+import {
+  applyGraphicsToCanvasDraft,
+  graphicsViewFingerprint,
+} from '../graphics/molstarProps';
 import { DEFAULT_CLIPPING, clipCommandLine, normalizeClipping } from '../domain/clipping';
 import {
   DEFAULT_FOCUS_INTERACTION_TYPES,
@@ -394,8 +405,8 @@ export class MolstarAdapter implements ViewerPort {
 
   private background = '#ffffff';
   private lighting = 'classic';
-  private appliedBackground: string | null = null;
-  private appliedLighting: string | null = null;
+  private graphicsSettings: GraphicsSettingsV1 = defaultGraphicsSettings();
+  private appliedViewKey: string | null = null;
   private clipping: ClippingSettings = DEFAULT_CLIPPING;
   private cameraMode: CameraProjectionMode = 'perspective';
   private stickRadius = 0.2;
@@ -665,8 +676,7 @@ export class MolstarAdapter implements ViewerPort {
       // ignore; only affects the corner axes helper
     }
 
-    this.appliedBackground = null;
-    this.appliedLighting = null;
+    this.appliedViewKey = null;
     this.attachListeners();
     if (this.plugin.canvas3d) configureViewportNavigation(this.plugin.canvas3d);
     this.applyViewSettings();
@@ -954,6 +964,15 @@ export class MolstarAdapter implements ViewerPort {
         raw.preventDefault();
       });
       this.addListener(canvas, 'webglcontextrestored', () => {
+        // WebGL context loss resets GPU postprocessing pipelines; invalidate the
+        // view-settings cache and re-apply the full GraphicsSettingsV1 to Mol*.
+        this.appliedViewKey = null;
+        this.appliedCameraKey = null;
+        try {
+          this.applyViewSettings();
+        } catch {
+          // ignore: applyViewSettings reports its own errors
+        }
         try {
           this.plugin?.canvas3d?.requestDraw();
         } catch {
@@ -1534,6 +1553,10 @@ export class MolstarAdapter implements ViewerPort {
     this.lighting = projection.lighting || 'classic';
     this.clipping = normalizeClipping(projection.clipping);
     this.cameraMode = projection.cameraMode === 'orthographic' ? 'orthographic' : 'perspective';
+    const baseGraphics = projection.graphics
+      ? normalizeGraphicsSettings(projection.graphics)
+      : legacyLightingToGraphicsSettings({ preset: this.lighting, background: this.background });
+    this.graphicsSettings = syncGraphicsWithViewSettings(baseGraphics, this.background, this.cameraMode);
     this.stickRadius = Number.isFinite(projection.stickRadius)
       ? Math.min(3, Math.max(0.02, projection.stickRadius))
       : 0.2;
@@ -2050,75 +2073,21 @@ export class MolstarAdapter implements ViewerPort {
     }
     const plugin = this.plugin;
     if (!plugin?.canvas3d) return;
-    if (this.appliedBackground !== hex || this.appliedLighting !== this.lighting) {
-      this.appliedBackground = hex;
-      this.appliedLighting = this.lighting;
-      const preset = this.lighting;
+    const graphics = syncGraphicsWithViewSettings(this.graphicsSettings, hex, this.cameraMode);
+    const key = graphicsViewFingerprint(graphics, hex);
+    if (this.appliedViewKey !== key) {
+      this.appliedViewKey = key;
       try {
         // Canvas3D.setProps accepts a recipe function and runs it through immer;
         // mutate the draft in place (returning a fresh object triggers immer's
-        // "no draft" warning and drops untouched props).
+        // "no draft" warning and drops untouched props). All SubSchema/ObjectList
+        // params are written as complete objects (never partial params).
         plugin.canvas3d.setProps((draft: any) => {
-          const color = parseHexColor(hex);
-          draft.postprocessing.background = {
-            variant: {
-              name: 'horizontalGradient',
-              params: { topColor: color, bottomColor: color, ratio: 0.5, coverage: 'viewport' },
-            },
-          };
-          if (preset === 'outline' || preset === 'publication') {
-            draft.postprocessing.outline = {
-              name: 'on',
-              params: { scale: 1, threshold: 0.33, color: Color(0x000000), includeTransparent: false },
-            };
-          } else {
-            draft.postprocessing.outline = { name: 'off', params: {} };
-          }
-          if (preset === 'soft-shadows' || preset === 'publication') {
-            draft.postprocessing.shadow = {
-              name: 'on',
-              params: { steps: 16, maxDistance: 10, tolerance: 0.8 },
-            };
-          } else {
-            draft.postprocessing.shadow = { name: 'off', params: {} };
-          }
-          if (preset === 'publication') {
-            // Baker-lab style figure rendering: gentle ambient occlusion gives
-            // cartoons soft depth without harsh contrast.
-            draft.postprocessing.occlusion = {
-              name: 'on',
-              params: {
-                samples: 32,
-                multiScale: { name: 'off', params: {} },
-                radius: 5,
-                bias: 1.1,
-                blurKernelSize: 15,
-                blurDepthBias: 0.5,
-                resolutionScale: 1,
-                color: Color(0x000000),
-              },
-            };
-          } else {
-            draft.postprocessing.occlusion = { name: 'off', params: {} };
-          }
-          if (preset === 'flat') {
-            draft.renderer.interiorDarkening = 0;
-            draft.renderer.ambientIntensity = 0.9;
-          } else if (preset === 'publication') {
-            draft.renderer.interiorDarkening = 0.6;
-            draft.renderer.ambientIntensity = 0.55;
-          } else {
-            draft.renderer.interiorDarkening = 0.5;
-            draft.renderer.ambientIntensity = 0.4;
-          }
-          // Mol* 5.14 renders bloom by default and its `isTransparentDepthRequired`
-          // includes `BloomPass.isEnabled` without checking for emissive objects.
-          // MolStudio uses no emissive materials, so leaving bloom on only adds a
-          // full transparent depth pass per frame on translucent surfaces.
-          draft.postprocessing.bloom = { name: 'off', params: {} };
+          applyGraphicsToCanvasDraft(draft, graphics, hex);
         });
       } catch (err) {
-        this.reportError(`Failed to apply background or lighting preset: ${errMessage(err)}`);
+        this.appliedViewKey = null;
+        this.reportError(`Failed to apply graphics view settings: ${errMessage(err)}`);
       }
     }
     this.applyCameraProjection();
@@ -2933,6 +2902,52 @@ export class MolstarAdapter implements ViewerPort {
     this.queueCamera(snapshot);
   }
 
+  /** Live camera snapshot plus derived Mol* near/far plane distances for Side View. */
+  getLiveCameraState(): Record<string, unknown> | null {
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!camera) return null;
+    try {
+      const snap = camera.getSnapshot();
+      const sphere = this.visibleSceneSphere();
+      const vw = Number(camera.viewport?.width);
+      const vh = Number(camera.viewport?.height);
+      const near = Number(camera.near);
+      const far = Number(camera.far);
+      return {
+        ...snap,
+        position: Array.from(snap.position as ArrayLike<number>),
+        target: Array.from(snap.target as ArrayLike<number>),
+        up: Array.from(snap.up as ArrayLike<number>),
+        ...(Number.isFinite(near) ? { near } : {}),
+        ...(Number.isFinite(far) ? { far } : {}),
+        viewportAspect: vw > 0 && vh > 0 ? vw / vh : 1,
+        ...(sphere.count > 0 ? { sceneCenter: [...sphere.center], sceneRadius: sphere.radius } : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Immediate camera patch (durationMs = 0) that does not queue framing or touch undo history. */
+  setLiveCameraState(patch: Record<string, unknown>): void {
+    const camera: any = this.plugin?.canvas3d?.camera;
+    if (!camera || !patch) return;
+    const keys = [
+      'mode', 'fov', 'position', 'up', 'target', 'radius', 'radiusMax',
+      'fog', 'clipFar', 'minNear', 'minFar',
+    ];
+    const clean: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (patch[key] !== undefined) clean[key] = patch[key];
+    }
+    if (Object.keys(clean).length === 0) return;
+    try {
+      camera.setState(clean, 0);
+    } catch (err) {
+      this.reportError(`Failed to update live camera: ${errMessage(err)}`);
+    }
+  }
+
   async capturePng(options?: ViewerCaptureOptions): Promise<void> {
     const plugin = this.requirePlugin();
     const helper = plugin.helpers.viewportScreenshot;
@@ -2983,7 +2998,7 @@ export class MolstarAdapter implements ViewerPort {
     const previousBackground = this.background;
     if (background !== undefined) {
       this.background = background;
-      this.appliedBackground = null;
+      this.appliedViewKey = null;
       this.applyViewSettings();
     }
     try {
@@ -2991,7 +3006,7 @@ export class MolstarAdapter implements ViewerPort {
     } finally {
       if (background !== undefined) {
         this.background = previousBackground;
-        this.appliedBackground = null;
+        this.appliedViewKey = null;
         this.applyViewSettings();
       }
       if (useScale) helper.behaviors.values.next(previousValues);

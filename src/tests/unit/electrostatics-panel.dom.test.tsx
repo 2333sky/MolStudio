@@ -229,6 +229,46 @@ describe('ElectrostaticsPanel AC6 prerequisite state and stale rejection', () =>
     expect(fake.clearTheme).toHaveBeenCalled();
     expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
   });
+
+  it('detaches stale surface immediately on panel mount when target was deleted while panel was closed', async () => {
+    const grid = makeGrid();
+    useElectrostaticsStore.setState({
+      applied: {
+        fieldKey: 'fk-stale',
+        grid,
+        structureFingerprint: FP,
+        targetObjectId: 'obj-1',
+        objectIds: ['obj-1'],
+        sourceKind: 'solver',
+        sourceLabel: 'APBS solver service',
+        paletteId: 'red-white-blue',
+        rangeR: 6,
+        autoRangeR: 6,
+        requestKey: null,
+        requestedPrep: grid.prepParams,
+        requestedSolver: grid.solver.parameters,
+        apbsVersion: '3.5.0',
+        pdb2pqrVersion: '3.8.0',
+        jobId: null,
+      },
+      themeAttached: true,
+      staleInfo: null,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes({ available: true, missing: [], reasons: [], versions: { apbs: '3.5.0', pdb2pqr: '3.8.0' } })));
+
+    const fake = makeFakeRuntime();
+    const baseRuntime = fake.runtime;
+    const runtime: ElectrostaticsRuntime = {
+      ...baseRuntime,
+      listObjects: () => [],
+      getFingerprint: () => null,
+    };
+    render(<ElectrostaticsPanel runtime={runtime} />);
+    await screen.findByTestId('es-stale');
+    await waitFor(() => expect(fake.clearTheme).toHaveBeenCalled());
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
+    expect(screen.getByTestId('es-stale').textContent).toContain('Recalculate');
+  });
 });
 
 describe('ElectrostaticsPanel solver calculation, legend, zero-job recolor and error states', () => {

@@ -58,8 +58,89 @@ STANDARD = frozenset(
     "ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL".split()
 )
 BACKBONE = frozenset(("N", "CA", "C", "O"))
+DNA_NAMES = frozenset(("DA", "DC", "DG", "DT"))
+SUPPORTED_IONS = frozenset(("ZN", "CA"))
+WATER_NAMES = frozenset(("HOH", "WAT", "DOD", "OH2"))
+ION_NAMES = frozenset(
+    "ZN CA MG NA CL K BR I F LI RB CS SR BA MN FE FE2 FE3 CO NI CU CU1 CU2 HG CD PB AG AU PT GAD".split()
+)
+RNA_NAMES = frozenset(("A", "C", "G", "U", "I", "RA", "RC", "RG", "RU"))
+COFACTOR_NAMES = frozenset(
+    "HEM HEC HN NAD NAP NAI FAD FMN COA ATP ADP AMP GTP GDP PLP BTN TPP PQQ B12 HCO".split()
+)
+MODIFIED_NAMES = frozenset(
+    "MSE SEP PTR TPO PYR CSO CSD OCS CSS KCX MLY M3L FME NLE ALY CME SMC HIC PSE PCA CYX CYM".split()
+)
 MISSING = ("", ".", "?")
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+# Component classes shared with spike.REQUIRED_CLASSES and /v1/capabilities.
+REQUIRED_CLASSES = (
+    "protein", "water", "ion", "ligand", "cofactor", "modified residue", "nucleic acid",
+)
+_SINGLE_OPS = ("tmol.score", "tmol.gradients")
+_ALL_SINGLE_OPS = _SINGLE_OPS + ("tmol.repack", "tmol.minimize", "tmol.relax", "tmol.edit")
+
+COMPONENT_SUPPORT = {
+    "protein": dict(
+        status="supported", supported_operations=list(_ALL_SINGLE_OPS), batch_supported=True,
+        scope="20 standard amino acids (ATOM) with complete N/CA/C/O backbone",
+        reason="Full beta2016 amino-acid parameterization and rotamer/kinematics support.",
+        energy_terms="All standard beta2016 protein terms apply; default solvent is excluded.",
+    ),
+    "water": dict(
+        status="rejected", supported_operations=[], batch_supported=False,
+        scope="HOH/WAT/DOD water instances are never admitted into a scored pose",
+        reason=("Upstream default pose construction drops solvent waters (or refuses water-only "
+                "inputs), so a reported score would silently omit solvent."),
+        energy_terms="No water contribution is included; water-only input is rejected.",
+    ),
+    "ion": dict(
+        status="partial", supported_operations=list(_SINGLE_OPS), batch_supported=True,
+        scope=("Single-species frozen ZN or CA ions in an ATOM protein metalloprotein complex "
+               "(tmol.batch allowed for score/gradients only, judged per input)"),
+        reason=("Only ZN and CA co-occurring with protein (and not mixed with DNA or other ion "
+                "species) pass pose bijection and atom verification; score and gradients only."),
+        energy_terms="metal_coordination and fa_elec/lk_ball terms are active; virtual V* atoms stay internal.",
+    ),
+    "ligand": dict(
+        status="rejected", supported_operations=[], batch_supported=False,
+        scope="Organic ligands such as MK1 are explicitly rejected",
+        reason=("Default pose construction drops ligands (producing a protein-only score); "
+                "prepare_ligands=True fails with missing beta2016 Elec charge atom parameters."),
+        energy_terms="No ligand terms are supported.",
+    ),
+    "cofactor": dict(
+        status="rejected", supported_operations=[], batch_supported=False,
+        scope="HEM/ATP/cofactor components are explicitly rejected",
+        reason=("Default pose construction drops ATP or loses the HEM porphyrin ring and shifts FE2; "
+                "prepared cofactors lack beta2016 Elec charge parameters."),
+        energy_terms="No cofactor terms are supported.",
+    ),
+    "modified residue": dict(
+        status="rejected", supported_operations=[], batch_supported=False,
+        scope="MSE/SEP/PTR and non-standard or HETATM amino-acid residues are rejected",
+        reason=("MSE is silently rewritten to MET with SE lost; SEP/PTR are dropped by default pose "
+                "construction or lack beta2016 Elec charge parameters when prepared."),
+        energy_terms="No modified-residue terms are supported; identity rewriting is forbidden.",
+    ),
+    "nucleic acid": dict(
+        status="partial", supported_operations=list(_SINGLE_OPS), batch_supported=True,
+        scope=("Strictly bijective canonical DNA (ATOM DA/DC/DG/DT with C1') alone or with protein "
+               "(tmol.batch allowed for score/gradients only, judged per input)"),
+        reason=("Canonical DNA passes atom and instance identity checks; RNA and non-bijective "
+                "nucleic terminus mixes are rejected. Mutating operations are rejected on DNA."),
+        energy_terms=("na_torsion and na_torsion_well plus general fa_*/hbond/cart_*/lk_ball*/ref terms "
+                      "are non-zero; protein-specific rama/omega/dunbrack terms are zero on pure DNA."),
+    ),
+}
+
+HETEROGENEOUS_SCORE_CAVEAT = (
+    "REU is the score unit of the energy function the provider reports; it is not an experimental "
+    "ΔG and not a binding affinity. This score sums beta2016 terms over the verified mapped pose "
+    "components only (solvent waters and unsupported ligands/cofactors/modified residues are not "
+    "part of the pose); it does not estimate complex association thermodynamics."
+)
 
 # The artifact must carry the coordinates the engine computed. A file format
 # rounds them, so the comparison allows for the coarsest one this engine
@@ -86,11 +167,118 @@ def digest(data):
 # --------------------------------------------------------------------------
 
 
-def _entry(chain, resi, resn, ins_code, auth_chain, auth_seq, label_chain, label_seq, authority):
+def _classify(resn, group_pdb, atom_names):
+    if group_pdb == "ATOM" and resn in STANDARD:
+        return "protein"
+    if resn in DNA_NAMES or resn in RNA_NAMES:
+        return "nucleic acid"
+    if resn in WATER_NAMES:
+        return "water"
+    if resn in ION_NAMES:
+        return "ion"
+    if resn in COFACTOR_NAMES:
+        return "cofactor"
+    if resn in MODIFIED_NAMES or resn in STANDARD or BACKBONE <= set(atom_names):
+        return "modified residue"
+    if group_pdb == "ATOM":
+        return "modified residue"
+    return "ligand"
+
+
+def _entry(chain, resi, resn, ins_code, auth_chain, auth_seq, label_chain, label_seq, authority,
+           group_pdb="ATOM", chem_comp_id=None, elements=None):
+    atoms_group = group_pdb or "ATOM"
+    kind = _classify(resn, atoms_group, ())
     return dict(chain=chain, resi=resi, resn=resn, ins_code=ins_code,
                 auth_chain=auth_chain, auth_seq=auth_seq,
                 label_chain=label_chain, label_seq=label_seq,
-                authority=authority, atoms={})
+                authority=authority, group_pdb=atoms_group,
+                chem_comp_id=chem_comp_id or resn, component_kind=kind,
+                elements=dict(elements or {}), atoms={})
+
+
+def _entry_rejection(entry):
+    kind, resn = entry["component_kind"], entry["resn"]
+    name = f"{entry['chain']}:{entry['resi']}"
+    base = ("Remove non-protein components before computing"
+            if entry["group_pdb"] != "ATOM" else "Only standard amino acids are supported")
+    if kind == "water":
+        detail = (f"water component {resn} ({name}) is dropped by upstream default pose construction, "
+                  "so a reported score would silently omit solvent water; water-only poses are refused "
+                  "by TMol. Remove water or use a solvent-aware model outside TMol.")
+    elif kind == "ion":
+        detail = (f"ion component {resn} ({name}) is not an admitted frozen context ion: only single-species "
+                  "ZN or CA ions inside a protein metalloprotein complex are supported (score and gradients "
+                  "only). Other ions (e.g. CL, NA, MG) were measured to be dropped or lose neighboring "
+                  "nucleotides, breaking atom bijection.")
+    elif kind == "cofactor":
+        detail = (f"cofactor component {resn} ({name}) is unsupported: default pose construction drops ATP "
+                  "or strips HEM down to a shifted FE2 ion while losing the porphyrin ring, and "
+                  "prepare_ligands=True fails with missing beta2016 Elec charge atom parameters.")
+    elif kind == "modified residue":
+        if resn == "MSE":
+            detail = (f"modified residue component {resn} ({name}) is unsupported: upstream pose "
+                      "construction silently rewrites MSE to MET and drops the selenium SE atom, "
+                      "which violates chemical identity and atom-level bijection.")
+        else:
+            detail = (f"modified residue component {resn} ({name}) is unsupported: default pose "
+                      "construction drops non-standard modified residues (or non-ATOM standard residues), "
+                      "and prepared blocks lack beta2016 Elec charge atom parameters.")
+    elif kind == "nucleic acid":
+        detail = (f"nucleic acid component {resn} ({name}) is outside the supported nucleic scope: only "
+                  "canonical ATOM DNA (DA/DC/DG/DT) was verified bijective; RNA and non-polymer nucleic "
+                  "components are unverified and rejected.")
+    else:
+        detail = (f"ligand component {resn} ({name}) is unsupported: default pose construction silently "
+                  "drops organic ligands and returns a protein-only score, while prepare_ligands=True "
+                  "fails with missing beta2016 Elec charge atom parameters (no ligand charge model).")
+    return Rejected(f"{base}: {detail}")
+
+
+def _check_components(entries):
+    for entry in entries:
+        entry["component_kind"] = _classify(entry["resn"], entry["group_pdb"], entry["atoms"])
+        kind = entry["component_kind"]
+        if kind == "protein":
+            continue
+        if kind == "nucleic acid" and entry["resn"] in DNA_NAMES and entry["group_pdb"] == "ATOM":
+            continue
+        if kind == "ion" and entry["resn"] in SUPPORTED_IONS:
+            continue
+        raise _entry_rejection(entry)
+
+    for entry in entries:
+        if entry["component_kind"] == "protein":
+            if not BACKBONE <= set(entry["atoms"]):
+                raise Rejected("Incomplete backbone")
+        elif entry["component_kind"] == "nucleic acid":
+            if not ("C1'" in entry["atoms"] or "C1*" in entry["atoms"]):
+                raise Rejected(f"Incomplete DNA backbone (missing C1') on canonical DNA residue "
+                               f"{entry['chain']}:{entry['resi']} {entry['resn']}")
+
+    ions = [entry for entry in entries if entry["component_kind"] == "ion"]
+    has_dna = any(entry["component_kind"] == "nucleic acid" for entry in entries)
+    has_protein = any(entry["component_kind"] == "protein" for entry in entries)
+    if ions:
+        if not has_protein or has_dna:
+            raise Rejected("Remove non-protein components before computing: context ZN/CA ions are only "
+                           "supported in protein metalloprotein complexes (not ion-only and not mixed "
+                           "with nucleic acid components, whose pose mixes were measured non-bijective)")
+        species = sorted({entry["resn"] for entry in ions})
+        if len(species) > 1:
+            raise Rejected("Remove non-protein components before computing: mixed metal ion species "
+                           f"({', '.join(species)}) in one structure are outside the verified F1 scope; "
+                           "only single-species ZN or single-species CA metalloproteins are supported")
+        if any(entry["auth_chain"] is None or entry["auth_seq"] is None for entry in ions):
+            raise Rejected("Every residue needs author or label chain and sequence identifiers: "
+                           "context ions require author chain and sequence identifiers for write-back")
+
+    seen = set()
+    for entry in entries:
+        key = (entry["chain"], entry["resi"])
+        if key in seen:
+            raise Rejected("Repeated residue identifier")
+        seen.add(key)
 
 
 def _finish(entries, atoms, max_atoms):
@@ -98,9 +286,7 @@ def _finish(entries, atoms, max_atoms):
         raise Rejected(f"Expected 1–{MAX_RESIDUES} residues")
     if max_atoms and atoms > max_atoms:
         raise Rejected(f"Atom limit exceeded ({atoms} > {max_atoms})")
-    for entry in entries:
-        if not BACKBONE <= set(entry["atoms"]):
-            raise Rejected("Incomplete backbone")
+    _check_components(entries)
     return atoms, entries
 
 
@@ -119,10 +305,9 @@ def _parse_pdb(text, max_atoms):
         if kind in ("ENDMDL", "END"):
             closed = True
             continue
-        if kind == "HETATM":
-            raise Rejected("Remove non-protein components before computing")
-        if kind != "ATOM":
+        if kind not in ("ATOM", "HETATM"):
             continue
+        group_pdb = kind
         atoms += 1
         if closed or len(line) < 54 or line[16] != " " or (max_atoms and atoms > max_atoms):
             raise Rejected("Invalid atom, alternate location or atom limit exceeded")
@@ -135,18 +320,21 @@ def _parse_pdb(text, max_atoms):
             raise Rejected("Non-finite coordinate")
         chain, ins = line[21].strip(), line[26].strip()
         resn, atom = line[17:20].strip(), line[12:16].strip()
-        if resn not in STANDARD:
-            raise Rejected("Only standard amino acids are supported")
-        key = (chain, f"{seq}{ins}")
+        element = line[76:78].strip().upper() if len(line) >= 78 else ""
+        # Group by authority chain/sequence plus record kind so non-polymer HETATM
+        # rows never collide with polymer ATOM rows, and label_seq_id is never used.
+        key = (chain, f"{seq}{ins}", group_pdb)
         if key in residues and previous != key:
             raise Rejected("Repeated residue identifier")
         previous = key
         if key not in residues:
-            residues[key] = _entry(chain, key[1], resn, ins, chain, seq, None, None, "auth")
+            residues[key] = _entry(chain, key[1], resn, ins, chain, seq, None, None, "auth",
+                                   group_pdb=group_pdb)
         entry = residues[key]
         if entry["resn"] != resn or atom in entry["atoms"]:
             raise Rejected("Ambiguous residue or atom")
         entry["atoms"][atom] = xyz
+        entry["elements"][atom] = element
     return _finish(list(residues.values()), atoms, max_atoms)
 
 
@@ -274,9 +462,7 @@ def _parse_cif(text, max_atoms):
     records = []
     model = None
     for row in rows:
-        group = value(row, "group_PDB")
-        if group is not None and group != "ATOM":
-            raise Rejected("Remove non-protein components before computing")
+        group = value(row, "group_PDB") or "ATOM"
         model_number = value(row, "pdbx_PDB_model_num")
         if model_number is not None:
             if model is None:
@@ -289,8 +475,6 @@ def _parse_cif(text, max_atoms):
         atom = value(row, "auth_atom_id", "label_atom_id")
         if resn is None or atom is None:
             raise Rejected("Missing residue or atom name")
-        if resn not in STANDARD:
-            raise Rejected("Only standard amino acids are supported")
         try:
             xyz = tuple(float(value(row, name)) for name in ("Cartn_x", "Cartn_y", "Cartn_z"))
         except TypeError:
@@ -299,7 +483,9 @@ def _parse_cif(text, max_atoms):
             raise Rejected("Malformed coordinate") from None
         if not all(math.isfinite(coordinate) for coordinate in xyz):
             raise Rejected("Non-finite coordinate")
-        records.append(dict(resn=resn, atom=atom, xyz=xyz,
+        records.append(dict(resn=resn, chem_comp_id=value(row, "label_comp_id") or resn,
+                            group_pdb=group, atom=atom, xyz=xyz,
+                            type_symbol=value(row, "type_symbol") or "",
                             auth_chain=value(row, "auth_asym_id"), auth_seq=value(row, "auth_seq_id"),
                             label_chain=value(row, "label_asym_id"), label_seq=value(row, "label_seq_id"),
                             ins=value(row, "pdbx_PDB_ins_code") or ""))
@@ -315,7 +501,9 @@ def _parse_cif(text, max_atoms):
     # The numbering this file is read with is decided here, over every record,
     # and stored on every residue: a later reader must not re-guess it from one
     # residue, and a structure whose author numbering is only partly present
-    # falls back to label numbering as a whole.
+    # falls back to label numbering as a whole. `label` is already False when
+    # non-polymer label_seq_id cells are missing, so label numbering is never
+    # None on an admitted entry.
     author = all(r["auth_chain"] and r["auth_seq"] for r in records)
     label = all(r["label_chain"] and r["label_seq"] for r in records)
     if not (author or label):
@@ -330,11 +518,13 @@ def _parse_cif(text, max_atoms):
             chain, seq = record["auth_chain"], auth_seq
         else:
             chain, seq = record["label_chain"], label_seq
-        key = (chain, f"{seq}{record['ins']}")
+        key = (chain, f"{seq}{record['ins']}", record["group_pdb"])
         if key not in residues:
             residues[key] = _entry(chain, key[1], record["resn"], record["ins"],
                                    record["auth_chain"], auth_seq,
-                                   record["label_chain"], label_seq, authority)
+                                   record["label_chain"], label_seq, authority,
+                                   group_pdb=record["group_pdb"],
+                                   chem_comp_id=record["chem_comp_id"])
         elif previous != key:
             raise Rejected("Repeated residue identifier")
         previous = key
@@ -348,6 +538,7 @@ def _parse_cif(text, max_atoms):
         if entry["resn"] != record["resn"] or record["atom"] in entry["atoms"]:
             raise Rejected("Ambiguous residue or atom")
         entry["atoms"][record["atom"]] = record["xyz"]
+        entry["elements"][record["atom"]] = record["type_symbol"].upper()
     return _finish(list(residues.values()), len(records), max_atoms)
 
 
@@ -364,7 +555,10 @@ def _identity(entry):
     return dict(chain=entry["chain"], resi=entry["resi"], resn=entry["resn"],
                 ins_code=entry["ins_code"], auth_chain=entry["auth_chain"],
                 auth_seq=entry["auth_seq"], label_chain=entry["label_chain"],
-                label_seq=entry["label_seq"])
+                label_seq=entry["label_seq"],
+                chem_comp_id=entry.get("chem_comp_id", entry["resn"]),
+                group_pdb=entry.get("group_pdb", "ATOM"),
+                component_kind=entry.get("component_kind", "protein"))
 
 
 def _authority(entries):
@@ -464,8 +658,30 @@ def _validate_parameters(operation, request):
             raise Rejected("Give either shell_angstrom or repack/repack_all, not both")
 
 
+def _check_operation_support(entries, operation):
+    """Operation policy per component kind, applied in preflight and compute.
+
+    `parse` already rejects unsupported component classes; what remains is
+    canonical DNA and frozen ZN/CA ions in protein context, which are scored in
+    place (`score`/`gradients`) but never mutated by pack/minimize/relax/edit.
+    """
+    hetero = [entry for entry in entries if entry["component_kind"] != "protein"]
+    if not hetero:
+        return
+    if operation in EDIT_OPERATIONS:
+        kinds = sorted({entry["component_kind"] for entry in hetero})
+        detail = ("DNA packer/editing semantics are unverified (repack is a heavy-atom no-op and edit "
+                  "cannot build amino-acid rotamers on DNA)") if "nucleic acid" in kinds else (
+                  "frozen metal ions would be exposed to Cartesian side-chain/minimization moves or "
+                  "unverified rotamer contexts")
+        raise Rejected(f"Operation {operation} is not supported on structures with {', '.join(kinds)} "
+                       f"components ({detail}); use tmol.score or tmol.gradients with hetero components "
+                       "and run mutating operations on protein-only structures.")
+
+
 def _validate_selectors(text, fmt, operation, request):
     _, entries = parse(text, fmt)
+    _check_operation_support(entries, operation)
     refs = [_identity(entry) for entry in entries]
     index = _index(refs)
     for item in request.get("replacements") or []:
@@ -529,8 +745,14 @@ def _build_pose(text, fmt, seed):
 
     device = _device()
     torch.manual_seed(seed)
-    pose = tmol.pose_stack_from_file(io.StringIO(text), fmt, device=device,
-                                     optimize_hydrogens=True, packer_seed=seed)
+    try:
+        pose = tmol.pose_stack_from_file(io.StringIO(text), fmt, device=device,
+                                         optimize_hydrogens=True, packer_seed=seed)
+    except Exception as exc:
+        # Pose construction failures (unrecognized blocks, terminus ambiguity,
+        # broken chemistry) are caller-input refusals, never worker-fatal faults.
+        raise Rejected(f"Could not build a TMol pose from the input {fmt} structure: "
+                       f"{type(exc).__name__}: {exc}") from None
     return pose
 
 
@@ -565,6 +787,73 @@ def _verify_identity(refs, blocks):
     return True, None
 
 
+def _is_virtual_name(name):
+    return bool(re.fullmatch(r"V\d+", name))
+
+
+def _is_hydrogen_name(name):
+    return name.lstrip("0123456789").upper().startswith("H")
+
+
+def _without_virtual(block):
+    pairs = [(name, xyz) for name, xyz in zip(block["names"], block["coords"], strict=True)
+             if not _is_virtual_name(name)]
+    return dict(names=[name for name, _ in pairs], coords=[xyz for _, xyz in pairs])
+
+
+def _verify_pose_atoms(entries, pose_atoms):
+    """Every input heavy atom must survive under its own name in its pose block.
+
+    Catches silent side-chain/atom loss (e.g. Se dropped or ring atoms dropped)
+    even when block count and (chain, resi, resn) happen to line up. Ions must
+    also carry exactly their single non-virtual heavy atom and no extra heavy
+    surrogate. TMol may add terminal OXT hydrogens etc., which are allowed.
+    """
+    if len(entries) != len(pose_atoms):
+        return (f"Residue count changed in the engine pose ({len(pose_atoms)} pose blocks, "
+                f"{len(entries)} input instances)")
+    for position, (entry, block) in enumerate(zip(entries, pose_atoms, strict=True)):
+        pose_heavy = [name for name in block["names"]
+                      if not _is_virtual_name(name) and not _is_hydrogen_name(name)]
+        input_heavy = []
+        for name in entry["atoms"]:
+            element = (entry.get("elements") or {}).get(name, "").upper()
+            is_h = element in ("H", "D") if element else _is_hydrogen_name(name)
+            if not is_h:
+                input_heavy.append(name)
+        missing = sorted(set(input_heavy) - set(pose_heavy))
+        name = f"{entry['chain']}:{entry['resi']}"
+        if missing:
+            return (f"Residue {name} {entry['resn']} lost or renamed heavy atoms in the engine pose "
+                    f"(missing {missing[:8]})")
+        if entry["component_kind"] == "ion" and len(pose_heavy) != len(input_heavy):
+            return f"Ion {name} {entry['resn']} pose block carries unexpected heavy atoms {pose_heavy}"
+    return None
+
+
+def _hetero_metadata(entries, scored):
+    kinds = sorted({entry["component_kind"] for entry in entries})
+    resn_counts = {}
+    for entry in entries:
+        resn_counts[entry["resn"]] = resn_counts.get(entry["resn"], 0) + 1
+    terms = {row["name"]: row["value"] for row in scored["terms"]}
+    nonzero = sorted(name for name, value in terms.items() if abs(value) > 1e-6)
+    coverage = dict(
+        component_kinds=kinds,
+        instance_counts=resn_counts,
+        nonzero_terms=nonzero,
+        na_torsion=terms.get("na_torsion", 0.0),
+        na_torsion_well=terms.get("na_torsion_well", 0.0),
+        metal_coordination=terms.get("metal_coordination", 0.0),
+        solvent_included=False,
+        note=("beta2016 potential energy in REU over the verified mapped pose components; "
+              "solvent waters are excluded and the score does not estimate complex association "
+              "thermodynamics."),
+    )
+    scope = "heterogeneous-mapped-pose-potential-energy"
+    return dict(score_scope=scope, energy_coverage=coverage, score_caveat=HETEROGENEOUS_SCORE_CAVEAT)
+
+
 def _pair_matrix(size, first, second, values, diagonal):
     """Sparse residue-pair contributions, addressed by block index.
 
@@ -593,14 +882,30 @@ def _pair_matrix(size, first, second, values, diagonal):
                 sum_intra=float(diagonal.sum().item()) / 2, entries=entries)
 
 
-def _score(pose, refs):
+def _score(pose, refs, entries=None):
     import torch
     import tmol
+
+    # Guard before indexing: refs must describe exactly these blocks in order
+    # (never a subset, superset, swapped list or MSE->MET surrogate identity).
+    if len(refs) != pose.max_n_blocks:
+        raise Rejected(f"Score reference count mismatch: {len(refs)} references for "
+                       f"{pose.max_n_blocks} pose blocks (score refused)")
+    verified, identity_reason = _verify_identity(refs, _blocks(pose))
+    if not verified:
+        raise Rejected(f"The engine built a different structure: {identity_reason} (score refused)")
+    if entries is not None:
+        atom_reason = _verify_pose_atoms(entries, _pose_atoms(pose))
+        if atom_reason:
+            raise Rejected(atom_reason)
 
     function = tmol.beta2016_score_function(device=pose.device)
     with torch.no_grad():
         terms = function.render_whole_pose_scoring_module(pose)(pose.coords, sum_terms=False)[:, 0].double()
         matrix = function.render_block_pair_scoring_module(pose)(pose.coords)[0].double()
+        if tuple(matrix.shape) != (len(refs), len(refs)):
+            raise Rejected(f"Inconsistent score decomposition: pair matrix shape {tuple(matrix.shape)} "
+                           f"for {len(refs)} references")
         total = terms.sum().item()
         if not math.isfinite(total) or not torch.isfinite(matrix).all() or abs(
             matrix.sum().item() - total
@@ -626,6 +931,12 @@ def _gradients(pose, refs):
     import torch
     import tmol
 
+    if len(refs) != pose.max_n_blocks:
+        raise Rejected(f"Gradient reference count mismatch: {len(refs)} references for "
+                       f"{pose.max_n_blocks} pose blocks")
+    verified, identity_reason = _verify_identity(refs, _blocks(pose))
+    if not verified:
+        raise Rejected(f"The engine built a different structure: {identity_reason} (gradients refused)")
     function = tmol.beta2016_score_function(device=pose.device)
     coords = pose.coords.clone().requires_grad_(True)
     energy = function.render_whole_pose_scoring_module(pose)(coords, sum_terms=True).sum()
@@ -815,7 +1126,9 @@ def _atom_postcondition(entries, prepared, final, movable):
     """
     if len(entries) != len(final):
         return "Residue count changed in the artifact"
-    for position, (entry, block) in enumerate(zip(entries, final, strict=True)):
+    clean_final = [_without_virtual(block) for block in final]
+    clean_prepared = [_without_virtual(block) for block in prepared] if prepared is not None else None
+    for position, (entry, block) in enumerate(zip(entries, clean_final, strict=True)):
         atoms = entry["atoms"]
         name = f"{entry['chain']}:{entry['resi']}"
         names = block["names"]
@@ -830,8 +1143,8 @@ def _atom_postcondition(entries, prepared, final, movable):
                 return f"Residue {name} atom {atom} is not a finite coordinate"
             if max(abs(a - b) for a, b in zip(found, xyz)) > WRITEBACK_TOLERANCE:
                 return f"Residue {name} atom {atom} is not where the engine left it"
-        if prepared is not None and position not in movable:
-            before = prepared[position]
+        if clean_prepared is not None and position not in movable:
+            before = clean_prepared[position]
             if before["names"] != names:
                 return f"Residue {name} changed its atoms, but the operation did not touch it"
             for atom, xyz in zip(before["names"], before["coords"], strict=True):
@@ -840,16 +1153,231 @@ def _atom_postcondition(entries, prepared, final, movable):
     return None
 
 
-def _writeback(text, fmt, refs, design, authority, prepared=None, final=None, movable=None):
+def _export_artifact(pose, output_format):
+    import tmol
+
+    if output_format not in FORMATS:
+        raise Rejected(f"Unsupported output format: {output_format}")
+    try:
+        artifact = tmol.file_from_pose_stack(pose, file_format=output_format)
+    except Exception as exc:
+        hint = ("; use output_format='cif' (mmCIF) for multi-character chain IDs or large serials"
+                if output_format == "pdb" else "")
+        raise Rejected(f"Could not export the engine pose as {output_format}{hint} "
+                       f"({type(exc).__name__}: {exc})") from None
+    if not isinstance(artifact, str) or not artifact.strip():
+        raise Rejected(f"The engine produced an empty {output_format} artifact")
+    return artifact
+
+
+def _cif_cell(value):
+    if value is None or value == "" or value in (".", "?"):
+        return value if value in (".", "?") else "?"
+    if (" " in value or "\t" in value or value[0] in "'\""
+            or value.lower().startswith(("_", "loop_", "data_", "save_"))):
+        if "'" not in value:
+            return f"'{value}'"
+        return f'"{value}"'
+    return value
+
+
+def _find_cif_loop(lines, prefix):
+    """Locate `(start, stop, raw_tags)` of a looped category in raw CIF lines."""
+    index = 0
+    while index < len(lines):
+        if lines[index].strip() != "loop_":
+            index += 1
+            continue
+        cursor = index + 1
+        tags = []
+        while cursor < len(lines) and lines[cursor].strip().startswith("_"):
+            tags.append(lines[cursor].strip())
+            cursor += 1
+        if not tags:
+            index += 1
+            continue
+        if tags[0].lower().startswith(prefix):
+            while cursor < len(lines):
+                stripped = lines[cursor].strip()
+                if (not stripped or stripped.startswith(("#", "_", ";"))
+                        or stripped.lower().split()[0] in ("loop_", "stop_", "global_")
+                        or stripped.lower().startswith(("data_", "save_"))):
+                    break
+                cursor += 1
+            return index, cursor, tags
+        index = cursor
+    return None, None, None
+
+
+def _struct_conn_dicts(text):
+    out = []
+    for tags, values in _cif_loops(text):
+        if not tags[0].startswith("_struct_conn."):
+            continue
+        if any(kind == "text" for kind, _ in values):
+            continue
+        width = len(tags)
+        for start in range(0, len(values), width):
+            chunk = values[start:start + width]
+            if len(chunk) != width:
+                continue
+            out.append({tag.split(".", 1)[1]: val for tag, (_, val) in zip(tags, chunk, strict=True)})
+    return out
+
+
+def _metalc_signatures(cif_text):
+    """Order-independent metal coordination endpoint pairs from `_struct_conn`."""
+    out = set()
+    for row in _struct_conn_dicts(cif_text):
+        if row.get("conn_type_id") != "metalc":
+            continue
+        ends = []
+        for side in ("1", "2"):
+            chain = row.get(f"ptnr{side}_auth_asym_id") or row.get(f"ptnr{side}_label_asym_id")
+            seq = row.get(f"ptnr{side}_auth_seq_id") or row.get(f"ptnr{side}_label_seq_id")
+            atom = row.get(f"ptnr{side}_label_atom_id") or row.get(f"ptnr{side}_auth_atom_id")
+            comp = row.get(f"ptnr{side}_auth_comp_id") or row.get(f"ptnr{side}_label_comp_id")
+            ins = row.get(f"pdbx_ptnr{side}_pdb_ins_code") or "?"
+            ends.append((chain, seq, ins, atom, comp))
+        out.add(frozenset(ends))
+    return out
+
+
+def _merge_struct_conn(source_text, exported_text):
+    """Carry source `_struct_conn` bonds whose partner atoms survive into a mmCIF.
+
+    TMol's CIF writer drops some coordination records (measured on Zn). Rows
+    carried from the source have their label columns rewritten from the
+    exported `_atom_site` (which regenerates label numbering) and are merged
+    with exported rows without duplicating identical coordination pairs.
+    """
+    try:
+        source_rows = _struct_conn_dicts(source_text)
+    except Rejected:
+        return exported_text
+    if not source_rows:
+        return exported_text
+
+    tags, rows = _cif_atom_site(exported_text)
+    col = {tag.split(".", 1)[1]: position for position, tag in enumerate(tags)}
+
+    def cell(row, name):
+        position = col.get(name)
+        return row[position] if position is not None else "?"
+
+    by_atom = {}
+    for row in rows:
+        rec = {name: cell(row, name) for name in (
+            "label_asym_id", "label_seq_id", "label_comp_id", "label_atom_id",
+            "auth_asym_id", "auth_seq_id", "auth_comp_id")}
+        for atom in {rec["label_atom_id"], cell(row, "auth_atom_id")}:
+            key = (rec["auth_asym_id"], rec["auth_seq_id"], atom)
+            by_atom.setdefault(key, rec)
+
+    def find_partner(source_row, side):
+        ac = source_row.get(f"ptnr{side}_auth_asym_id")
+        aseq = source_row.get(f"ptnr{side}_auth_seq_id")
+        for atom in (source_row.get(f"ptnr{side}_label_atom_id"),
+                     source_row.get(f"ptnr{side}_auth_atom_id")):
+            if ac and ac not in MISSING and aseq and aseq not in MISSING and atom and atom not in MISSING:
+                found = by_atom.get((ac, aseq, atom))
+                if found is not None:
+                    return found
+        return None
+
+    lines = exported_text.splitlines()
+    start, stop, out_raw_tags = _find_cif_loop(lines, "_struct_conn.")
+    source_raw_tags = _find_cif_loop(source_text.splitlines(), "_struct_conn.")[2] or [
+        f"_struct_conn.{name}" for name in (
+            "id", "conn_type_id", "pdbx_leaving_atom_flag", "pdbx_pdb_id",
+            "ptnr1_label_asym_id", "ptnr1_label_comp_id", "ptnr1_label_seq_id", "ptnr1_label_atom_id",
+            "pdbx_ptnr1_label_alt_id", "pdbx_ptnr1_pdb_ins_code", "pdbx_ptnr1_standard_comp_id",
+            "ptnr1_symmetry", "ptnr2_label_asym_id", "ptnr2_label_comp_id", "ptnr2_label_seq_id",
+            "ptnr2_label_atom_id", "pdbx_ptnr2_label_alt_id", "pdbx_ptnr2_pdb_ins_code",
+            "pdbx_ptnr1_auth_asym_id", "pdbx_ptnr1_auth_comp_id", "pdbx_ptnr1_auth_seq_id",
+            "pdbx_ptnr2_auth_asym_id", "pdbx_ptnr2_auth_comp_id", "pdbx_ptnr2_auth_seq_id",
+        )]
+    if out_raw_tags is None:
+        out_raw_tags = source_raw_tags
+    # Prefer the wider tag set so metadata like pdbx_dist_value is not lost.
+    raw_tags = list(out_raw_tags)
+    seen_lower = {t.lower() for t in raw_tags}
+    for tag in source_raw_tags:
+        if tag.lower() not in seen_lower:
+            raw_tags.append(tag)
+            seen_lower.add(tag.lower())
+    suffixes = [tag.split(".", 1)[1].lower() for tag in raw_tags]
+
+    existing = _struct_conn_dicts(exported_text)
+
+    def signature(rec, source_row, side):
+        if rec is not None:
+            return (rec["auth_asym_id"], rec["auth_seq_id"], rec["label_atom_id"])
+        return (source_row.get(f"ptnr{side}_auth_asym_id"),
+                source_row.get(f"ptnr{side}_auth_seq_id"),
+                source_row.get(f"ptnr{side}_label_atom_id"))
+
+    merged = []
+    dedupe = set()
+
+    def add_candidate(source_row):
+        rec1, rec2 = find_partner(source_row, "1"), find_partner(source_row, "2")
+        if rec1 is None or rec2 is None:
+            return
+        key = (source_row.get("conn_type_id"),
+               tuple(sorted((signature(rec1, source_row, "1"), signature(rec2, source_row, "2")))))
+        if key in dedupe:
+            return
+        dedupe.add(key)
+        out = {suffix: source_row.get(suffix, "?") for suffix in suffixes}
+        for side, rec in (("1", rec1), ("2", rec2)):
+            out[f"ptnr{side}_label_asym_id"] = rec["label_asym_id"]
+            out[f"ptnr{side}_label_seq_id"] = rec["label_seq_id"]
+            out[f"ptnr{side}_label_comp_id"] = rec["label_comp_id"]
+            out[f"ptnr{side}_label_atom_id"] = rec["label_atom_id"]
+            out[f"ptnr{side}_auth_asym_id"] = rec["auth_asym_id"]
+            out[f"ptnr{side}_auth_seq_id"] = rec["auth_seq_id"]
+            out[f"ptnr{side}_auth_comp_id"] = rec["auth_comp_id"]
+        merged.append(out)
+
+    for row in source_rows:
+        add_candidate(row)
+    # Retain any additional exported rows whose partners also resolve.
+    for row in existing:
+        add_candidate(row)
+    if not merged:
+        raise Rejected("None of the source _struct_conn partner atoms survived in the exported mmCIF")
+
+    loop_lines = ["loop_"] + raw_tags
+    for number, row in enumerate(merged, start=1):
+        row = dict(row, id=str(number))
+        loop_lines.append(" ".join(_cif_cell(row.get(suffix, "?")) for suffix in suffixes))
+    loop_lines.append("#")
+    if start is None:
+        new_lines = lines + ["#"] + loop_lines
+    else:
+        new_lines = lines[:start] + loop_lines + lines[stop:]
+    result = "\n".join(new_lines) + "\n"
+    _cif_atom_site(result)
+    return result
+
+
+def _writeback(text, fmt, refs, design, authority, prepared=None, final=None, movable=None,
+               source_text=None, source_fmt=None):
     """Judge whether the artifact may replace the caller's structure.
 
     Residue count, identifiers and names are necessary but not sufficient: an
     artifact with the right residues can still carry the wrong atoms. When the
     caller passes the poses it computed from, every atom of the artifact is
-    checked against them as well.
+    checked against them as well. Virtual pose atoms (`V1..Vn`) never appear in
+    exported files and are filtered out of pose-side comparisons.
     """
     if authority == "label" and fmt == "pdb":
         return dict(safe=False, reason="PDB cannot carry label numbering",
+                    identity=authority, notes=[], residues=[])
+    if fmt == "pdb" and any(len(ref["chain"]) > 1 for ref in refs):
+        return dict(safe=False, reason="PDB format cannot carry multi-character chain IDs; "
+                                       "use mmCIF (output_format='cif')",
                     identity=authority, notes=[], residues=[])
     try:
         _, entries = parse(text, fmt, max_atoms=None)
@@ -875,10 +1403,19 @@ def _writeback(text, fmt, refs, design, authority, prepared=None, final=None, mo
         reason = _atom_postcondition(entries, prepared, final, movable or set())
         if reason:
             return dict(safe=False, reason=reason, identity=authority, notes=[], residues=out)
+    if fmt == "cif" and source_text and (source_fmt or ("cif" if source_text.lstrip().startswith("data_") else "pdb")) == "cif":
+        expected_metalc = _metalc_signatures(source_text)
+        if expected_metalc and not expected_metalc <= _metalc_signatures(text):
+            return dict(safe=False, reason="Metal coordination (_struct_conn metalc) records "
+                                           "were lost or altered in the artifact",
+                        identity=authority, notes=[], residues=out)
     notes = []
     if authority == "auth" and any(ref["label_seq"] is not None for ref in refs):
         notes.append("Label numbering in the artifact is regenerated by the engine; "
                      "author numbering is preserved.")
+    if fmt == "pdb" and any(ref["resn"] not in STANDARD for ref in refs):
+        notes.append("Heterogeneous PDB export: use mmCIF (output_format='cif') to retain typed "
+                     "_struct_conn metal coordination records.")
     return dict(safe=True, reason=None, identity=authority, notes=notes, residues=out)
 
 
@@ -893,10 +1430,12 @@ def _single(request, text, fmt, operation):
     # tell a slow parse from a slow energy evaluation.
     started = monotonic()
     _, entries = parse(text, fmt)
+    _check_operation_support(entries, operation)
     parse_ms = round((monotonic() - started) * 1000, 2)
     refs = [_identity(entry) for entry in entries]
     authority = _authority(entries)
     index = _index(refs)
+    hetero = any(entry["component_kind"] != "protein" for entry in entries)
     pose = _build_pose(text, fmt, seed)
     # Residue identity is what every per-residue number and every write-back is
     # addressed by, so a pose that does not match the file is refused before
@@ -905,6 +1444,12 @@ def _single(request, text, fmt, operation):
     verified, reason = _verify_identity(refs, _blocks(pose))
     if not verified:
         raise Rejected(f"The engine built a different structure: {reason}")
+    atom_reason = _verify_pose_atoms(entries, _pose_atoms(pose))
+    if atom_reason:
+        raise Rejected(atom_reason)
+
+    score_coords_before = pose.coords.clone() if hetero else None
+    score_prepared = _pose_atoms(pose) if hetero else None
 
     design = {}
     result_refs = refs
@@ -945,7 +1490,9 @@ def _single(request, text, fmt, operation):
             raise Rejected(f"The engine changed the residue identity: {engine_reason}")
         final = _pose_atoms(pose)
 
-    scored = _score(pose, result_refs)
+    # Pose heavy-atom input comparison applies to frozen hetero components only:
+    # edit operations legitimately replace amino-acid side-chain atoms by design.
+    scored = _score(pose, result_refs, entries=entries if hetero else None)
     result = dict(
         operation=operation, input_sha256=digest(text), input_format=fmt, seed=seed,
         device=str(pose.coords.device), tmol=version("tmol"), torch=str(torch.__version__),
@@ -966,9 +1513,25 @@ def _single(request, text, fmt, operation):
         result["convergence"] = _convergence(
             "relax" if operation == "tmol.relax" else "minimize", trace)
     if operation in EDIT_OPERATIONS:
-        artifact = tmol.file_from_pose_stack(pose, file_format=output_format)
+        artifact = _export_artifact(pose, output_format)
         result["writeback"] = _writeback(artifact, output_format, refs, design, authority,
-                                        prepared=prepared, final=final, movable=set(blocks))
+                                        prepared=prepared, final=final, movable=set(blocks),
+                                        source_text=text, source_fmt=fmt)
+        result["artifacts"] = [dict(name=f"final.{output_format}", text=artifact)]
+    elif hetero:
+        # Frozen hetero components: prove scoring/gradient evaluation left the
+        # pose untouched, export with _struct_conn preservation, and verify the
+        # exported artifact against pose and source identities.
+        if not torch.equal(pose.coords, score_coords_before):
+            raise Rejected("Engine pose coordinates changed during hetero scoring")
+        final = _pose_atoms(pose)
+        artifact = _export_artifact(pose, output_format)
+        if output_format == "cif":
+            artifact = _merge_struct_conn(text, artifact)
+        result.update(_hetero_metadata(entries, scored))
+        result["writeback"] = _writeback(artifact, output_format, refs, {}, authority,
+                                        prepared=score_prepared, final=final, movable=set(),
+                                        source_text=text, source_fmt=fmt)
         result["artifacts"] = [dict(name=f"final.{output_format}", text=artifact)]
     return result
 

@@ -6,14 +6,18 @@ on:
     paths:
       - 'services/electrostatics/**'
       - 'src/domain/electrostatics/**'
+      - 'src/graphics/electrostatics/**'
       - 'src/tests/unit/electrostatics*.test.ts'
+      - 'tests/e2e/electrostatics-*.spec.ts'
       - '.github/workflows/electrostatics.yml'
   push:
     branches: [main]
     paths:
       - 'services/electrostatics/**'
       - 'src/domain/electrostatics/**'
+      - 'src/graphics/electrostatics/**'
       - 'src/tests/unit/electrostatics*.test.ts'
+      - 'tests/e2e/electrostatics-*.spec.ts'
       - '.github/workflows/electrostatics.yml'
   workflow_dispatch:
 
@@ -33,7 +37,7 @@ jobs:
   solver-reference:
     name: Real PDB2PQR + APBS reference (linux-64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -86,3 +90,53 @@ jobs:
 
       - name: Run TypeScript grid parser / trilinear / reference tests
         run: npx vitest run src/tests/unit/electrostatics*.test.ts --maxWorkers=2
+
+      - name: Install Playwright Chromium
+        run: npx --no-install playwright install --with-deps chromium
+
+      - name: Run browser E2E against real PDB2PQR 3.8.0 + APBS 3.5.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          ES_ENV_BIN="$(dirname "$(micromamba run -n electrostatics which python)")"
+          export PATH="$ES_ENV_BIN:$PATH"
+          export ES_CORS_ORIGINS="http://127.0.0.1:8797,http://localhost:8797,http://localhost:5173,http://127.0.0.1:5173"
+          UV_PID=""
+          cleanup() {
+            if [ -n "${UV_PID:-}" ]; then
+              pkill -TERM -P "$UV_PID" 2>/dev/null || true
+              kill -TERM "$UV_PID" 2>/dev/null || true
+              sleep 1
+              pkill -KILL -P "$UV_PID" 2>/dev/null || true
+              kill -KILL "$UV_PID" 2>/dev/null || true
+              wait "$UV_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT INT TERM
+
+          "$ES_ENV_BIN/python" -m uvicorn server:app --app-dir services/electrostatics --host 127.0.0.1 --port 8795 > /tmp/es-uvicorn.log 2>&1 &
+          UV_PID=$!
+
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8795/healthz >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:8795/capabilities | "$ES_ENV_BIN/python" -c 'import sys, json; d = json.load(sys.stdin); assert d.get("available") is True and d.get("versions", {}).get("apbs") == "3.5.0" and d.get("versions", {}).get("pdb2pqr") == "3.8.0"' 2>/dev/null; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$UV_PID" 2>/dev/null; then
+              echo "Electrostatics uvicorn server exited before becoming ready" >&2
+              cat /tmp/es-uvicorn.log >&2 || true
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then
+            echo "Electrostatics solver service did not become available within 60s" >&2
+            cat /tmp/es-uvicorn.log >&2 || true
+            exit 1
+          fi
+
+          CI=1 E2E_PORT=8797 E2E_TMOL=0 ES_E2E_REAL_SOLVER=1 ES_SOLVER_URL=http://127.0.0.1:8795 \
+            npm run test:e2e -- tests/e2e/electrostatics-real-solver.spec.ts --reporter=list
+          tail -n 40 /tmp/es-uvicorn.log || true

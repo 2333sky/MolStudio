@@ -2,6 +2,25 @@ import type { ClippingSettings, LightingSettings, RepKind, SceneView } from './t
 import { REP_KINDS } from './state';
 import { normalizeClipping } from './clipping';
 import { clampStickRadius } from './constants';
+import {
+  legacyLightingToGraphicsSettings,
+  normalizeGraphicsSettings,
+  syncGraphicsWithViewSettings,
+  type GraphicsSettingsV1,
+} from './graphicsSettings';
+
+/** Canonical graphics stored on a scene: graphics.background/camera agree with scene lighting/cameraMode. */
+export function canonicalSceneGraphics(
+  graphics: unknown,
+  lighting: LightingSettings,
+  cameraMode: 'perspective' | 'orthographic',
+): GraphicsSettingsV1 {
+  const base =
+    graphics !== undefined && graphics !== null
+      ? normalizeGraphicsSettings(graphics)
+      : legacyLightingToGraphicsSettings(lighting);
+  return syncGraphicsWithViewSettings(base, lighting.background, cameraMode);
+}
 
 /** Serializable Mol* camera state (see engine/molstarAdapter setCameraSnapshot). */
 export interface CameraSnapshot {
@@ -38,6 +57,8 @@ export interface SceneRecord {
   clipping: ClippingSettings;
   stickRadius: number;
   lighting: LightingSettings;
+  /** Optional on manually built literals; always populated by cloneScene/snapshot/parse. */
+  graphics?: GraphicsSettingsV1;
   objects: Record<string, SceneObjectStyle>;
 }
 
@@ -64,6 +85,7 @@ export function cloneScene(scene: SceneRecord): SceneRecord {
       : null,
     clipping: { ...scene.clipping },
     lighting: { ...scene.lighting },
+    graphics: canonicalSceneGraphics(scene.graphics, scene.lighting, scene.cameraMode),
     objects: Object.fromEntries(
       Object.entries(scene.objects).map(([id, style]) => [
         id,
@@ -214,7 +236,7 @@ function normalizeSceneStyle(value: unknown): SceneObjectStyle {
   };
 }
 
-function normalizeSceneFileScene(value: unknown): SceneRecord {
+function normalizeSceneFileScene(value: unknown): { scene: SceneRecord; hasGraphics: boolean } {
   if (!value || typeof value !== 'object') throw new Error('Scene file has no scene record.');
   const raw = value as Record<string, unknown>;
   if (typeof raw.id !== 'string' || !raw.id) throw new Error('Scene file scene id is invalid.');
@@ -256,7 +278,12 @@ function normalizeSceneFileScene(value: unknown): SceneRecord {
   for (const [id, style] of Object.entries(raw.objects as Record<string, unknown>)) {
     objects[id] = normalizeSceneStyle(style);
   }
-  return {
+  const legacyLighting: LightingSettings = {
+    preset: lighting.preset as LightingSettings['preset'],
+    background: lighting.background,
+  };
+  const hasGraphics = raw.graphics !== undefined;
+  const baseScene: SceneRecord = {
     id: raw.id,
     name: raw.name,
     createdAt: raw.createdAt,
@@ -269,8 +296,19 @@ function normalizeSceneFileScene(value: unknown): SceneRecord {
       far: clipping.far,
     }),
     stickRadius: clampStickRadius(raw.stickRadius),
-    lighting: { preset: lighting.preset as LightingSettings['preset'], background: lighting.background },
+    lighting: legacyLighting,
     objects,
+  };
+  if (!hasGraphics) {
+    // Legacy files (pre-graphics) checksum-verified over their exact pre-migration scene shape.
+    return { scene: baseScene, hasGraphics: false };
+  }
+  return {
+    scene: {
+      ...baseScene,
+      graphics: canonicalSceneGraphics(raw.graphics, legacyLighting, baseScene.cameraMode),
+    },
+    hasGraphics: true,
   };
 }
 
@@ -288,7 +326,8 @@ export function parseSceneFile(text: string): SceneFilePayload {
   }
   if (typeof file.checksum !== 'string') throw new Error('Scene file is missing its checksum.');
   if (typeof file.exportedAt !== 'string') throw new Error('Scene file export timestamp is invalid.');
-  const scene = normalizeSceneFileScene(file.scene);
+  const normalized = normalizeSceneFileScene(file.scene);
+  const hasGraphics = normalized.hasGraphics;
   if (!Array.isArray(file.objects)) throw new Error('Scene file object fingerprints are missing.');
   const objects: SceneFileObjectRef[] = file.objects.map((entry) => {
     if (!entry || typeof entry !== 'object') throw new Error('Scene file object fingerprint is invalid.');
@@ -306,9 +345,21 @@ export function parseSceneFile(text: string): SceneFilePayload {
     }
     return { id: e.id, name: e.name, atomCount: e.atomCount, signature: e.signature };
   });
-  const payload: SceneFilePayload = { format: 'molstudio-scene', version: 1, exportedAt: file.exportedAt, scene, objects };
-  if (sceneFileChecksum(payload) !== file.checksum) {
+  const checksumPayload: SceneFilePayload = {
+    format: 'molstudio-scene',
+    version: 1,
+    exportedAt: file.exportedAt,
+    scene: normalized.scene,
+    objects,
+  };
+  if (sceneFileChecksum(checksumPayload) !== file.checksum) {
     throw new Error('Scene file checksum mismatch; the file may have been corrupted or edited since export.');
   }
-  return payload;
+  const scene: SceneRecord = hasGraphics
+    ? normalized.scene
+    : {
+        ...normalized.scene,
+        graphics: canonicalSceneGraphics(undefined, normalized.scene.lighting, normalized.scene.cameraMode),
+      };
+  return { format: 'molstudio-scene', version: 1, exportedAt: file.exportedAt, scene, objects };
 }

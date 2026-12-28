@@ -95,6 +95,7 @@ export interface ViewerProjection {
   measurements: ViewerMeasurement[];
   background: string;
   lighting: string;
+  graphics?: import('../domain/graphicsSettings').GraphicsSettingsV1;
   clipping: import('../domain/types').ClippingSettings;
   cameraMode: import('../domain/types').CameraProjectionMode;
   stickRadius: number;
@@ -289,6 +290,9 @@ export interface ViewerPort {
 
   getCameraSnapshot(): unknown;
   setCameraSnapshot(snapshot: unknown): void;
+
+  getLiveCameraState?(): Record<string, unknown> | null;
+  setLiveCameraState?(patch: Record<string, unknown>): void;
 
   /**
    * Apply validated electrostatic potential surface coloring (PR-E4b).

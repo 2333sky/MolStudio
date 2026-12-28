@@ -30,8 +30,9 @@ const FRAG = path.join(FIXTURES, 'frag.pdb');
 const LABEL_ONLY = path.join(FIXTURES, 'label_only.cif');
 const CRN_CIF = path.join(FIXTURES, '1crn.cif');
 
-/** The dev proxy target is fixed, so the provider has to take this port. */
-const PROVIDER_PORT = 8788;
+/** Provider port; defaults to 8788, overridable via E2E_TMOL_PROVIDER_PORT (pair with TMOL_PROXY_TARGET). */
+const PROVIDER_PORT = Number(process.env.E2E_TMOL_PROVIDER_PORT ?? 8788);
+const COMPONENT_FIXTURES = path.join(FIXTURES, 'components');
 const PROVIDER_URL = `http://127.0.0.1:${PROVIDER_PORT}`;
 /** Dev-only token for the loopback proxy; the browser never sees it. */
 const TOKEN = `e2e-${'0'.repeat(32)}`;
@@ -221,7 +222,13 @@ test.beforeAll(async ({}, testInfo) => {
     {
       cwd: ROOT,
       detached: true,
-      env: { ...ambient, TMOL_DEV_PROXY: '1', TMOL_TOKEN: TOKEN },
+      env: {
+        ...ambient,
+        TMOL_DEV_PROXY: '1',
+        TMOL_TOKEN: TOKEN,
+        TMOL_UPSTREAM_URL: PROVIDER_URL,
+        TMOL_PROXY_TARGET: PROVIDER_URL,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -537,4 +544,53 @@ test('a write-back the provider cannot prove leaves the scene unchanged', async 
   // The input revision is there; the refused artifact never became one.
   await expect(page.locator('[data-tmol-revision="1"]')).toBeVisible();
   await expect(page.locator('[data-tmol-revision="2"]')).toHaveCount(0);
+});
+
+test('canonical DNA scores bijectively and a protein–ligand complex is refused with MK1 reason', async ({ page }) => {
+  test.setTimeout(240_000);
+  await openApp(page);
+  await loadFixture(page, path.join(COMPONENT_FIXTURES, '1bna_dna.cif'));
+  await connectProvider(page);
+  const dnaBefore = await getState(page);
+  const dnaName = dnaBefore.objects[0].name;
+  const dnaDigest = await structureDigest(page, dnaBefore.objects[0].id);
+
+  const scored = await runTmol(page, `tmol score, ${dnaName}`);
+  expect(scored.ok).toBe(true);
+  const afterScore = await getState(page);
+  expect(afterScore.objects[0].atomCount).toBe(dnaBefore.objects[0].atomCount);
+  expect(await structureDigest(page, afterScore.objects[0].id)).toBe(dnaDigest);
+  const scoreRows = afterScore.results.find((r) => r.title === 'TMol score · residues');
+  expect(scoreRows?.rows).toBe(24);
+  expect((scoreRows?.warnings ?? []).join(' ')).toContain('does not estimate complex association thermodynamics');
+
+  // Protein–ligand complex (1HSG chain A + MK1): preflight must refuse with MK1 and never
+  // return a protein-only score for the complex; mutating DNA is refused too.
+  const mutating = await runTmol(page, `tmol repack, ${dnaName}`, { allowError: true });
+  expect(mutating.ok).toBe(false);
+  expect(mutating.error ?? '').toContain('nucleic acid');
+
+  await loadFixture(page, path.join(COMPONENT_FIXTURES, '1hsg_chainA_mk1.cif'));
+  const complexObj = (await getState(page)).objects.at(-1)!;
+  const ligandScore = await runTmol(page, `tmol score, ${complexObj.name}`, { allowError: true });
+  expect(ligandScore.ok).toBe(false);
+  expect(ligandScore.error ?? '').toContain('MK1');
+  expect(ligandScore.error ?? '').toContain('Remove non-protein components before computing');
+});
+
+test('frozen Zn metalloprotein mmCIF scores with metal_coordination and verified write-back', async ({ page }) => {
+  test.setTimeout(240_000);
+  await openApp(page);
+  await loadFixture(page, path.join(COMPONENT_FIXTURES, '1ca2_zn_context.cif'));
+  await connectProvider(page);
+  const obj = (await getState(page)).objects[0];
+
+  const scored = await runTmol(page, `tmol score, ${obj.name}, format=cif`);
+  expect(scored.ok).toBe(true);
+  const summary = await analysisTotal(page);
+  expect(Math.abs(summary - 94.6976)).toBeLessThan(TOTAL_TOLERANCE);
+
+  const mutating = await runTmol(page, `tmol minimize, ${obj.name}`, { allowError: true });
+  expect(mutating.ok).toBe(false);
+  expect(mutating.error ?? '').toContain('ion');
 });

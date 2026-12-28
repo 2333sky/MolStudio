@@ -3,6 +3,7 @@
  * The engine stores/derives all of this state; the UI only reads view state and
  * calls StudioApi methods. UI code must not mutate domain state directly.
  */
+import type { GraphicsSettingsPatch, GraphicsSettingsV1 } from './graphicsSettings';
 
 export type ObjectId = string;
 export type RepKind =
@@ -357,6 +358,7 @@ export interface StudioViewState {
 
   profile: InteractionProfile;
   lighting: LightingSettings;
+  graphics: GraphicsSettingsV1;
   clipping: ClippingSettings;
   cameraMode: CameraProjectionMode;
   stickRadius: number;
@@ -469,6 +471,9 @@ export interface StudioApi {
   setProfile(patch: Partial<InteractionProfile>): void;
   setLightingPreset(preset: LightingPreset): void;
   setBackground(color: string): Promise<void>;
+  applyGraphicsPreset(id: string): void;
+  updateGraphicsSettings(patch: GraphicsSettingsPatch): void;
+  resetGraphicsSettings(): void;
   setSequenceVisible(visible: boolean): void;
   setDrawer(open: boolean, tab?: DrawerTab): void;
   setRightCollapsed(collapsed: boolean): void;
@@ -483,6 +488,10 @@ export interface StudioApi {
   restoreCoordinates(objectId: ObjectId): Promise<void>;
   setClipping(settings: ClippingSettings): Promise<void>;
   fitClippingToSelection(): Promise<void>;
+  /** Live Mol* camera state including near/far distances, for Side View sync. */
+  getLiveCameraState(): Record<string, unknown> | null;
+  /** Immediate non-animated camera patch that bypasses queued framing/undo. */
+  setLiveCameraState(patch: Record<string, unknown>): void;
   captureScene(name: string): Promise<string>;
   recallScene(sceneId: string): Promise<void>;
   renameScene(sceneId: string, name: string): Promise<void>;

@@ -1,0 +1,91 @@
+{
+  "dateLocal": "2026-12-29",
+  "environment": {
+    "chromium": "151.0.7922.34",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36",
+    "previewPort": 15427,
+    "mode": "vite preview (production build, no HMR)"
+  },
+  "productionBuild": {
+    "workerChunkFile": "assets/headlessCompute.worker-BddETZ_g.js",
+    "workerChunkBytes": 1011380,
+    "workerChunkHttpStatus": 200
+  },
+  "equivalence": {
+    "canUseWorker": true,
+    "ranInWorker": true,
+    "ssEqual": true,
+    "hasComputedHelixOrSheet": true,
+    "atomCount": 1686,
+    "helixAtoms": 70,
+    "sheetAtoms": 759,
+    "tableEqual": true,
+    "valenceHintsEqual": true,
+    "valenceHintCount": 1686,
+    "nciEqual": true,
+    "nciCount": 30,
+    "pendingCount": 0,
+    "workerStillHealthy": true
+  },
+  "blockingTiers": {
+    "medium-cif-3hyw": {
+      "ligandKeys": 318,
+      "nciCount": 201,
+      "allRanInWorker": true,
+      "clientWorkerStillHealthy": true,
+      "wallMs": {
+        "medianMs": 238.9,
+        "p90Ms": 268.1
+      },
+      "loadMs": {
+        "medianMs": 132.1,
+        "p90Ms": 160.6
+      },
+      "nciMs": {
+        "medianMs": 104.4,
+        "p90Ms": 112.2
+      },
+      "longtaskCountMedian": 0,
+      "runsWithLongtask": 0,
+      "runsWithLongtaskOver200Ms": 0,
+      "longtaskTotalMedianMs": 0,
+      "longtaskMaxMedianMs": 0,
+      "longtaskMaxWorstMs": 0,
+      "rafMaxGapMedianMs": 19.5,
+      "rafMaxGapWorstMs": 24.6,
+      "estimatedDroppedFramesMedian": 0
+    },
+    "large-cif-6fvv": {
+      "ligandKeys": 124,
+      "nciCount": 95,
+      "allRanInWorker": true,
+      "clientWorkerStillHealthy": true,
+      "wallMs": {
+        "medianMs": 1022.8,
+        "p90Ms": 1125.4
+      },
+      "loadMs": {
+        "medianMs": 662.6,
+        "p90Ms": 771.2
+      },
+      "nciMs": {
+        "medianMs": 353.1,
+        "p90Ms": 373.4
+      },
+      "longtaskCountMedian": 0,
+      "runsWithLongtask": 0,
+      "runsWithLongtaskOver200Ms": 0,
+      "longtaskTotalMedianMs": 0,
+      "longtaskMaxMedianMs": 0,
+      "longtaskMaxWorstMs": 0,
+      "rafMaxGapMedianMs": 53.7,
+      "rafMaxGapWorstMs": 57.2,
+      "estimatedDroppedFramesMedian": 2
+    }
+  },
+  "workerUrls": [
+    "http://127.0.0.1:15427/.d4-preview/assets/headlessCompute.worker-BddETZ_g.js",
+    "http://127.0.0.1:15427/.d4-preview/assets/headlessCompute.worker-BddETZ_g.js",
+    "http://127.0.0.1:15427/.d4-preview/assets/headlessCompute.worker-BddETZ_g.js"
+  ]
+}

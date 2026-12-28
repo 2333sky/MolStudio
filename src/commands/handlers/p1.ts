@@ -12,6 +12,7 @@ import {
   snapshotScene,
 } from '../../tools/scenesRun';
 import { cloneCameraSnapshot, type CameraSnapshot } from '../../domain/scenes';
+import { syncGraphicsWithViewSettings } from '../../domain/graphicsSettings';
 
 /** Whitelisted PyMOL settings accepted by `set` / `unset`. Anything else is rejected. */
 export const P1_SETTINGS = ['stick_radius', 'orthoscopic', 'bg_rgb'] as const;
@@ -86,11 +87,13 @@ function mutateSetting(ctx: CommandContext, rawKey: string, rawValue: string): {
     const mode = ortho ? 'orthographic' : 'perspective';
     const changed = state.cameraMode !== mode;
     if (changed) state.cameraMode = mode;
+    state.graphics = syncGraphicsWithViewSettings(state.graphics, state.lighting.background, mode);
     return { changed, detail: `orthoscopic = ${ortho ? 'on' : 'off'} (camera ${mode})` };
   }
   const hex = parseRgbSetting(rawValue);
   const changed = state.lighting.background !== hex;
   if (changed) state.lighting.background = hex;
+  state.graphics = syncGraphicsWithViewSettings(state.graphics, hex, state.cameraMode);
   return { changed, detail: `bg_rgb = [${hex}]` };
 }
 
