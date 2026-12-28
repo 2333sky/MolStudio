@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import { scoreProxy } from './integrations/pi-science/molstudio-proxy';
 import react from '@vitejs/plugin-react';
 
@@ -43,7 +43,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/tests/unit/**/*.test.ts', 'src/tests/unit/**/*.test.tsx'],
-    environmentMatchGlobs: [['src/tests/unit/**/*.dom.test.tsx', 'jsdom']],
     testTimeout: 20000,
   },
-} as any);
+});
