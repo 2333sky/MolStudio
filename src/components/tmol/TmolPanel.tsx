@@ -1,20 +1,30 @@
 /**
- * TMol rail tool.
+ * TMol workbench rail panel.
  *
- * The panel is deliberately thin: it configures the backend, exposes the TMol
- * actions with their typed settings, shows job progress with a cancel, and
- * drives the verified revision history. Every action runs through the command
- * layer, so results land in the existing results panel and each job is one
- * undo step.
+ * Thin controller over the command layer: configures the provider, runs the
+ * typed operations with their settings, shows live job progress with cancel,
+ * and drives the verified revision history. Results and revision comparisons
+ * render in `TmolAnalysis` below.
  */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Activity,
   Check,
+  CheckCircle2,
   CircleAlert,
+  Clock3,
+  Info,
+  Layers,
   LoaderCircle,
-  Redo2,
+  Minimize2,
+  RefreshCw,
+  Replace,
+  Sigma,
+  TriangleAlert,
   Undo2,
+  Redo2,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import type { RailPanelProps } from '@/app/railExtensions';
 import { classNames } from '@/app/format';
@@ -32,6 +42,7 @@ import { canRedo, canUndo, currentRevision, revisionTree, type TmolRevisionNode 
 import { resultKey, useTmolStore } from '@/tmol/store';
 import { TMOL_ACTIONS, TMOL_PROTOCOL, type TmolActionId } from '@/tmol/types';
 import TmolAnalysis from '@/components/tmol/TmolAnalysis';
+import { backendHost, preflightChecks, type PreflightState } from '@/components/tmol/format';
 import './TmolPanel.css';
 
 const RESIDUE_CHOICES = [
@@ -41,6 +52,15 @@ const RESIDUE_CHOICES = [
 
 /** Jobs listed per page of the provider's history. */
 const JOB_PAGE_SIZE = 10;
+
+const ACTION_META: Record<TmolActionId, { icon: LucideIcon; hint: string; scope: string }> = {
+  score: { icon: Sigma, hint: 'Pose & residue REU', scope: 'Energy evaluation' },
+  gradients: { icon: Activity, hint: 'Energy derivatives', scope: 'Per-residue gradients' },
+  repack: { icon: RefreshCw, hint: 'Side-chain packing', scope: 'Rotamer packing' },
+  minimize: { icon: Minimize2, hint: 'Local optimization', scope: 'Energy minimization' },
+  relax: { icon: Layers, hint: 'Cyclic refinement', scope: 'Pack / minimize rounds' },
+  mutate: { icon: Replace, hint: 'Point substitution', scope: 'Mutate + repack shell' },
+};
 
 function numeric(value: string): number | undefined {
   const trimmed = value.trim();
@@ -66,6 +86,19 @@ function milliseconds(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value)
     ? '—'
     : `${Math.round(value)} ms`;
+}
+
+function checkIcon(state: PreflightState) {
+  switch (state) {
+    case 'pass':
+      return <CheckCircle2 size={14} />;
+    case 'warning':
+      return <TriangleAlert size={14} />;
+    case 'blocker':
+      return <CircleAlert size={14} />;
+    default:
+      return <Clock3 size={14} />;
+  }
 }
 
 export default function TmolPanel({ extension }: RailPanelProps) {
@@ -95,6 +128,7 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   const [mutationResidue, setMutationResidue] = useState('');
   const [mutationTo, setMutationTo] = useState('');
   const [jobState, setJobState] = useState('');
+  const [activeAction, setActiveAction] = useState<TmolActionId>('score');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -138,6 +172,19 @@ export default function TmolPanel({ extension }: RailPanelProps) {
   const mutationRef = parseResidueRef(mutationResidue);
   const mutationReady = mutationRef !== null && mutationTo !== '';
 
+  const checks = useMemo(
+    () =>
+      preflightChecks({
+        configured,
+        capabilityState,
+        capabilities,
+        object: object ?? null,
+        inspect,
+        inspectObjectId,
+      }),
+    [configured, capabilityState, capabilities, object, inspect, inspectObjectId],
+  );
+
   const run = async (line: string) => {
     setError(null);
     setMessage(null);
@@ -159,6 +206,24 @@ export default function TmolPanel({ extension }: RailPanelProps) {
           ? [{ chain: mutationRef.chain, resi: mutationRef.resi, to: mutationTo }]
           : undefined,
     });
+  };
+
+  const runAction = (action: TmolActionId) => {
+    if (!object) return;
+    setActiveAction(action);
+    if (action === 'score' && capabilities?.protocol === TMOL_PROTOCOL) {
+      setMessage(null);
+      setError(null);
+      void scoreInBackground(object.id)
+        .then((outcome) => {
+          if (outcome.status === 'error') setError(outcome.message);
+          else setMessage(outcome.message);
+        })
+        .catch((cause: unknown) => setError(String(cause)));
+      return;
+    }
+    const line = actionLine(action);
+    if (line) void run(line);
   };
 
   /** One page of the provider's own job history, through the command layer. */
@@ -225,467 +290,665 @@ export default function TmolPanel({ extension }: RailPanelProps) {
 
   return (
     <ToolPanel toolId={extension.id as ToolId} title={extension.label} icon={extension.icon}>
-      <form className="ms-panel-form" onSubmit={onSaveBackend}>
-        <label className="ms-field" htmlFor="tmol-backend">
-          <span className="ms-field__label">Backend</span>
-          <input
-            id="tmol-backend"
-            className="ms-input ms-input--mono"
-            value={urlDraft}
-            placeholder="http://127.0.0.1:8000"
-            spellCheck={false}
-            onChange={(event) => setUrlDraft(event.target.value)}
-          />
-        </label>
-        <div className="ms-tmol__row">
-          <button
-            type="submit"
-            className="ms-btn ms-btn--sm"
-            disabled={urlDraft.trim() === backendUrl}
-          >
-            Save
-          </button>
-          <button
-            type="button"
-            className="ms-btn ms-btn--sm"
-            disabled={!configured || capabilityState === 'checking'}
-            onClick={() => void checkCapabilities()}
-          >
-            Check
-          </button>
-          <button
-            type="button"
-            className="ms-btn ms-btn--sm"
-            disabled={!configured && urlDraft.trim() === ''}
-            onClick={onClearBackend}
-          >
-            Clear
-          </button>
-        </div>
-        <p className="ms-tmol__status" data-tone={status.tone} role="status">
-          {status.tone === 'ok' ? <Check size={14} /> : null}
-          {status.tone === 'danger' ? <CircleAlert size={14} /> : null}
-          <span>{status.text}</span>
-        </p>
-        {engine ? (
-          <p className="ms-tmol__meta" data-tone={engine.tone} data-testid="tmol-engine">
-            {engine.tone === 'danger' ? <CircleAlert size={14} /> : null}
-            <span>{engine.text}</span>
-          </p>
-        ) : null}
-        {lastResult ? (
-          <p className="ms-tmol__meta" data-tone="muted" data-testid="tmol-last-job">
-            <span>
-              last job · parse {milliseconds(lastResult.parseMs)} · compute{' '}
-              {milliseconds(lastResult.computeMs)} · peak {formatBytes(lastResult.peakRssBytes)}
-            </span>
-          </p>
-        ) : null}
-      </form>
-
-      <hr className="ms-tmol__divider" />
-
-      {objects.length === 0 ? (
-        <p className="ms-hint">No structure loaded.</p>
-      ) : (
-        <label className="ms-field" htmlFor="tmol-object">
-          <span className="ms-field__label">Structure</span>
-          <select
-            id="tmol-object"
-            className="ms-select"
-            value={objectId}
-            onChange={(event) => setObjectId(event.target.value)}
-          >
-            {objects.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.name} · {candidate.atomCount} atoms
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-
-      <div className="ms-tmol__row">
-        <button
-          type="button"
-          className="ms-btn ms-btn--sm"
-          disabled={!canRun}
-          onClick={() => object && void run(`tmol inspect, ${quoteWord(object.name)}`)}
-        >
-          Inspect
-        </button>
-        {object && inspect && inspectObjectId === object.id ? (
-          <span className="ms-tmol__meta" data-tone={inspect.ok ? 'ok' : 'danger'}>
-            {inspect.ok ? <Check size={14} /> : <CircleAlert size={14} />}
-            {inspect.atomCount} atoms · {inspect.residueCount} residues
-          </span>
-        ) : null}
-      </div>
-      {object && inspect && inspectObjectId === object.id && !inspect.ok ? (
-        <p className="ms-error-text" role="alert">
-          <CircleAlert size={16} /> {inspect.blockers.join(' ') || 'The backend refused this structure.'}
-        </p>
-      ) : null}
-
-      <hr className="ms-tmol__divider" />
-
-      <div className="ms-tmol__grid">
-        <label className="ms-field" htmlFor="tmol-seed">
-          <span className="ms-field__label">Seed</span>
-          <input
-            id="tmol-seed"
-            className="ms-input ms-input--sm"
-            inputMode="numeric"
-            value={settings.seed ?? ''}
-            onChange={(event) => setSettings({ seed: numeric(event.target.value) })}
-          />
-        </label>
-        <label className="ms-field" htmlFor="tmol-shell">
-          <span className="ms-field__label">Shell (Å)</span>
-          <input
-            id="tmol-shell"
-            className="ms-input ms-input--sm"
-            inputMode="decimal"
-            value={settings.shell_angstrom ?? ''}
-            onChange={(event) => setSettings({ shell_angstrom: numeric(event.target.value) })}
-          />
-        </label>
-        <label className="ms-field" htmlFor="tmol-repeats">
-          <span className="ms-field__label">Relax repeats</span>
-          <input
-            id="tmol-repeats"
-            className="ms-input ms-input--sm"
-            inputMode="numeric"
-            value={settings.num_repeats ?? ''}
-            onChange={(event) => setSettings({ num_repeats: numeric(event.target.value) })}
-          />
-        </label>
-        <label className="ms-field" htmlFor="tmol-iterations">
-          <span className="ms-field__label">Iterations</span>
-          <input
-            id="tmol-iterations"
-            className="ms-input ms-input--sm"
-            inputMode="numeric"
-            value={settings.max_iterations ?? ''}
-            onChange={(event) => setSettings({ max_iterations: numeric(event.target.value) })}
-          />
-        </label>
-        <label className="ms-field" htmlFor="tmol-space">
-          <span className="ms-field__label">Space</span>
-          <select
-            id="tmol-space"
-            className="ms-select"
-            value={settings.space ?? ''}
-            onChange={(event) =>
-              setSettings({ space: event.target.value === 'chi' ? 'chi' : event.target.value === 'cartesian' ? 'cartesian' : undefined })
-            }
-          >
-            <option value="">Backend default</option>
-            <option value="cartesian">Cartesian</option>
-            <option value="chi">Chi</option>
-          </select>
-        </label>
-        <label className="ms-field" htmlFor="tmol-format">
-          <span className="ms-field__label">Artifact</span>
-          <select
-            id="tmol-format"
-            className="ms-select"
-            value={outputFormat}
-            onChange={(event) =>
-              setOutputFormat(event.target.value === 'cif' || event.target.value === 'pdb' ? event.target.value : '')
-            }
-          >
-            <option value="">Match input</option>
-            <option value="pdb">PDB</option>
-            <option value="cif">mmCIF</option>
-          </select>
-        </label>
-        <label className="ms-field" htmlFor="tmol-mutation-residue">
-          <span className="ms-field__label">Residue</span>
-          <input
-            id="tmol-mutation-residue"
-            className="ms-input ms-input--sm ms-input--mono"
-            placeholder="A:25"
-            spellCheck={false}
-            value={mutationResidue}
-            onChange={(event) => setMutationResidue(event.target.value)}
-          />
-        </label>
-        <label className="ms-field" htmlFor="tmol-mutation-to">
-          <span className="ms-field__label">To</span>
-          <select
-            id="tmol-mutation-to"
-            className="ms-select"
-            value={mutationTo}
-            onChange={(event) => setMutationTo(event.target.value)}
-          >
-            <option value="">Choose…</option>
-            {RESIDUE_CHOICES.map((resn) => (
-              <option key={resn} value={resn}>
-                {resn}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      <div className="ms-tmol__actions">
-        {TMOL_ACTIONS.map((action) => (
-          <button
-            key={action}
-            type="button"
-            className="ms-btn ms-btn--sm"
-            data-tmol-action={action}
-            disabled={!canRun || Boolean(capabilities?.operations.length && !capabilities.operations.includes(ACTION_OPERATION[action])) || (action === 'mutate' && !mutationReady)}
-            onClick={() => {
-              if (object && action === 'score' && capabilities?.protocol === TMOL_PROTOCOL) {
-                setMessage(null);
-                setError(null);
-                void scoreInBackground(object.id).then(outcome => {
-                  if (outcome.status === 'error') setError(outcome.message);
-                  else setMessage(outcome.message);
-                }).catch(error => setError(String(error)));
-                return;
-              }
-              const line = actionLine(action);
-              if (line) void run(line);
-            }}
-          >
-            {ACTION_LABEL[action]}
-          </button>
-        ))}
-      </div>
-
-      {job ? (
-        <div className="ms-tmol__job" role="status" aria-live="polite">
-          <LoaderCircle size={14} className="ms-spin-icon" />
-          <span>
-            {ACTION_LABEL[job.action]} · {job.state}
-            {job.jobId && <code title={job.jobId}> · {job.jobId.slice(0, 8)}</code>}
-            {job.progress !== null ? ` · ${Math.round(job.progress * 100)}%` : ''}
-          </span>
-          <button
-            type="button"
-            className="ms-icon-btn ms-icon-btn--sm"
-            aria-label="Cancel job"
-            title="Cancel job"
-            onClick={() => cancelActiveTmolJob()}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      ) : null}
-
-      {error ? (
-        <p className="ms-error-text" role="alert">
-          <CircleAlert size={16} /> {error}
-        </p>
-      ) : null}
-      {message ? <p className="ms-hint">{message}</p> : null}
-
-      <hr className="ms-tmol__divider" />
-
-      <div className="ms-tmol__section">
-        <div className="ms-tmol__section-head">
-          <span className="ms-field__label">Revisions</span>
-          <div className="ms-tmol__rev-nav">
-            <button
-              type="button"
-              className="ms-icon-btn ms-icon-btn--sm"
-              aria-label="Previous revision"
-              title="Previous revision"
-              disabled={!object || !canUndo(history)}
-              onClick={() => object && void run(`tmol undo, ${quoteWord(object.name)}`)}
-            >
-              <Undo2 size={14} />
-            </button>
-            <button
-              type="button"
-              className="ms-icon-btn ms-icon-btn--sm"
-              aria-label="Next revision"
-              title="Next revision"
-              disabled={!object || !canRedo(history)}
-              onClick={() => object && void run(`tmol redo, ${quoteWord(object.name)}`)}
-            >
-              <Redo2 size={14} />
-            </button>
-          </div>
-        </div>
-        {history ? (
-          <div className="ms-tmol__revisions" data-testid="tmol-revisions">
-            {tree.map((node) => (
+      <div className="ms-tmol-scope ms-tmol">
+        {/* Provider connection & worker status */}
+        <section className="ms-tmol__card" aria-label="Provider status">
+          <form className="ms-tmol__form" onSubmit={onSaveBackend}>
+            <div className="ms-tmol__field-head">
+              <label className="ms-field__label" htmlFor="tmol-backend">
+                Backend
+              </label>
+              {configured ? (
+                <code className="ms-tmol__host" title={backendUrl}>
+                  {backendHost(backendUrl)}
+                </code>
+              ) : null}
+            </div>
+            <input
+              id="tmol-backend"
+              className="ms-input ms-input--mono"
+              value={urlDraft}
+              placeholder="http://127.0.0.1:8000"
+              spellCheck={false}
+              onChange={(event) => setUrlDraft(event.target.value)}
+            />
+            <div className="ms-tmol__btn-row">
               <button
-                key={node.revision.index}
-                type="button"
-                className={classNames('ms-tmol__rev', node.position === history.index && 'is-active')}
-                data-tmol-revision={node.revision.index}
-                data-depth={node.depth}
-                style={{ paddingLeft: `calc(var(--ms-space-2) + ${node.depth} * var(--ms-space-3))` }}
-                title={`v${node.revision.index} · ${node.revision.label}${
-                  node.revision.parent !== null ? ` · computed from v${node.revision.parent}` : ''
-                }`}
-                onClick={() =>
-                  object && void run(`tmol show, ${quoteWord(object.name)}, revision=${node.revision.index}`)
-                }
+                type="submit"
+                className="ms-btn ms-btn--sm ms-btn--primary"
+                disabled={urlDraft.trim() === backendUrl}
               >
-                {node.depth > 0 ? (
-                  <span className="ms-tmol__rev-branch" aria-hidden="true">
-                    └
-                  </span>
-                ) : null}
-                <span className="ms-tmol__rev-id">v{node.revision.index}</span>
-                <span className="ms-tmol__rev-label">{node.revision.label}</span>
-                {node.revision.verified ? <Check size={12} aria-label="SHA-256 verified" /> : null}
+                Save
               </button>
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm"
+                disabled={!configured || capabilityState === 'checking'}
+                onClick={() => void checkCapabilities()}
+              >
+                Check
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm"
+                disabled={!configured && urlDraft.trim() === ''}
+                onClick={onClearBackend}
+              >
+                Clear
+              </button>
+            </div>
+          </form>
+          <div className="ms-tmol__provider-status">
+            <p className="ms-tmol__status" data-tone={status.tone} role="status">
+              {status.tone === 'ok' ? (
+                <Check size={14} aria-hidden="true" />
+              ) : status.tone === 'danger' ? (
+                <CircleAlert size={14} aria-hidden="true" />
+              ) : (
+                <Info size={14} aria-hidden="true" />
+              )}
+              <span>{status.text}</span>
+            </p>
+            {engine ? (
+              <p className="ms-tmol__meta" data-tone={engine.tone} data-testid="tmol-engine">
+                {engine.tone === 'danger' ? (
+                  <CircleAlert size={14} aria-hidden="true" />
+                ) : engine.tone === 'ok' ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : null}
+                <span>{engine.text}</span>
+              </p>
+            ) : null}
+            {lastResult ? (
+              <p className="ms-tmol__meta ms-tmol__timing" data-tone="muted" data-testid="tmol-last-job">
+                <span>
+                  last job · parse {milliseconds(lastResult.parseMs)} · compute{' '}
+                  {milliseconds(lastResult.computeMs)} · peak {formatBytes(lastResult.peakRssBytes)}
+                </span>
+              </p>
+            ) : null}
+          </div>
+        </section>
+
+        {/* Active object & preflight readiness */}
+        <section className="ms-tmol__card" aria-label="Structure and readiness">
+          <div className="ms-tmol__card-head">
+            <h3 className="ms-tmol__card-title">Structure &amp; readiness</h3>
+            {object?.format && object.format !== 'unknown' ? (
+              <span className="ms-tmol__tag">{object.format === 'mmcif' ? 'mmCIF' : 'PDB'}</span>
+            ) : null}
+          </div>
+          {objects.length === 0 ? (
+            <p className="ms-hint">No structure loaded.</p>
+          ) : (
+            <label className="ms-field" htmlFor="tmol-object">
+              <span className="ms-field__label">Structure</span>
+              <select
+                id="tmol-object"
+                className="ms-select"
+                value={objectId}
+                onChange={(event) => setObjectId(event.target.value)}
+              >
+                {objects.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.name} · {candidate.atomCount} atoms
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {object ? (
+            <div className="ms-tmol__object-line" title={Array.isArray(object.chains) ? object.chains.join(', ') : undefined}>
+              <span className="ms-tmol__mono">{object.name}</span>
+              {typeof object.residueCount === 'number' ? (
+                <span className="ms-tmol__mono">{object.residueCount} res</span>
+              ) : null}
+              {Array.isArray(object.chains) && object.chains.length > 0 ? (
+                <span>
+                  {object.chains.length === 1 ? 'chain' : 'chains'}{' '}
+                  {object.chains.slice(0, 5).join(', ')}
+                  {object.chains.length > 5 ? '…' : ''}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="ms-tmol__inspect-row">
+            <button
+              type="button"
+              className="ms-btn ms-btn--sm"
+              disabled={!canRun}
+              onClick={() => object && void run(`tmol inspect, ${quoteWord(object.name)}`)}
+            >
+              Inspect
+            </button>
+            {object && inspect && inspectObjectId === object.id ? (
+              <span className="ms-tmol__inspect-summary" data-tone={inspect.ok ? 'ok' : 'danger'}>
+                {inspect.ok ? <Check size={14} aria-hidden="true" /> : <CircleAlert size={14} aria-hidden="true" />}
+                <span>
+                  {inspect.atomCount} atoms · {inspect.residueCount} residues
+                </span>
+              </span>
+            ) : null}
+          </div>
+
+          <ul className="ms-tmol__preflight" data-testid="tmol-preflight" aria-label="Readiness checks">
+            {checks.map((check) => (
+              <li
+                key={check.id}
+                className="ms-tmol__check"
+                data-state={check.state}
+                title={check.detail ?? check.label}
+              >
+                <span className="ms-tmol__check-icon" aria-hidden="true">
+                  {checkIcon(check.state)}
+                </span>
+                <span className="ms-tmol__check-label">{check.label}</span>
+                <span className="ms-tmol__check-badge" aria-hidden="true">
+                  {check.state === 'pass'
+                    ? 'pass'
+                    : check.state === 'warning'
+                      ? 'warn'
+                      : check.state === 'blocker'
+                        ? 'fail'
+                        : 'wait'}
+                </span>
+                {check.detail ? <span className="ms-tmol__sr-only">{check.detail}</span> : null}
+              </li>
             ))}
-          </div>
-        ) : (
-          <p className="ms-hint">No revisions yet.</p>
-        )}
-      </div>
+          </ul>
 
-      <hr className="ms-tmol__divider" />
+          {object && inspect && inspectObjectId === object.id && !inspect.ok ? (
+            <p className="ms-error-text ms-tmol__alert" role="alert">
+              <CircleAlert size={16} aria-hidden="true" />
+              <span>{inspect.blockers.join(' ') || 'The backend refused this structure.'}</span>
+            </p>
+          ) : null}
+          {object && inspect && inspectObjectId === object.id && inspect.warnings.length > 0 ? (
+            <div className="ms-tmol__warnings">
+              {inspect.warnings.map((warning) => (
+                <p className="ms-tmol__warning" key={warning}>
+                  <TriangleAlert size={13} aria-hidden="true" />
+                  <span>{warning}</span>
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </section>
 
-      <div className="ms-tmol__section">
-        <div className="ms-tmol__section-head">
-          <span className="ms-field__label">Score colour</span>
-          <div className="ms-tmol__score-actions">
-            <button
-              type="button"
-              className="ms-btn ms-btn--sm"
-              disabled={!object || !hasScores}
-              onClick={() => object && void run(`tmol color, ${quoteWord(object.name)}`)}
+        {/* Active job banner */}
+        {job ? (
+          <div className="ms-tmol__job" role="status" aria-live="polite" data-state={job.state}>
+            <div className="ms-tmol__job-top">
+              <span className="ms-tmol__job-pill" data-state={job.state}>
+                {job.state === 'running' || job.state === 'queued' ? (
+                  <LoaderCircle size={13} className="ms-spin-icon" aria-hidden="true" />
+                ) : job.state === 'succeeded' ? (
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                ) : job.state === 'failed' ? (
+                  <CircleAlert size={13} aria-hidden="true" />
+                ) : (
+                  <Clock3 size={13} aria-hidden="true" />
+                )}
+                {job.state}
+              </span>
+              <span className="ms-tmol__job-summary">
+                {ACTION_LABEL[job.action]} · {job.state}
+                {job.jobId && (
+                  <code title={job.jobId}> · {job.jobId.slice(0, 8)}</code>
+                )}
+                {job.progress !== null ? ` · ${Math.round(job.progress * 100)}%` : ''}
+              </span>
+            </div>
+            <div
+              className="ms-tmol__progress"
+              data-indeterminate={job.progress === null ? 'true' : undefined}
+              role="progressbar"
+              aria-label={`${ACTION_LABEL[job.action]} progress`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={job.progress !== null ? Math.round(job.progress * 100) : undefined}
             >
-              By score
-            </button>
-            <button
-              type="button"
-              className="ms-btn ms-btn--sm"
-              disabled={!object}
-              onClick={() => object && void run(`tmol color, off, ${quoteWord(object.name)}`)}
-            >
-              Clear
-            </button>
+              <span
+                className="ms-tmol__progress-fill"
+                style={
+                  job.progress !== null
+                    ? { width: `${Math.min(100, Math.max(0, job.progress * 100))}%` }
+                    : undefined
+                }
+              />
+            </div>
+            {job.message ? <p className="ms-tmol__job-message">{job.message}</p> : null}
+            <div className="ms-tmol__job-foot">
+              <span className="ms-tmol__meta" data-tone="muted">
+                {object ? `Object ${object.name}` : 'Job in progress'}
+              </span>
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm ms-tmol__cancel"
+                aria-label="Cancel job"
+                title={job.state === 'running' || job.state === 'queued' ? 'Cancel job' : 'Job is not running'}
+                disabled={job.state !== 'running' && job.state !== 'queued'}
+                onClick={() => cancelActiveTmolJob()}
+              >
+                <X size={14} aria-hidden="true" />
+                Cancel
+              </button>
+            </div>
           </div>
-        </div>
-        <div
-          className="ms-tmol__score-scale"
-          role="img"
-          aria-label="Score colour scale: blue for stabilising negative scores, neutral grey at zero, red for destabilising positive scores"
-        >
-          <span className="ms-tmol__score-ramp" aria-hidden="true" />
-          <span className="ms-tmol__score-scale-labels" aria-hidden="true">
-            <span>Stabilising</span>
-            <span>0</span>
-            <span>Destabilising</span>
-          </span>
-        </div>
-      </div>
+        ) : null}
 
-      {object ? (
-        <>
-          <hr className="ms-tmol__divider" />
+        {/* Operation keypad: all six actions stay visible and directly runnable */}
+        <section className="ms-tmol__card" aria-label="TMol operations">
+          <div className="ms-tmol__card-head">
+            <h3 className="ms-tmol__card-title">Operations</h3>
+            <span className="ms-tmol__card-meta">Score unit: REU</span>
+          </div>
+          <div className="ms-tmol__actions">
+            {TMOL_ACTIONS.map((action) => {
+              const meta = ACTION_META[action];
+              const Icon = meta.icon;
+              const unsupported = Boolean(
+                capabilities?.operations.length &&
+                  !capabilities.operations.includes(ACTION_OPERATION[action]),
+              );
+              const disabled =
+                !canRun ||
+                unsupported ||
+                (action === 'mutate' && !mutationReady);
+              const reason = !configured
+                ? 'Configure a backend to run TMol operations'
+                : !object
+                  ? 'Load a structure to run TMol operations'
+                  : unsupported
+                    ? 'This provider does not advertise the operation'
+                    : action === 'mutate' && !mutationReady
+                      ? 'Enter a residue (e.g. A:25) and a target amino acid below'
+                      : `${meta.scope} on ${object?.name ?? ''}`;
+              return (
+                <button
+                  key={action}
+                  type="button"
+                  className={classNames(
+                    'ms-tmol__action',
+                    action === 'score' && 'ms-tmol__action--score',
+                    activeAction === action && 'is-selected',
+                  )}
+                  data-tmol-action={action}
+                  aria-label={ACTION_LABEL[action]}
+                  title={reason}
+                  disabled={disabled}
+                  onClick={() => runAction(action)}
+                >
+                  <span className="ms-tmol__action-label">
+                    <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
+                    {ACTION_LABEL[action]}
+                  </span>
+                  <span className="ms-tmol__action-hint">{meta.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Typed parameters */}
+        <section className="ms-tmol__card" aria-label="Parameters">
+          <div className="ms-tmol__card-head">
+            <h3 className="ms-tmol__card-title">Parameters</h3>
+          </div>
+
+          <div className="ms-tmol__group">
+            <span className="ms-tmol__group-label">Run &amp; output</span>
+            <div className="ms-tmol__grid">
+              <label className="ms-field" htmlFor="tmol-seed">
+                <span className="ms-field__label">Seed</span>
+                <input
+                  id="tmol-seed"
+                  className="ms-input ms-input--sm ms-input--mono"
+                  inputMode="numeric"
+                  placeholder="1"
+                  value={settings.seed ?? ''}
+                  onChange={(event) => setSettings({ seed: numeric(event.target.value) })}
+                />
+              </label>
+              <label className="ms-field" htmlFor="tmol-format">
+                <span className="ms-field__label">Artifact</span>
+                <select
+                  id="tmol-format"
+                  className="ms-select"
+                  value={outputFormat}
+                  onChange={(event) =>
+                    setOutputFormat(event.target.value === 'cif' || event.target.value === 'pdb' ? event.target.value : '')
+                  }
+                >
+                  <option value="">Match input</option>
+                  <option value="pdb">PDB</option>
+                  <option value="cif">mmCIF</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="ms-tmol__group">
+            <span className="ms-tmol__group-label">Minimize &amp; relax</span>
+            <div className="ms-tmol__grid">
+              <label className="ms-field" htmlFor="tmol-space">
+                <span className="ms-field__label">Space</span>
+                <select
+                  id="tmol-space"
+                  className="ms-select"
+                  value={settings.space ?? ''}
+                  onChange={(event) =>
+                    setSettings({ space: event.target.value === 'chi' ? 'chi' : event.target.value === 'cartesian' ? 'cartesian' : undefined })
+                  }
+                >
+                  <option value="">Default</option>
+                  <option value="cartesian">Cartesian</option>
+                  <option value="chi">Chi</option>
+                </select>
+              </label>
+              <label className="ms-field" htmlFor="tmol-iterations">
+                <span className="ms-field__label">Iterations</span>
+                <input
+                  id="tmol-iterations"
+                  className="ms-input ms-input--sm ms-input--mono"
+                  inputMode="numeric"
+                  placeholder="Default"
+                  title="Backend default when empty"
+                  value={settings.max_iterations ?? ''}
+                  onChange={(event) => setSettings({ max_iterations: numeric(event.target.value) })}
+                />
+              </label>
+              <label className="ms-field" htmlFor="tmol-repeats">
+                <span className="ms-field__label">Relax repeats</span>
+                <input
+                  id="tmol-repeats"
+                  className="ms-input ms-input--sm ms-input--mono"
+                  inputMode="numeric"
+                  placeholder="Default"
+                  title="Backend default when empty"
+                  value={settings.num_repeats ?? ''}
+                  onChange={(event) => setSettings({ num_repeats: numeric(event.target.value) })}
+                />
+              </label>
+              <label className="ms-field" htmlFor="tmol-shell">
+                <span className="ms-field__label">Shell (Å)</span>
+                <input
+                  id="tmol-shell"
+                  className="ms-input ms-input--sm ms-input--mono"
+                  inputMode="decimal"
+                  placeholder="Default"
+                  title="Mutation shell radius in Å (backend default when empty)"
+                  value={settings.shell_angstrom ?? ''}
+                  onChange={(event) => setSettings({ shell_angstrom: numeric(event.target.value) })}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="ms-tmol__group">
+            <span className="ms-tmol__group-label">Point mutation</span>
+            <div className="ms-tmol__grid">
+              <label className="ms-field" htmlFor="tmol-mutation-residue">
+                <span className="ms-field__label">Residue</span>
+                <input
+                  id="tmol-mutation-residue"
+                  className="ms-input ms-input--sm ms-input--mono"
+                  placeholder="A:25"
+                  spellCheck={false}
+                  value={mutationResidue}
+                  onChange={(event) => setMutationResidue(event.target.value)}
+                />
+              </label>
+              <label className="ms-field" htmlFor="tmol-mutation-to">
+                <span className="ms-field__label">To</span>
+                <select
+                  id="tmol-mutation-to"
+                  className="ms-select ms-select--mono"
+                  value={mutationTo}
+                  onChange={(event) => setMutationTo(event.target.value)}
+                >
+                  <option value="">Choose…</option>
+                  {RESIDUE_CHOICES.map((resn) => (
+                    <option key={resn} value={resn}>
+                      {resn}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {mutationRef && mutationTo ? (
+              <p className="ms-tmol__substitution" data-valid="true">
+                <span>Substitution</span>
+                <code>{`${mutationRef.chain}:${mutationRef.resi} → ${mutationTo}`}</code>
+              </p>
+            ) : mutationResidue.trim() !== '' && !mutationRef ? (
+              <p className="ms-tmol__substitution" data-valid="false">
+                Use chain:number, e.g. A:25 (insertion codes allowed).
+              </p>
+            ) : null}
+          </div>
+        </section>
+
+        {error ? (
+          <div className="ms-tmol__error-box" role="alert">
+            <CircleAlert size={16} aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        ) : null}
+        {message ? <p className="ms-hint ms-tmol__notice">{message}</p> : null}
+
+        {/* Revision graph */}
+        <section className="ms-tmol__card" aria-label="Revisions">
+          <div className="ms-tmol__section-head">
+            <h3 className="ms-tmol__card-title">Revisions</h3>
+            <div className="ms-tmol__rev-nav">
+              <button
+                type="button"
+                className="ms-icon-btn ms-icon-btn--sm"
+                aria-label="Previous revision"
+                title="Previous revision"
+                disabled={!object || !canUndo(history)}
+                onClick={() => object && void run(`tmol undo, ${quoteWord(object.name)}`)}
+              >
+                <Undo2 size={14} />
+              </button>
+              <button
+                type="button"
+                className="ms-icon-btn ms-icon-btn--sm"
+                aria-label="Next revision"
+                title="Next revision"
+                disabled={!object || !canRedo(history)}
+                onClick={() => object && void run(`tmol redo, ${quoteWord(object.name)}`)}
+              >
+                <Redo2 size={14} />
+              </button>
+            </div>
+          </div>
+          {history ? (
+            <>
+              <div className="ms-tmol__revisions" data-testid="tmol-revisions">
+                {tree.map((node) => (
+                  <button
+                    key={node.revision.index}
+                    type="button"
+                    className={classNames('ms-tmol__rev', node.position === history.index && 'is-active')}
+                    data-tmol-revision={node.revision.index}
+                    data-depth={node.depth}
+                    style={{ paddingLeft: `calc(var(--ms-space-2) + ${node.depth} * var(--ms-space-3))` }}
+                    title={`v${node.revision.index} · ${node.revision.label}${
+                      node.revision.parent !== null ? ` · computed from v${node.revision.parent}` : ''
+                    }`}
+                    onClick={() =>
+                      object && void run(`tmol show, ${quoteWord(object.name)}, revision=${node.revision.index}`)
+                    }
+                  >
+                    {node.depth > 0 ? (
+                      <span className="ms-tmol__rev-branch" aria-hidden="true">
+                        └
+                      </span>
+                    ) : null}
+                    <span className="ms-tmol__rev-id">v{node.revision.index}</span>
+                    <span className="ms-tmol__rev-label">{node.revision.label}</span>
+                    {node.revision.verified ? (
+                      <Check size={13} className="ms-tmol__verified" aria-label="SHA-256 verified" />
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+              <p className="ms-tmol__foot-meta">
+                {tree.length} revision{tree.length === 1 ? '' : 's'}
+                {shownRevision !== null ? ` · viewing v${shownRevision}` : ''}
+              </p>
+            </>
+          ) : (
+            <p className="ms-hint">No revisions yet.</p>
+          )}
+        </section>
+
+        {/* Score colour mapping */}
+        <section className="ms-tmol__card" aria-label="Score colour">
+          <div className="ms-tmol__section-head">
+            <h3 className="ms-tmol__card-title">Score colour</h3>
+            <div className="ms-tmol__score-actions">
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm"
+                disabled={!object || !hasScores}
+                onClick={() => object && void run(`tmol color, ${quoteWord(object.name)}`)}
+              >
+                By score
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-btn--sm"
+                disabled={!object}
+                onClick={() => object && void run(`tmol color, off, ${quoteWord(object.name)}`)}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+          <div
+            className="ms-tmol__score-scale"
+            role="img"
+            aria-label="Score colour scale: blue for stabilising negative scores, neutral grey at zero, red for destabilising positive scores"
+          >
+            <span className="ms-tmol__score-ramp" aria-hidden="true" />
+            <span className="ms-tmol__score-scale-labels" aria-hidden="true">
+              <span>Stabilising</span>
+              <span>0</span>
+              <span>Destabilising</span>
+            </span>
+          </div>
+        </section>
+
+        {object ? (
           <TmolAnalysis
             objectId={object.id}
             objectName={object.name}
             revisionIndex={shownRevision}
           />
-        </>
-      ) : null}
+        ) : null}
 
-      <hr className="ms-tmol__divider" />
+        {/* Provider job history */}
+        <section className="ms-tmol__card" aria-label="Provider job history">
+          <div className="ms-tmol__card-head">
+            <h3 className="ms-tmol__card-title">Provider job history</h3>
+          </div>
+          <div className="ms-tmol__jobs-bar">
+            <select
+              id="tmol-jobs-state"
+              className="ms-select"
+              data-testid="tmol-jobs-state"
+              aria-label="Job state filter"
+              value={jobState}
+              disabled={!configured}
+              onChange={(event) => {
+                const next = event.target.value;
+                setJobState(next);
+                void loadJobs(0, next);
+              }}
+            >
+              <option value="">All states</option>
+              {TMOL_JOB_STATES.map((state) => (
+                <option key={state} value={state}>
+                  {state}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="ms-btn ms-btn--sm"
+              disabled={!configured}
+              onClick={() => void loadJobs(jobPage?.offset ?? 0)}
+            >
+              Refresh
+            </button>
+          </div>
+          {jobPage ? (
+            <>
+              <div className="ms-tmol__table-wrap">
+                <table className="ms-tmol__table" data-testid="tmol-jobs-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Job</th>
+                      <th scope="col">State</th>
+                      <th scope="col">Operation</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {jobPage.jobs.map((entry) => (
+                      <tr key={entry.jobId} title={entry.error ?? entry.jobId}>
+                        <td>
+                          <code title={entry.jobId}>{entry.jobId.slice(0, 8)}</code>
+                        </td>
+                        <td data-state={entry.state}>
+                          <span className="ms-tmol__job-state" data-state={entry.state}>
+                            {entry.state}
+                            {entry.cacheHit ? ' · cache hit' : ''}
+                          </span>
+                        </td>
+                        <td className="ms-tmol__mono">{entry.operation ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="ms-tmol__pager">
+                <button
+                  type="button"
+                  className="ms-btn ms-btn--sm"
+                  aria-label="Previous job page"
+                  disabled={jobPage.offset <= 0}
+                  onClick={() => void loadJobs(Math.max(0, jobPage.offset - jobPage.limit))}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="ms-btn ms-btn--sm"
+                  aria-label="Next job page"
+                  disabled={jobPage.offset + jobPage.jobs.length >= jobPage.total}
+                  onClick={() => void loadJobs(jobPage.offset + jobPage.limit)}
+                >
+                  Next
+                </button>
+                <span className="ms-tmol__meta ms-tmol__mono" data-tone="muted">
+                  {jobPage.jobs.length === 0
+                    ? `0 of ${jobPage.total}`
+                    : `${jobPage.offset + 1}–${jobPage.offset + jobPage.jobs.length} of ${jobPage.total}`}
+                </span>
+              </div>
+            </>
+          ) : (
+            <p className="ms-hint">Not read yet.</p>
+          )}
+        </section>
 
-      <div className="ms-tmol__section">
-        <span className="ms-field__label">Provider job history</span>
-        <div className="ms-tmol__jobs-bar">
-          <select
-            id="tmol-jobs-state"
-            className="ms-select"
-            data-testid="tmol-jobs-state"
-            aria-label="Job state filter"
-            value={jobState}
-            disabled={!configured}
-            onChange={(event) => {
-              const next = event.target.value;
-              setJobState(next);
-              void loadJobs(0, next);
-            }}
-          >
-            <option value="">All states</option>
-            {TMOL_JOB_STATES.map((state) => (
-              <option key={state} value={state}>
-                {state}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="ms-btn ms-btn--sm"
-            disabled={!configured}
-            onClick={() => void loadJobs(jobPage?.offset ?? 0)}
-          >
-            Refresh
-          </button>
-        </div>
-        {jobPage ? (
-          <>
-            <table className="ms-tmol__table" data-testid="tmol-jobs-table">
-              <thead>
-                <tr>
-                  <th scope="col">Job</th>
-                  <th scope="col">State</th>
-                  <th scope="col">Operation</th>
-                </tr>
-              </thead>
-              <tbody>
-                {jobPage.jobs.map((entry) => (
-                  <tr key={entry.jobId}>
-                    <td>
-                      <code title={entry.jobId}>{entry.jobId.slice(0, 8)}</code>
-                    </td>
-                    <td>
-                      {entry.state}
-                      {entry.cacheHit ? ' · cache hit' : ''}
-                    </td>
-                    <td>{entry.operation ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="ms-tmol__row">
-              <button
-                type="button"
-                className="ms-btn ms-btn--sm"
-                aria-label="Previous job page"
-                disabled={jobPage.offset <= 0}
-                onClick={() => void loadJobs(Math.max(0, jobPage.offset - jobPage.limit))}
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                className="ms-btn ms-btn--sm"
-                aria-label="Next job page"
-                disabled={jobPage.offset + jobPage.jobs.length >= jobPage.total}
-                onClick={() => void loadJobs(jobPage.offset + jobPage.limit)}
-              >
-                Next
-              </button>
-              <span className="ms-tmol__meta" data-tone="muted">
-                {jobPage.jobs.length === 0
-                  ? `0 of ${jobPage.total}`
-                  : `${jobPage.offset + 1}–${jobPage.offset + jobPage.jobs.length} of ${jobPage.total}`}
-              </span>
-            </div>
-          </>
-        ) : (
-          <p className="ms-hint">Not read yet.</p>
-        )}
+        {!configured ? (
+          <p className="ms-tmol__foot-hint">Point the tool at a TMol provider to enable these actions.</p>
+        ) : null}
       </div>
-
-      {!configured ? (
-        <p className="ms-hint">Point the tool at a TMol provider to enable these actions.</p>
-      ) : null}
     </ToolPanel>
   );
 }

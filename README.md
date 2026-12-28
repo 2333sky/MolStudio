@@ -109,7 +109,8 @@ TMOL_DEV_PROXY=1 npm run dev     # 面板保存 http://127.0.0.1:5173/compute
 ```bash
 npm run typecheck            # tsc --noEmit
 npm test                     # Vitest 单元测试
-npm run test:e2e             # Playwright 端到端（真实 Chromium + 真实 Mol*）
+npm run test:e2e             # Playwright 端到端（真实 Chromium + 真实 Mol*，Vite dev server）
+npm run test:e2e:prod        # 生产构建 smoke（vite build --base=/ + vite preview，tests/e2e-prod/，纯 DOM 断言）
 (cd services/tmol && python -m unittest)                       # 服务测试
 (cd services/tmol && TMOL_LIVE=1 OMP_NUM_THREADS=2 python -m unittest)   # 需要真实 TMol 运行时
 ```
@@ -118,7 +119,8 @@ npm run test:e2e             # Playwright 端到端（真实 Chromium + 真实 M
 
 | 变量 | 作用 |
 | --- | --- |
-| `E2E_PORT` | dev server 端口，默认 5200（复用已运行实例） |
+| `E2E_PORT` | dev server 端口，默认 5200（复用已运行实例）；prod smoke 未设 `E2E_PROD_PORT` 时取其 +1 |
+| `E2E_PROD_PORT` | prod smoke 的 `vite preview` 端口（默认 5421，始终新建 preview 进程、`reuseExistingServer: false`） |
 | `E2E_CHROMIUM_PATH` | 指定 Chromium 可执行文件；本机缓存不在 Playwright 默认位置时必需 |
 | `E2E_TMOL=1` / `E2E_TMOL_PYTHON` | 启用真实 provider 的 5 条用例（默认跳过），并指定装有 tmol、torch、uvicorn、httpx 的解释器 |
 
@@ -145,7 +147,7 @@ npm run test:e2e             # Playwright 端到端（真实 Chromium + 真实 M
 向 `main` 提交、面向 `main` 的 Pull Request 或手动触发时，[CI](https://github.com/2333sky/MolStudio/actions/workflows/ci.yml) 会在 GitHub 托管的 Ubuntu runner 上执行：
 
 - **Frontend**：锁定 npm 依赖（`npm ci`）、TypeScript 类型检查、Vitest、生产构建。
-- **Browser E2E**：真实 Chromium + 软件 WebGL 的 Playwright 回归（TMol provider 专用套件另跑）。
+- **Browser E2E**：真实 Chromium + 软件 WebGL 的 Playwright 回归（TMol provider 专用套件另跑），并执行 `test:e2e:prod` 对 `vite build --base=/` 产物跑 `vite preview` 生产 smoke。
 - **TMol CPU**：Python 3.12、TMol 1.1.0、PyTorch 2.15.0+cpu；检查参考环境一致性，启用 `TMOL_LIVE=1` 的 Python/REST/MCP 回归，以及 `E2E_TMOL=1` 的真实 CPU provider 浏览器测试。测试日志与浏览器失败证据保留 7 天。
 
 所有检查使用只读仓库权限、临时测试凭据和 GitHub 托管 runner，不依赖生产数据或 Secrets。旧的同分支/PR 运行会取消。CPU CI 不覆盖 CUDA、多卡或真实宿主 LLM；请按 [GPU 验收手册](docs/tmol-testing.md#三gpu-验收) 单独在 GPU 机器执行验收，不要用 CPU 通过代替 GPU 验证。

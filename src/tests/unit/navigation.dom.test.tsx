@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 import { describe, expect, it } from 'vitest';
 import { configureViewportNavigation } from '@/engine/navigation';
 import { DefaultTrackballBindings } from 'molstar/lib/mol-canvas3d/controls/trackball.js';

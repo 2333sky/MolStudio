@@ -75,6 +75,121 @@ export interface StructureLoadInfo {
   hasPlddt: boolean;
 }
 
+/** One atom endpoint of an inter-object covalent link. */
+export interface InterObjectAtomRef {
+  objectId: string;
+  atomKey: string;
+}
+
+/**
+ * Explicit covalent connection between two DIFFERENT coexisting objects.
+ *
+ * Stored on `DomainState.interObjectBonds` (never inside a single object's
+ * `obj.bonds`, whose keys all belong to one object). Links come only from
+ * explicit covalent topology (`extract` cut-bond recording, explicit API
+ * registration, or file/structure metadata) — never from proximity alone.
+ *
+ * Lifecycle matches runtime `DomainObject.bonds`:
+ * - deep-copied by `cloneDomain` (undo/redo snapshots and command transactions);
+ * - pruned by `removeObject` and `pruneInvalidInterObjectLinks`;
+ * - NOT serialized into project schema v1 files (re-parsed from `sourceText`
+ *   on reopen, like `obj.bonds`). Scene records store styles/camera only and
+ *   do not replace topology.
+ */
+export interface InterObjectCovalentLink {
+  a: InterObjectAtomRef;
+  b: InterObjectAtomRef;
+  source: 'cut-bond' | 'explicit' | 'metadata';
+  order?: number;
+}
+
+/** True unless a bond is explicitly typed as a metal-coordination edge. */
+export function isCovalentBond(bond: AtomBond): boolean {
+  // `kind` is an optional typed-bond field (PR-C1); access structurally so this
+  // also compiles when only untyped AtomBond edges are present.
+  return (bond as AtomBond & { kind?: string }).kind !== 'metal-coordination';
+}
+
+function canonicalLinkEndpoints(
+  a: InterObjectAtomRef,
+  b: InterObjectAtomRef,
+): { a: InterObjectAtomRef; b: InterObjectAtomRef } | null {
+  if (!a.objectId || !b.objectId || !a.atomKey || !b.atomKey) return null;
+  if (a.objectId === b.objectId) return null;
+  return a.objectId < b.objectId ? { a: { ...a }, b: { ...b } } : { a: { ...b }, b: { ...a } };
+}
+
+function linkPairKey(a: InterObjectAtomRef, b: InterObjectAtomRef): string {
+  return `${a.objectId}\u0000${a.atomKey}\u0001${b.objectId}\u0000${b.atomKey}`;
+}
+
+/**
+ * Filter out dangling, self-object or duplicate links whose endpoint objects
+ * or atoms do not currently exist. Returns a new array; does not mutate input.
+ */
+export function pruneInvalidInterObjectLinks(
+  links: ReadonlyArray<InterObjectCovalentLink> | undefined,
+  objects: ReadonlyArray<Pick<DomainObject, 'id' | 'byKey'>>,
+): InterObjectCovalentLink[] {
+  if (!links || links.length === 0) return [];
+  const byId = new Map<string, Pick<DomainObject, 'id' | 'byKey'>>();
+  for (const obj of objects) byId.set(obj.id, obj);
+  const out: InterObjectCovalentLink[] = [];
+  const seen = new Set<string>();
+  for (const link of links) {
+    if (!link?.a || !link?.b) continue;
+    const canon = canonicalLinkEndpoints(link.a, link.b);
+    if (!canon) continue;
+    const objA = byId.get(canon.a.objectId);
+    const objB = byId.get(canon.b.objectId);
+    if (!objA || !objB) continue;
+    if (!objA.byKey.has(canon.a.atomKey) || !objB.byKey.has(canon.b.atomKey)) continue;
+    const key = linkPairKey(canon.a, canon.b);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(
+      canon.a.objectId === link.a.objectId && canon.a.atomKey === link.a.atomKey
+        ? link
+        : { ...link, a: canon.a, b: canon.b },
+    );
+  }
+  return out;
+}
+
+/**
+ * Idempotently register an explicit cross-object covalent link on `state`.
+ * Validates that both objects and both atom keys currently exist and that the
+ * link crosses object boundaries; canonicalizes endpoint order. Returns true
+ * when a new link was added, false when invalid or already present.
+ */
+export function addInterObjectCovalentLink(
+  state: Pick<DomainState, 'objects' | 'interObjectBonds'>,
+  link: InterObjectCovalentLink,
+): boolean {
+  const canon = canonicalLinkEndpoints(link.a, link.b);
+  if (!canon) return false;
+  const objA = state.objects.find((o) => o.id === canon.a.objectId);
+  const objB = state.objects.find((o) => o.id === canon.b.objectId);
+  if (!objA || !objB || !objA.byKey.has(canon.a.atomKey) || !objB.byKey.has(canon.b.atomKey)) {
+    return false;
+  }
+  const existing = pruneInvalidInterObjectLinks(state.interObjectBonds, state.objects);
+  const key = linkPairKey(canon.a, canon.b);
+  if (existing.some((l) => linkPairKey(l.a, l.b) === key)) {
+    // Keep existing list pruned while remaining idempotent on content.
+    state.interObjectBonds = existing;
+    return false;
+  }
+  existing.push({
+    a: canon.a,
+    b: canon.b,
+    source: link.source,
+    ...(link.order !== undefined ? { order: link.order } : {}),
+  });
+  state.interObjectBonds = existing;
+  return true;
+}
+
 export function buildLigandInstances(atoms: AtomRecord[]): LigandInstance[] {
   const out: LigandInstance[] = [];
   const seen = new Set<string>();
@@ -276,6 +391,8 @@ export interface DomainCounters {
 
 export interface DomainState {
   objects: DomainObject[];
+  /** Runtime-only cross-object covalent links (see InterObjectCovalentLink). */
+  interObjectBonds?: InterObjectCovalentLink[];
   selections: NamedSelectionInternal[];
   currentSelection: AtomSelection;
   masks: Map<string, Record<RepKind, Set<string>>>;
@@ -362,6 +479,13 @@ export function cloneDomain(s: DomainState): DomainState {
             },
           }
         : undefined,
+    })),
+    // Deep-copy link records and their nested endpoint refs so undo snapshots
+    // and command-transaction work states never share mutable link objects.
+    interObjectBonds: s.interObjectBonds?.map((l) => ({
+      ...l,
+      a: { ...l.a },
+      b: { ...l.b },
     })),
     selections: s.selections.map((sel) => ({
       ...sel,
@@ -516,6 +640,11 @@ export function makeObjectId(sourceId: string, existing: Set<string>): string {
 /** Remove an object and all domain state that only makes sense with its atoms. */
 export function removeObject(state: DomainState, objectId: string): void {
   state.objects = state.objects.filter((o) => o.id !== objectId);
+  if (state.interObjectBonds) {
+    state.interObjectBonds = state.interObjectBonds.filter(
+      (l) => l.a.objectId !== objectId && l.b.objectId !== objectId,
+    );
+  }
   state.masks.delete(objectId);
   state.colors.delete(objectId);
   state.repColors.delete(objectId);

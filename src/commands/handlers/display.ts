@@ -41,7 +41,7 @@ import {
   stripHydrogensFromSource,
   type SourceFormalChargeUpdate,
 } from '../../domain/sourceTransform';
-import { computeHydrogens } from '../../tools/hydrogens';
+import { computeHydrogens, type NTerminusDecision, type NTerminusPolicy } from '../../tools/hydrogens';
 import {
   assignProtonationStates,
   parseProtonationStateToken,
@@ -55,6 +55,7 @@ import {
   argText,
   formatAtomRef,
   getRepKind,
+  H_ADD_USAGE,
   parseFiniteNumber,
   requireNonEmptyTarget,
   RESERVED_SELECTION_NAMES,
@@ -1235,7 +1236,39 @@ export function formatLabelForAtom(atom: AtomRecord, objectName: string, templat
   return parsed.clear ? '' : parsed.format(atom, objectName);
 }
 
-const H_ADD_USAGE = 'h_add [selection][, protonation=<rules>]';
+const NTERMINUS_POLICIES: readonly NTerminusPolicy[] = ['auto', 'force-terminal', 'non-terminal'];
+
+/**
+ * Extract `n_terminus=<auto|force-terminal|non-terminal>` option tokens from the
+ * top-level comma-split args before `protonation=` rule parsing. Removing them
+ * first lets `n_terminus=` appear in any order with `protonation=` (and without a
+ * leading selection) without swallowing the rest of a `protonation=` rule string.
+ */
+function extractNTerminusOption(args: string[]): { nTerminus: NTerminusPolicy; restArgs: string[] } {
+  let nTerminus: NTerminusPolicy = 'auto';
+  let seen = false;
+  const restArgs: string[] = [];
+  for (const raw of args) {
+    const tok = argText(raw).trim();
+    if (!/^n_terminus\s*=/i.test(tok)) {
+      restArgs.push(raw);
+      continue;
+    }
+    if (seen) {
+      throw new Error(`h_add: duplicate n_terminus parameter. Use ${H_ADD_USAGE}.`);
+    }
+    seen = true;
+    const eq = tok.indexOf('=');
+    const value = tok.slice(eq + 1).trim();
+    if (!NTERMINUS_POLICIES.includes(value as NTerminusPolicy)) {
+      throw new Error(
+        `h_add: invalid n_terminus value '${value}' (expected auto, force-terminal, or non-terminal). Use ${H_ADD_USAGE}.`,
+      );
+    }
+    nTerminus = value as NTerminusPolicy;
+  }
+  return { nTerminus, restArgs };
+}
 
 /**
  * Parse `h_add [selection][, protonation=<selector>:<state>[;<selector>:<state>...]]`
@@ -1313,7 +1346,8 @@ function parseHAddArgs(
 }
 
 export const hAddHandler: CommandHandler = async (ctx, args) => {
-  const { expr, overrides, coordinationPolicy, resolveSelector } = parseHAddArgs(args, ctx);
+  const { nTerminus, restArgs } = extractNTerminusOption(args);
+  const { expr, overrides, coordinationPolicy, resolveSelector } = parseHAddArgs(restArgs, ctx);
   const members = ctx.resolveSelection(expr || 'all');
   const state = ctx.state;
   const targets = state.objects.filter((obj) => (members.get(obj.id)?.size ?? 0) > 0);
@@ -1332,6 +1366,7 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
   const touched: string[] = [];
   const warnings = new Set<string>();
   const protonationReport: ProtonationDecision[] = [];
+  const nTerminusReport: NTerminusDecision[] = [];
 
   for (const obj of targets) {
     if (obj.format === 'unknown') {
@@ -1367,9 +1402,12 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
       // Default / pure coordination / external-suggestion path: append-only, no
       // stripping, no source formal charge edits (keeps repeat h_add a noop).
       const reportSlice: ProtonationDecision[] = [];
+      const nTermSlice: NTerminusDecision[] = [];
       const warnCollector: string[] = [];
       const placements = computeHydrogens(frameAtoms, obj.bonds, filter, valenceHints, {
         warnings: warnCollector,
+        nTerminus,
+        nTerminusReport: nTermSlice,
         protonation: {
           coordinationPolicy,
           resolveSelector,
@@ -1377,8 +1415,11 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
           protonationReport: reportSlice,
         },
       });
+      // Merge warnings/report before `placements.length === 0` continue so
+      // repeated h_add noop runs still surface boundary assumptions.
       for (const w of warnCollector) warnings.add(w);
       protonationReport.push(...reportSlice);
+      nTerminusReport.push(...nTermSlice);
 
       if (placements.length === 0) continue;
       const appended = addHydrogensToSource(obj.format, obj.sourceText, placements);
@@ -1444,9 +1485,12 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
     for (const a of inputAtoms) if (rebuildKeys.has(a.residueKey)) effectiveFilter.add(a.key);
 
     const reportSlice: ProtonationDecision[] = [];
+    const nTermSlice: NTerminusDecision[] = [];
     const warnCollector: string[] = [];
     const placements = computeHydrogens(inputAtoms, inputBonds, effectiveFilter, valenceHints, {
       warnings: warnCollector,
+      nTerminus,
+      nTerminusReport: nTermSlice,
       protonation: {
         overrides,
         coordinationPolicy,
@@ -1457,6 +1501,7 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
     });
     for (const w of warnCollector) warnings.add(w);
     protonationReport.push(...reportSlice);
+    nTerminusReport.push(...nTermSlice);
 
     const appended = addHydrogensToSource(obj.format, charged.text, placements);
     if (appended.text === obj.sourceText) continue;
@@ -1493,6 +1538,7 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
       message: 'h_add: no hydrogens to add (already protonated, or no eligible C/N/O/S atoms).',
       warnings: warnings.size ? [...warnings] : undefined,
       ...(protonationReport.length ? { protonationReport } : {}),
+      ...(nTerminusReport.length ? { nTerminusReport } : {}),
     };
   }
   ctx.markChanged();
@@ -1505,6 +1551,7 @@ export const hAddHandler: CommandHandler = async (ctx, args) => {
     message,
     warnings: warnings.size ? [...warnings] : undefined,
     ...(protonationReport.length ? { protonationReport } : {}),
+    ...(nTerminusReport.length ? { nTerminusReport } : {}),
   };
 };
 
