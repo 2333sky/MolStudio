@@ -57,7 +57,7 @@ import {
   normalizeClipping,
 } from '../domain/clipping';
 import { normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
-import { getMlpGrid, isMlpFieldConsistentWithKey, pinMlpGrid, putMlpGrid, type MlpField } from '../domain/mlpField';
+import { getMlpGrid, isMlpFieldConsistentWithKey } from '../domain/mlpField';
 import {
   DEFAULT_FOCUS_INTERACTION_TYPES,
   normalizeFocusInteractionTypes,
@@ -105,7 +105,11 @@ import {
   ensureHydrophobicityKdAtoms,
   registerHydrophobicityColorThemes,
 } from '../graphics/surfaceProperties/hydrophobicity/colorThemes';
-import { loadEsGridFromCache, loadMlpGridFromCache } from '../persistence/surfaceGrids';
+import {
+  VIEW_ADAPTER_SURFACE_OWNER,
+  fieldRepository,
+} from '../graphics/fields/fieldRepository';
+import { hydrophobicityStructureFingerprint } from '../domain/hydrophobicityScales';
 import {
   getSurfaceGridCacheStatus,
   setSurfaceGridCacheStatus,
@@ -444,6 +448,7 @@ export class MolstarAdapter implements ViewerPort {
   private mlpGridReloadInFlight = new Set<string>();
   private kdIndexedObjects = new Set<string>();
   private surfaceColoring: SurfaceColoringState = { kind: 'none' };
+  private adapterOwnedFieldKey: string | null = null;
   /** Native annotation shapes (labels / lines / markers) keyed by node id. */
   private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Mol* native measurement visuals (distance/angle/dihedral) keyed by measurement id. */
@@ -811,6 +816,8 @@ export class MolstarAdapter implements ViewerPort {
     this.appliedClipSignatures.clear();
     this.esGridReloadInFlight.clear();
     this.mlpGridReloadInFlight.clear();
+    fieldRepository.releaseOwner(VIEW_ADAPTER_SURFACE_OWNER);
+    this.adapterOwnedFieldKey = null;
     this.kdIndexedObjects.clear();
     this.liveCameraListeners.clear();
     this.surfaceColoring = { kind: 'none' };
@@ -1709,6 +1716,7 @@ export class MolstarAdapter implements ViewerPort {
     this.lighting = projection.lighting || 'classic';
     this.clipping = normalizeClipping(projection.clipping);
     this.surfaceColoring = normalizeSurfaceColoring(projection.surfaceColoring);
+    this.syncAdapterFieldOwnership();
     this.cameraMode = projection.cameraMode === 'orthographic' ? 'orthographic' : 'perspective';
     const baseGraphics = projection.graphics
       ? normalizeGraphicsSettings(projection.graphics)
@@ -4643,6 +4651,7 @@ export class MolstarAdapter implements ViewerPort {
     } else if (coloring.scaleId === 'mlp') {
       const fieldKey = coloring.fieldKey ?? '';
       if (!fieldKey) return { status: 'invalid' };
+      if (!this.isMlpColoringTargetCurrent(coloring)) return { status: 'invalid' };
       const field = getMlpGrid(fieldKey);
       if (!isMlpFieldConsistentWithKey(field, fieldKey)) {
         if (!field) this.requestMlpGridReload(fieldKey);
@@ -4774,6 +4783,59 @@ export class MolstarAdapter implements ViewerPort {
     return ok;
   }
 
+  private isMlpColoringTargetCurrent(coloring: Extract<SurfaceColoringState, { kind: 'hydrophobicity' }>): boolean {
+    if (!coloring.targetFingerprint) return true;
+    const atoms: AtomRecord[] = [];
+    const recordsKey: string[] = [];
+    for (const objectId of coloring.objectIds) {
+      const record = this.records.get(objectId);
+      if (!record) return false;
+      recordsKey.push(objectId);
+      const rawKeys = coloring.targetKeys[objectId];
+      if (!rawKeys || !rawKeys.length) continue;
+      const keySet = new Set(rawKeys.map(stripDuplicateSuffix));
+      for (const atom of record.atoms) {
+        if (keySet.has(stripDuplicateSuffix(atom.key))) atoms.push(atom);
+      }
+    }
+    const memoKey = `${coloring.fieldKey}|${coloring.targetFingerprint}|${recordsKey.join(',')}|${atoms.length}`;
+    const cached = this.mlpTargetFpMemo.get(memoKey);
+    if (cached && cached.count === atoms.length && cached.atoms.every((a, i) => a === atoms[i])) {
+      return cached.ok;
+    }
+    const ok = hydrophobicityStructureFingerprint(atoms) === coloring.targetFingerprint;
+    if (this.mlpTargetFpMemo.size > 8) this.mlpTargetFpMemo.clear();
+    this.mlpTargetFpMemo.set(memoKey, { count: atoms.length, atoms, ok });
+    return ok;
+  }
+  private readonly mlpTargetFpMemo = new Map<
+    string,
+    { count: number; atoms: readonly AtomRecord[]; ok: boolean }
+  >();
+
+  /** Keep VIEW_ADAPTER_SURFACE_OWNER pinned only to the currently active surface's field. */
+  private syncAdapterFieldOwnership(): void {
+    const cur = this.surfaceColoring;
+    const key =
+      cur.kind === 'electrostatics'
+        ? cur.fieldKey
+        : cur.kind === 'hydrophobicity'
+          ? (cur.fieldKey ?? null)
+          : null;
+    if (!key) {
+      fieldRepository.releaseOwner(VIEW_ADAPTER_SURFACE_OWNER);
+      this.adapterOwnedFieldKey = null;
+      return;
+    }
+    if (this.adapterOwnedFieldKey && this.adapterOwnedFieldKey !== key) {
+      fieldRepository.release(this.adapterOwnedFieldKey, VIEW_ADAPTER_SURFACE_OWNER);
+      this.adapterOwnedFieldKey = null;
+    }
+    if (fieldRepository.acquire(key, VIEW_ADAPTER_SURFACE_OWNER)) {
+      this.adapterOwnedFieldKey = key;
+    }
+  }
+
   private requestEsGridReload(fieldKey: string): void {
     if (!fieldKey || this.esGridReloadInFlight.has(fieldKey)) return;
     this.esGridReloadInFlight.add(fieldKey);
@@ -4781,36 +4843,36 @@ export class MolstarAdapter implements ViewerPort {
       const cur = this.surfaceColoring;
       return cur.kind === 'electrostatics' && cur.fieldKey === fieldKey;
     };
+    const coloringAtStart = this.surfaceColoring as Extract<SurfaceColoringState, { kind: 'electrostatics' }>;
     const statusAtStart = getSurfaceGridCacheStatus(fieldKey)?.state;
     if (statusAtStart !== 'restoring') setSurfaceGridCacheStatus(fieldKey, 'restoring');
-    loadEsGridFromCache(fieldKey)
-      .then((entry) => {
+    // Delegate read + validation + registration to FieldRepository (single-flight, epoch guarded).
+    fieldRepository
+      .loadFromCache('es', fieldKey, {
+        isCurrent: isCurrentEsDomain,
+        validate: (grid) => isEsGridValidForSurfaceColoring(grid, coloringAtStart),
+      })
+      .then((loaded) => {
         if (!isCurrentEsDomain()) return;
-        const grid = entry?.grid;
-        if (
-          !grid ||
-          !isEsGridValidForSurfaceColoring(
-            grid,
-            this.surfaceColoring as Extract<SurfaceColoringState, { kind: 'electrostatics' }>,
-          )
-        ) {
+        if (!loaded || !isEsGridValidForSurfaceColoring(loaded.grid, this.surfaceColoring as Extract<SurfaceColoringState, { kind: 'electrostatics' }>)) {
           // Hand off to controller recall so Job recovery runs (and only then mark missing).
           emitElectrostaticsSceneRecalled();
-          if (!hasElectrostaticsSceneRecallSubscribers() && !electrostaticGridStore.peek(fieldKey)) {
+          if (!hasElectrostaticsSceneRecallSubscribers() && !fieldRepository.peekSampler(fieldKey)) {
             setSurfaceGridCacheStatus(fieldKey, 'missing');
             this.scheduleProjectionSync();
           }
           return;
         }
-        electrostaticGridStore.putAs(fieldKey, grid);
-        electrostaticGridStore.pin(fieldKey);
+        fieldRepository.acquire(fieldKey, VIEW_ADAPTER_SURFACE_OWNER);
+        fieldRepository.releaseOwnerExcept(VIEW_ADAPTER_SURFACE_OWNER, fieldKey);
+        this.adapterOwnedFieldKey = fieldKey;
         if (getSurfaceGridCacheStatus(fieldKey)?.state !== 'unpersisted') {
           setSurfaceGridCacheStatus(fieldKey, 'persisted');
         }
         this.scheduleProjectionSync();
       })
       .catch(() => {
-        if (isCurrentEsDomain() && !electrostaticGridStore.peek(fieldKey)) {
+        if (isCurrentEsDomain() && !fieldRepository.peekSampler(fieldKey)) {
           emitElectrostaticsSceneRecalled();
           if (!hasElectrostaticsSceneRecallSubscribers()) {
             setSurfaceGridCacheStatus(fieldKey, 'missing');
@@ -4831,31 +4893,27 @@ export class MolstarAdapter implements ViewerPort {
       return (
         cur.kind === 'hydrophobicity' &&
         cur.scaleId === 'mlp' &&
-        (cur.fieldKey ?? '') === fieldKey
+        (cur.fieldKey ?? '') === fieldKey &&
+        this.isMlpColoringTargetCurrent(cur)
       );
     };
     if (getSurfaceGridCacheStatus(fieldKey)?.state !== 'restoring') {
       setSurfaceGridCacheStatus(fieldKey, 'restoring');
     }
-    loadMlpGridFromCache(fieldKey)
-      .then((entry) => {
+    fieldRepository
+      .loadFromCache('mlp', fieldKey, {
+        isCurrent: isCurrentMlpDomain,
+        validate: (field) => isMlpFieldConsistentWithKey(field, fieldKey),
+      })
+      .then((loaded) => {
         if (!isCurrentMlpDomain()) return;
-        if (!entry) {
+        if (!loaded) {
           if (!getMlpGrid(fieldKey)) setSurfaceGridCacheStatus(fieldKey, 'missing');
           return;
         }
-        const field: MlpField = {
-          origin: [entry.origin[0], entry.origin[1], entry.origin[2]],
-          spacing: entry.spacing,
-          dimensions: [entry.dimensions[0], entry.dimensions[1], entry.dimensions[2]],
-          values: entry.values instanceof Float32Array ? entry.values : new Float32Array(entry.values),
-        };
-        if (!isMlpFieldConsistentWithKey(field, fieldKey)) {
-          setSurfaceGridCacheStatus(fieldKey, 'missing');
-          return;
-        }
-        putMlpGrid(field, fieldKey);
-        pinMlpGrid(fieldKey);
+        fieldRepository.acquire(fieldKey, VIEW_ADAPTER_SURFACE_OWNER);
+        fieldRepository.releaseOwnerExcept(VIEW_ADAPTER_SURFACE_OWNER, fieldKey);
+        this.adapterOwnedFieldKey = fieldKey;
         setSurfaceGridCacheStatus(fieldKey, 'persisted');
         this.scheduleProjectionSync();
       })
