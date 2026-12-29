@@ -1345,5 +1345,290 @@ class PipelineAndJobTests(unittest.TestCase):
         return mgr.get(job_id)  # type: ignore[return-value]
 
 
+def _fmt_pdb_rec(record, serial, name, resn, chain, resseq, icode, x, y, z, elem):
+    return (
+        f"{record:<6}{serial:5d} {name:<4s} {resn:>3s} {chain or ' '}{int(resseq):4d}{icode:1s}   "
+        f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00 20.00          {elem:>2s}  "
+    )
+
+
+class StructureReportTests(unittest.TestCase):
+    @staticmethod
+    def _available_caps():
+        return {
+            "available": True, "missing": [], "reasons": [],
+            "versions": {"apbs": "3.5.0", "pdb2pqr": "3.8.0"},
+            "limits": {},
+        }
+
+    def _synthetic_inputs(self):
+        rows = [
+            # HIS 5 renamed to HIE in PQR (resName rename, same atom names)
+            _fmt_pdb_rec("ATOM", 1, "N", "HIS", "A", 5, "", 1, 1, 1, "N"),
+            _fmt_pdb_rec("ATOM", 2, "CA", "HIS", "A", 5, "", 2, 1, 1, "C"),
+            # PHE 6: CZ lost heavy atom; HA hydrogen and extra heavy CG added in PQR
+            _fmt_pdb_rec("ATOM", 3, "N", "PHE", "A", 6, "", 4, 1, 1, "N"),
+            _fmt_pdb_rec("ATOM", 4, "CA", "PHE", "A", 6, "", 5, 1, 1, "C"),
+            _fmt_pdb_rec("ATOM", 5, "CZ", "PHE", "A", 6, "", 6, 1, 1, "C"),
+            # GLY 7 with OT1 alias-renamed to O in PQR, plus H renamed HN
+            _fmt_pdb_rec("ATOM", 6, "N", "GLY", "A", 7, "", 7, 1, 1, "N"),
+            _fmt_pdb_rec("ATOM", 7, "OT1", "GLY", "A", 7, "", 8, 1, 1, "O"),
+            _fmt_pdb_rec("ATOM", 8, "H", "GLY", "A", 7, "", 8, 2, 1, "H"),
+            # Insertion-code residue 20B: PQR drops iCode -> must bridge to iCode 'B'
+            _fmt_pdb_rec("ATOM", 9, "N", "ALA", "B", 20, "B", 10, 1, 1, "N"),
+            _fmt_pdb_rec("ATOM", 10, "CA", "ALA", "B", 20, "B", 11, 1, 1, "C"),
+            # Distinct base residue 20 (no iCode) must stay distinct from 20B
+            _fmt_pdb_rec("ATOM", 11, "N", "SER", "B", 20, "", 20, 1, 1, "N"),
+            # Ligand LIG on insertion-coded residue 30A (partial atom retention -> unknown)
+            _fmt_pdb_rec("HETATM", 12, "C1", "LIG", "C", 30, "A", 30, 1, 1, "C"),
+            _fmt_pdb_rec("HETATM", 13, "O1", "LIG", "C", 30, "A", 31, 1, 1, "O"),
+            # Metal ZN retained, cofactor NAD dropped
+            _fmt_pdb_rec("HETATM", 14, "ZN", "ZN", "D", 1, "", 40, 1, 1, "ZN"),
+            _fmt_pdb_rec("HETATM", 15, "N1", "NAD", "D", 2, "", 45, 1, 1, "N"),
+            # Water HOH dropped (not listed in unverified; O counted in unmatched heavy)
+            _fmt_pdb_rec("HETATM", 16, "O", "HOH", "E", 1, "", 50, 1, 1, "O"),
+        ]
+        input_pdb = "\n".join(rows) + "\nEND\n"
+        pqr_lines = [
+            "ATOM 1 N HIE A 5 1.0 1.0 1.0 0.1 1.6",
+            "ATOM 2 CA HIE A 5 2.0 1.0 1.0 0.2 1.7",
+            "ATOM 3 N PHE A 6 4.0 1.0 1.0 -0.1 1.6",
+            "ATOM 4 CA PHE A 6 5.0 1.0 1.0 0.1 1.7",
+            "ATOM 5 CG PHE A 6 5.5 1.2 1.0 0.0 1.7",  # extra heavy not in input -> added heavy
+            "ATOM 6 HA PHE A 6 5.1 2.2 1.0 0.1 1.1",  # added hydrogen
+            "ATOM 7 N GLY A 7 7.0 1.0 1.0 -0.1 1.6",
+            "ATOM 8 O GLY A 7 8.0 1.0 1.0 -0.5 1.5",   # OT1 -> O alias rename
+            "ATOM 9 HN GLY A 7 8.0 2.0 1.0 0.2 1.0",  # H -> HN alias rename
+            # B 20 chain-resSeq matches both 20B and 20 -> ambiguous iCode for N; use CA bridged? No:
+            # Input loose group (B,20) has TWO iCodes ('B' and ''), so Pass 2 skips bridging.
+            # Pass 1 matched PQR iCode '' to input (B,20,'') N! CA stays unmatched for 20 and 20B.
+            "ATOM 10 N SER B 20 20.0 1.0 1.0 -0.1 1.6",
+            # ZN metal retained
+            "HETATM 11 ZN ZN D 1 40.0 1.0 1.0 2.0 1.1",
+            # LIG partial: C1 retained, O1 dropped (use HETATM so metal guard unaffected)
+            "HETATM 12 C1 LIG C 30 30.0 1.0 1.0 0.1 1.7",
+        ]
+        return input_pdb, "\n".join(pqr_lines) + "\n"
+
+    def test_pure_diff_all_four_lists_icode_and_unverified(self):
+        from report import build_structure_report
+
+        input_pdb, pqr_text = self._synthetic_inputs()
+        prep = PrepParamsModel(forcefield="AMBER", ph=6.5, drop_water=True).to_canonical()
+        sp = SolverParamsModel(dime=(11, 11, 11), pdie=4.0, sdie=80.0)
+        solver_params = sp.to_canonical_box({"fglen": (50.0, 50.0, 50.0), "cglen": (80.0, 80.0, 80.0)})
+        sha = hashlib.sha256(input_pdb.encode("utf-8")).hexdigest()
+        rep = build_structure_report(
+            input_pdb=input_pdb,
+            pqr_text=pqr_text,
+            pdb2pqr_version="3.8.0",
+            apbs_version="3.5.0",
+            pdb2pqr_argv=["pdb2pqr", "input.pdb", "protein.pqr", "--ff", "AMBER"],
+            apbs_argv=["apbs", "calculation.in"],
+            prep_params=prep,
+            solver_params=solver_params,
+            origin=[1.0, 2.0, 3.0],
+            spacing=[0.5, 0.6, 0.7],
+            dimensions=[3, 3, 2],
+            values_order=solver.VALUES_ORDER,
+            input_sha256=sha,
+            dx_sha256="d" * 64,
+            dx_units_header="kT/e",
+            warnings=["Warning: duplicate check", "Warning: duplicate check"],
+        )
+        self.assertEqual(rep["reportVersion"], 1)
+        self.assertEqual(rep["sourceKind"], "solver")
+        self.assertEqual(rep["input"]["sha256"], sha)
+        self.assertEqual(rep["input"]["atomCount"], 16)
+        self.assertEqual(rep["input"]["heavyAtomCount"], 15)  # 1 explicit H atom
+        self.assertEqual(rep["input"]["hydrogenCount"], 1)
+        self.assertEqual(rep["tools"]["pdb2pqr"]["version"], "3.8.0")
+        self.assertEqual(rep["tools"]["apbs"]["version"], "3.5.0")
+        self.assertEqual(rep["tools"]["apbs"]["argv"], ["apbs", "calculation.in"])
+        self.assertEqual(rep["parameters"]["prep"], prep)
+        self.assertEqual(rep["parameters"]["solver"], solver_params)
+        for bad in ("palette", "domain", "opacity", "paletteId"):
+            self.assertNotIn(bad, rep["parameters"]["prep"])
+            self.assertNotIn(bad, rep["parameters"]["solver"])
+        self.assertEqual(rep["units"]["length"], "angstrom")
+        self.assertEqual(rep["units"]["potential"], "kT/e")
+        self.assertAlmostEqual(rep["units"]["bohrToAngstrom"], BOHR_TO_ANGSTROM, places=12)
+        self.assertEqual(rep["grid"]["origin"], [1.0, 2.0, 3.0])
+        self.assertEqual(rep["grid"]["spacing"], [0.5, 0.6, 0.7])
+        self.assertEqual(rep["grid"]["dimensions"], [3, 3, 2])
+        self.assertEqual(rep["grid"]["voxelCount"], 18)
+        self.assertEqual(rep["grid"]["dtype"], "float32")
+        self.assertEqual(rep["grid"]["byteOrder"], "little")
+        self.assertEqual(rep["grid"]["valuesOrder"], solver.VALUES_ORDER)
+        self.assertEqual(rep["warnings"], ["Warning: duplicate check"])
+
+        diff = rep["diff"]
+        # Renamed: HIS5->HIE5 (N, CA) + OT1->O + H->HN = 4 entries.
+        self.assertEqual(diff["renamedTotal"], 4)
+        self.assertFalse(diff["renamedTruncated"])
+        pairs = {(r["fromAtomName"], r["toAtomName"], r["fromResName"], r["toResName"]) for r in diff["renamed"]}
+        self.assertIn(("N", "N", "HIS", "HIE"), pairs)
+        self.assertIn(("OT1", "O", "GLY", "GLY"), pairs)
+        self.assertIn(("H", "HN", "GLY", "GLY"), pairs)
+
+        unmatched_keys = {(u["chain"], u["resSeq"], u["iCode"], u["atomName"]) for u in diff["unmatched"]}
+        # Genuine heavy loss CZ, water O, NAD N1, LIG O1, plus ambiguous 20B N/CA and 20 CA.
+        self.assertIn(("A", 6, "", "CZ"), unmatched_keys)
+        self.assertIn(("E", 1, "", "O"), unmatched_keys)
+        self.assertIn(("D", 2, "", "N1"), unmatched_keys)
+        self.assertIn(("C", 30, "A", "O1"), unmatched_keys)
+        self.assertIn(("B", 20, "B", "N"), unmatched_keys)
+        self.assertIn(("B", 20, "B", "CA"), unmatched_keys)
+        self.assertNotIn(("B", 20, "", "N"), unmatched_keys)  # exact iCode '' match kept
+        # Renamed atoms are NOT double-counted in unmatched or added.
+        self.assertNotIn(("A", 7, "", "OT1"), unmatched_keys)
+        self.assertFalse(diff["unmatchedTruncated"])
+        self.assertEqual(diff["unmatchedTotal"], len(diff["unmatched"]))
+
+        self.assertEqual(diff["addedHydrogenCount"], 1)
+        self.assertEqual(diff["addedHeavyCount"], 1)
+        self.assertEqual(diff["addedTotal"], 2)
+        added_names = {(a["resName"], a["atomName"], a["isHydrogen"]) for a in diff["added"]}
+        self.assertIn(("PHE", "HA", True), added_names)
+        self.assertIn(("PHE", "CG", False), added_names)
+
+        # Prepared summary uncapped exact counts.
+        self.assertEqual(rep["prepared"]["addedHydrogenCount"], 1)
+        unmatched_heavy = sum(1 for u in diff["unmatched"] if u["atomClass"] == "heavy")
+        self.assertEqual(rep["prepared"]["droppedHeavyAtomCount"], unmatched_heavy)
+        self.assertEqual(rep["prepared"]["unmatchedHeavyCount"], unmatched_heavy)
+
+        # Unverified ligand / cofactor / metal with exact class, iCode and outcome.
+        uv = {(u["resName"], u["componentClass"]): u for u in diff["unverified"]}
+        self.assertEqual(len(diff["unverified"]), diff["unverifiedTotal"])
+        self.assertEqual(diff["unverifiedTotal"], 3)
+        self.assertEqual(uv[("ZN", "metal")]["outcome"], "retained")
+        self.assertEqual(uv[("NAD", "cofactor")]["outcome"], "dropped")
+        self.assertEqual(uv[("LIG", "ligand")]["outcome"], "unknown")
+        self.assertEqual(uv[("LIG", "ligand")]["iCode"], "A")
+        self.assertEqual(uv[("LIG", "ligand")]["resSeq"], 30)
+        for u in diff["unverified"]:
+            self.assertEqual(u["status"], "unverified")
+            self.assertIn("not verify", u["reason"])
+        self.assertFalse(any(u["resName"] == "HOH" for u in diff["unverified"]))
+
+    def test_icode_single_residue_bridged_and_truncation_capped(self):
+        from report import build_structure_report, MAX_DIFF_ENTRIES
+
+        # Single 10A insertion-code residue in input, PQR drops iCode -> bridged, iCode preserved.
+        input_pdb = "\n".join([
+            _fmt_pdb_rec("ATOM", 1, "N", "ALA", "A", 10, "A", 0, 0, 0, "N"),
+            _fmt_pdb_rec("ATOM", 2, "CA", "ALA", "A", 10, "A", 1, 0, 0, "C"),
+        ]) + "\n"
+        pqr_text = "ATOM 1 N ALA 10 0.0 0.0 0.0 0.1 1.6\nATOM 2 CA ALA 10 1.0 0.0 0.0 0.2 1.7\n"
+        rep = build_structure_report(
+            input_pdb=input_pdb, pqr_text=pqr_text, pdb2pqr_version="3.8.0", apbs_version="3.5.0",
+            pdb2pqr_argv=[], apbs_argv=[], prep_params={}, solver_params={},
+            origin=[0, 0, 0], spacing=[1, 1, 1], dimensions=[2, 2, 2], values_order="test",
+        )
+        self.assertEqual(rep["diff"]["unmatchedTotal"], 0)
+        self.assertEqual(rep["diff"]["addedTotal"], 0)
+        self.assertEqual(rep["diff"]["renamedTotal"], 0)
+
+        # Truncation caps list but keeps exact uncapped total.
+        big_pdb = "\n".join(
+            _fmt_pdb_rec("ATOM", i + 1, f"Q{i}", "LIG", "Z", i + 1, "", i, 0, 0, "C")
+            for i in range(MAX_DIFF_ENTRIES + 50)
+        ) + "\n"
+        rep2 = build_structure_report(
+            input_pdb=big_pdb, pqr_text="", pdb2pqr_version="3.8.0", apbs_version="3.5.0",
+            pdb2pqr_argv=[], apbs_argv=[], prep_params={}, solver_params={},
+            origin=[0, 0, 0], spacing=[1, 1, 1], dimensions=[2, 2, 2], values_order="test",
+        )
+        self.assertEqual(rep2["diff"]["unmatchedTotal"], MAX_DIFF_ENTRIES + 50)
+        self.assertEqual(len(rep2["diff"]["unmatched"]), MAX_DIFF_ENTRIES)
+        self.assertTrue(rep2["diff"]["unmatchedTruncated"])
+
+    def test_server_report_values_f32_dx_and_cache_hit_preserved(self):
+        from report import build_structure_report  # noqa: F401
+
+        input_pdb, pqr_text = self._synthetic_inputs()
+        dx_text = make_dx_text(dims=(3, 3, 2), units="kT/e")
+        call_count = {"n": 0}
+
+        def fake_run(argv, *, stage, workdir, **kw):
+            if stage == "prep":
+                call_count["n"] += 1
+                with open(os.path.join(workdir, solver.PQR_FILENAME), "w") as fh:
+                    fh.write(pqr_text)
+                with open(os.path.join(workdir, "prep.stdout.log"), "w") as fh:
+                    fh.write("INFO: prep ok\nWARNING: synthetic test warning from pdb2pqr\n")
+            else:
+                with open(os.path.join(workdir, solver.DX_FILENAME), "w") as fh:
+                    fh.write(dx_text)
+                with open(os.path.join(workdir, "solve.stderr.log"), "w") as fh:
+                    fh.write("WARNING: synthetic APBS warning line\n")
+
+        settings = ServiceSettings()
+        mgr = JobManager(
+            settings,
+            runner=solver.run_electrostatics_pipeline,
+            capability_provider=lambda **kw: self._available_caps(),
+        )
+        app = create_app(settings, manager=mgr, capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(app)
+        payload = {
+            "structure": input_pdb,
+            "prep": {"ph": 7.4, "dropWater": True, "forcefield": "AMBER"},
+            "solver": {"dime": [33, 33, 33], "pdie": 3.0, "sdie": 78.5},
+        }
+        with patch.object(solver, "run_managed_subprocess", side_effect=fake_run):
+            r = client.post("/v1/electrostatics/jobs", json=payload)
+            self.assertEqual(r.status_code, 202, r.text)
+            job_id = r.json()["jobId"]
+            deadline = time.monotonic() + 5
+            snap = mgr.get(job_id)
+            while time.monotonic() < deadline and snap["status"] not in JobManager.TERMINAL:
+                time.sleep(0.01)
+                snap = mgr.get(job_id)
+            self.assertEqual(snap["status"], "succeeded", snap)
+
+            api = client.get(f"/v1/electrostatics/jobs/{job_id}").json()
+            rep = api["grid"]["provenance"]["report"]
+            self.assertIsNotNone(rep)
+            self.assertEqual(api["report"], rep)
+            self.assertEqual(rep["reportVersion"], 1)
+            self.assertEqual(rep["parameters"]["prep"]["ph"], 7.4)
+            self.assertEqual(rep["parameters"]["solver"]["pdie"], 3.0)
+            self.assertEqual(rep["parameters"]["solver"]["dime"], [33, 33, 33])
+            self.assertNotIn("palette", rep["parameters"]["prep"])
+            self.assertEqual(rep["input"]["sha256"], hashlib.sha256(input_pdb.encode("utf-8")).hexdigest())
+            self.assertEqual(rep["grid"]["dimensions"], [3, 3, 2])
+            self.assertEqual(rep["grid"]["voxelCount"], 18)
+            self.assertIn("WARNING: synthetic test warning from pdb2pqr", rep["warnings"])
+            self.assertIn("WARNING: synthetic APBS warning line", rep["warnings"])
+
+            # Binary path and DX fallback both work while report lives in job metadata JSON.
+            rb = client.get(f"/v1/electrostatics/jobs/{job_id}/values.f32")
+            self.assertEqual(rb.status_code, 200)
+            self.assertEqual(len(rb.content), 18 * 4)
+            self.assertEqual(client.get(f"/v1/electrostatics/jobs/{job_id}").json()["grid"]["provenance"]["report"], rep)
+            rdx = client.get(f"/v1/electrostatics/jobs/{job_id}/dx")
+            self.assertEqual(rdx.status_code, 200)
+            self.assertIn("object 1 class gridpositions", rdx.text)
+
+            # Identical resubmit hits cache and preserves identical report.
+            r2 = client.post("/v1/electrostatics/jobs", json=payload)
+            self.assertEqual(r2.status_code, 200, r2.text)
+            self.assertTrue(r2.json()["cacheHit"])
+            self.assertEqual(r2.json()["job"]["grid"]["provenance"]["report"], rep)
+            self.assertEqual(r2.json()["job"]["report"], rep)
+            self.assertEqual(call_count["n"], 1)
+
+    def test_fixed_sample_fixture_is_valid_and_has_water_loss_setup(self):
+        path = Path(__file__).resolve().parent / "fixtures" / "provenance_add_h_and_loss.pdb"
+        self.assertTrue(path.is_file())
+        text = path.read_text()
+        atom_count, _, _ = solver.count_atoms_and_bbox(text)
+        self.assertEqual(atom_count, 335)
+        waters = [l for l in text.splitlines() if l.startswith("HETATM") and l[17:20].strip() == "HOH"]
+        self.assertEqual(len(waters), 8)
+
+
 if __name__ == "__main__":
     unittest.main()
