@@ -32,12 +32,14 @@ import {
   useElectrostaticsStore,
 } from './store';
 import {
+  INVALID_PARAMS_MESSAGE,
   STALE_PARAMS_MESSAGE,
   applyExternalDxImport,
   cancelElectrostaticsCalculation,
   checkElectrostaticsSolver,
   clearElectrostaticsSurface,
   ensureElectrostaticsWatcher,
+  getParameterValidationError,
   hasParameterDrift,
   prepareExternalDxImport,
   recolorElectrostaticsDisplay,
@@ -151,7 +153,16 @@ export function ElectrostaticsPanel({
     s.jobStatus === 'submitting' || s.jobStatus === 'queued' || s.jobStatus === 'running';
 
   const parameterDrift = s.applied ? hasParameterDrift(s.applied) : false;
-  const staleBanner = s.staleInfo ?? (parameterDrift ? STALE_PARAMS_MESSAGE : null);
+  const invalidParameters = s.applied ? getParameterValidationError() !== null : false;
+  const staleBanner =
+    s.staleInfo ?? (invalidParameters ? INVALID_PARAMS_MESSAGE : parameterDrift ? STALE_PARAMS_MESSAGE : null);
+  const staleReason = s.staleInfo
+    ? 'stale'
+    : invalidParameters
+      ? 'invalid-parameters'
+      : parameterDrift
+        ? 'parameter-drift'
+        : undefined;
 
   const dime = parseTripleOr(s.dimeText, [65, 65, 65]);
   const fglen = parseOptionalTriple(s.fglenText);
@@ -505,7 +516,7 @@ export function ElectrostaticsPanel({
         )}
 
         {staleBanner && (
-          <div className="es-banner" data-testid="es-stale" role="status">
+          <div className="es-banner" data-testid="es-stale" data-reason={staleReason} role="status">
             <strong>{staleBanner}</strong>
             {!s.themeAttached && <span className="es-muted"> Potential coloring was removed so stale values are not shown on changed coordinates.</span>}
           </div>

@@ -239,17 +239,21 @@ class JobManager:
     def _cached_payload_bytes_locked(self) -> int:
         return sum(self._job_payload_bytes(j) for j in self._jobs.values())
 
-    def _evict_locked(self) -> None:
+    def _evict_locked(self, protect_job_id: str | None = None) -> None:
         # Strict LRU over terminal jobs only; queued/running jobs are never evicted
         # even when active concurrency temporarily exceeds max_cached_jobs or
         # max_cache_bytes. Enforces both entry-count and payload-byte budgets.
+        # protect_job_id (the job whose own terminal transition triggered this pass)
+        # is excluded from eviction so its caller can always fetch it immediately;
+        # all other terminal jobs are evicted oldest-first to restore the budgets.
         limit = max(1, self.settings.max_cached_jobs)
         byte_limit = max(0, int(self.settings.max_cache_bytes))
         total_bytes = self._cached_payload_bytes_locked()
         if len(self._jobs) <= limit and total_bytes <= byte_limit:
             return
         finished = [
-            j for j in self._jobs.values() if j["status"] in self.TERMINAL
+            j for j in self._jobs.values()
+            if j["status"] in self.TERMINAL and j["jobId"] != protect_job_id
         ]
         finished.sort(key=lambda j: (j.get("finishedAt") or j["createdAt"], j["jobId"]))
         for j in finished:
@@ -383,6 +387,7 @@ class JobManager:
             if job["status"] == "cancelled" or job["_cancel_event"].is_set():
                 job["status"] = "cancelled"
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+                self._evict_locked(protect_job_id=job_id)
                 return
             job["status"] = "running"
             job["stage"] = "prep"
@@ -441,6 +446,7 @@ class JobManager:
                 job["_dx"] = None if f32_bytes is not None else dx_text
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
                 job["error"] = None
+                self._evict_locked(protect_job_id=job_id)
         except SolverCancelledError:
             self._mark_cancelled(job_id)
         except SolverError as exc:
@@ -459,6 +465,7 @@ class JobManager:
                 job["_dx"] = None
                 job["_values_f32"] = None
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+                self._evict_locked(protect_job_id=job_id)
         except Exception as exc:  # noqa: BLE001 - report explicit failure, never fake output
             with self._lock:
                 job = self._jobs.get(job_id)
@@ -474,6 +481,7 @@ class JobManager:
                     "message": f"{type(exc).__name__}: {str(exc)[:400]}",
                 }
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+                self._evict_locked(protect_job_id=job_id)
 
     def _mark_cancelled(self, job_id: str) -> None:
         with self._lock:
@@ -487,6 +495,7 @@ class JobManager:
             job["_values_f32"] = None
             job["error"] = {"code": "cancelled", "message": "job cancelled by user"}
             job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+            self._evict_locked(protect_job_id=job_id)
 
     @staticmethod
     def _snapshot_locked(job: dict[str, Any]) -> dict[str, Any]:
@@ -555,6 +564,7 @@ class JobManager:
                 job["status"] = "cancelled"
                 job["error"] = {"code": "cancelled", "message": "job cancelled by user"}
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
+                self._evict_locked(protect_job_id=job_id)
         # Kill process group outside the lock so cancel never deadlocks worker cleanup.
         self._registry.kill(job_id)
         return self.get(job_id)

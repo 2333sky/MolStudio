@@ -181,16 +181,24 @@ kept only as a fallback when no binary `values.f32` payload was produced.
   (entry count, default `32`) and `ES_MAX_CACHE_BYTES` (payload bytes, default `256 MiB`).
   `_cached_payload_bytes_locked()` counts `len(_values_f32)` plus `len(_dx.encode("utf-8"))` when `_dx` is a
   string (small per-job metadata dicts of a few KB are not included in this byte figure).
-- **Strict LRU over terminal jobs only**: eviction sorts `status in {succeeded, failed, cancelled}` jobs by
-  `(finishedAt or createdAt, jobId)` and pops oldest entries until `len(_jobs) <= max_cached_jobs` and
-  `total_payload_bytes <= max_cache_bytes`. **`queued` and `running` jobs are never evicted.**
-- **Admission-time enforcement**: `_evict_locked()` runs inside `submit()` after inserting the new `queued`
-  job (it is deliberately **not** run at worker completion, so concurrently finishing sibling jobs cannot
-  disappear with 404 before callers fetch them). Right after an eviction pass the retained payload fits
-  `min` budgets; between admissions, jobs completing since the last `submit()` may temporarily push retained
-  payload above `ES_MAX_CACHE_BYTES` (by at most the payloads completed since then — each up to
-  `ES_MAX_GRID_VOXELS * 4` bytes = `16 MiB` for the default `4,000,000`-voxel cap) plus any jobs kept active
-  by concurrent execution.
+- **Strict LRU over terminal jobs only**: `_evict_locked()` sorts `status in {succeeded, failed, cancelled}` jobs
+  by `(finishedAt or createdAt, jobId)` and pops oldest entries until `len(_jobs) <= max_cached_jobs` and
+  `total_payload_bytes <= max_cache_bytes` (or no eligible terminal jobs remain). **`queued` and `running` jobs
+  are never evicted.**
+- **Enforcement at admission AND under `_lock` at every terminal transition**: `_evict_locked()` runs both in
+  `submit()` after inserting the new `queued` job (`protect_job_id=None`) and inside `self._lock` at every
+  terminal transition (`_execute` early-cancel return, `succeeded` payload write, `SolverError` failure,
+  unexpected exception, `_mark_cancelled`, and `cancel()`), atomically with the status mutation. Any poller that
+  observes a terminal status therefore sees that transition's eviction pass already completed — concurrently
+  finishing large `succeeded` jobs cannot sit above `ES_MAX_CACHE_BYTES` until a future `POST /jobs`.
+- **`protect_job_id` and residual transient excess**: terminal-transition passes pass
+  `protect_job_id=job_id` so the job that just transitioned is never evicted by its **own** completion pass
+  (its caller can always fetch it immediately after observing completion). All other non-protected terminal
+  jobs are evicted oldest-first to restore both budgets. Budgets can therefore only be exceeded transiently by
+  currently active `queued`/`running` jobs plus at most the just-protected payload (or a single job whose own
+  payload exceeds `max_cache_bytes`, which is evicted by a subsequent eviction pass once other terminal jobs
+  are gone). There is no admission-only window where multiple completed sibling jobs accumulate past the byte
+  budget.
 - **Transient working memory (outside the retained budget)**: during `_execute`, a running job briefly holds
   the parsed Python `values` list (4M Python floats ≈ 100+ MiB of list/boxed-float overhead) while packing
   `f32_bytes`; this is released when `_execute` returns. APBS/PDB2PQR subprocess RSS is separate. Each

@@ -58,6 +58,7 @@ import {
 
 export const STALE_PARAMS_MESSAGE = 'Structure or parameters changed — Recalculate';
 export const STALE_CACHE_MESSAGE = 'Cached potential grid not available or structure changed — Recalculate';
+export const INVALID_PARAMS_MESSAGE = 'Current parameters are invalid — fix inputs and Recalculate (previous result still shown)';
 export const EXTERNAL_DX_PROVENANCE = 'External OpenDX grid (user-imported)';
 
 export type ClientFactory = (baseUrl: string, token?: string) => ElectrostaticsClient;
@@ -125,7 +126,11 @@ export function buildSolverInput(s: ElectrostaticsStoreState): ElectrostaticSolv
   return out;
 }
 
-/** True when prep/solver inputs changed since `applied` (palette/range excluded). */
+/**
+ * True when prep/solver inputs changed since `applied` (palette/range excluded)
+ * OR when current prep/solver inputs fail validation — invalid inputs can never
+ * be reported as matching the applied result.
+ */
 export function hasParameterDrift(applied: AppliedElectrostatics): boolean {
   const s = getStore();
   try {
@@ -136,7 +141,19 @@ export function hasParameterDrift(applied: AppliedElectrostatics): boolean {
       canonicalJson(solver) !== canonicalJson(applied.requestedSolver)
     );
   } catch {
-    return false;
+    return true;
+  }
+}
+
+/** Validation error message for current prep/solver draft inputs, or null when valid. */
+export function getParameterValidationError(): string | null {
+  const s = getStore();
+  try {
+    buildPrepInput(s);
+    buildSolverInput(s);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
   }
 }
 
@@ -257,26 +274,50 @@ async function attachGridToViewer(
   targetStructureFingerprint: string,
   runtime: ElectrostaticsRuntime,
   jobId: string | null = null,
-): Promise<AppliedElectrostatics> {
-  const s = getStore();
-  const prevFieldKey = s.applied?.fieldKey;
+  isCurrent?: () => boolean,
+): Promise<AppliedElectrostatics | null> {
+  const isAlive = () => (isCurrent ? isCurrent() : true);
+  if (!isAlive()) return null;
+
+  const prevFieldKey = getStore().applied?.fieldKey;
   const fieldKey = electrostaticGridStore.put(grid);
+  const wasFieldPinned = electrostaticGridStore.pinned.has(fieldKey);
+  // Keep candidate pinned while applyTheme runs so LRU eviction cannot drop it,
+  // but defer ownership commit (unpinning prevFieldKey) until apply succeeds and
+  // this request is still current. On failure/supersede restore prior pin state.
   electrostaticGridStore.pin(fieldKey);
-  if (prevFieldKey && prevFieldKey !== fieldKey) electrostaticGridStore.unpin(prevFieldKey);
+  const rollbackCandidatePin = () => {
+    if (!wasFieldPinned) electrostaticGridStore.unpin(fieldKey);
+  };
+
+  const s = getStore();
   const sourceKind = grid.provenance?.generator === 'external-openDx-import' ? 'external-dx' : 'solver';
   const autoRangeR = autoRangeFromGrid(fieldKey, grid, runtime, targetObjectId);
   const rangeR = effectiveRangeR(s.rangeMode, s.manualR, autoRangeR);
-  const res = await runtime.applyTheme({
-    grid,
-    objectIds: [targetObjectId],
-    paletteId: s.paletteId,
-    rangeR,
-    offset: 1.4,
-    solverUrl: s.solverUrl,
-    jobId,
-    sourceKind,
-    targetFingerprint: targetStructureFingerprint,
-  });
+  let res: { objectIds: string[] };
+  try {
+    res = await runtime.applyTheme({
+      grid,
+      objectIds: [targetObjectId],
+      paletteId: s.paletteId,
+      rangeR,
+      offset: 1.4,
+      solverUrl: s.solverUrl,
+      jobId,
+      sourceKind,
+      targetFingerprint: targetStructureFingerprint,
+    });
+  } catch (err) {
+    rollbackCandidatePin();
+    throw err;
+  }
+
+  if (!isAlive()) {
+    rollbackCandidatePin();
+    return null;
+  }
+
+  if (prevFieldKey && prevFieldKey !== fieldKey) electrostaticGridStore.unpin(prevFieldKey);
   void persistEsGridCache(fieldKey, grid, {
     solverUrl: s.solverUrl,
     ...(jobId ? { jobId } : {}),
@@ -321,11 +362,15 @@ export async function runElectrostaticsCalculation(options?: {
 }): Promise<{ ok: boolean; grid?: ElectrostaticGridV1; fromCache?: boolean; error?: { code: string; message: string } }> {
   const runtime = options?.runtime ?? defaultElectrostaticsRuntime;
   const factory = options?.clientFactory ?? defaultClientFactory;
+  const generationAtEntry = activeRunId;
   let s = getStore();
 
   // AC6 guard: never submit or color when solver is unavailable.
   if (s.solverStatus !== 'available' || !s.capabilities?.available) {
     await checkElectrostaticsSolver({ clientFactory: factory });
+    if (activeRunId !== generationAtEntry) {
+      return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled during solver check' } };
+    }
     s = getStore();
     if (s.solverStatus !== 'available' || !s.capabilities?.available) {
       useElectrostaticsStore.setState({
@@ -363,77 +408,114 @@ export async function runElectrostaticsCalculation(options?: {
     solverVersion,
   });
 
-  // Bounded request cache hit: reuse in-memory validated grid without submitJob.
-  if (!options?.forceSolver) {
-    const cached = electrostaticRequestCache.lookup(requestKey, electrostaticGridStore);
-    if (cached) {
-      try {
-        const grid = validateElectrostaticGrid(cached.grid, info.fingerprint);
-        if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
-          const message = 'Target structure changed before cached grid application (stale result rejected)';
-          useElectrostaticsStore.setState({
-            jobStatus: 'failed',
-            jobError: { code: 'FINGERPRINT_MISMATCH', message },
-          });
-          return { ok: false, error: { code: 'FINGERPRINT_MISMATCH', message } };
-        }
-        const applied = await attachGridToViewer(grid, info.objectId, info.fingerprint, runtime);
-        if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
-          await runtime.clearTheme({ hideAutoShownSurface: false });
-          electrostaticGridStore.unpin(applied.fieldKey);
-          const message = 'Target structure changed while applying cached grid (stale result rejected)';
-          useElectrostaticsStore.setState({
-            themeAttached: false,
-            jobStatus: 'failed',
-            jobError: { code: 'FINGERPRINT_MISMATCH', message },
-          });
-          return { ok: false, error: { code: 'FINGERPRINT_MISMATCH', message } };
-        }
-        applied.requestKey = requestKey;
-        applied.requestedPrep = { ...prepRecord };
-        applied.requestedSolver = { ...solverRecord };
-        applied.sourceKind = 'solver';
-        applied.sourceLabel = 'APBS solver service';
-        applied.apbsVersion = grid.solver.version || null;
-        applied.pdb2pqrVersion =
-          typeof grid.provenance?.pdb2pqrVersion === 'string' ? grid.provenance.pdb2pqrVersion : null;
-        useElectrostaticsStore.setState({
-          applied,
-          themeAttached: true,
-          staleInfo: null,
-          pendingExternal: null,
-          jobStatus: 'succeeded',
-          jobStage: null,
-          jobId: null,
-          jobError: null,
-          jobMessage: 'Applied cached potential grid from memory (no new solver run)',
-        });
-        return { ok: true, grid, fromCache: true };
-      } catch (err) {
-        // Cache entry invalid -> clear request index and fall through to solver.
-        if (err instanceof ElectrostaticGridError && err.code === 'FINGERPRINT_MISMATCH' && runtime.getFingerprint(info.objectId) !== info.fingerprint) {
-          return { ok: false, error: { code: err.code, message: err.message } };
-        }
-        electrostaticRequestCache.clear();
-      }
-    }
-  }
-
+  // One generation token owns BOTH memory-cache-hit application and solver
+  // execution; Clear / Cancel / any newer run increments activeRunId and aborts ac.
   const runId = ++activeRunId;
   const ac = new AbortController();
   activeAbort = ac;
   activeJobId = null;
   activeClient = client;
-
-  useElectrostaticsStore.setState({
-    jobStatus: 'submitting',
-    jobStage: null,
-    jobMessage: 'Submitting PDB2PQR + APBS job…',
-    jobError: null,
-    jobId: null,
-  });
+  const isRunCurrent = () => runId === activeRunId && !ac.signal.aborted;
 
   try {
+    // Bounded request cache hit: reuse in-memory validated grid without submitJob,
+    // protected by the exact same generation checks after every async boundary.
+    if (!options?.forceSolver) {
+      const cached = electrostaticRequestCache.lookup(requestKey, electrostaticGridStore);
+      if (cached) {
+        let validatedCached: ElectrostaticGridV1 | null = null;
+        try {
+          validatedCached = validateElectrostaticGrid(cached.grid, info.fingerprint);
+        } catch {
+          // Cache entry invalid -> clear request index and fall through to solver.
+          electrostaticRequestCache.clear();
+        }
+        if (validatedCached) {
+          if (!isRunCurrent()) {
+            return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled before cached apply' } };
+          }
+          if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+            const message = 'Target structure changed before cached grid application (stale result rejected)';
+            useElectrostaticsStore.setState({
+              jobStatus: 'failed',
+              jobError: { code: 'FINGERPRINT_MISMATCH', message },
+            });
+            if (activeRunId === runId) {
+              activeAbort = null;
+              activeClient = null;
+              activeJobId = null;
+            }
+            return { ok: false, error: { code: 'FINGERPRINT_MISMATCH', message } };
+          }
+          useElectrostaticsStore.setState({
+            jobStatus: 'running',
+            jobStage: null,
+            jobMessage: 'Applying cached potential grid…',
+            jobError: null,
+            jobId: null,
+          });
+          const applied = await attachGridToViewer(
+            validatedCached,
+            info.objectId,
+            info.fingerprint,
+            runtime,
+            null,
+            isRunCurrent,
+          );
+          if (!applied || !isRunCurrent()) {
+            return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled during cached grid application' } };
+          }
+          if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+            await runtime.clearTheme({ hideAutoShownSurface: false });
+            electrostaticGridStore.unpin(applied.fieldKey);
+            const message = 'Target structure changed while applying cached grid (stale result rejected)';
+            useElectrostaticsStore.setState({
+              applied: null,
+              themeAttached: false,
+              jobStatus: 'failed',
+              jobError: { code: 'FINGERPRINT_MISMATCH', message },
+            });
+            return { ok: false, error: { code: 'FINGERPRINT_MISMATCH', message } };
+          }
+          applied.requestKey = requestKey;
+          applied.requestedPrep = { ...prepRecord };
+          applied.requestedSolver = { ...solverRecord };
+          applied.sourceKind = 'solver';
+          applied.sourceLabel = 'APBS solver service';
+          applied.apbsVersion = validatedCached.solver.version || null;
+          applied.pdb2pqrVersion =
+            typeof validatedCached.provenance?.pdb2pqrVersion === 'string'
+              ? validatedCached.provenance.pdb2pqrVersion
+              : null;
+          if (activeRunId === runId) {
+            activeAbort = null;
+            activeClient = null;
+            activeJobId = null;
+          }
+          useElectrostaticsStore.setState({
+            applied,
+            themeAttached: true,
+            staleInfo: null,
+            pendingExternal: null,
+            jobStatus: 'succeeded',
+            jobStage: null,
+            jobId: null,
+            jobError: null,
+            jobMessage: 'Applied cached potential grid from memory (no new solver run)',
+          });
+          return { ok: true, grid: validatedCached, fromCache: true };
+        }
+      }
+    }
+
+    useElectrostaticsStore.setState({
+      jobStatus: 'submitting',
+      jobStage: null,
+      jobMessage: 'Submitting PDB2PQR + APBS job…',
+      jobError: null,
+      jobId: null,
+    });
+
     const grid = await client.runCalculation(
       {
         structure: info.pdbText,
@@ -446,12 +528,12 @@ export async function runElectrostaticsCalculation(options?: {
         signal: ac.signal,
         onSubmitted: ({ jobId }) => {
           activeJobId = jobId;
-          if (runId === activeRunId && !ac.signal.aborted) {
+          if (isRunCurrent()) {
             useElectrostaticsStore.setState({ jobId });
           }
         },
         onProgress: (ev) => {
-          if (runId !== activeRunId || ac.signal.aborted) return;
+          if (!isRunCurrent()) return;
           const status =
             ev.status === 'queued' || ev.status === 'running'
               ? ev.status
@@ -468,7 +550,7 @@ export async function runElectrostaticsCalculation(options?: {
     );
 
     // RequestId + signal guard: late completion after Cancel/newer run never applies.
-    if (runId !== activeRunId || ac.signal.aborted) {
+    if (!isRunCurrent()) {
       return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled' } };
     }
     if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
@@ -479,16 +561,24 @@ export async function runElectrostaticsCalculation(options?: {
     }
 
     const validated = validateElectrostaticGrid(grid, info.fingerprint);
-    const applied = await attachGridToViewer(validated, info.objectId, info.fingerprint, runtime, activeJobId ?? null);
-    const stillCurrentRun = runId === activeRunId && !ac.signal.aborted;
+    const jobIdAtAttach = activeJobId ?? null;
+    const applied = await attachGridToViewer(
+      validated,
+      info.objectId,
+      info.fingerprint,
+      runtime,
+      jobIdAtAttach,
+      isRunCurrent,
+    );
+    const stillCurrentRun = isRunCurrent();
     const fpAfterAttach = runtime.getFingerprint(info.objectId);
-    if (!stillCurrentRun || fpAfterAttach !== info.fingerprint) {
-      if (!stillCurrentRun) {
-        electrostaticGridStore.unpin(applied.fieldKey);
+    if (!stillCurrentRun || !applied || fpAfterAttach !== info.fingerprint) {
+      if (!stillCurrentRun || !applied) {
+        if (applied) electrostaticGridStore.unpin(applied.fieldKey);
         return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled during apply' } };
       }
-      await runtime.clearTheme({ hideAutoShownSurface: false });
       electrostaticGridStore.unpin(applied.fieldKey);
+      await runtime.clearTheme({ hideAutoShownSurface: false });
       const message = 'Target structure changed while applying surface grid (stale result rejected)';
       useElectrostaticsStore.setState({
         applied: null,
@@ -509,6 +599,11 @@ export async function runElectrostaticsCalculation(options?: {
       typeof validated.provenance?.pdb2pqrVersion === 'string' ? validated.provenance.pdb2pqrVersion : null;
 
     electrostaticRequestCache.put(requestKey, applied.fieldKey, validated.cacheKey);
+    if (activeRunId === runId) {
+      activeAbort = null;
+      activeClient = null;
+      activeJobId = null;
+    }
     useElectrostaticsStore.setState({
       applied,
       themeAttached: true,
@@ -520,11 +615,6 @@ export async function runElectrostaticsCalculation(options?: {
       jobError: null,
       jobMessage: 'Electrostatic potential surface applied',
     });
-    if (activeRunId === runId) {
-      activeAbort = null;
-      activeClient = null;
-      activeJobId = null;
-    }
     return { ok: true, grid: validated, fromCache: false };
   } catch (err) {
     if (activeRunId === runId) {
@@ -1008,6 +1098,16 @@ export async function applyExternalDxImport(
   const pending = getStore().pendingExternal;
   if (!pending) return { ok: false, error: 'No external .dx grid is staged.' };
   if (!confirmed) return { ok: false, error: 'Confirm that the grid matches the loaded structure first.' };
+
+  // External DX apply follows the same generation ownership as solver/cache-hit runs:
+  // Clear, Cancel or any newer run invalidates a pending DX apply.
+  const runId = ++activeRunId;
+  const ac = new AbortController();
+  activeAbort = ac;
+  activeJobId = null;
+  activeClient = null;
+  const isRunCurrent = () => runId === activeRunId && !ac.signal.aborted;
+
   try {
     const info = runtime.getStructureInfo(pending.targetObjectId);
     const fpNow = runtime.getFingerprint(info.objectId) ?? info.fingerprint;
@@ -1018,14 +1118,42 @@ export async function applyExternalDxImport(
       );
     }
     const validated = validateElectrostaticGrid(pending.grid);
-    const applied = await attachGridToViewer(validated, info.objectId, fpNow, runtime);
+    // Snapshot requested params BEFORE awaiting attach so a draft validation
+    // failure cannot throw after the theme has already been applied.
+    let requestedPrep: Record<string, string | number | boolean>;
+    let requestedSolver: Record<string, unknown>;
+    try {
+      requestedPrep = { ...(buildPrepInput(getStore()) as Record<string, string | number | boolean>) };
+    } catch {
+      requestedPrep = { ...(validated.prepParams as Record<string, string | number | boolean>) };
+    }
+    try {
+      requestedSolver = { ...(buildSolverInput(getStore()) as Record<string, unknown>) };
+    } catch {
+      requestedSolver = { ...(validated.solver.parameters as Record<string, unknown>) };
+    }
+
+    if (!isRunCurrent()) {
+      return { ok: false, error: 'External .dx application superseded or cancelled' };
+    }
+    const applied = await attachGridToViewer(validated, info.objectId, fpNow, runtime, null, isRunCurrent);
+    if (!applied || !isRunCurrent()) {
+      return { ok: false, error: 'External .dx application superseded or cancelled' };
+    }
     if (runtime.getFingerprint(info.objectId) !== fpNow) {
-      await runtime.clearTheme({ hideAutoShownSurface: false });
       electrostaticGridStore.unpin(applied.fieldKey);
-      throw new ElectrostaticGridError(
-        'FINGERPRINT_MISMATCH',
-        'Target structure changed while applying external .dx (stale result rejected)',
-      );
+      await runtime.clearTheme({ hideAutoShownSurface: false });
+      const message = 'Target structure changed while applying external .dx (stale result rejected)';
+      useElectrostaticsStore.setState({
+        applied: null,
+        themeAttached: false,
+        jobStatus: 'failed',
+        jobStage: null,
+        jobId: null,
+        jobMessage: null,
+        jobError: { code: 'FINGERPRINT_MISMATCH', message },
+      });
+      return { ok: false, error: message };
     }
     applied.sourceKind = 'external-dx';
     applied.sourceLabel = EXTERNAL_DX_PROVENANCE;
@@ -1033,8 +1161,13 @@ export async function applyExternalDxImport(
     applied.apbsVersion = null;
     applied.pdb2pqrVersion = null;
     applied.requestKey = null;
-    applied.requestedPrep = { ...(buildPrepInput(getStore()) as Record<string, string | number | boolean>) };
-    applied.requestedSolver = { ...(buildSolverInput(getStore()) as Record<string, unknown>) };
+    applied.requestedPrep = requestedPrep;
+    applied.requestedSolver = requestedSolver;
+    if (activeRunId === runId) {
+      activeAbort = null;
+      activeClient = null;
+      activeJobId = null;
+    }
     useElectrostaticsStore.setState({
       applied,
       themeAttached: true,
@@ -1048,8 +1181,27 @@ export async function applyExternalDxImport(
     });
     return { ok: true };
   } catch (err) {
-    const code = err instanceof ElectrostaticGridError ? err.code : 'EXTERNAL_GRID_ERROR';
+    if (activeRunId === runId) {
+      activeAbort = null;
+      activeClient = null;
+      activeJobId = null;
+    }
     const message = err instanceof Error ? err.message : String(err);
+    // Superseded by Clear / Cancel / a newer run: never clobber cleared or newer state.
+    if (runId !== activeRunId) {
+      return { ok: false, error: message };
+    }
+    if (isAbortError(err) || ac.signal.aborted) {
+      useElectrostaticsStore.setState({
+        jobStatus: 'cancelled',
+        jobStage: null,
+        jobId: null,
+        jobError: null,
+        jobMessage: 'External .dx application cancelled',
+      });
+      return { ok: false, error: message };
+    }
+    const code = err instanceof ElectrostaticGridError ? err.code : 'EXTERNAL_GRID_ERROR';
     useElectrostaticsStore.setState({ jobError: { code, message }, jobStatus: 'failed' });
     return { ok: false, error: message };
   }

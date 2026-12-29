@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ElectrostaticGridV1, ElectrostaticJobSnapshot } from '../../domain/electrostatics';
@@ -7,7 +7,9 @@ import { computeElectrostaticCacheKey } from '../../domain/electrostatics';
 import ElectrostaticsPanel from '../../graphics/electrostatics/ElectrostaticsPanel';
 import { SurfaceColorKey } from '@/components/viewport/SurfaceColorKey';
 import {
+  INVALID_PARAMS_MESSAGE,
   STALE_PARAMS_MESSAGE,
+  hasParameterDrift,
   resetElectrostaticsStateForTests,
 } from '../../graphics/electrostatics/controller';
 import { useElectrostaticsStore } from '../../graphics/electrostatics/store';
@@ -397,6 +399,104 @@ describe('ElectrostaticsPanel solver calculation, legend, zero-job recolor and e
     expect(fake.clearTheme).toHaveBeenCalled();
     expect(useStudio.getState().surfaceColoring.kind).toBe('none');
     expect(fake.domainColors).toEqual({ red: 255, green: 0, blue: 0 });
+  });
+
+  it('reports invalid current parameters explicitly while keeping older applied result, legend and domain intact', async () => {
+    const grid = makeGrid();
+    let jobPostCount = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/capabilities')) return jsonRes({ available: true, missing: [], reasons: [], versions: { apbs: '3.5.0', pdb2pqr: '3.8.0' } });
+      if (url.endsWith('/v1/electrostatics/jobs') && init?.method === 'POST') {
+        jobPostCount++;
+        return jsonRes({ jobId: 'job-inv-1', status: 'succeeded', cacheKey: grid.cacheKey, cacheHit: true, job: makeSnapshot('job-inv-1', 'succeeded', grid) }, 200);
+      }
+      throw new Error('Unexpected network ' + url);
+    }));
+
+    const fake = makeFakeRuntime();
+    renderEsPanel(fake.runtime);
+    await openSolverModalAndCheck();
+    await waitFor(() => expect((screen.getByTestId('es-calculate') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('es-calculate'));
+
+    const legend = await screen.findByTestId('electrostatics-legend');
+    expect(legend.getAttribute('data-range-r')).toBe('6');
+    expect(legend.getAttribute('data-cache-key')).toBe(grid.cacheKey);
+    expect(screen.getByTestId('es-legend-min').textContent).toBe('-6');
+    expect(screen.getByTestId('es-legend-max').textContent).toBe('+6');
+    expect(screen.queryByTestId('es-stale')).toBeNull();
+
+    const scBefore = useStudio.getState().surfaceColoring;
+    if (scBefore.kind !== 'electrostatics') throw new Error('Expected applied ES domain coloring');
+    const fieldKeyBefore = scBefore.fieldKey;
+    const domainRangeBefore = [...scBefore.domain];
+    const appliedBefore = useElectrostaticsStore.getState().applied;
+    expect(appliedBefore).not.toBeNull();
+
+    // Non-numeric dime triple: explicit invalid-parameters reason, never reported as matching/drift-free.
+    act(() => {
+      useElectrostaticsStore.getState().setDimeText('65, nope, 65');
+    });
+    const stale1 = await screen.findByTestId('es-stale');
+    expect(stale1.getAttribute('data-reason')).toBe('invalid-parameters');
+    expect(stale1.textContent).toContain(INVALID_PARAMS_MESSAGE);
+    expect(stale1.textContent).not.toContain('Potential coloring was removed');
+    expect(hasParameterDrift(useElectrostaticsStore.getState().applied!)).toBe(true);
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
+    expect(useElectrostaticsStore.getState().applied).toBe(appliedBefore);
+    const scInvalid = useStudio.getState().surfaceColoring;
+    expect(scInvalid.kind).toBe('electrostatics');
+    if (scInvalid.kind === 'electrostatics') {
+      expect(scInvalid.fieldKey).toBe(fieldKeyBefore);
+      expect(scInvalid.domain).toEqual(domainRangeBefore);
+    }
+    expect(screen.getByTestId('electrostatics-legend').getAttribute('data-cache-key')).toBe(grid.cacheKey);
+    expect(screen.getByTestId('es-legend-min').textContent).toBe('-6');
+    expect(screen.getByTestId('es-legend-max').textContent).toBe('+6');
+    expect(fake.applyTheme).toHaveBeenCalledTimes(1);
+    expect(fake.clearTheme).not.toHaveBeenCalled();
+    expect(jobPostCount).toBe(1);
+
+    // Clicking Calculate with invalid params fails fast with invalid_parameters and keeps previous result shown.
+    fireEvent.click(screen.getByTestId('es-calculate'));
+    const err = await screen.findByTestId('es-error');
+    expect(err.getAttribute('data-code')).toBe('invalid_parameters');
+    expect(screen.getByTestId('es-stale').getAttribute('data-reason')).toBe('invalid-parameters');
+    expect(screen.getByTestId('es-stale').textContent).toContain(INVALID_PARAMS_MESSAGE);
+    expect(screen.getByTestId('electrostatics-legend').getAttribute('data-cache-key')).toBe(grid.cacheKey);
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
+    expect(jobPostCount).toBe(1);
+    expect(fake.applyTheme).toHaveBeenCalledTimes(1);
+
+    // Numeric but invalid pdie=0 also shows invalid-parameters (not plain parameter-drift).
+    act(() => {
+      useElectrostaticsStore.getState().setDimeText('65, 65, 65');
+      useElectrostaticsStore.getState().setSolverNumber('pdie', 0);
+    });
+    await waitFor(() => expect(screen.getByTestId('es-stale').getAttribute('data-reason')).toBe('invalid-parameters'));
+    expect(screen.getByTestId('es-stale').textContent).toContain(INVALID_PARAMS_MESSAGE);
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
+    const scZero = useStudio.getState().surfaceColoring;
+    if (scZero.kind === 'electrostatics') expect(scZero.fieldKey).toBe(fieldKeyBefore);
+    expect(jobPostCount).toBe(1);
+
+    // Restoring valid, matching parameters clears banner without detaching theme.
+    act(() => {
+      useElectrostaticsStore.getState().setSolverNumber('pdie', 2);
+    });
+    await waitFor(() => expect(screen.queryByTestId('es-stale')).toBeNull());
+    expect(screen.getByTestId('electrostatics-legend').getAttribute('data-cache-key')).toBe(grid.cacheKey);
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
+    expect(fake.clearTheme).not.toHaveBeenCalled();
+
+    // Valid non-matching parameter change still uses parameter-drift reason.
+    act(() => {
+      useElectrostaticsStore.getState().setSolverNumber('pdie', 4);
+    });
+    await waitFor(() => expect(screen.getByTestId('es-stale').getAttribute('data-reason')).toBe('parameter-drift'));
+    expect(screen.getByTestId('es-stale').textContent).toContain(STALE_PARAMS_MESSAGE);
+    expect(screen.getByTestId('electrostatics-legend').getAttribute('data-cache-key')).toBe(grid.cacheKey);
   });
 
   it('exposes dime xyz inputs and collapsible fine/coarse box controls wired to solver parameters', async () => {
