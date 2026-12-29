@@ -24,3 +24,19 @@ export {
   sha256Hex,
   type CacheKeyInput,
 } from './cacheKey';
+export {
+  normalizeFieldReport,
+  normalizeFieldReports,
+  createExternalDxReport,
+  electrostaticsReportToJson,
+  cloneFieldReports,
+  type ElectrostaticFieldReport,
+  type FieldReportSourceKind,
+  type FieldReportDiff,
+  type UnmatchedAtomEntry,
+  type RenamedAtomEntry,
+  type AddedAtomEntry,
+  type UnverifiedComponentEntry,
+  type UnverifiedComponentClass,
+  type UnverifiedOutcome,
+} from './report';

@@ -13,6 +13,7 @@ import {
 } from '../domain/graphicsSettings';
 import { DEFAULT_CLIPPING, normalizeClipping } from '../domain/clipping';
 import { cloneSurfaceColoring, hasSurfaceLayers, normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
+import { cloneFieldReports, normalizeFieldReports } from '../domain/electrostatics/report';
 import {
   normalizeStoredSuperpose,
   type SuperposeMetadata,
@@ -118,6 +119,7 @@ export interface ProjectFile {
   graphics?: GraphicsSettingsV1;
   clipping?: ClippingSettings;
   surfaceColoring?: SurfaceColoringState;
+  fieldReports?: Record<string, import('../domain/electrostatics/report').ElectrostaticFieldReport>;
   cameraMode?: CameraProjectionMode;
   stickRadius?: number;
   scenes?: SceneRecord[];
@@ -229,6 +231,9 @@ export function serializeProject(
     clipping: { ...state.clipping },
     ...(state.surfaceColoring && hasSurfaceLayers(state.surfaceColoring)
       ? { surfaceColoring: cloneSurfaceColoring(state.surfaceColoring) }
+      : {}),
+    ...(state.fieldReports && Object.keys(state.fieldReports).length > 0
+      ? { fieldReports: cloneFieldReports(state.fieldReports) }
       : {}),
     cameraMode: state.cameraMode,
     stickRadius: state.stickRadius,
@@ -866,6 +871,7 @@ export function parseProjectJson(text: string): ProjectFile {
     ),
     clipping: parseClippingValue(raw.clipping, 'project.clipping'),
     ...(raw.surfaceColoring !== undefined ? { surfaceColoring: normalizeSurfaceColoring(raw.surfaceColoring) } : {}),
+    ...(raw.fieldReports !== undefined ? { fieldReports: normalizeFieldReports(raw.fieldReports) } : {}),
     cameraMode: raw.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     stickRadius:
       typeof raw.stickRadius === 'number' && Number.isFinite(raw.stickRadius)
@@ -990,6 +996,7 @@ export function buildDomainFromProject(
     ),
     clipping: normalizeClipping(file.clipping ?? DEFAULT_CLIPPING),
     surfaceColoring: normalizeSurfaceColoring(file.surfaceColoring),
+    fieldReports: normalizeFieldReports(file.fieldReports),
     cameraMode: file.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     stickRadius: typeof file.stickRadius === 'number' ? file.stickRadius : 0.2,
     scenes: [],

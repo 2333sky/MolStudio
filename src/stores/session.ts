@@ -172,9 +172,12 @@ import {
 } from '../persistence/project';
 import { deriveOutliner, deriveProjection, deriveView } from './derive';
 import {
+  createExternalDxReport,
   ElectrostaticGridError,
+  normalizeFieldReport,
   sha256Hex,
   validateElectrostaticGrid,
+  type ElectrostaticFieldReport,
   type ElectrostaticGridV1,
 } from '../domain/electrostatics';
 import { toPdbText } from '../tmol/pdbText';
@@ -5006,6 +5009,13 @@ export class StudioSession implements StudioApi {
       sc.layers[layerId] = layer;
       sc.activeLayerId = layerId;
       work.surfaceColoring = sc;
+      const report =
+        sourceKind === 'external-dx'
+          ? createExternalDxReport(validated)
+          : validated.provenance?.report
+            ? normalizeFieldReport(validated.provenance.report)
+            : null;
+      if (report) work.fieldReports = { ...(work.fieldReports ?? {}), [fieldKey]: report };
       return true;
     }, true);
     fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
@@ -5180,6 +5190,21 @@ export class StudioSession implements StudioApi {
       }
       if (!changed) return false;
       work.surfaceColoring = sc;
+      const rep = work.fieldReports?.[oldKey];
+      if (rep) work.fieldReports = { ...(work.fieldReports ?? {}), [newKey]: rep };
+      return true;
+    }, false);
+  }
+
+  getFieldReport(fieldKey: string): ElectrostaticFieldReport | undefined {
+    return this.domain.fieldReports?.[fieldKey];
+  }
+
+  setFieldReport(fieldKey: string, report: ElectrostaticFieldReport): void {
+    const norm = normalizeFieldReport(report);
+    if (!fieldKey || !norm) return;
+    this.runDomainMutation((work) => {
+      work.fieldReports = { ...(work.fieldReports ?? {}), [fieldKey]: norm };
       return true;
     }, false);
   }

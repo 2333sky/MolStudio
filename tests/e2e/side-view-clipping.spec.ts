@@ -118,7 +118,8 @@ async function inspectLiveClips(page: Page): Promise<{
         }
       }
     }
-    for (const [oid, node] of viewer.coloringNodes.entries()) {
+    for (const node of viewer.coloringNodes.values()) {
+      const oid = node.objectId;
       if (viewer.objectVisible.get(oid) === false) continue;
       const on = viewer.objectNodes.get(oid);
       if (on && !on.visible) continue;
@@ -508,7 +509,8 @@ test.describe('Side View two-plane clipping batching (issue #71)', () => {
         const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
         const viewer = (mod.session as any).viewer;
         const out: Record<string, number[]> = {};
-        for (const [obj, node] of viewer.coloringNodes.entries()) {
+        for (const [nodeKey, node] of viewer.coloringNodes.entries()) {
+          const obj = node.objectId ?? String(nodeKey).split('::').pop();
           const cell = viewer.plugin.state.data.cells.get(node.repRef);
           const clip = cell?.transform?.params?.type?.params?.clip;
           out[obj] = (clip?.objects ?? []).map((o: any) => o.position);
@@ -526,7 +528,7 @@ test.describe('Side View two-plane clipping batching (issue #71)', () => {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
       const viewer = (mod.session as any).viewer;
       const plugin = viewer.plugin;
-      const node = viewer.coloringNodes.get(oid);
+      const node = [...viewer.coloringNodes.values()].find((n) => n.objectId === oid);
       const c1 = plugin.state.data.cells.get(node.repRef).transform.params.type.params.clip;
       const normalRef = `ms/proj/${oid}/surface/rep`;
       const c2 = plugin.state.data.cells.get(normalRef).transform.params.type.params.clip;
@@ -646,7 +648,7 @@ test.describe('Side View two-plane clipping batching (issue #71)', () => {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
       const viewer = (mod.session as any).viewer;
       const plugin = viewer.plugin;
-      const node = viewer.coloringNodes.get(oid);
+      const node = [...viewer.coloringNodes.values()].find((n) => n.objectId === oid);
       const dedicated = plugin.state.data.cells.get(node.repRef).transform.params.type.params.clip;
       const normal = plugin.state.data.cells.get(`ms/proj/${oid}/surface/rep`).transform.params.type.params.clip;
       return {

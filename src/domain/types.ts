@@ -370,6 +370,7 @@ export interface StudioViewState {
   graphics: GraphicsSettingsV1;
   clipping: ClippingSettings;
   surfaceColoring: import('./surfaceColoring').SurfaceColoringState;
+  fieldReports: Record<string, import('./electrostatics/report').ElectrostaticFieldReport>;
   cameraMode: CameraProjectionMode;
   stickRadius: number;
   scenes: SceneView[];

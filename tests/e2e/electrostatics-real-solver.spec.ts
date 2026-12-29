@@ -176,7 +176,7 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
         if (v > gridMax) gridMax = v;
       }
       return {
-        coloringKind: themeState.kind,
+        coloringKind: firstEs?.kind ?? 'none',
         offsetState: themeState.offset,
         themeAttached: esState.themeAttached,
         themeNames,
@@ -236,6 +236,84 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
     }
     console.log(`[real-solver E2E] max abs diff vs reference across 24 probes: ${maxAbsDiff}`);
 
+    // 7b. Issue #69: versioned provenance report in UI, JSON download export, and server snapshot/cacheHit metadata.
+    const reportSection = page.getByTestId('es-report-section');
+    await expect(reportSection).toBeVisible();
+    await expect(page.getByTestId('es-report-source')).toHaveText('APBS solver');
+    await expect(page.getByTestId('es-report-tools')).toContainText('3.5.0');
+    await expect(page.getByTestId('es-report-tools')).toContainText('3.8.0');
+    await expect(page.getByTestId('es-report-units')).toContainText('angstrom');
+    await expect(page.getByTestId('es-report-units')).toContainText('kT/e');
+    await expect(page.getByTestId('es-report-params')).toContainText('pdie');
+    await expect(page.getByTestId('es-report-params')).not.toContainText('red-white-blue');
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('es-report-export').click(),
+    ]);
+    expect(download.suggestedFilename().endsWith('-provenance-report.json')).toBe(true);
+    const dlPath = await download.path();
+    expect(dlPath).toBeTruthy();
+    const exported = JSON.parse(readFileSync(dlPath!, 'utf8'));
+    expect(exported.reportVersion).toBe(1);
+    expect(exported.sourceKind).toBe('solver');
+    expect(exported.tools.apbs.version).toBe('3.5.0');
+    expect(exported.tools.pdb2pqr.version).toBe('3.8.0');
+    expect(exported.tools.apbs.argv).toBeTruthy();
+    expect(exported.tools.pdb2pqr.argv).toBeTruthy();
+    expect(exported.units.length).toBe('angstrom');
+    expect(exported.units.potential).toBe('kT/e');
+    expect(exported.units.temperatureUnit).toBe('K');
+    expect(exported.units.bohrToAngstrom).toBeCloseTo(0.529177210903, 12);
+    expect(exported.input.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(exported.input.atomCount).toBe(327);
+    expect(exported.prepared.addedHydrogenCount).toBeGreaterThan(0);
+    expect(exported.parameters.prep).toEqual(reference.prepParams);
+    expect(exported.parameters.solver).toEqual(reference.solverParameters);
+    for (const forbidden of ['palette', 'paletteId', 'domain', 'opacity']) {
+      expect(exported.parameters.solver).not.toHaveProperty(forbidden);
+      expect(exported.parameters.prep).not.toHaveProperty(forbidden);
+    }
+    expect(exported.grid.dimensions).toEqual(reference.dx.dimensions);
+    expect(exported.grid.voxelCount).toBe(49 ** 3);
+    expect(exported.grid.dtype).toBe('float32');
+    expect(exported.grid.byteOrder).toBe('little');
+    expect(exported.grid.valuesOrder).toBe('x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)');
+    expect(exported.grid.dxSha256).toMatch(/^[0-9a-f]{64}$/);
+    for (const k of ['unmatchedTotal', 'unmatchedTruncated', 'renamedTotal', 'renamedTruncated', 'addedTotal', 'addedTruncated', 'unverifiedTotal', 'unverifiedTruncated']) {
+      expect(exported.diff).toHaveProperty(k);
+    }
+    expect(exported.diff.addedHydrogenCount).toBe(exported.prepared.addedHydrogenCount);
+
+    // Server GET snapshot carries top-level report and grid.provenance.report; domain state persists by fieldKey.
+    const snapRes = await fetch(`${SOLVER_URL}/v1/electrostatics/jobs/${jobId}`);
+    expect(snapRes.ok).toBe(true);
+    const snap = await snapRes.json();
+    expect(snap.report).toEqual(exported);
+    expect(snap.grid.provenance.report).toEqual(exported);
+
+    const persistedReport = await page.evaluate(async () => {
+      const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
+      const st = mod.useStudio.getState();
+      const layers = Object.values(st.surfaceColoring?.layers ?? {}).filter((l: any) => l.kind === 'electrostatics') as any[];
+      const layer = layers.find((l) => l.layerId === st.surfaceColoring.activeLayerId) ?? layers[0];
+      return layer?.fieldKey ? (st.fieldReports?.[layer.fieldKey] ?? null) : null;
+    });
+    expect(persistedReport).toEqual(exported);
+
+    // Palette display change causes 0 new solver POST jobs and leaves report parameters unchanged.
+    await page.getByTestId('es-palette').click();
+    await page.getByRole('option', { name: /Blue – White – Red/ }).click();
+    await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Blue = negative potential');
+    const afterRecolorReport = await page.evaluate(async () => {
+      const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
+      const st = mod.useStudio.getState();
+      const layers = Object.values(st.surfaceColoring?.layers ?? {}).filter((l: any) => l.kind === 'electrostatics') as any[];
+      const layer = layers.find((l) => l.layerId === st.surfaceColoring.activeLayerId) ?? layers[0];
+      return layer?.fieldKey ? (st.fieldReports?.[layer.fieldKey] ?? null) : null;
+    });
+    expect(afterRecolorReport.parameters).toEqual(exported.parameters);
+
     // 8. Clear removes dedicated surface coloring and legend.
     await page.getByTestId('es-clear').click();
     await expect(legend).toHaveCount(0);
@@ -249,5 +327,77 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
         }),
       )
       .toBe('none');
+  });
+
+  test('fixed sample real report records added H and lost heavy atoms, and cacheHit preserves report', async () => {
+    test.setTimeout(240_000);
+    const sampleText = readFileSync(resolve(FIXTURE_DIR, 'provenance_add_h_and_loss.pdb'), 'utf8');
+    const body = {
+      structure: sampleText,
+      format: 'pdb',
+      prep: { forcefield: 'AMBER', ph: 7, dropWater: true, titrationStateMethod: 'propka' },
+      solver: { method: 'mg-auto', dime: [33, 33, 33] },
+    };
+    const postOnce = async () => {
+      const res = await fetch(`${SOLVER_URL}/v1/electrostatics/jobs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(res.ok || res.status === 202).toBe(true);
+      return res.json();
+    };
+
+    const first = await postOnce();
+    const jobId = first.jobId ?? first.job?.jobId;
+    expect(jobId).toBeTruthy();
+    let snap = first.job ?? first;
+    const deadline = Date.now() + 180_000;
+    while (snap.status !== 'succeeded' && snap.status !== 'failed' && snap.status !== 'cancelled') {
+      if (Date.now() > deadline) throw new Error(`Fixed-sample job timed out (status=${snap.status})`);
+      await new Promise((r) => setTimeout(r, 2000));
+      const poll = await fetch(`${SOLVER_URL}/v1/electrostatics/jobs/${jobId}`);
+      expect(poll.ok).toBe(true);
+      snap = await poll.json();
+    }
+    expect(snap.status).toBe('succeeded');
+
+    const report = snap.report;
+    expect(report).toBeTruthy();
+    expect(report.reportVersion).toBe(1);
+    expect(report.sourceKind).toBe('solver');
+    expect(report.tools.apbs.version).toBe('3.5.0');
+    expect(report.tools.pdb2pqr.version).toBe('3.8.0');
+    expect(snap.grid.provenance.report).toEqual(report);
+    expect(report.units.length).toBe('angstrom');
+    expect(report.units.potential).toBe('kT/e');
+    expect(report.units.temperatureUnit).toBe('K');
+    expect(report.input.atomCount).toBe(335);
+    expect(report.grid.dimensions).toEqual([33, 33, 33]);
+    expect(report.grid.voxelCount).toBe(33 ** 3);
+    expect(report.parameters.solver.dime).toEqual([33, 33, 33]);
+    expect(report.parameters.prep.dropWater ?? report.parameters.prep.drop_water).toBe(true);
+
+    // Real PDB2PQR adds hydrogens while --drop-water removes explicit heavy water O atoms.
+    expect(report.prepared.addedHydrogenCount).toBeGreaterThan(0);
+    expect(report.prepared.droppedHeavyAtomCount).toBeGreaterThan(0);
+    expect(report.diff.addedHydrogenCount).toBeGreaterThan(0);
+    const heavyUnmatched = report.diff.unmatched.filter((u: { atomClass: string }) => u.atomClass === 'heavy');
+    expect(heavyUnmatched.length).toBeGreaterThan(0);
+    expect(heavyUnmatched.some((u: { resName: string }) => u.resName === 'HOH')).toBe(true);
+
+    // values.f32 byte length matches voxelCount * 4; /dx also returns OpenDX text.
+    const f32Res = await fetch(`${SOLVER_URL}/v1/electrostatics/jobs/${jobId}/values.f32`);
+    expect(f32Res.ok).toBe(true);
+    expect((await f32Res.arrayBuffer()).byteLength).toBe(report.grid.voxelCount * 4);
+    const dxRes2 = await fetch(`${SOLVER_URL}/v1/electrostatics/jobs/${jobId}/dx`);
+    expect(dxRes2.ok).toBe(true);
+    expect(await dxRes2.text()).toContain('gridpositions');
+
+    // Identical resubmit hits server cache (cacheHit: true) and still carries the exact report.
+    const second = await postOnce();
+    expect(second.cacheHit ?? second.job?.cacheHit ?? false).toBe(true);
+    const secondReport = second.report ?? second.job?.report ?? second.job?.grid?.provenance?.report;
+    expect(secondReport).toEqual(report);
   });
 }

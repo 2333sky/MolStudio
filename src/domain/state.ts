@@ -436,6 +436,7 @@ export interface DomainState {
   graphics: GraphicsSettingsV1;
   clipping: ClippingSettings;
   surfaceColoring: import('./surfaceColoring').SurfaceColoringState;
+  fieldReports: Record<string, import('./electrostatics/report').ElectrostaticFieldReport>;
   cameraMode: CameraProjectionMode;
   stickRadius: number;
   scenes: SceneRecord[];
@@ -472,6 +473,7 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     graphics: legacyLightingToGraphicsSettings({ preset: 'classic', background: DEFAULT_BACKGROUND }),
     clipping: { ...DEFAULT_CLIPPING },
     surfaceColoring: emptySurfaceColoring(),
+    fieldReports: {},
     cameraMode: 'perspective',
     stickRadius: 0.2,
     scenes: [],
@@ -552,6 +554,7 @@ export function cloneDomain(s: DomainState): DomainState {
     graphics: cloneGraphicsSettings(s.graphics),
     clipping: { ...s.clipping },
     surfaceColoring: cloneSurfaceColoring(s.surfaceColoring),
+    fieldReports: { ...(s.fieldReports ?? {}) },
     cameraMode: s.cameraMode,
     stickRadius: s.stickRadius,
     scenes: s.scenes.map(cloneScene),
