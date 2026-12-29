@@ -195,6 +195,20 @@ export async function checkElectrostaticsSolver(options?: {
   }
 }
 
+/**
+ * Debounced mount / solverUrl auto-check. Skips firing if another capability
+ * check already started since scheduling so explicit checks (and subsequent
+ * Calculate submissions) never race a redundant background probe.
+ */
+export function scheduleElectrostaticsSolverAutoCheck(delayMs = 200): () => void {
+  const seqAtSchedule = capCheckSeq;
+  const timer = setTimeout(() => {
+    if (capCheckSeq !== seqAtSchedule) return;
+    void checkElectrostaticsSolver();
+  }, delayMs);
+  return () => clearTimeout(timer);
+}
+
 function autoRangeFromGrid(
   fieldKey: string,
   grid: ElectrostaticGridV1,
@@ -473,6 +487,9 @@ export async function runElectrostaticsCalculation(options?: {
       return { ok: false, error: { code: 'cancelled', message: 'Calculation cancelled' } };
     }
     if (err instanceof SolverUnavailableError) {
+      // Invalidate any in-flight /capabilities probe started before this failure
+      // so its late resolution cannot flip solverStatus back to 'available'.
+      capCheckSeq++;
       useElectrostaticsStore.setState({
         solverStatus: 'unavailable',
         capabilities: {

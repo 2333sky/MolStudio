@@ -66,7 +66,7 @@ The Electrostatics rail panel is a `ToolPanel` (`title="Electrostatics"`, render
   - `es-solver-token` (`TextInput` `type="password"`, label `"Bearer token (only if ES_TOKEN enabled)"`; memory-only `solverToken`).
   - `es-check-solver` (**Check solver**, label `"Checking solver…"` while `solverStatus === 'checking'`).
   - `es-solver-status` (`role="status"`, `data-status`).
-- **Automatic capability checks**: `GET /capabilities` runs on panel mount and whenever `solverUrl` or `solverToken` changes (debounced 200 ms), and on demand via **Check solver**.
+- **Automatic capability checks**: `GET /capabilities` runs on panel mount and whenever `solverUrl` or `solverToken` changes (debounced 200 ms via `scheduleElectrostaticsSolverAutoCheck`), and on demand via **Check solver**. If an explicit `checkElectrostaticsSolver` already started during the debounce window, the pending auto-check is skipped (tracked by monotonic `capCheckSeq`) so overlapping probes are never issued. Conversely, a 503 `SolverUnavailableError` during `runElectrostaticsCalculation` increments `capCheckSeq` before writing `solverStatus: 'unavailable'`, so an older in-flight `/capabilities` probe resolving afterwards cannot flip `solverStatus` back to `'available'` while `jobError.code` is `solver_unavailable`.
 - **Actions row**: `es-calculate` (**Calculate**, or **Recalculate** once `applied` exists), `es-cancel` (**Cancel**), `es-clear` (**Clear**). Job progress is reported in `es-job-status` (`data-status`); job errors render in `es-error` (`role="alert"`, `data-code`, never `window.alert`).
 
 **Solver unavailable vs. server unreachable (AC6)**:

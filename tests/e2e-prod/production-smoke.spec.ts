@@ -124,11 +124,12 @@ test('loads PDB via header file input, runs selection/representation commands an
   await page.getByRole('button', { name: 'Search structures, tools and commands' }).click();
   palette = page.getByTestId('command-palette');
   await expect(palette).toBeVisible();
-  await palette.getByRole('combobox', { name: 'Search MolStudio' }).fill('Lighting');
-  await palette.getByRole('option', { name: /Lighting/ }).first().click();
+  await palette.getByRole('combobox', { name: 'Search MolStudio' }).fill('Graphics');
+  await palette.getByRole('option', { name: /^Graphics\b/ }).first().click();
   await expect(palette).toHaveCount(0);
 
   await expect(page.getByTestId('tool-panel-host')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Graphics panel' })).toBeVisible();
   const flatPreset = page.locator('[data-lighting-preset="flat"]');
   await expect(flatPreset).toBeVisible();
   await flatPreset.click();

@@ -42,6 +42,7 @@ import {
   prepareExternalDxImport,
   recolorElectrostaticsDisplay,
   runElectrostaticsCalculation,
+  scheduleElectrostaticsSolverAutoCheck,
 } from './controller';
 import { defaultElectrostaticsRuntime, type ElectrostaticsRuntime } from './runtime';
 import { ELECTROSTATICS_EXTENSION_ID } from './register';
@@ -110,12 +111,8 @@ export function ElectrostaticsPanel({
   useEffect(() => ensureElectrostaticsWatcher(runtime), [runtime]);
 
   // Auto-check solver on mount and whenever solver URL/token changes (debounced).
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void checkElectrostaticsSolver();
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [s.solverUrl, s.solverToken]);
+  // Skipped if an explicit solver check already started during the debounce window.
+  useEffect(() => scheduleElectrostaticsSolverAutoCheck(), [s.solverUrl, s.solverToken]);
 
   const targetObjectId =
     s.targetObjectId && objects.some((o) => o.objectId === s.targetObjectId)

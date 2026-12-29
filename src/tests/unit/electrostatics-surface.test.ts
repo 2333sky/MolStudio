@@ -41,12 +41,14 @@ import {
   STALE_CACHE_MESSAGE,
   STALE_PARAMS_MESSAGE,
   buildPrepInput,
+  checkElectrostaticsSolver,
   handleElectrostaticsSceneRecall,
   hasParameterDrift,
   prepareExternalDxImport,
   recolorElectrostaticsDisplay,
   resetElectrostaticsStateForTests,
   runElectrostaticsCalculation,
+  scheduleElectrostaticsSolverAutoCheck,
 } from '../../graphics/electrostatics/controller';
 import { useElectrostaticsStore } from '../../graphics/electrostatics/store';
 import type { ElectrostaticsRuntime } from '../../graphics/electrostatics/runtime';
@@ -753,6 +755,97 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
     expect(res.error?.code).toBe('solver_unavailable');
     expect(fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/v1/electrostatics/jobs')).length).toBe(0);
     expect(fake.applyTheme).not.toHaveBeenCalled();
+  });
+
+  it('503 solver_unavailable is not overwritten by an in-flight /capabilities probe resolving later', async () => {
+    const fake = makeFakeRuntime('pdb-content');
+    let resolveCaps!: (res: Response) => void;
+    const capsGate = new Promise<Response>((resolve) => {
+      resolveCaps = resolve;
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/capabilities')) return capsGate;
+      if (url.endsWith('/v1/electrostatics/jobs') && init?.method === 'POST') {
+        return jsonRes(
+          {
+            error: 'solver_unavailable',
+            code: 'solver_unavailable',
+            available: false,
+            missing: ['apbs'],
+            reasons: ['APBS crashed prerequisite check'],
+            message: 'APBS unavailable',
+          },
+          503,
+        );
+      }
+      throw new Error('Unexpected ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    useElectrostaticsStore.setState({ solverUrl: 'http://stub.local:8795' });
+
+    // Probe starts while the solver was previously believed unavailable/checking...
+    const staleProbe = checkElectrostaticsSolver();
+    // ...but an earlier status update enabled Calculate before this probe resolved.
+    useElectrostaticsStore.setState({
+      solverStatus: 'available',
+      capabilities: {
+        available: true,
+        missing: [],
+        reasons: [],
+        versions: { apbs: '3.5.0', pdb2pqr: '3.8.0' },
+      },
+    });
+
+    const calc = await runElectrostaticsCalculation({ runtime: fake.runtime });
+    expect(calc.ok).toBe(false);
+    expect(calc.error?.code).toBe('solver_unavailable');
+    expect(useElectrostaticsStore.getState().solverStatus).toBe('unavailable');
+    expect(useElectrostaticsStore.getState().jobError?.code).toBe('solver_unavailable');
+
+    // Late /capabilities result from before the 503 must be discarded wholesale.
+    resolveCaps(
+      jsonRes({
+        available: true,
+        missing: [],
+        reasons: [],
+        versions: { apbs: '3.5.0', pdb2pqr: '3.8.0' },
+      }),
+    );
+    await staleProbe;
+
+    const after = useElectrostaticsStore.getState();
+    expect(after.solverStatus).toBe('unavailable');
+    expect(after.capabilities?.available).toBe(false);
+    expect(after.capabilities?.reasons).toEqual(['APBS crashed prerequisite check']);
+    expect(after.solverStatusMessage).toContain('APBS crashed prerequisite check');
+    expect(after.jobError?.code).toBe('solver_unavailable');
+    expect(fake.applyTheme).not.toHaveBeenCalled();
+  });
+
+  it('scheduleElectrostaticsSolverAutoCheck skips duplicate probe when an explicit check already ran', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).endsWith('/capabilities')) {
+        return jsonRes({
+          available: true,
+          missing: [],
+          reasons: [],
+          versions: { apbs: '3.5.0', pdb2pqr: '3.8.0' },
+        });
+      }
+      throw new Error('Unexpected ' + String(input));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    useElectrostaticsStore.setState({ solverUrl: 'http://stub.local:8795' });
+
+    const dispose = scheduleElectrostaticsSolverAutoCheck(20);
+    await checkElectrostaticsSolver();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    dispose();
+
+    const capCalls = fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/capabilities'));
+    expect(capCalls.length).toBe(1);
+    expect(useElectrostaticsStore.getState().solverStatus).toBe('available');
   });
 
   it('stages and applies external .dx without solver and rejects stale fingerprint on apply', async () => {
