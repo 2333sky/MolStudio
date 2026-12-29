@@ -100,14 +100,18 @@ export async function saveEsGridToCache(
   grid: ElectrostaticGridV1,
   meta?: { jobId?: string; solverUrl?: string },
 ): Promise<boolean> {
-  if (!key || !grid.values) return false;
-  const entry: StoredEsGrid = {
-    key,
-    savedAt: new Date().toISOString(),
-    ...(meta ? { meta } : {}),
-    grid: { ...grid, values: new Float32Array(grid.values) },
-  };
-  return idbPut(ES_STORE, key, entry);
+  try {
+    if (!key || !grid?.values) return false;
+    const entry: StoredEsGrid = {
+      key,
+      savedAt: new Date().toISOString(),
+      ...(meta ? { meta } : {}),
+      grid: { ...grid, values: new Float32Array(grid.values) },
+    };
+    return await idbPut(ES_STORE, key, entry);
+  } catch {
+    return false;
+  }
 }
 
 export async function loadEsGridFromCache(key: string): Promise<StoredEsGrid | null> {
@@ -119,16 +123,20 @@ export async function loadEsGridFromCache(key: string): Promise<StoredEsGrid | n
 }
 
 export async function saveMlpGridToCache(key: string, field: Omit<StoredMlpGrid, 'key' | 'savedAt'>): Promise<boolean> {
-  if (!key) return false;
-  const entry: StoredMlpGrid = {
-    key,
-    savedAt: new Date().toISOString(),
-    origin: [field.origin[0], field.origin[1], field.origin[2]],
-    spacing: field.spacing,
-    dimensions: [field.dimensions[0], field.dimensions[1], field.dimensions[2]],
-    values: new Float32Array(field.values),
-  };
-  return idbPut(MLP_STORE, key, entry);
+  try {
+    if (!key) return false;
+    const entry: StoredMlpGrid = {
+      key,
+      savedAt: new Date().toISOString(),
+      origin: [field.origin[0], field.origin[1], field.origin[2]],
+      spacing: field.spacing,
+      dimensions: [field.dimensions[0], field.dimensions[1], field.dimensions[2]],
+      values: new Float32Array(field.values),
+    };
+    return await idbPut(MLP_STORE, key, entry);
+  } catch {
+    return false;
+  }
 }
 
 export async function loadMlpGridFromCache(key: string): Promise<StoredMlpGrid | null> {

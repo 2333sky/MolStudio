@@ -46,6 +46,10 @@ import {
 } from './controller';
 import { defaultElectrostaticsRuntime, type ElectrostaticsRuntime } from './runtime';
 import { ELECTROSTATICS_EXTENSION_ID } from './register';
+import {
+  useSurfaceGridStatusStore,
+  type SurfaceGridCacheState,
+} from '@/persistence/surfaceGridStatus';
 import './ElectrostaticsPanel.css';
 
 export interface ElectrostaticsPanelProps {
@@ -95,6 +99,12 @@ export function ElectrostaticsPanel({
 }: ElectrostaticsPanelProps) {
   const s = useElectrostaticsStore();
   const domainSurface = useDomainSurfaceKind();
+  const domainEsFieldKey = useStudio((st) =>
+    st.surfaceColoring.kind === 'electrostatics' ? st.surfaceColoring.fieldKey : null,
+  );
+  const gridCacheState = useSurfaceGridStatusStore((st) =>
+    domainEsFieldKey ? st.byKey[domainEsFieldKey]?.state : undefined,
+  );
   const [objects, setObjects] = useState(() => runtime.listObjects());
   const [solverModalOpen, setSolverModalOpen] = useState(false);
   const [dxConfirmed, setDxConfirmed] = useState(false);
@@ -500,6 +510,17 @@ export function ElectrostaticsPanel({
             {!s.themeAttached && <span className="es-muted"> Potential coloring was removed so stale values are not shown on changed coordinates.</span>}
           </div>
         )}
+
+        {gridCacheState && gridCacheState !== 'persisted' && domainEsFieldKey && (
+          <div
+            className="es-banner"
+            data-testid="es-cache-status"
+            data-state={gridCacheState}
+            role="status"
+          >
+            {gridCacheMessage(gridCacheState)}
+          </div>
+        )}
       </div>
 
       {solverModalOpen && (
@@ -562,7 +583,10 @@ export function ElectrostaticsPanel({
               )}
             </div>
             <div className="es-muted es-mono" data-testid="es-dx-fingerprint">
-              Target structure fingerprint: {s.pendingExternal.grid.structureFingerprint}
+              Target structure fingerprint: {s.pendingExternal.targetFingerprint ?? s.pendingExternal.grid.structureFingerprint}
+            </div>
+            <div className="es-muted">
+              Source structure unverified: external OpenDX grids carry no solver-bound structure fingerprint.
             </div>
             <CheckboxInput
               label="Grid matches loaded structure"
@@ -596,6 +620,16 @@ import { useStudio } from '@/stores/studioStore';
 
 function useDomainSurfaceKind(): string {
   return useStudio((s) => s.surfaceColoring.kind);
+}
+
+function gridCacheMessage(state: SurfaceGridCacheState): string {
+  if (state === 'unpersisted') {
+    return 'Electrostatic grid is displayable from memory now, but was not persisted to browser storage (quota or storage unavailable). After reload, use Recalculate or Import .dx to recover.';
+  }
+  if (state === 'restoring') {
+    return 'Restoring cached electrostatic grid from browser storage or solver result…';
+  }
+  return 'Cached electrostatic grid could not be restored. Use Recalculate or Import .dx to recover.';
 }
 
 export default ElectrostaticsPanel;

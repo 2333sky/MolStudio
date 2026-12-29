@@ -12,7 +12,8 @@
  *   localStorage never carry multi-MB potential arrays.
  */
 import type { ElectrostaticGridV1, Vec3 } from '@/domain/electrostatics';
-import { canonicalJson, sha256Hex } from '@/domain/electrostatics';
+import { canonicalJson, sha256Bytes, sha256Hex, validateElectrostaticGrid } from '@/domain/electrostatics';
+import type { SurfaceColoringState } from '@/domain/surfaceColoring';
 
 export interface PreparedGridSampler {
   readonly grid: ElectrostaticGridV1;
@@ -121,8 +122,18 @@ export function createPreparedGridSampler(grid: ElectrostaticGridV1): PreparedGr
   };
 }
 
-/** Stable storage key for one immutable grid inside the bounded LRU. */
+/**
+ * Content-addressed storage key for an electrostatic grid (metadata + SHA-256 of
+ * every Float32 value, no stride sampling). Values are normalized to Float32
+ * bytes so `number[]` (parsed DX) and `Float32Array` (fetched binary) produce
+ * the same key. Pure (never memoized) so in-place value edits change the key.
+ */
 export function gridStorageKey(grid: ElectrostaticGridV1): string {
+  const vals = grid.values;
+  const bytes =
+    vals instanceof Float32Array && vals.byteOffset % 4 === 0
+      ? new Uint8Array(vals.buffer, vals.byteOffset, vals.byteLength)
+      : new Uint8Array(new Float32Array(vals as ArrayLike<number>).buffer);
   return (
     'esg:' +
     sha256Hex(
@@ -132,9 +143,65 @@ export function gridStorageKey(grid: ElectrostaticGridV1): string {
         origin: [...grid.origin],
         spacing: [...grid.spacing],
         structureFingerprint: grid.structureFingerprint,
+        valuesSha256: sha256Bytes(bytes),
       }),
     )
   );
+}
+
+/**
+ * Unified validation for binding an ES grid to domain `surfaceColoring`
+ * electrostatics (memory hit, IndexedDB restore, Job recovery, and viewer
+ * planning):
+ * - grid passes `validateElectrostaticGrid` and, for `esg:` keys, content hash
+ *   matches `fieldKey` (catches wrong cached values under an old key);
+ * - source fingerprint (`structureFingerprint` on domain) matches grid's source
+ *   fingerprint — never substituted with the target fingerprint;
+ * - target fingerprint (`targetFingerprint` on domain, or current structure
+ *   fingerprint when supplied) matches the structure the grid is mapped to.
+ */
+export function isEsGridValidForSurfaceColoring(
+  grid: ElectrostaticGridV1,
+  coloring: Extract<SurfaceColoringState, { kind: 'electrostatics' }>,
+  currentTargetFingerprint?: string | null,
+): boolean {
+  try {
+    validateElectrostaticGrid(grid);
+  } catch {
+    return false;
+  }
+  if (coloring.fieldKey.startsWith('esg:') && gridStorageKey(grid) !== coloring.fieldKey) {
+    return false;
+  }
+  const sourceFp = typeof coloring.structureFingerprint === 'string' ? coloring.structureFingerprint : '';
+  const domainTargetFp =
+    typeof coloring.targetFingerprint === 'string' && coloring.targetFingerprint
+      ? coloring.targetFingerprint
+      : '';
+
+  if (coloring.sourceKind === 'external-dx') {
+    if (sourceFp && grid.structureFingerprint !== sourceFp) return false;
+    if (!sourceFp && grid.structureFingerprint !== 'unassigned') return false;
+    if (currentTargetFingerprint !== undefined) {
+      if (currentTargetFingerprint === null) return false;
+      if (domainTargetFp && currentTargetFingerprint !== domainTargetFp) return false;
+    } else if (!domainTargetFp) {
+      return false;
+    }
+    return true;
+  }
+
+  const gridSourceFp = grid.structureFingerprint;
+  if (!gridSourceFp || gridSourceFp === 'unassigned') return false;
+  if (sourceFp && sourceFp !== 'unassigned' && gridSourceFp !== sourceFp) return false;
+  const expectedTarget = domainTargetFp || (sourceFp !== 'unassigned' ? sourceFp : '');
+  if (currentTargetFingerprint !== undefined) {
+    if (currentTargetFingerprint === null || currentTargetFingerprint !== gridSourceFp) return false;
+    if (expectedTarget && currentTargetFingerprint !== expectedTarget) return false;
+  } else if (expectedTarget && gridSourceFp !== expectedTarget) {
+    return false;
+  }
+  return true;
 }
 
 export const MAX_ELECTROSTATIC_GRIDS = 4;
@@ -277,7 +344,11 @@ export class ElectrostaticRequestCache {
     const rec = this.map.get(requestKey);
     if (!rec) return undefined;
     const sampler = grids.peek(rec.fieldKey);
-    if (!sampler || sampler.grid.cacheKey !== rec.gridCacheKey) {
+    if (
+      !sampler ||
+      sampler.grid.cacheKey !== rec.gridCacheKey ||
+      (rec.fieldKey.startsWith('esg:') && gridStorageKey(sampler.grid) !== rec.fieldKey)
+    ) {
       this.map.delete(requestKey);
       return undefined;
     }

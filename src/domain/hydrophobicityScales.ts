@@ -580,6 +580,8 @@ export interface HydrophobicitySurfaceRequest {
   probeRadius?: number;
   opacity?: number;
   showLegend?: boolean;
+  /** Optional byte budget override for MLP grid allocation (mainly for tests/guardrails). */
+  maxGridBytes?: number;
 }
 
 /** Normalized viewer-port options after the session resolves target object ids. */

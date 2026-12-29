@@ -1011,7 +1011,12 @@ class PipelineAndJobTests(unittest.TestCase):
         summary = grid["provenance"]["prepSummary"]
         self.assertEqual(summary["inputAtomCount"], input_atoms)
         self.assertEqual(summary["pqrAtomCount"], 11)
-        self.assertEqual(summary["droppedAtomCount"], max(0, input_atoms - 11))
+        # Heavy-atom matching: the 10 CA atoms match input CA by residue identity,
+        # while MK1 C1 does not match any input heavy atom (327 - 10 = 317).
+        self.assertTrue(summary["atomRetentionVerified"])
+        self.assertEqual(summary["inputHeavyAtomCount"], input_atoms)
+        self.assertEqual(summary["pqrHeavyAtomCount"], 11)
+        self.assertEqual(summary["droppedAtomCount"], input_atoms - 10)
         self.assertEqual(len(summary["warnings"]), 10)
         self.assertEqual(len(set(summary["warnings"])), len(summary["warnings"]))
         for w in summary["warnings"]:
@@ -1019,14 +1024,152 @@ class PipelineAndJobTests(unittest.TestCase):
             self.assertLessEqual(len(w), 300)
         self.assertTrue(any(len(w) == 300 for w in summary["warnings"]))
 
-        # Extra atoms in PQR (e.g. added hydrogens) never produce negative droppedAtomCount.
+        # Extra atoms in PQR (e.g. added hydrogens) without input.pdb cannot be verified.
         with tempfile.TemporaryDirectory() as td:
             with open(os.path.join(td, solver.PQR_FILENAME), "w") as fh:
                 for i in range(30):
                     fh.write(f"ATOM  {i+1:5d}  H   ALA A{i+1:4d}      1.0  2.0  3.0  1.00  0.00           H\n")
             s2 = solver.collect_prep_summary(td, 10)
-        self.assertEqual(s2["droppedAtomCount"], 0)
+        self.assertIsNone(s2["droppedAtomCount"])
+        self.assertFalse(s2["atomRetentionVerified"])
         self.assertEqual(s2["pqrAtomCount"], 30)
+        self.assertEqual(s2["pqrHeavyAtomCount"], 0)
+
+    def test_prep_summary_api_heavy_atom_matching_cases(self):
+        dx_text = make_dx_text(dims=(3, 3, 2))
+        fixture_lines = [
+            l for l in FIXTURE_PDB.read_text().splitlines()
+            if l.startswith("ATOM  ") or l.startswith("HETATM")
+        ]
+
+        def fmt_pdb(serial, name, resn, chain, resseq, x, y, z, elem):
+            aname = f" {name:<3s}" if len(name) < 4 else f"{name:<4s}"
+            return (
+                f"ATOM  {serial:5d} {aname} {resn:>3s} {chain or ' '}{int(resseq):4d}    "
+                f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00  0.00          {elem:>2s}  "
+            )
+
+        def pqr_from_pdb_line(line, *, with_chain=True, name_override=None, resn_override=None):
+            name = name_override or line[12:16].strip()
+            resn = resn_override or line[17:20].strip()
+            chain = line[21].strip()
+            resseq = int(line[22:26])
+            x, y, z = float(line[30:38]), float(line[38:46]), float(line[46:54])
+            if with_chain:
+                return (
+                    f"ATOM      1 {name:>4s} {resn:>3s} {chain or ' '}{resseq:4d}    "
+                    f"{x:8.3f}{y:8.3f}{z:8.3f}  0.0000 1.700"
+                )
+            return f"ATOM 1 {name} {resn} {resseq} {x:.3f} {y:.3f} {z:.3f} 0.0000 1.700"
+
+        def h_line(idx, resseq=1):
+            return f"ATOM {9000+idx} H{idx} ALA {resseq} {1.0+idx*0.1:.3f} 2.000 3.000 -0.1 1.1"
+
+        # Case 1: drop one heavy atom (first CB) + add 20 hydrogens -> verified, dropped=1.
+        cb_idx = next(i for i, l in enumerate(fixture_lines) if l[12:16].strip() == "CB")
+        case1_pqr = [
+            pqr_from_pdb_line(l) for i, l in enumerate(fixture_lines) if i != cb_idx
+        ] + [h_line(i) for i in range(20)]
+
+        # Case 2: only add hydrogens (chain-less whitespace PQR) -> verified, dropped=0.
+        case2_pqr = [pqr_from_pdb_line(l, with_chain=False) for l in fixture_lines] + [
+            h_line(i) for i in range(20)
+        ]
+
+        # Case 3: renames HIS->HID (protonation state) and OT1/OT2 -> O/OXT.
+        his_names = ["N", "CA", "C", "O", "CB", "CG", "ND1", "CD2", "CE1", "NE2"]
+        case3_input_lines = []
+        replaced_res1 = False
+        for l in fixture_lines:
+            if int(l[22:26]) == 1:
+                if not replaced_res1:
+                    for j, an in enumerate(his_names):
+                        case3_input_lines.append(
+                            fmt_pdb(j + 1, an, "HIS", "A", 1, 16.0 + j * 0.4, 14.0, 3.5, an[0])
+                        )
+                    replaced_res1 = True
+                continue
+            if int(l[22:26]) == 46 and l[12:16].strip() in ("O", "OXT"):
+                new_name = "OT1" if l[12:16].strip() == "O" else "OT2"
+                l = fmt_pdb(
+                    int(l[6:11]), new_name, l[17:20].strip(), l[21].strip(), 46,
+                    float(l[30:38]), float(l[38:46]), float(l[46:54]), "O",
+                )
+            case3_input_lines.append(l)
+        case3_pqr = []
+        for l in case3_input_lines:
+            if int(l[22:26]) == 1:
+                case3_pqr.append(pqr_from_pdb_line(l, resn_override="HID"))
+            elif int(l[22:26]) == 46 and l[12:16].strip() == "OT1":
+                case3_pqr.append(pqr_from_pdb_line(l, name_override="O"))
+            elif int(l[22:26]) == 46 and l[12:16].strip() == "OT2":
+                case3_pqr.append(pqr_from_pdb_line(l, name_override="OXT"))
+            else:
+                case3_pqr.append(pqr_from_pdb_line(l))
+
+        # Case 4a: PQR has only hydrogens -> cannot verify heavy-atom retention.
+        case4a_pqr = [h_line(i) for i in range(25)]
+        # Case 4b: PQR heavy names do not correspond to input names -> cannot verify.
+        case4b_pqr = []
+        for idx, l in enumerate(fixture_lines):
+            if l[12:16].strip().startswith("H"):
+                continue
+            fake_name = f"Q{idx % 50 + 1}"
+            x, y, z = float(l[30:38]), float(l[38:46]), float(l[46:54])
+            case4b_pqr.append(
+                f"ATOM {idx+1} {fake_name} {l[17:20].strip()} {int(l[22:26])} {x:.3f} {y:.3f} {z:.3f} 0.0 1.7"
+            )
+
+        base_structure = FIXTURE_PDB.read_text()
+        case3_structure = "\n".join(case3_input_lines) + "\nEND\n"
+        scenarios = [
+            ("drop-heavy-add-h", base_structure, case1_pqr, True, 1, 326),
+            ("add-h-only", base_structure, case2_pqr, True, 0, 327),
+            ("rename-his-ot", case3_structure, case3_pqr, True, 0, None),
+            ("all-h-unverifiable", base_structure, case4a_pqr, False, None, 0),
+            ("mismatch-names", base_structure, case4b_pqr, False, None, None),
+        ]
+
+        for label, structure_text, pqr_lines, exp_verified, exp_dropped, exp_pqr_heavy in scenarios:
+            with self.subTest(case=label):
+                def fake_run(argv, *, stage, workdir, _pqr=pqr_lines, **kw):
+                    if stage == "prep":
+                        with open(os.path.join(workdir, solver.PQR_FILENAME), "w") as fh:
+                            fh.write("\n".join(_pqr) + "\n")
+                    else:
+                        with open(os.path.join(workdir, solver.DX_FILENAME), "w") as fh:
+                            fh.write(dx_text)
+
+                settings = self._settings()
+                mgr = JobManager(
+                    settings,
+                    runner=solver.run_electrostatics_pipeline,
+                    capability_provider=lambda **kw: self._available_caps(),
+                )
+                app = create_app(
+                    settings,
+                    manager=mgr,
+                    capability_provider=lambda **kw: self._available_caps(),
+                )
+                client = TestClient(app)
+                with patch.object(solver, "run_managed_subprocess", side_effect=fake_run):
+                    r = client.post("/v1/electrostatics/jobs", json={"structure": structure_text})
+                    self.assertEqual(r.status_code, 202, r.text)
+                    job_id = r.json()["jobId"]
+                    snap = self._wait(mgr, job_id)
+                    self.assertEqual(snap["status"], "succeeded", snap)
+
+                api_snap = client.get(f"/v1/electrostatics/jobs/{job_id}")
+                self.assertEqual(api_snap.status_code, 200, api_snap.text)
+                body = api_snap.json()
+                self.assertEqual(body["status"], "succeeded", body)
+                ps = body["grid"]["provenance"]["prepSummary"]
+                self.assertEqual(ps["atomRetentionVerified"], exp_verified)
+                self.assertEqual(ps["droppedAtomCount"], exp_dropped)
+                if exp_pqr_heavy is not None:
+                    self.assertEqual(ps["pqrHeavyAtomCount"], exp_pqr_heavy)
+                self.assertIsInstance(ps["inputHeavyAtomCount"], int)
+                self.assertIsInstance(ps["pqrAtomCount"], int)
 
     @staticmethod
     def _wait(mgr: JobManager, job_id: str, timeout: float = 5.0) -> dict:

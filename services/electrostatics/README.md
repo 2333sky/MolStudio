@@ -254,8 +254,17 @@ On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" 
 - `provenance?: object` — extra trace info: `pdb2pqrVersion`, `pdb2pqrArgv`, `apbsArgv`, `apbsInput`
   (exact `.in` text), `inputSha256`, `dxSha256`, `dxLengthUnits` (`'angstrom'`), `dxUnitsHeader`,
   `bohrToAngstrom` (`0.529177210903`), `valuesOrder`, `gridStatistics` (`{ min, max, mean, absmax }`),
-  `prepSummary` (`{ inputAtomCount, pqrAtomCount, droppedAtomCount, warnings }`, where `warnings` are up to 10
-  unique PDB2PQR log lines containing `warn` case-insensitively, each truncated to 300 chars).
+  `prepSummary` (`{ inputAtomCount, pqrAtomCount, droppedAtomCount, atomRetentionVerified, inputHeavyAtomCount, pqrHeavyAtomCount, warnings }`).
+  `warnings` are up to 10 unique PDB2PQR log lines containing `warn` case-insensitively, each truncated to 300 chars.
+  `inputAtomCount` / `pqrAtomCount` are raw ATOM/HETATM line counts (including hydrogens). Heavy-atom retention is matched
+  per residue by residue identity `(chain, resSeq, icode)` — which deliberately excludes `resname`, so protonation renames
+  such as `HIS` → `HID` still match — with a fallback to an unclaimed `(resSeq, icode)` candidate when chain assignment changed,
+  and canonical heavy atom names (`OT1`/`O1` → `O`, `OT2`/`O2` → `OXT`, quotes/leading digits stripped, hydrogens excluded):
+  `inputHeavyAtomCount`/`pqrHeavyAtomCount` are heavy-atom ATOM/HETATM line counts, and `droppedAtomCount`
+  is the count of unmatched input heavy-atom names. When retention cannot be reliably established — missing/unreadable input or PQR,
+  zero heavy atoms, ambiguous residue correspondence (multiple unclaimed candidates at the same sequence number), atoms that
+  differ in both directions (`in_left && p_left` on a matched residue), or matched-atom fraction `< 50%` — `atomRetentionVerified`
+  is `false` and `droppedAtomCount` is `null` rather than a fabricated `max(0, input - pqr)` count.
 
 ### Unit conversions & Bohr
 

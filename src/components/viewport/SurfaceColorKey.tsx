@@ -18,11 +18,15 @@ import {
   type HydrophobicityPaletteId,
 } from '@/domain/hydrophobicityScales';
 import { HYDROPHOBICITY_SCALES } from '@/domain/hydrophobicityScales';
+import { getMlpGrid, isMlpFieldConsistentWithKey } from '@/domain/mlpField';
 import {
   getElectrostaticsThemeCoverage,
   type ElectrostaticsThemeCoverage,
 } from '@/graphics/electrostatics/theme';
-import { electrostaticGridStore } from '@/graphics/electrostatics/sampling';
+import {
+  electrostaticGridStore,
+  isEsGridValidForSurfaceColoring,
+} from '@/graphics/electrostatics/sampling';
 import {
   formatRangeLabel,
   legendTickLabels,
@@ -31,6 +35,7 @@ import {
   type PaletteId,
 } from '@/graphics/electrostatics/palette';
 import { useElectrostaticsStore } from '@/graphics/electrostatics/store';
+import { useSurfaceGridStatusStore } from '@/persistence/surfaceGridStatus';
 import { useStudio } from '@/stores/studioStore';
 import './SurfaceColorKey.css';
 
@@ -66,6 +71,10 @@ export function SurfaceColorKey() {
   const background = useStudio((s) => s.lighting?.background) ?? '#ffffff';
   const esApplied = useElectrostaticsStore((s) => s.applied);
   const esThemeAttached = useElectrostaticsStore((s) => s.themeAttached);
+  const fieldKey = coloring && coloring.kind !== 'none' ? (coloring.fieldKey ?? null) : null;
+  const gridCacheState = useSurfaceGridStatusStore((s) =>
+    fieldKey ? s.byKey[fieldKey]?.state : undefined,
+  );
 
   if (!coloring || coloring.kind === 'none' || coloring.showLegend === false) return null;
 
@@ -75,6 +84,14 @@ export function SurfaceColorKey() {
   if (coloring.kind === 'electrostatics') {
     const sampler = electrostaticGridStore.peek(coloring.fieldKey);
     const grid = sampler?.grid ?? null;
+    if (
+      !grid ||
+      !isEsGridValidForSurfaceColoring(grid, coloring) ||
+      gridCacheState === 'restoring' ||
+      gridCacheState === 'missing'
+    ) {
+      return null;
+    }
     const domain = coloring.domain;
     const rangeR =
       domain[1] > 0 && domain[0] < 0
@@ -117,6 +134,7 @@ export function SurfaceColorKey() {
     const provenanceLines: string[] = [];
     if (coloring.sourceKind === 'external-dx') {
       provenanceLines.push('External OpenDX grid (user-imported)');
+      provenanceLines.push('Source structure unverified (external OpenDX)');
     } else {
       const apbsVersion = grid?.solver?.version || esApplied?.apbsVersion || 'unknown';
       const pdb2pqrVersion =
@@ -137,10 +155,19 @@ export function SurfaceColorKey() {
     } else if (esApplied?.fileName) {
       provenanceLines.push(`File: ${esApplied.fileName}`);
     }
-    if (prepSummary && typeof prepSummary.droppedAtomCount === 'number') {
-      provenanceLines.push(
-        `PDB2PQR atoms: ${prepSummary.pqrAtomCount}/${prepSummary.inputAtomCount} kept, ${prepSummary.droppedAtomCount} dropped`,
-      );
+    if (prepSummary) {
+      if (
+        prepSummary.atomRetentionVerified !== false &&
+        typeof prepSummary.droppedAtomCount === 'number'
+      ) {
+        provenanceLines.push(
+          `PDB2PQR heavy atoms: ${prepSummary.droppedAtomCount} dropped (verified; ${prepSummary.pqrAtomCount}/${prepSummary.inputAtomCount} total atoms)`,
+        );
+      } else {
+        provenanceLines.push(
+          `PDB2PQR atom retention unverified (${prepSummary.pqrAtomCount}/${prepSummary.inputAtomCount} total atoms)`,
+        );
+      }
       const warnings = Array.isArray(prepSummary.warnings) ? prepSummary.warnings : [];
       for (const w of warnings.slice(0, 3)) {
         if (w && typeof w === 'string') provenanceLines.push(`Warning: ${w}`);
@@ -169,6 +196,8 @@ export function SurfaceColorKey() {
         data-palette={paletteId}
         data-source-kind={coloring.sourceKind}
         data-theme-attached={esThemeAttached || Boolean(grid) ? 'true' : 'false'}
+        data-cache-state={gridCacheState ?? 'persisted'}
+        data-source-verified={coloring.sourceKind === 'external-dx' ? 'false' : 'true'}
       >
         <div className="ms-surface-color-key__title">
           Electrostatic potential{' '}
@@ -213,6 +242,16 @@ export function SurfaceColorKey() {
   }
 
   const scale = HYDROPHOBICITY_SCALES.find((s) => s.id === coloring.scaleId) ?? KYTE_DOOLITTLE_SCALE;
+  if (scale.id === 'mlp') {
+    if (
+      !coloring.fieldKey ||
+      !isMlpFieldConsistentWithKey(getMlpGrid(coloring.fieldKey), coloring.fieldKey) ||
+      gridCacheState === 'restoring' ||
+      gridCacheState === 'missing'
+    ) {
+      return null;
+    }
+  }
   const paletteId: HydrophobicityPaletteId =
     coloring.paletteId === 'blue-red' || coloring.paletteId === 'gold-teal'
       ? coloring.paletteId
@@ -228,6 +267,7 @@ export function SurfaceColorKey() {
       aria-label={`${scale.name} hydrophobicity legend`}
       data-scale-id={scale.id}
       data-palette={paletteId}
+      data-cache-state={gridCacheState ?? 'persisted'}
     >
       <div className="ms-surface-color-key__title">{scale.name}</div>
       <div className="ms-surface-color-key__row">{scale.unit}</div>

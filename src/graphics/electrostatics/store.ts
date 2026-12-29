@@ -19,7 +19,10 @@ export type EsJobStatus = 'idle' | 'submitting' | 'queued' | 'running' | 'succee
 export interface AppliedElectrostatics {
   fieldKey: string;
   grid: ElectrostaticGridV1;
+  /** Source structure fingerprint of the grid ('unassigned' for external OpenDX). */
   structureFingerprint: string;
+  /** Fingerprint of the target structure this grid is mapped onto. */
+  targetFingerprint?: string;
   targetObjectId: string;
   objectIds: string[];
   sourceKind: 'solver' | 'external-dx';
@@ -76,6 +79,8 @@ export interface ElectrostaticsStoreState {
     grid: ElectrostaticGridV1;
     fileName: string;
     targetObjectId: string;
+    /** Fingerprint of the target structure at staging time. */
+    targetFingerprint?: string;
     boxFraction: number;
     origin: [number, number, number];
     dimensions: [number, number, number];

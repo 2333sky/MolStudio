@@ -111,6 +111,7 @@ const kdSignatures = new Map<string, string>();
 let kdVersionCounter = 0;
 
 export interface HydrophobicityAtomLike {
+  key?: string;
   resn: string;
   isPolymer?: boolean;
   isSolvent?: boolean;
@@ -120,8 +121,55 @@ export interface HydrophobicityAtomLike {
   z: number;
 }
 
+export interface HydrophobicityKdIndexOptions {
+  /** Identity of the selection used to filter atoms (e.g. 'all' or hashed selection keys). */
+  selectionKey?: string;
+  /** Reliable structure revision when available. */
+  revision?: string | number;
+}
+
 function bucketKey(ix: number, iy: number, iz: number): string {
   return `${ix},${iy},${iz}`;
+}
+
+function isKdIndexAtom(a: HydrophobicityAtomLike): boolean {
+  return (
+    a.isPolymer !== false &&
+    !a.isSolvent &&
+    !a.isHydrogen &&
+    Number.isFinite(a.x) &&
+    Number.isFinite(a.y) &&
+    Number.isFinite(a.z)
+  );
+}
+
+/**
+ * Signature covers scale, selection identity, structure revision, and every
+ * indexed atom's exact coordinates, normalized residue name and atom key, so
+ * residue renames / selection changes / small coordinate moves all invalidate.
+ */
+function kdSignatureFor(
+  atoms: readonly HydrophobicityAtomLike[],
+  scaleId: string,
+  options?: HydrophobicityKdIndexOptions,
+): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  let count = 0;
+  const feed = (str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+    }
+  };
+  for (const a of atoms) {
+    if (!isKdIndexAtom(a)) continue;
+    count += 1;
+    const resn = String(a.resn ?? '').trim().toUpperCase();
+    feed(`${resn}\t${a.x}\t${a.y}\t${a.z}\t${a.key ?? ''}\n`);
+  }
+  return `${scaleId}|${options?.selectionKey ?? ''}|${String(options?.revision ?? '')}|${count}|${h1.toString(16)}:${h2.toString(16)}`;
 }
 
 /** Build/replace the KD spatial index for `objectId`; returns indexed atom count. */
@@ -129,12 +177,12 @@ export function prepareHydrophobicityKdAtoms(
   objectId: string,
   atoms: readonly HydrophobicityAtomLike[],
   scaleId: string = KYTE_DOOLITTLE_SCALE_ID,
+  options?: HydrophobicityKdIndexOptions,
 ): number {
   const buckets = new Map<string, IndexedAtom[]>();
   let count = 0;
   for (const a of atoms) {
-    if (a.isPolymer === false || a.isSolvent || a.isHydrogen) continue;
-    if (!Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(a.z)) continue;
+    if (!isKdIndexAtom(a)) continue;
     const mapped = isMappedHydrophobicityResidue(a.resn, scaleId);
     const value = hydrophobicityValueForResidue(a.resn, scaleId);
     const item: IndexedAtom = { x: a.x, y: a.y, z: a.z, value, mapped };
@@ -155,6 +203,7 @@ export function prepareHydrophobicityKdAtoms(
     count,
     version: ++kdVersionCounter,
   });
+  kdSignatures.set(objectId, kdSignatureFor(atoms, scaleId, options));
   return count;
 }
 
@@ -168,31 +217,19 @@ export function clearHydrophobicityKdAtoms(objectId?: string): void {
   }
 }
 
-/** Rebuild the spatial index only when the atom coordinates or scale changed. */
+/** Rebuild the spatial index only when indexed atoms, selection, revision or scale changed. */
 export function ensureHydrophobicityKdAtoms(
   objectId: string,
   atoms: readonly HydrophobicityAtomLike[],
   scaleId: string = KYTE_DOOLITTLE_SCALE_ID,
+  options?: HydrophobicityKdIndexOptions,
 ): { version: number; rebuilt: boolean } {
-  let count = 0;
-  let hash = 0;
-  for (const a of atoms) {
-    if (a.isPolymer === false || a.isSolvent || a.isHydrogen) continue;
-    count += 1;
-    hash =
-      (Math.imul(hash, 31) ^
-        (Math.round(a.x * 100) * 73856093) ^
-        (Math.round(a.y * 100) * 19349663) ^
-        (Math.round(a.z * 100) * 83492791)) |
-      0;
-  }
-  const sig = `${scaleId}|${count}|${hash}`;
+  const sig = kdSignatureFor(atoms, scaleId, options);
   const existing = kdIndexes.get(objectId);
   if (existing && kdSignatures.get(objectId) === sig) {
     return { version: existing.version, rebuilt: false };
   }
-  prepareHydrophobicityKdAtoms(objectId, atoms, scaleId);
-  kdSignatures.set(objectId, sig);
+  prepareHydrophobicityKdAtoms(objectId, atoms, scaleId, options);
   return { version: kdIndexes.get(objectId)!.version, rebuilt: true };
 }
 

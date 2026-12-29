@@ -31,9 +31,19 @@ import {
   electrostaticRequestCacheKey,
   gridBoundingBox,
   gridCoversBoxFraction,
+  isEsGridValidForSurfaceColoring,
 } from './sampling';
-import { subscribeElectrostaticsSceneRecall } from './lifecycle';
-import { loadEsGridFromCache, saveEsGridToCache } from '@/persistence/surfaceGrids';
+import {
+  subscribeElectrostaticsSceneRecall,
+  subscribeElectrostaticsSurfaceCleared,
+} from './lifecycle';
+import { loadEsGridFromCache } from '@/persistence/surfaceGrids';
+import {
+  getSurfaceGridCacheStatus,
+  persistEsGridCache,
+  resetSurfaceGridStatusForTests,
+  setSurfaceGridCacheStatus,
+} from '@/persistence/surfaceGridStatus';
 import { resetElectrostaticsThemeCoverage } from './theme';
 import {
   defaultElectrostaticsRuntime,
@@ -135,7 +145,7 @@ export function isAppliedStructureCurrent(runtime: ElectrostaticsRuntime = defau
   const { applied } = getStore();
   if (!applied) return true;
   const fp = runtime.getFingerprint(applied.targetObjectId);
-  return fp !== null && fp === applied.structureFingerprint;
+  return fp !== null && fp === (applied.targetFingerprint ?? applied.structureFingerprint);
 }
 
 /**
@@ -244,7 +254,7 @@ function autoRangeFromGrid(
 async function attachGridToViewer(
   grid: ElectrostaticGridV1,
   targetObjectId: string,
-  structureFingerprint: string,
+  targetStructureFingerprint: string,
   runtime: ElectrostaticsRuntime,
   jobId: string | null = null,
 ): Promise<AppliedElectrostatics> {
@@ -265,11 +275,12 @@ async function attachGridToViewer(
     solverUrl: s.solverUrl,
     jobId,
     sourceKind,
+    targetFingerprint: targetStructureFingerprint,
   });
-  void saveEsGridToCache(fieldKey, grid, {
+  void persistEsGridCache(fieldKey, grid, {
     solverUrl: s.solverUrl,
     ...(jobId ? { jobId } : {}),
-  }).catch(() => {});
+  }).catch(() => false);
   const appliedIds = res.objectIds.length ? res.objectIds : [targetObjectId];
   const apbsVersion = sourceKind === 'solver' ? grid.solver.version || null : null;
   const pqrVersion =
@@ -280,7 +291,8 @@ async function attachGridToViewer(
   return {
     fieldKey,
     grid,
-    structureFingerprint,
+    structureFingerprint: grid.structureFingerprint,
+    targetFingerprint: targetStructureFingerprint,
     targetObjectId,
     objectIds: [...appliedIds],
     sourceKind,
@@ -357,7 +369,26 @@ export async function runElectrostaticsCalculation(options?: {
     if (cached) {
       try {
         const grid = validateElectrostaticGrid(cached.grid, info.fingerprint);
+        if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+          const message = 'Target structure changed before cached grid application (stale result rejected)';
+          useElectrostaticsStore.setState({
+            jobStatus: 'failed',
+            jobError: { code: 'FINGERPRINT_MISMATCH', message },
+          });
+          return { ok: false, error: { code: 'FINGERPRINT_MISMATCH', message } };
+        }
         const applied = await attachGridToViewer(grid, info.objectId, info.fingerprint, runtime);
+        if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+          await runtime.clearTheme({ hideAutoShownSurface: false });
+          electrostaticGridStore.unpin(applied.fieldKey);
+          const message = 'Target structure changed while applying cached grid (stale result rejected)';
+          useElectrostaticsStore.setState({
+            themeAttached: false,
+            jobStatus: 'failed',
+            jobError: { code: 'FINGERPRINT_MISMATCH', message },
+          });
+          return { ok: false, error: { code: 'FINGERPRINT_MISMATCH', message } };
+        }
         applied.requestKey = requestKey;
         applied.requestedPrep = { ...prepRecord };
         applied.requestedSolver = { ...solverRecord };
@@ -380,7 +411,9 @@ export async function runElectrostaticsCalculation(options?: {
         return { ok: true, grid, fromCache: true };
       } catch (err) {
         // Cache entry invalid -> clear request index and fall through to solver.
-        void err;
+        if (err instanceof ElectrostaticGridError && err.code === 'FINGERPRINT_MISMATCH' && runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+          return { ok: false, error: { code: err.code, message: err.message } };
+        }
         electrostaticRequestCache.clear();
       }
     }
@@ -438,9 +471,36 @@ export async function runElectrostaticsCalculation(options?: {
     if (runId !== activeRunId || ac.signal.aborted) {
       return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled' } };
     }
+    if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+      throw new ElectrostaticGridError(
+        'FINGERPRINT_MISMATCH',
+        'Target structure changed while solver job was running (stale result rejected)',
+      );
+    }
 
     const validated = validateElectrostaticGrid(grid, info.fingerprint);
     const applied = await attachGridToViewer(validated, info.objectId, info.fingerprint, runtime, activeJobId ?? null);
+    const stillCurrentRun = runId === activeRunId && !ac.signal.aborted;
+    const fpAfterAttach = runtime.getFingerprint(info.objectId);
+    if (!stillCurrentRun || fpAfterAttach !== info.fingerprint) {
+      if (!stillCurrentRun) {
+        electrostaticGridStore.unpin(applied.fieldKey);
+        return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled during apply' } };
+      }
+      await runtime.clearTheme({ hideAutoShownSurface: false });
+      electrostaticGridStore.unpin(applied.fieldKey);
+      const message = 'Target structure changed while applying surface grid (stale result rejected)';
+      useElectrostaticsStore.setState({
+        applied: null,
+        themeAttached: false,
+        jobStatus: 'failed',
+        jobStage: null,
+        jobId: null,
+        jobMessage: null,
+        jobError: { code: 'FINGERPRINT_MISMATCH', message },
+      });
+      return { ok: false, error: { code: 'FINGERPRINT_MISMATCH', message } };
+    }
     applied.requestKey = requestKey;
     applied.requestedPrep = { ...prepRecord };
     applied.requestedSolver = { ...solverRecord };
@@ -557,7 +617,7 @@ export async function recolorElectrostaticsDisplay(
   if (!applied) return false;
 
   const fp = runtime.getFingerprint(applied.targetObjectId);
-  if (fp !== applied.structureFingerprint) {
+  if (fp !== (applied.targetFingerprint ?? applied.structureFingerprint)) {
     await runtime.clearTheme({ hideAutoShownSurface: false });
     useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_PARAMS_MESSAGE });
     return false;
@@ -577,9 +637,10 @@ export async function recolorElectrostaticsDisplay(
 export async function clearElectrostaticsSurface(
   runtime: ElectrostaticsRuntime = defaultElectrostaticsRuntime,
 ): Promise<void> {
-  if (getStore().jobStatus === 'submitting' || getStore().jobStatus === 'queued' || getStore().jobStatus === 'running') {
-    cancelElectrostaticsCalculation();
-  }
+  // Unconditionally invalidate any in-flight run/recall (even if store status lagged)
+  // so a late solver or rehydration result can never recreate the surface.
+  cancelElectrostaticsCalculation();
+  sceneRecallGeneration++;
   const prevFieldKey = getStore().applied?.fieldKey;
   await runtime.clearTheme({ hideAutoShownSurface: false });
   if (prevFieldKey) electrostaticGridStore.unpin(prevFieldKey);
@@ -619,7 +680,7 @@ export function watchElectrostaticsStructureChanges(
     void (async () => {
       try {
         const fp = runtime.getFingerprint(targetId);
-        if (fp !== currentApplied.structureFingerprint) {
+        if (fp !== (currentApplied.targetFingerprint ?? currentApplied.structureFingerprint)) {
           await runtime.clearTheme({ hideAutoShownSurface: false });
           useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_PARAMS_MESSAGE });
         }
@@ -637,7 +698,8 @@ export function watchElectrostaticsStructureChanges(
 function signatureForTarget(runtime: ElectrostaticsRuntime, targetObjectId: string | undefined): string {
   if (!targetObjectId) return 'none';
   const obj = runtime.listObjects().find((o) => o.objectId === targetObjectId);
-  return obj ? `${obj.objectId}:${obj.revision}:${obj.atomCount}` : 'missing';
+  if (!obj) return 'missing';
+  return `${obj.objectId}:${obj.revision}:${obj.atomCount}:${runtime.getFingerprint(targetObjectId) ?? ''}`;
 }
 
 /**
@@ -652,31 +714,51 @@ interface RehydratedElectrostaticGrid {
   storageKey: string;
 }
 
+type DomainEsColoring = Extract<import('@/domain/surfaceColoring').SurfaceColoringState, { kind: 'electrostatics' }>;
+
+function isDomainGridCurrent(
+  grid: ElectrostaticGridV1,
+  domainEs: DomainEsColoring,
+  runtime: ElectrostaticsRuntime,
+): boolean {
+  return isEsGridValidForSurfaceColoring(
+    grid,
+    domainEs,
+    runtime.getFingerprint(domainEs.targetObjectId),
+  );
+}
+
 async function rehydrateGridForDomain(
-  domainEs: Extract<import('@/domain/surfaceColoring').SurfaceColoringState, { kind: 'electrostatics' }>,
+  domainEs: DomainEsColoring,
   runtime: ElectrostaticsRuntime,
   isCurrent: () => boolean,
 ): Promise<RehydratedElectrostaticGrid | null> {
   const inMem = electrostaticGridStore.peek(domainEs.fieldKey);
   if (inMem) {
     if (!isCurrent()) return null;
-    electrostaticGridStore.pin(domainEs.fieldKey);
-    return { grid: inMem.grid, storageKey: domainEs.fieldKey };
+    if (isDomainGridCurrent(inMem.grid, domainEs, runtime)) {
+      electrostaticGridStore.pin(domainEs.fieldKey);
+      return { grid: inMem.grid, storageKey: domainEs.fieldKey };
+    }
   }
 
   const stored = await loadEsGridFromCache(domainEs.fieldKey).catch(() => null);
   if (!isCurrent()) return null;
-  if (stored) {
-    try {
-      const grid = validateElectrostaticGrid(stored.grid);
-      if (!domainEs.structureFingerprint || grid.structureFingerprint === domainEs.structureFingerprint) {
-        if (!isCurrent()) return null;
-        const key = electrostaticGridStore.put(grid);
-        electrostaticGridStore.pin(key);
-        return { grid, storageKey: key };
-      }
-    } catch {
-      // Fall through to solver metadata + values.f32.
+  if (stored?.grid) {
+    if (isDomainGridCurrent(stored.grid, domainEs, runtime) && isCurrent()) {
+      electrostaticGridStore.putAs(domainEs.fieldKey, stored.grid);
+      electrostaticGridStore.pin(domainEs.fieldKey);
+      return { grid: stored.grid, storageKey: domainEs.fieldKey };
+    }
+  }
+
+  // Adapter IDB reload may have populated memory while IDB read above awaited.
+  const memNow = electrostaticGridStore.peek(domainEs.fieldKey);
+  if (memNow) {
+    if (!isCurrent()) return null;
+    if (isDomainGridCurrent(memNow.grid, domainEs, runtime)) {
+      electrostaticGridStore.pin(domainEs.fieldKey);
+      return { grid: memNow.grid, storageKey: domainEs.fieldKey };
     }
   }
 
@@ -690,16 +772,18 @@ async function rehydrateGridForDomain(
       if (snap.status === 'succeeded' && snap.grid) {
         const values = await client.fetchJobValuesF32(jobId);
         if (!isCurrent()) return null;
-        const grid = validateElectrostaticGrid(
-          { ...snap.grid, values },
-          domainEs.structureFingerprint || undefined,
-        );
-        const key = electrostaticGridStore.put(grid);
-        electrostaticGridStore.pin(key);
-        return { grid, storageKey: key };
+        const candidate = {
+          ...snap.grid,
+          values: values instanceof Float32Array ? values : new Float32Array(values as ArrayLike<number>),
+        } as ElectrostaticGridV1;
+        if (isDomainGridCurrent(candidate, domainEs, runtime) && isCurrent()) {
+          electrostaticGridStore.putAs(domainEs.fieldKey, candidate);
+          electrostaticGridStore.pin(domainEs.fieldKey);
+          return { grid: candidate, storageKey: domainEs.fieldKey };
+        }
       }
     } catch {
-      // Fall through to stale state (superseded callers already returned above).
+      // Fall through to stale/missing state (superseded callers already returned above).
     }
   }
   void runtime;
@@ -733,6 +817,9 @@ export async function handleElectrostaticsSceneRecall(
     );
   };
 
+  if (!electrostaticGridStore.peek(requestedFieldKey)) {
+    setSurfaceGridCacheStatus(requestedFieldKey, 'restoring');
+  }
   const rehydrated = await rehydrateGridForDomain(domainState, runtime, isRequestCurrent);
   if (!isRequestCurrent()) return;
   let latestDomain = useStudio.getState().surfaceColoring;
@@ -752,15 +839,17 @@ export async function handleElectrostaticsSceneRecall(
     }
   }
 
-  if (!rehydrated) {
+  if (!rehydrated || !isDomainGridCurrent(rehydrated.grid, latestDomain, runtime)) {
+    if (!isRequestCurrent()) return;
     useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_CACHE_MESSAGE });
+    setSurfaceGridCacheStatus(requestedFieldKey, 'missing', STALE_CACHE_MESSAGE);
     return;
   }
 
   const grid = rehydrated.grid;
   const effectiveFieldKey = latestDomain.fieldKey;
   electrostaticGridStore.pin(effectiveFieldKey);
-  const fp = runtime.getFingerprint(latestDomain.targetObjectId);
+  const fpNow = runtime.getFingerprint(latestDomain.targetObjectId);
   const prev = getStore().applied;
   const rangeR = prev && prev.paletteId === latestDomain.paletteId
     ? prev.rangeR
@@ -769,7 +858,8 @@ export async function handleElectrostaticsSceneRecall(
   const rebuilt: AppliedElectrostatics = {
     fieldKey: effectiveFieldKey,
     grid,
-    structureFingerprint: latestDomain.structureFingerprint || grid.structureFingerprint,
+    structureFingerprint: grid.structureFingerprint,
+    targetFingerprint: latestDomain.targetFingerprint || fpNow || grid.structureFingerprint,
     targetObjectId: latestDomain.targetObjectId,
     objectIds: [...latestDomain.objectIds],
     sourceKind,
@@ -787,10 +877,7 @@ export async function handleElectrostaticsSceneRecall(
         : null,
     jobId: latestDomain.jobId ?? prev?.jobId ?? null,
   };
-  if (fp && fp !== rebuilt.structureFingerprint) {
-    useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_CACHE_MESSAGE });
-    return;
-  }
+  if (!isRequestCurrent()) return;
   useElectrostaticsStore.setState({
     applied: rebuilt,
     paletteId: rebuilt.paletteId,
@@ -798,6 +885,9 @@ export async function handleElectrostaticsSceneRecall(
     staleInfo: null,
     ...(rebuilt.jobId ? { jobId: rebuilt.jobId } : {}),
   });
+  if (getSurfaceGridCacheStatus(effectiveFieldKey)?.state !== 'unpersisted') {
+    setSurfaceGridCacheStatus(effectiveFieldKey, 'persisted');
+  }
   // Force a recolor pass so an adapter whose colorSig previously lacked the grid
   // re-evaluates now that `electrostaticGridStore` holds the grid.
   await runtime.recolorTheme({ paletteId: rebuilt.paletteId, rangeR: rebuilt.rangeR });
@@ -842,6 +932,24 @@ export function resetElectrostaticsWatcherForTests(): void {
 subscribeElectrostaticsSceneRecall(() => {
   void handleElectrostaticsSceneRecall(defaultElectrostaticsRuntime).catch(() => {});
 });
+subscribeElectrostaticsSurfaceCleared(() => {
+  activeRunId++;
+  sceneRecallGeneration++;
+  activeAbort?.abort();
+  activeAbort = null;
+  activeClient = null;
+  activeJobId = null;
+  const jobStatus = getStore().jobStatus;
+  if (jobStatus === 'submitting' || jobStatus === 'queued' || jobStatus === 'running') {
+    useElectrostaticsStore.setState({
+      jobStatus: 'cancelled',
+      jobStage: null,
+      jobId: null,
+      jobError: null,
+      jobMessage: 'Calculation cancelled',
+    });
+  }
+});
 
 /** Parse external `.dx` (no solver needed) and stage confirmation banner data. */
 export function prepareExternalDxImport(
@@ -854,7 +962,8 @@ export function prepareExternalDxImport(
     const info = runtime.getStructureInfo(s.targetObjectId);
     const grid = parseDxGrid(text, {
       lengthUnits: 'angstrom',
-      structureFingerprint: info.fingerprint,
+      // External DX provenance is never asserted to be the target's fingerprint.
+      structureFingerprint: 'unassigned',
       prepParams: buildPrepInput(s) as Record<string, string | number | boolean>,
       solverVersion: 'not-asserted',
       solverParameters: {},
@@ -862,9 +971,10 @@ export function prepareExternalDxImport(
         generator: 'external-openDx-import',
         inputFormat: 'OpenDX',
         dxLengthUnits: 'angstrom',
+        sourceUnverified: true,
       },
     });
-    const validated = validateElectrostaticGrid(grid, info.fingerprint);
+    const validated = validateElectrostaticGrid(grid);
     const box = gridBoundingBox(validated);
     const boxFraction = gridCoversBoxFraction(box, info.bounds);
     const fmtBox = (v: readonly number[]) => v.map((n) => Number(n.toFixed(3))).join(', ');
@@ -876,6 +986,7 @@ export function prepareExternalDxImport(
       grid: validated,
       fileName,
       targetObjectId: info.objectId,
+      targetFingerprint: info.fingerprint,
       boxFraction,
       origin: box.min,
       dimensions: [...validated.dimensions] as [number, number, number],
@@ -899,8 +1010,23 @@ export async function applyExternalDxImport(
   if (!confirmed) return { ok: false, error: 'Confirm that the grid matches the loaded structure first.' };
   try {
     const info = runtime.getStructureInfo(pending.targetObjectId);
-    const validated = validateElectrostaticGrid(pending.grid, info.fingerprint);
-    const applied = await attachGridToViewer(validated, info.objectId, info.fingerprint, runtime);
+    const fpNow = runtime.getFingerprint(info.objectId) ?? info.fingerprint;
+    if (pending.targetFingerprint && fpNow !== pending.targetFingerprint) {
+      throw new ElectrostaticGridError(
+        'FINGERPRINT_MISMATCH',
+        `Target structure changed after external .dx staging ('${pending.targetFingerprint}' -> '${fpNow}')`,
+      );
+    }
+    const validated = validateElectrostaticGrid(pending.grid);
+    const applied = await attachGridToViewer(validated, info.objectId, fpNow, runtime);
+    if (runtime.getFingerprint(info.objectId) !== fpNow) {
+      await runtime.clearTheme({ hideAutoShownSurface: false });
+      electrostaticGridStore.unpin(applied.fieldKey);
+      throw new ElectrostaticGridError(
+        'FINGERPRINT_MISMATCH',
+        'Target structure changed while applying external .dx (stale result rejected)',
+      );
+    }
     applied.sourceKind = 'external-dx';
     applied.sourceLabel = EXTERNAL_DX_PROVENANCE;
     applied.fileName = pending.fileName;
@@ -945,6 +1071,7 @@ export function resetElectrostaticsStateForTests(): void {
   resetElectrostaticsWatcherForTests();
   electrostaticGridStore.clear();
   electrostaticRequestCache.clear();
+  resetSurfaceGridStatusForTests();
   useElectrostaticsStore.setState({
     solverStatus: 'idle',
     capabilities: null,

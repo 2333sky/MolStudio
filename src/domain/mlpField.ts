@@ -12,6 +12,7 @@
  * This module is standalone (no React / store imports) and deliberately does not
  * import `hydrophobicityScales.ts` so both can use it without cycles.
  */
+import { canonicalJson, sha256Bytes } from './electrostatics/cacheKey';
 
 export const MLP_SCALE_ID = 'mlp';
 export const MLP_SCALE_VERSION = '1.0.0';
@@ -19,6 +20,8 @@ export const MLP_DOMAIN: readonly [number, number] = Object.freeze([-20, 20]);
 export const MLP_DEFAULT_SPACING = 1;
 export const MLP_DEFAULT_MAX_DISTANCE = 5;
 export const MLP_DEFAULT_GRID_MARGIN = 10;
+/** Default in-memory MLP grid byte budget (512 MiB). */
+export const MLP_DEFAULT_MAX_GRID_BYTES = 512 * 1024 * 1024;
 
 /** Backbone atomic lipophilicity contributions shared by standard amino acids. */
 const BACKBONE_FI: Readonly<Record<string, number>> = {
@@ -140,6 +143,15 @@ export interface ComputeMlpOptions {
   spacing?: number;
   maxDistance?: number;
   gridMargin?: number;
+  /** Maximum grid allocation size in bytes (default 512 MiB). Never lowers spacing. */
+  maxGridBytes?: number;
+}
+
+const MLP_SHRINK_HINT =
+  'Shrink the MLP target range or increase grid spacing; grid resolution is never reduced silently.';
+
+function budgetError(detail: string): Error {
+  return new Error(`MLP grid allocation rejected: ${detail}. ${MLP_SHRINK_HINT}`);
 }
 
 /**
@@ -153,7 +165,16 @@ export function computeMlpField(
   const spacing = options.spacing ?? MLP_DEFAULT_SPACING;
   const maxDistance = options.maxDistance ?? MLP_DEFAULT_MAX_DISTANCE;
   const gridMargin = options.gridMargin ?? MLP_DEFAULT_GRID_MARGIN;
-  if (!(spacing > 0) || !Number.isFinite(spacing)) throw new Error('MLP spacing must be positive.');
+  if (!(spacing > 0) || !Number.isFinite(spacing)) {
+    throw budgetError('grid spacing must be a finite positive number');
+  }
+  if (!Number.isFinite(maxDistance) || maxDistance < 0 || !Number.isFinite(gridMargin) || gridMargin < 0) {
+    throw budgetError('maxDistance and gridMargin must be finite non-negative numbers');
+  }
+  const maxGridBytes = options.maxGridBytes ?? MLP_DEFAULT_MAX_GRID_BYTES;
+  if (!Number.isFinite(maxGridBytes) || maxGridBytes <= 0) {
+    throw budgetError('maxGridBytes budget must be a finite positive number');
+  }
 
   const active: Array<{ x: number; y: number; z: number; fi: number }> = [];
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -169,8 +190,11 @@ export function computeMlpField(
     if (a.y > maxY) maxY = a.y;
     if (a.z > maxZ) maxZ = a.z;
   }
-  if (!Number.isFinite(minX)) {
-    throw new Error('No atoms available to compute an MLP field.');
+  if (
+    !Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(minZ) ||
+    !Number.isFinite(maxX) || !Number.isFinite(maxY) || !Number.isFinite(maxZ)
+  ) {
+    throw new Error('No atoms with finite coordinates available to compute an MLP field.');
   }
 
   const bounds: Array<{ lo: number; n: number }> = [];
@@ -179,18 +203,38 @@ export function computeMlpField(
     [minY - gridMargin, maxY + gridMargin],
     [minZ - gridMargin, maxZ + gridMargin],
   ]) {
+    if (!Number.isFinite(loRaw) || !Number.isFinite(hiRaw)) {
+      throw budgetError('non-finite bounding coordinates');
+    }
     const span = hiRaw - loRaw;
+    if (!Number.isFinite(span)) {
+      throw budgetError('non-finite coordinate span');
+    }
     const rem = span % spacing;
     const adjustment = (rem === 0 ? 0 : (spacing - rem) % spacing) / 2;
     const lo = loRaw - adjustment;
     const hi = hiRaw + adjustment;
     const ngrid = Math.round((hi - lo) / spacing);
-    bounds.push({ lo, n: ngrid + 1 });
+    const n = ngrid + 1;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isSafeInteger(ngrid) || ngrid < 0 || !Number.isSafeInteger(n) || n < 1) {
+      throw budgetError('grid node count is not a positive safe integer');
+    }
+    bounds.push({ lo, n });
   }
 
   const [ox, oy, oz] = [bounds[0]!.lo, bounds[1]!.lo, bounds[2]!.lo];
   const [nx, ny, nz] = [bounds[0]!.n, bounds[1]!.n, bounds[2]!.n];
-  const values = new Float32Array(nx * ny * nz);
+  const total = nx * ny * nz;
+  const bytes = total * 4;
+  if (!Number.isSafeInteger(total) || total <= 0 || total > 0xffffffff || !Number.isSafeInteger(bytes)) {
+    throw budgetError(`grid dimensions ${nx}×${ny}×${nz} overflow safe allocation limits`);
+  }
+  if (bytes > maxGridBytes) {
+    throw budgetError(
+      `grid ${nx}×${ny}×${nz} requires ${(bytes / (1024 * 1024)).toFixed(2)} MiB, exceeding the byte budget of ${(maxGridBytes / (1024 * 1024)).toFixed(2)} MiB`,
+    );
+  }
+  const values = new Float32Array(total);
   const maxD2 = maxDistance * maxDistance;
   const strideX = ny * nz;
 
@@ -266,23 +310,53 @@ export function sampleMlpField(field: MlpField, x: number, y: number, z: number)
   return c0 * (1 - tz) + c1 * tz;
 }
 
-/** Deterministic key for an MLP grid (geometry + strided checksum of values). */
+/**
+ * Content-addressed key over complete geometry metadata and every Float32 value
+ * (no stride sampling), prefixed `mlp:v2:` so legacy `mlp:<8hex>` keys never collide.
+ */
 export function mlpGridStorageKey(field: MlpField): string {
-  let h1 = 0x811c9dc5;
-  const bytes = new Uint8Array(field.values.buffer, field.values.byteOffset, field.values.byteLength);
-  const step = Math.max(4, Math.floor(bytes.length / 8192 / 4) * 4);
-  for (let i = 0; i < bytes.length; i += step) {
-    h1 ^= bytes[i]!;
-    h1 = Math.imul(h1, 0x01000193);
-    h1 ^= bytes[i + 1] ?? 0;
-    h1 = Math.imul(h1, 0x01000193);
+  const metaJson = canonicalJson({
+    version: 2,
+    origin: [field.origin[0], field.origin[1], field.origin[2]],
+    spacing: field.spacing,
+    dimensions: [field.dimensions[0], field.dimensions[1], field.dimensions[2]],
+  });
+  const metaBytes = new TextEncoder().encode(metaJson);
+  const valBytes = new Uint8Array(
+    field.values.buffer,
+    field.values.byteOffset,
+    field.values.byteLength,
+  );
+  const combined = new Uint8Array(metaBytes.length + 1 + valBytes.length);
+  combined.set(metaBytes, 0);
+  combined[metaBytes.length] = 0;
+  combined.set(valBytes, metaBytes.length + 1);
+  return `mlp:v2:${sha256Bytes(combined)}`;
+}
+
+/**
+ * Validate field geometry/length and, for `mlp:` content-addressed keys, verify
+ * the full content digest matches `fieldKey` (legacy `mlp:<hash>` keys never match).
+ */
+export function isMlpFieldConsistentWithKey(
+  field: MlpField | undefined,
+  fieldKey: string,
+): field is MlpField {
+  if (!field || !Array.isArray(field.dimensions) || field.dimensions.length !== 3) return false;
+  const [nx, ny, nz] = field.dimensions;
+  if (![nx, ny, nz].every((n) => Number.isSafeInteger(n) && n >= 1)) return false;
+  const total = nx * ny * nz;
+  if (!Number.isSafeInteger(total) || !field.values || field.values.length !== total) return false;
+  if (!Number.isFinite(field.spacing) || field.spacing <= 0) return false;
+  if (
+    !Array.isArray(field.origin) ||
+    field.origin.length !== 3 ||
+    !field.origin.every((n) => Number.isFinite(n))
+  ) {
+    return false;
   }
-  const meta = `${field.origin.join(',')}|${field.spacing}|${field.dimensions.join(',')}|${field.values.length}`;
-  for (let i = 0; i < meta.length; i++) {
-    h1 ^= meta.charCodeAt(i);
-    h1 = Math.imul(h1, 0x01000193);
-  }
-  return `mlp:${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+  if (fieldKey.startsWith('mlp:') && mlpGridStorageKey(field) !== fieldKey) return false;
+  return true;
 }
 
 const MAX_MLP_GRIDS = 4;

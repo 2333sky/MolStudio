@@ -40,6 +40,7 @@ export interface ElectrostaticsRuntime {
     solverUrl?: string;
     jobId?: string | null;
     sourceKind?: 'solver' | 'external-dx';
+    targetFingerprint?: string;
   }): Promise<{ objectIds: string[] }>;
   recolorTheme(options: { paletteId: PaletteId; rangeR: number }): Promise<boolean>;
   clearTheme(options?: { hideAutoShownSurface?: boolean }): Promise<void>;

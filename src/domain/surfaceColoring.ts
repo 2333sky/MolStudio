@@ -22,7 +22,10 @@ export interface ElectrostaticsSurfaceColoring {
   probeRadius: number;
   opacity: number;
   jobId?: string;
+  /** Fingerprint of the grid's source structure ('unassigned' for external OpenDX). */
   structureFingerprint: string;
+  /** Fingerprint of the target structure onto which the surface is mapped. */
+  targetFingerprint?: string;
   sourceKind: string;
   solverUrl?: string;
   showLegend?: boolean;
@@ -101,6 +104,9 @@ export function normalizeSurfaceColoring(raw: unknown): SurfaceColoringState {
       structureFingerprint: typeof rec.structureFingerprint === 'string' ? rec.structureFingerprint : '',
       sourceKind: typeof rec.sourceKind === 'string' ? rec.sourceKind : 'solver',
     };
+    if (typeof rec.targetFingerprint === 'string' && rec.targetFingerprint) {
+      out.targetFingerprint = rec.targetFingerprint;
+    }
     if (typeof rec.jobId === 'string' && rec.jobId) out.jobId = rec.jobId;
     if (typeof rec.solverUrl === 'string' && rec.solverUrl) out.solverUrl = rec.solverUrl;
     if (typeof rec.showLegend === 'boolean') out.showLegend = rec.showLegend;

@@ -828,6 +828,7 @@ function deleteEverything(ctx: CommandContext): CommandRunResult {
   const results = state.results.length;
   if (
     objects === 0 &&
+    state.surfaceColoring.kind === 'none' &&
     selections === 0 &&
     measurements === 0 &&
     results === 0 &&
@@ -837,6 +838,7 @@ function deleteEverything(ctx: CommandContext): CommandRunResult {
     return { status: 'noop', message: 'Nothing to delete: the session is already empty.' };
   }
   state.objects = [];
+  state.surfaceColoring = { kind: 'none' };
   state.selections = [];
   state.currentSelection = emptySelection();
   state.masks.clear();

@@ -23,7 +23,10 @@ export interface ElectrostaticProvenance {
   prepSummary?: {
     inputAtomCount: number;
     pqrAtomCount: number;
-    droppedAtomCount: number;
+    droppedAtomCount: number | null;
+    atomRetentionVerified?: boolean;
+    inputHeavyAtomCount?: number;
+    pqrHeavyAtomCount?: number;
     warnings: string[];
   };
   dxSha256?: string;

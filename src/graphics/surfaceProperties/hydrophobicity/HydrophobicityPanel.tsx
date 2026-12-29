@@ -15,6 +15,7 @@ import {
   type HydrophobicityPaletteId,
 } from '@/domain/hydrophobicityScales';
 import { studioApi, useStudio } from '@/stores/studioStore';
+import { useSurfaceGridStatusStore } from '@/persistence/surfaceGridStatus';
 import './hydrophobicity.css';
 
 type HydrophobTarget = 'all' | 'selection';
@@ -30,6 +31,10 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
   const objects = useStudio((s) => s.objects);
   const activeColoring = surfaceColoring.kind === 'hydrophobicity' ? surfaceColoring : null;
   const active = Boolean(activeColoring);
+  const mlpFieldKey = activeColoring?.scaleId === 'mlp' ? (activeColoring.fieldKey ?? null) : null;
+  const gridCacheState = useSurfaceGridStatusStore((st) =>
+    mlpFieldKey ? st.byKey[mlpFieldKey]?.state : undefined,
+  );
 
   const [draftScaleId, setDraftScaleId] = useState<string>(DEFAULT_HYDROPHOBICITY_SCALE_ID);
   const [draftTarget, setDraftTarget] = useState<HydrophobTarget>('all');
@@ -277,6 +282,44 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
           </span>
           <span>Unmapped residues / outside grid use neutral grey ({UNMAPPED_HYDROPHOBICITY_COLOR}).</span>
         </div>
+
+        {mlpFieldKey && gridCacheState && gridCacheState !== 'persisted' ? (
+          <div
+            className="ms-hydrophob-status"
+            data-testid="hydrophob-cache-status"
+            data-state={gridCacheState}
+            role="status"
+          >
+            {gridCacheState === 'unpersisted'
+              ? 'MLP grid is currently displayed from memory, but could not be saved to browser storage (quota or storage unavailable). Recalculate if the session reloads.'
+              : gridCacheState === 'restoring'
+                ? 'Restoring cached MLP grid from browser storage…'
+                : 'Cached MLP grid is missing and could not be restored. Recalculate MLP to restore the surface.'}
+            {gridCacheState === 'missing' && activeColoring ? (
+              <div style={{ marginTop: 8 }}>
+                <Button
+                  label="Recalculate MLP"
+                  data-testid="hydrophob-recalculate"
+                  isDisabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      if (!studioApi.setHydrophobicitySurface) {
+                        throw new Error('Hydrophobicity surface is unavailable in this viewer.');
+                      }
+                      await studioApi.setHydrophobicitySurface({
+                        scaleId: activeColoring.scaleId,
+                        paletteId: activeColoring.paletteId as HydrophobicityPaletteId,
+                        range: [activeColoring.domain[0], activeColoring.domain[1]],
+                        target: activeColoring.target,
+                        showLegend: activeColoring.showLegend,
+                      });
+                    })
+                  }
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </ToolPanel>
   );

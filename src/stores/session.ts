@@ -43,11 +43,21 @@ import {
 } from '../domain/hydrophobicityScales';
 import {
   computeMlpField,
+  getMlpGrid,
+  isMlpFieldConsistentWithKey,
   pinMlpGrid,
   putMlpGrid,
   unpinMlpGrid,
+  type MlpField,
 } from '../domain/mlpField';
-import { saveEsGridToCache, saveMlpGridToCache } from '../persistence/surfaceGrids';
+import { loadMlpGridFromCache } from '../persistence/surfaceGrids';
+import {
+  getSurfaceGridCacheStatus,
+  persistEsGridCache,
+  persistMlpGridCache,
+  setSurfaceGridCacheStatus,
+  setSurfaceGridCacheStatusIfCurrent,
+} from '../persistence/surfaceGridStatus';
 import {
   APP_VERSION,
   MULTI_MODEL_WARNING,
@@ -160,14 +170,22 @@ import {
   type ProjectFile,
 } from '../persistence/project';
 import { deriveOutliner, deriveProjection, deriveView } from './derive';
-import { sha256Hex, type ElectrostaticGridV1 } from '../domain/electrostatics';
+import {
+  ElectrostaticGridError,
+  sha256Hex,
+  validateElectrostaticGrid,
+  type ElectrostaticGridV1,
+} from '../domain/electrostatics';
 import { toPdbText } from '../tmol/pdbText';
 import {
   atomsBoundingBox,
   electrostaticGridStore,
   type BoundingBox,
 } from '../graphics/electrostatics/sampling';
-import { emitElectrostaticsSceneRecalled } from '../graphics/electrostatics/lifecycle';
+import {
+  emitElectrostaticsSceneRecalled,
+  emitElectrostaticsSurfaceCleared,
+} from '../graphics/electrostatics/lifecycle';
 import type { PaletteId } from '../graphics/electrostatics/palette';
 import {
   backgroundToHex,
@@ -766,6 +784,9 @@ export class StudioSession implements StudioApi {
    * that is still awaiting can see that it has been overtaken.
    */
   private commitDomain(next: DomainState): void {
+    if (this.domain.surfaceColoring.kind === 'electrostatics' && next.surfaceColoring.kind !== 'electrostatics') {
+      emitElectrostaticsSurfaceCleared();
+    }
     this.domain = next;
     this.commitEpoch += 1;
   }
@@ -1523,15 +1544,19 @@ export class StudioSession implements StudioApi {
   async undo(): Promise<void> {
     this.commitPendingPyMolClick();
     if (!this.performUndo()) return;
+    await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
+    if (this.domain.surfaceColoring.kind === 'electrostatics') emitElectrostaticsSceneRecalled();
   }
 
   async redo(): Promise<void> {
     this.commitPendingPyMolClick();
     if (!this.performRedo()) return;
+    await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
+    if (this.domain.surfaceColoring.kind === 'electrostatics') emitElectrostaticsSceneRecalled();
   }
 
   // ---------------------------------------------------------------------------
@@ -2955,18 +2980,23 @@ export class StudioSession implements StudioApi {
       );
     }
 
+    if (isMlpScaleId(scale.id) && objectIds.length > 1) {
+      throw new Error(
+        `MLP lipophilicity currently supports a single object per surface (${objectIds.length} target objects selected). ` +
+          'Multi-object MLP layering is tracked in issue #68; narrow the target or hide other objects. Existing display was left unchanged.',
+      );
+    }
+
     const prevColoring = state.surfaceColoring;
     let fieldKey: string | undefined;
     if (isMlpScaleId(scale.id)) {
-      const field = computeMlpField(targetAtoms);
+      const field = computeMlpField(
+        targetAtoms,
+        request.maxGridBytes !== undefined ? { maxGridBytes: request.maxGridBytes } : {},
+      );
       fieldKey = putMlpGrid(field);
       pinMlpGrid(fieldKey);
-      void saveMlpGridToCache(fieldKey, {
-        origin: field.origin,
-        spacing: field.spacing,
-        dimensions: field.dimensions,
-        values: field.values,
-      }).catch(() => {});
+      void persistMlpGridCache(fieldKey, field);
     }
     if (prevColoring.kind === 'hydrophobicity' && prevColoring.fieldKey && prevColoring.fieldKey !== fieldKey) {
       unpinMlpGrid(prevColoring.fieldKey);
@@ -3782,6 +3812,7 @@ export class StudioSession implements StudioApi {
       return true;
     }, true);
     this.recordGuiOperation(`scene recall, ${quoteWord(sceneName)}`, `Recalled scene '${sceneName}'.`);
+    await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (camera && this.viewer && this.viewerReady) {
       await this.requestViewerSync(this.domain);
@@ -4243,7 +4274,20 @@ export class StudioSession implements StudioApi {
       throw new Error('Load a protein structure before calculating electrostatic potential.');
     }
     const src = this.viewerSourceFor(obj);
-    const pdbText = src.format === 'pdb' ? src.sourceText : toPdbText(obj.atoms);
+    let pdbText: string;
+    if (src.format === 'pdb' && sourceTextMatchesAtomCoords(src.sourceText, obj.atoms)) {
+      pdbText = src.sourceText;
+    } else {
+      try {
+        pdbText = toPdbText(obj.atoms);
+      } catch {
+        pdbText =
+          src.sourceText +
+          '\nREMARK molstudio-atom-coords ' +
+          obj.atoms.map((a) => `${a.x.toFixed(4)},${a.y.toFixed(4)},${a.z.toFixed(4)}`).join(';') +
+          '\n';
+      }
+    }
     return {
       objectId: obj.id,
       name: obj.name,
@@ -4294,6 +4338,7 @@ export class StudioSession implements StudioApi {
     solverUrl?: string;
     jobId?: string | null;
     sourceKind?: 'solver' | 'external-dx';
+    targetFingerprint?: string;
   }): Promise<{ objectIds: string[] }> {
     const rangeR = options.rangeR;
     if (!Number.isFinite(rangeR) || rangeR <= 0) {
@@ -4303,23 +4348,51 @@ export class StudioSession implements StudioApi {
     if (!objectIds.length) throw new Error('No target object specified for electrostatics surface.');
     const targetObjectId = objectIds[0]!;
     const prev = this.domain.surfaceColoring;
-    const fieldKey = electrostaticGridStore.put(options.grid);
+
+    const validated = validateElectrostaticGrid(options.grid);
+    const sourceKind =
+      options.sourceKind ??
+      (validated.provenance?.generator === 'external-openDx-import' ? 'external-dx' : 'solver');
+    const domainTargetFp = this.getElectrostaticsFingerprintForObject(targetObjectId);
+    if (
+      options.targetFingerprint &&
+      domainTargetFp &&
+      options.targetFingerprint !== domainTargetFp
+    ) {
+      throw new ElectrostaticGridError(
+        'FINGERPRINT_MISMATCH',
+        `Target structure fingerprint '${options.targetFingerprint}' does not match current target '${domainTargetFp}'.`,
+      );
+    }
+    const effectiveTargetFp = domainTargetFp ?? options.targetFingerprint ?? null;
+    if (sourceKind !== 'external-dx') {
+      const gridFp = validated.structureFingerprint;
+      if (!gridFp || gridFp === 'unassigned') {
+        throw new ElectrostaticGridError(
+          'FINGERPRINT_MISMATCH',
+          'Solver electrostatic grid is missing a source structure fingerprint.',
+        );
+      }
+      if (effectiveTargetFp && gridFp !== effectiveTargetFp) {
+        throw new ElectrostaticGridError(
+          'FINGERPRINT_MISMATCH',
+          `Grid structureFingerprint '${gridFp}' does not match target structure '${effectiveTargetFp}'.`,
+        );
+      }
+    }
+
+    const fieldKey = electrostaticGridStore.put(validated);
     electrostaticGridStore.pin(fieldKey);
     if (prev.kind === 'electrostatics' && prev.fieldKey !== fieldKey) {
       electrostaticGridStore.unpin(prev.fieldKey);
     }
     if (prev.kind === 'hydrophobicity' && prev.fieldKey) unpinMlpGrid(prev.fieldKey);
 
-    let structureFingerprint = options.grid.structureFingerprint;
-    try {
-      structureFingerprint = this.getElectrostaticsStructureForObject(targetObjectId).fingerprint;
-    } catch {
-      // Keep grid fingerprint when target structure is not resolvable.
-    }
-    void saveEsGridToCache(fieldKey, options.grid, {
+    const structureFingerprint = validated.structureFingerprint;
+    void persistEsGridCache(fieldKey, validated, {
       ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
       ...(options.jobId ? { jobId: options.jobId } : {}),
-    }).catch(() => {});
+    });
 
     const showLegend = prev.kind === 'electrostatics' ? (prev.showLegend ?? true) : true;
     this.runDomainMutation((work) => {
@@ -4336,7 +4409,8 @@ export class StudioSession implements StudioApi {
         opacity: prev.kind !== 'none' ? prev.opacity : 1,
         showLegend,
         structureFingerprint,
-        sourceKind: options.sourceKind ?? 'solver',
+        ...(effectiveTargetFp ? { targetFingerprint: effectiveTargetFp } : {}),
+        sourceKind,
         ...(options.jobId ? { jobId: options.jobId } : {}),
         ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
       };
@@ -4368,6 +4442,8 @@ export class StudioSession implements StudioApi {
   async clearElectrostaticsSurfaceTheme(_options?: {
     hideAutoShownSurface?: boolean;
   }): Promise<void> {
+    // Always invalidate in-flight ES runs/recalls, even if domain coloring is not currently ES.
+    emitElectrostaticsSurfaceCleared();
     const prev = this.domain.surfaceColoring;
     if (prev.kind !== 'electrostatics') return;
     electrostaticGridStore.unpin(prev.fieldKey);
@@ -4376,6 +4452,73 @@ export class StudioSession implements StudioApi {
       work.surfaceColoring = { kind: 'none' };
       return true;
     }, false);
+  }
+
+  /**
+   * Ensure the MLP grid referenced by the current domain hydrophobicity coloring
+   * is available in memory (used before scene recall / undo / redo projection).
+   * Restores from IndexedDB when missing; marks `restoring` / `missing` status.
+   */
+  async restoreMlpSurfaceGridForCurrentDomain(): Promise<void> {
+    const coloring = this.domain.surfaceColoring;
+    if (coloring.kind !== 'hydrophobicity' || !isMlpScaleId(coloring.scaleId) || !coloring.fieldKey) {
+      return;
+    }
+    const fieldKey = coloring.fieldKey;
+    const inMem = getMlpGrid(fieldKey);
+    if (inMem && isMlpFieldConsistentWithKey(inMem, fieldKey)) {
+      pinMlpGrid(fieldKey);
+      const st = getSurfaceGridCacheStatus(fieldKey)?.state;
+      if (st === 'missing' || st === 'restoring') {
+        void persistMlpGridCache(fieldKey, inMem);
+      }
+      return;
+    }
+
+    const seq = setSurfaceGridCacheStatus(fieldKey, 'restoring');
+    const isStillCurrent = (): boolean => {
+      const cur = this.domain.surfaceColoring;
+      return (
+        cur.kind === 'hydrophobicity' &&
+        isMlpScaleId(cur.scaleId) &&
+        cur.fieldKey === fieldKey
+      );
+    };
+    const stored = await loadMlpGridFromCache(fieldKey).catch(() => null);
+    if (!isStillCurrent()) return;
+
+    if (stored && stored.values) {
+      try {
+        const values =
+          stored.values instanceof Float32Array
+            ? stored.values
+            : new Float32Array(Array.from(stored.values as ArrayLike<number>));
+        const candidate: MlpField = {
+          origin: [Number(stored.origin[0]), Number(stored.origin[1]), Number(stored.origin[2])],
+          spacing: Number(stored.spacing),
+          dimensions: [
+            Number(stored.dimensions[0]),
+            Number(stored.dimensions[1]),
+            Number(stored.dimensions[2]),
+          ],
+          values,
+        };
+        if (isMlpFieldConsistentWithKey(candidate, fieldKey)) {
+          putMlpGrid(candidate, fieldKey);
+          pinMlpGrid(fieldKey);
+          setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'persisted');
+          this.publish();
+          if (this.viewer) this.scheduleViewerSync();
+          return;
+        }
+      } catch {
+        // Fall through to missing state below.
+      }
+    }
+    if (!setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'missing')) {
+      setSurfaceGridCacheStatus(fieldKey, 'missing');
+    }
+    this.publish();
   }
 
   /** Non-undoable legend visibility sync used by the ES store toggle. */
@@ -4418,5 +4561,45 @@ function prevProbeRadiusOf(c: DomainState['surfaceColoring']): number {
 }
 function prevOpacityOf(c: DomainState['surfaceColoring']): number {
   return c.kind !== 'none' ? c.opacity : 1;
+}
+
+const sourceCoordCache = new Map<string, Int32Array>();
+
+function extractSourceCoords(sourceText: string): Int32Array {
+  const cached = sourceCoordCache.get(sourceText);
+  if (cached) return cached;
+  const out: number[] = [];
+  for (const line of sourceText.split('\n')) {
+    if (!line.startsWith('ATOM  ') && !line.startsWith('HETATM')) continue;
+    const x = Number(line.slice(30, 38));
+    const y = Number(line.slice(38, 46));
+    const z = Number(line.slice(46, 54));
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    out.push(Math.round(x * 1000), Math.round(y * 1000), Math.round(z * 1000));
+  }
+  const arr = Int32Array.from(out);
+  if (sourceCoordCache.size >= 8) {
+    const oldest = sourceCoordCache.keys().next().value;
+    if (oldest !== undefined) sourceCoordCache.delete(oldest);
+  }
+  sourceCoordCache.set(sourceText, arr);
+  return arr;
+}
+
+function sourceTextMatchesAtomCoords(sourceText: string, atoms: readonly AtomRecord[]): boolean {
+  if (!sourceText) return false;
+  const coords = extractSourceCoords(sourceText);
+  if (coords.length !== atoms.length * 3) return false;
+  for (let i = 0; i < atoms.length; i++) {
+    const a = atoms[i]!;
+    if (
+      coords[i * 3] !== Math.round(a.x * 1000) ||
+      coords[i * 3 + 1] !== Math.round(a.y * 1000) ||
+      coords[i * 3 + 2] !== Math.round(a.z * 1000)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
