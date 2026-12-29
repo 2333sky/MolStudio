@@ -8,11 +8,11 @@
     "status": "current"
   },
   "pr64": {
-    "head": null,
+    "head": "cd898e152dff609afd0cf61b170c749311b4e44a",
     "requested_head": "cd898e152dff609afd0cf61b170c749311b4e44a",
     "requested_sha": "a33bb0c697000ffcd4278f4589555733f09a43a7",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52458557924,
+    "sha": "a33bb0c697000ffcd4278f4589555733f09a43a7",
+    "status": "current"
   }
 }
