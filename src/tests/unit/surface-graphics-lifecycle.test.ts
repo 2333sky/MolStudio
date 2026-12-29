@@ -92,7 +92,12 @@ describe('surface/graphics/clipping lifecycle cleanup (issue #72 AC3)', () => {
       expect((session as any).clippingController.hasActivePreview()).toBe(false);
       expect(fake.target.cancelClippingPreview).toHaveBeenCalled();
 
-      const snapshotAfterDispose = session.serializeCurrentProjectJson().json;
+      const projectWithoutSavedAt = () => {
+        const parsed = JSON.parse(session.serializeCurrentProjectJson().json);
+        delete parsed.savedAt;
+        return JSON.stringify(parsed);
+      };
+      const snapshotAfterDispose = projectWithoutSavedAt();
       const listenerCalls = listener.mock.calls.length;
       const commitCalls = fake.target.commitClippingNow.mock.calls.length;
       fake.target.previewClipping.mockClear();
@@ -103,7 +108,7 @@ describe('surface/graphics/clipping lifecycle cleanup (issue #72 AC3)', () => {
       session.applyGraphicsPreset('classic' as any);
       session.setLightingPreset('soft' as any);
 
-      expect(session.serializeCurrentProjectJson().json).toBe(snapshotAfterDispose);
+      expect(projectWithoutSavedAt()).toBe(snapshotAfterDispose);
       expect(listener.mock.calls.length).toBe(listenerCalls);
       expect(fake.target.commitClippingNow.mock.calls.length).toBe(commitCalls);
       expect(fake.target.previewClipping).not.toHaveBeenCalled();
