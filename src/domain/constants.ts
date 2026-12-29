@@ -283,7 +283,7 @@ export const REP_LABEL: Record<RepKind, string> = {
 
 export const LIGHTING_PRESETS: { id: LightingPreset; label: string; hint: string }[] = [
   { id: 'classic', label: 'Classic', hint: 'Default Mol* scene lighting' },
-  { id: 'flat', label: 'Flat', hint: 'Low-contrast flat illustration style' },
+  { id: 'flat', label: 'Flat (legacy)', hint: 'Low-contrast flat illustration style (MolStudio legacy)' },
   { id: 'outline', label: 'Outline', hint: 'Silhouette outlines for publication figures' },
   { id: 'soft-shadows', label: 'Soft shadows', hint: 'Soft directional shadows' },
   { id: 'publication', label: 'Publication', hint: 'Balanced high-quality look' },

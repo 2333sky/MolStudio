@@ -5,12 +5,14 @@ import type { ToolId } from '@/domain/types';
 import { studioApi } from '@/stores/studioStore';
 
 interface ToolPanelProps {
-  toolId: ToolId;
+  toolId: ToolId | string;
   title: string;
   icon: LucideIcon;
   children: ReactNode;
   /** Fixed footer shown below the scrollable body (never overlays controls). */
   note?: ReactNode;
+  onClose?: () => void;
+  testId?: string;
 }
 
 /**
@@ -18,7 +20,8 @@ interface ToolPanelProps {
  * viewport. It never resizes the 3D canvas; closing it only clears
  * `state.toolPanel` and keeps any results/overlays the tool produced.
  */
-export function ToolPanel({ toolId, title, icon: Icon, children, note }: ToolPanelProps) {
+export function ToolPanel({ toolId, title, icon: Icon, children, note, onClose, testId }: ToolPanelProps) {
+  const handleClose = onClose ?? (() => studioApi.openToolPanel(null));
   const sectionRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [scrollState, setScrollState] = useState({ top: false, bottom: false });
@@ -54,14 +57,16 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note }: ToolPan
     if (!el) return undefined;
     updateScrollState();
     el.addEventListener('scroll', updateScrollState, { passive: true });
-    const resizeObserver = new ResizeObserver(updateScrollState);
-    resizeObserver.observe(el);
-    const mutationObserver = new MutationObserver(updateScrollState);
-    mutationObserver.observe(el, { childList: true, subtree: true, characterData: true });
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollState) : null;
+    resizeObserver?.observe(el);
+    const mutationObserver =
+      typeof MutationObserver !== 'undefined' ? new MutationObserver(updateScrollState) : null;
+    mutationObserver?.observe(el, { childList: true, subtree: true, characterData: true });
     return () => {
       el.removeEventListener('scroll', updateScrollState);
-      resizeObserver.disconnect();
-      mutationObserver.disconnect();
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
     };
   }, [updateScrollState]);
 
@@ -78,6 +83,7 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note }: ToolPan
       aria-modal="false"
       aria-label={`${title} panel`}
       data-tool-panel={toolId}
+      data-testid={testId}
       tabIndex={-1}
     >
       <header className="ms-tool-panel__header">
@@ -87,10 +93,10 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note }: ToolPan
         <h2 className="ms-tool-panel__title">{title}</h2>
         <button
           type="button"
-          className="ms-icon-btn ms-icon-btn--sm ms-tool-panel__close"
+          className="ms-icon-btn ms-tool-panel__close"
           aria-label={`Close ${title} panel`}
           title="Close panel"
-          onClick={() => studioApi.openToolPanel(null)}
+          onClick={handleClose}
         >
           <X size={16} />
         </button>

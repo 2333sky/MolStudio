@@ -42,7 +42,7 @@ With conda/micromamba (recommended, full real solver):
 conda create -n electrostatics -c conda-forge python=3.12 apbs=3.5.0 pdb2pqr=3.8.0
 conda activate electrostatics
 python -m pip install -r services/electrostatics/requirements-web.txt
-uvicorn server:app --app-dir services/electrostatics --host 127.0.0.1 --port 8040
+uvicorn server:app --app-dir services/electrostatics --host 127.0.0.1 --port 8795
 ```
 
 Without PDB2PQR/APBS (e.g. macOS UI development — service runs, `/health` returns 200 with
@@ -51,21 +51,26 @@ Without PDB2PQR/APBS (e.g. macOS UI development — service runs, `/health` retu
 ```bash
 python3 -m venv /tmp/ms-es-venv
 /tmp/ms-es-venv/bin/pip install fastapi==0.115.12 uvicorn==0.34.3 httpx==0.28.1 pydantic==2.10.6
-/tmp/ms-es-venv/bin/python -m uvicorn server:app --app-dir services/electrostatics --port 8040
+/tmp/ms-es-venv/bin/python -m uvicorn server:app --app-dir services/electrostatics --port 8795
 ```
 
 Useful environment variables:
 - `ES_APBS_BIN`, `ES_PDB2PQR_BIN` — executable names/paths (default `apbs`, `pdb2pqr`).
 - `ES_MAX_ATOMS` (default `100000`, max `5000000`), `ES_MAX_STRUCTURE_BYTES` (default `5,000,000`),
   `ES_MAX_GRID_VOXELS` (default `4,000,000`, hard cap always `64,000,000`),
-  `ES_TIMEOUT_SECONDS` (default `180`, range `1..3600`), `ES_MAX_CACHED_JOBS` (default `32`).
-- `ES_CORS_ORIGINS` — comma-separated allowed origins (default `localhost:5173/4173` and `127.0.0.1:5173/4173`).
+  `ES_TIMEOUT_SECONDS` (default `180`, range `1..3600`), `ES_MAX_CACHED_JOBS` (default `32`, range `1..512`).
+- `ES_MAX_CACHE_BYTES` (default `268435456` = 256 MiB, accepted range `1048576..68719476736` bytes = `1 MiB..64 GiB`)
+  — retained terminal-job payload byte budget, applied together with `ES_MAX_CACHED_JOBS` (see
+  "Cache retention and memory budget" below). Both `maxCachedJobs` and `maxCacheBytes` are reported in
+  `GET /capabilities` `limits`.
+- `ES_CORS_ORIGINS` — comma-separated allowed origins (default `localhost:5173/4173`, `127.0.0.1:5173/4173`,
+  and the GitHub Pages origin `https://2333sky.github.io`).
 - `ES_TOKEN` — optional shared bearer token required as `Authorization: Bearer <token>` on all
   non-`/health` endpoints when set.
 
 ## 3. REST API contract (for E4b frontend)
 
-Base URL default when running locally: `http://127.0.0.1:8040`. All JSON responses include
+Base URL default when running locally: `http://127.0.0.1:8795`. All JSON responses include
 `Cache-Control: no-store`. Errors are JSON objects with `error` (string code) and `message`.
 
 ### Health & capabilities (always safe, never throws when binaries absent)
@@ -93,7 +98,7 @@ Request JSON (`extra="forbid"` — unknown fields rejected with 422 so no inert 
 {
   "structure": "ATOM      1  N   THR ...\n...",
   "format": "pdb",
-  "structureFingerprint": "sha256:...optional explicit fingerprint...",
+  "structureFingerprint": "sha256:...optional; ignored for hashing (server always recomputes sha256 of structure)",
   "prep": {
     "forcefield": "AMBER",
     "ph": 7.0,
@@ -162,7 +167,45 @@ Returns `JobSnapshot` (HTTP 200) or HTTP 404 `{ "error": "job_not_found", "messa
 }
 ```
 
-`grid` is non-null **only** when `status === "succeeded"`, and equals `ElectrostaticGridV1` (see §5).
+`grid` is non-null **only** when `status === "succeeded"`, and contains the `ElectrostaticGridV1` metadata
+(see §5) **without the heavy `values` array** (neither `values` nor internal `_values_f32`/`_dx` fields are
+ever serialized in snapshots). Fetch grid values via `GET .../values.f32` (preferred binary) or
+`GET .../dx` (OpenDX text fallback), or re-download from a cached job. Completed-job `cacheKey` dedup and
+active-job dedup are unchanged. For jobs whose solver produced a parseable `float32` payload, the cache
+retains **only** the `grid` metadata and `_values_f32` bytes (`_dx` is stored as `None`); raw OpenDX text is
+kept only as a fallback when no binary `values.f32` payload was produced.
+
+#### Cache retention and memory budget
+
+- **Dual bound**: completed/failed/cancelled jobs in `_jobs` are bounded by both `ES_MAX_CACHED_JOBS`
+  (entry count, default `32`) and `ES_MAX_CACHE_BYTES` (payload bytes, default `256 MiB`).
+  `_cached_payload_bytes_locked()` counts `len(_values_f32)` plus `len(_dx.encode("utf-8"))` when `_dx` is a
+  string (small per-job metadata dicts of a few KB are not included in this byte figure).
+- **Strict LRU over terminal jobs only**: `_evict_locked()` sorts `status in {succeeded, failed, cancelled}` jobs
+  by `(finishedAt or createdAt, jobId)` and pops oldest entries until `len(_jobs) <= max_cached_jobs` and
+  `total_payload_bytes <= max_cache_bytes` (or no eligible terminal jobs remain). **`queued` and `running` jobs
+  are never evicted.**
+- **Enforcement at admission AND under `_lock` at every terminal transition**: `_evict_locked()` runs both in
+  `submit()` after inserting the new `queued` job (`protect_job_id=None`) and inside `self._lock` at every
+  terminal transition (`_execute` early-cancel return, `succeeded` payload write, `SolverError` failure,
+  unexpected exception, `_mark_cancelled`, and `cancel()`), atomically with the status mutation. Any poller that
+  observes a terminal status therefore sees that transition's eviction pass already completed — concurrently
+  finishing large `succeeded` jobs cannot sit above `ES_MAX_CACHE_BYTES` until a future `POST /jobs`.
+- **`protect_job_id` and residual transient excess**: terminal-transition passes pass
+  `protect_job_id=job_id` so the job that just transitioned is never evicted by its **own** completion pass
+  (its caller can always fetch it immediately after observing completion). All other non-protected terminal
+  jobs are evicted oldest-first to restore both budgets. Budgets can therefore only be exceeded transiently by
+  currently active `queued`/`running` jobs plus at most the just-protected payload (or a single job whose own
+  payload exceeds `max_cache_bytes`, which is evicted by a subsequent eviction pass once other terminal jobs
+  are gone). There is no admission-only window where multiple completed sibling jobs accumulate past the byte
+  budget.
+- **Transient working memory (outside the retained budget)**: during `_execute`, a running job briefly holds
+  the parsed Python `values` list (4M Python floats ≈ 100+ MiB of list/boxed-float overhead) while packing
+  `f32_bytes`; this is released when `_execute` returns. APBS/PDB2PQR subprocess RSS is separate. Each
+  `queued`/`running` job runs on its own daemon thread — the service does **not** impose an extra semaphore
+  limit on concurrent job threads, so operators should bound concurrency/CPU/memory at the process or
+  container level. `/dx` requests build the ASCII text transiently per request (tens of MB for a 4M-voxel
+  grid) and do not store it back in the job cache.
 On failure `error` is `{ code, stage, message, stderrTail? }` (e.g. `solver_timeout`, `pdb2pqr_failed`, `apbs_failed`).
 On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" }`. E4b should poll every
 500–1000 ms until `status` is in `succeeded | failed | cancelled`.
@@ -171,9 +214,26 @@ On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" 
 
 - `POST /v1/electrostatics/jobs/{jobId}/cancel` (or `DELETE /v1/electrostatics/jobs/{jobId}`) → HTTP 200 `JobSnapshot` (idempotent). Kills the active subprocess process group (`os.killpg(..., SIGKILL)` after `start_new_session=True`), sets status `cancelled` immediately, and discards any late solver result.
 
+### Binary float32 grid values download (preferred)
+
+- `GET /v1/electrostatics/jobs/{jobId}/values.f32` → HTTP 200 `application/octet-stream` raw little-endian
+  IEEE-754 `float32` bytes (`nx*ny*nz*4` bytes, z-fastest `(i*ny + j)*nz + k` order, no header).
+  Browser `new Float32Array(await res.arrayBuffer())` reads it directly.
+- HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` when `status != "succeeded"` **or** when a
+  succeeded job lacks `_values_f32` (raw-text-only fallback); HTTP 404 `{ "error": "job_not_found" }` when the
+  job is unknown **or was evicted from the LRU cache** (eviction removes the entire job entry).
+
 ### Raw OpenDX download
 
-- `GET /v1/electrostatics/jobs/{jobId}/dx` → HTTP 200 `text/plain` raw `.dx` text when succeeded; HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` otherwise; HTTP 404 when unknown job.
+- `GET /v1/electrostatics/jobs/{jobId}/dx` → HTTP 200 `text/plain` OpenDX ASCII text when succeeded;
+  HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` when `status != "succeeded"` or when neither
+  on-demand rendering nor a retained raw `_dx` yields text; HTTP 404 `{ "error": "job_not_found" }` when
+  unknown or evicted.
+- For jobs with cached `_values_f32`, the text is **generated on demand** per request from `grid.dimensions`,
+  `origin`, `spacing` and the little-endian `float32` bytes (values formatted `%.9g` = exact IEEE-754 binary32
+  round-trip, origin/spacing `%.17g` = exact float64 round-trip, `type float rank 0`, `attribute "units"`
+  when `grid.units` is present). The generated text is not cached in `_jobs`. Only when `_values_f32` is
+  absent (or on-demand rendering fails) does it fall back to a retained raw `_dx` string.
 
 ## 4. Security, process isolation, and determinism
 
@@ -192,16 +252,27 @@ On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" 
 - `spacing: [sx, sy, sz]` (Angstrom, positive finite — diagonal axis spacing)
 - `dimensions: [nx, ny, nz]` (positive integers)
 - `units: "kT/e"` (canonical thermal potential unit `k_B T / e`; header `'e/kT'` or `'kBT/e'` normalized to `'kT/e'`, values unchanged)
-- `values: number[]` (or `Float32Array`), length `nx*ny*nz`, all finite. **Index order z-fastest**:
+- `values: number[]` (or `Float32Array`), length `nx*ny*nz`, all finite (returned by `solver.run_electrostatics_pipeline` and reconstructed on the client from `values.f32` or `.dx`; omitted from REST `JobSnapshot.grid`). **Index order z-fastest**:
   `values[(i * ny + j) * nz + k]` (verified against APBS 3.5.0 `src/mg/vgrid.c`).
-- `structureFingerprint: string` — `"sha256:" + sha256Hex(input PDB bytes)` (UTF-8) by default, or caller-provided fingerprint.
+- `structureFingerprint: string` — always `"sha256:" + sha256Hex(input PDB bytes)` (UTF-8), computed by the server from `structure` (any client-supplied `structureFingerprint` is ignored for hashing/cache keys).
 - `prepParams: Record<string, string | number | boolean>` — canonical prep params used.
 - `solver: { name: 'APBS', version: string, parameters: Record<string, unknown> }`
 - `createdAt: string` (ISO-8601 UTC)
 - `cacheKey: string` (64-char lowercase hex SHA-256)
 - `provenance?: object` — extra trace info: `pdb2pqrVersion`, `pdb2pqrArgv`, `apbsArgv`, `apbsInput`
   (exact `.in` text), `inputSha256`, `dxSha256`, `dxLengthUnits` (`'angstrom'`), `dxUnitsHeader`,
-  `bohrToAngstrom` (`0.529177210903`), `valuesOrder`, `gridStatistics` (`{ min, max, mean, absmax }`).
+  `bohrToAngstrom` (`0.529177210903`), `valuesOrder`, `gridStatistics` (`{ min, max, mean, absmax }`),
+  `prepSummary` (`{ inputAtomCount, pqrAtomCount, droppedAtomCount, atomRetentionVerified, inputHeavyAtomCount, pqrHeavyAtomCount, warnings }`).
+  `warnings` are up to 10 unique PDB2PQR log lines containing `warn` case-insensitively, each truncated to 300 chars.
+  `inputAtomCount` / `pqrAtomCount` are raw ATOM/HETATM line counts (including hydrogens). Heavy-atom retention is matched
+  per residue by residue identity `(chain, resSeq, icode)` — which deliberately excludes `resname`, so protonation renames
+  such as `HIS` → `HID` still match — with a fallback to an unclaimed `(resSeq, icode)` candidate when chain assignment changed,
+  and canonical heavy atom names (`OT1`/`O1` → `O`, `OT2`/`O2` → `OXT`, quotes/leading digits stripped, hydrogens excluded):
+  `inputHeavyAtomCount`/`pqrHeavyAtomCount` are heavy-atom ATOM/HETATM line counts, and `droppedAtomCount`
+  is the count of unmatched input heavy-atom names. When retention cannot be reliably established — missing/unreadable input or PQR,
+  zero heavy atoms, ambiguous residue correspondence (multiple unclaimed candidates at the same sequence number), atoms that
+  differ in both directions (`in_left && p_left` on a matched residue), or matched-atom fraction `< 50%` — `atomRetentionVerified`
+  is `false` and `droppedAtomCount` is `null` rather than a fabricated `max(0, input - pqr)` count.
 
 ### Unit conversions & Bohr
 

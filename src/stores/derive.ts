@@ -12,6 +12,7 @@ import {
   type DomainState,
 } from '../domain/state';
 import { syncGraphicsWithViewSettings } from '../domain/graphicsSettings';
+import { cloneSurfaceColoring } from '../domain/surfaceColoring';
 import type {
   AnalysisResultView,
   ChainSequenceView,
@@ -63,7 +64,7 @@ export interface DeriveInput {
   commandHistory: string[];
   ghostEcho: string | null;
   activeTool: ToolId | null;
-  toolPanel: ToolId | null;
+  toolPanel: ToolId | string | null;
   pickGranularity: PickGranularity;
   pickMode: SelectMode;
   measureKind: MeasurementKind;
@@ -470,6 +471,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     lighting: { ...domain.lighting },
     graphics: syncGraphicsWithViewSettings(domain.graphics, domain.lighting.background, domain.cameraMode),
     clipping: { ...domain.clipping },
+    surfaceColoring: cloneSurfaceColoring(domain.surfaceColoring),
     cameraMode: domain.cameraMode,
     stickRadius: domain.stickRadius,
     scenes: domain.scenes.map((s) => ({
@@ -689,6 +691,7 @@ export function deriveProjection(domain: DomainState): ViewerProjection {
     lighting: domain.lighting.preset as LightingPreset,
     graphics: syncGraphicsWithViewSettings(domain.graphics, domain.lighting.background, domain.cameraMode),
     clipping: { ...domain.clipping },
+    surfaceColoring: cloneSurfaceColoring(domain.surfaceColoring),
     cameraMode: domain.cameraMode,
     stickRadius: domain.stickRadius,
   };

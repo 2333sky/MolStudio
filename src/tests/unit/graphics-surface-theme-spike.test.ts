@@ -1,7 +1,8 @@
 /**
  * PR-E0 headless spike tests for issue #22 E3 (Hydrophobicity per-residue) and
  * E4 (continuous electrostatic potential trilinearly sampled at surface mesh
- * vertex positions).
+ * vertex positions) — consolidated onto the single canonical `.dx` path
+ * (`parseDxGrid` + `sampleTrilinear` / `createPreparedGridSampler`).
  *
  * Node environment, no WebGL/DOM required: uses a headless `PluginContext`, a
  * real `Structure` parsed from `tests/e2e/fixtures/1hsg.pdb`, real `Mesh`
@@ -30,15 +31,16 @@ import { ValueCell } from 'molstar/lib/mol-util/value-cell.js';
 import { parseDx } from 'molstar/lib/mol-io/reader/dx/parser.js';
 
 import {
+  BOHR_TO_ANGSTROM,
+  parseDxGrid,
+  sampleTrilinear,
+  type ElectrostaticGridV1,
+} from '../../domain/electrostatics';
+import { createPreparedGridSampler, type PreparedGridSampler } from '../../graphics/electrostatics/sampling';
+import {
   directionToMolstarLightAngles,
   molstarLightAnglesToDirection,
 } from '../../graphics/lightDirection';
-import {
-  ktPerEToMilliVolts,
-  parseOpenDx,
-  sampleOpenDxGrid,
-  type OpenDxGrid,
-} from '../../graphics/openDx';
 
 /** Map any non-null object with Color hex -> normalized [r,g,b] in 0..255 bytes. */
 function rgbBytes(color: Color): number[] {
@@ -60,40 +62,44 @@ function divergingColor(value: number | undefined, min: number, max: number, fal
   return Color.fromNormalizedRgb(1, gb / 255, gb / 255);
 }
 
-function makeLinearFieldDx(): { grid: OpenDxGrid; text: string } {
+/** Canonical field sample returning undefined outside node extents (never fabricated). */
+function sampleField(sampler: PreparedGridSampler, p: ArrayLike<number>): number | undefined {
+  const v = sampler.sample(p[0], p[1], p[2]);
+  return Number.isFinite(v) ? v : undefined;
+}
+
+function makeLinearFieldDx(overrides?: { origin?: [number, number, number]; deltas?: string[]; extraHeader?: string[] }): { grid: ElectrostaticGridV1; text: string } {
   const nx = 5, ny = 4, nz = 6;
-  const origin: [number, number, number] = [10, -5, 2];
-  const deltas: [[number, number, number], [number, number, number], [number, number, number]] = [
-    [0.5, 0, 0],
-    [0, 0.4, 0],
-    [0, 0, 0.6],
-  ];
+  const origin: [number, number, number] = overrides?.origin ?? [10, -5, 2];
+  const spacing: [number, number, number] = [0.5, 0.4, 0.6];
+  const deltas = overrides?.deltas ?? ['0.5 0 0', '0 0.4 0', '0 0 0.6'];
   const f = (x: number, y: number, z: number) => 0.8 * x - 0.5 * y + 1.3 * z + 2.0;
   const vals: string[] = [];
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < ny; j++) {
       for (let k = 0; k < nz; k++) {
-        const x = origin[0] + i * deltas[0][0];
-        const y = origin[1] + j * deltas[1][1];
-        const z = origin[2] + k * deltas[2][2];
+        const x = origin[0] + i * spacing[0];
+        const y = origin[1] + j * spacing[1];
+        const z = origin[2] + k * spacing[2];
         vals.push(f(x, y, z).toFixed(6));
       }
     }
   }
   const text = [
-    '# synthetic OpenDX potential (unit kT/e noted in comment only)',
+    '# synthetic OpenDX potential (APBS thermal kT/e units)',
     `object 1 class gridpositions counts ${nx} ${ny} ${nz}`,
     `origin ${origin.join(' ')}`,
-    `delta ${deltas[0].join(' ')}`,
-    `delta ${deltas[1].join(' ')}`,
-    `delta ${deltas[2].join(' ')}`,
+    ...deltas.map((d) => `delta ${d}`),
     `object 2 class gridconnections counts ${nx} ${ny} ${nz}`,
     `object 3 class array type float rank 0 items ${nx * ny * nz} data follows`,
+    ...(overrides?.extraHeader ?? []),
     vals.join('\n'),
+    'attribute "units" string "kT/e"',
     'attribute "dep" string "positions"',
     'object 4 class field',
   ].join('\n');
-  return { grid: parseOpenDx(text, { unit: 'kT/e', temperatureK: 298.15 }), text };
+  const grid = parseDxGrid(text, { lengthUnits: 'angstrom', solverVersion: 'spike' });
+  return { grid, text };
 }
 
 describe('lightDirection helpers (Mol* renderer.light spherical convention)', () => {
@@ -126,15 +132,15 @@ describe('lightDirection helpers (Mol* renderer.light spherical convention)', ()
   });
 });
 
-describe('OpenDX parser + trilinear sampler (E4 spatial field)', () => {
+describe('Canonical OpenDX parser + trilinear sampler (single E4 spatial field path)', () => {
   it('samples an asymmetric non-cubic grid exactly for linear fields and z-fastest indices', async () => {
     const { grid, text } = makeLinearFieldDx();
-    expect(grid.nx).toBe(5);
-    expect(grid.ny).toBe(4);
-    expect(grid.nz).toBe(6);
-    expect(grid.unit).toBe('kT/e');
-    expect(grid.axisAligned).toBe(true);
+    expect(grid.dimensions).toEqual([5, 4, 6]);
+    expect(grid.spacing).toEqual([0.5, 0.4, 0.6]);
+    expect(grid.origin).toEqual([10, -5, 2]);
+    expect(grid.units).toBe('kT/e');
 
+    const sampler = createPreparedGridSampler(grid);
     // Exact at all 8 corners of a voxel, and at interior non-grid-aligned points (linear field is exact under trilinear).
     const probes: [number, number, number][] = [
       [10, -5, 2], // grid origin (index 0,0,0)
@@ -144,87 +150,48 @@ describe('OpenDX parser + trilinear sampler (E4 spatial field)', () => {
     ];
     const expected = (p: [number, number, number]) => 0.8 * p[0] - 0.5 * p[1] + 1.3 * p[2] + 2.0;
     for (const p of probes) {
-      expect(sampleOpenDxGrid(grid, p)).toBeCloseTo(expected(p), 5);
+      expect(sampleTrilinear(grid, p[0], p[1], p[2], { outside: 'reject' })).toBeCloseTo(expected(p), 5);
+      expect(sampler.sampleClamped(p[0], p[1], p[2])).toBeCloseTo(expected(p), 5);
     }
 
-    // Out-of-bounds handling: undefined by default, clamped with clampToBounds.
-    expect(sampleOpenDxGrid(grid, [0, 0, 0])).toBeUndefined();
-    expect(sampleOpenDxGrid(grid, [0, 0, 0], { clampToBounds: true })).toBeCloseTo(expected([10, -3.8, 2]), 5);
+    // Out-of-bounds handling: reject throws, clamp clamps, prepared sampler.sample returns NaN (never invented).
+    expect(() => sampleTrilinear(grid, -10, -10, -10)).toThrow(/outside grid bounds/);
+    expect(sampleTrilinear(grid, -10, -10, -10, { outside: 'clamp' })).toBeCloseTo(expected([10, -5, 2]), 5);
+    expect(sampler.sample(0, 0, 0)).toBeNaN();
+    expect(sampler.sampleClamped(-10, -10, -10)).toBeCloseTo(expected([10, -5, 2]), 5);
 
     // Cross-check linear index layout and values against Mol* own parseDx + Tensor.Space.
     const parsed = await parseDx(text, 'synthetic').run();
     if (parsed.isError) throw new Error(`Mol* parseDx failed: ${parsed.message}`);
     const space = Tensor.Space(parsed.result.header.dim, [0, 1, 2], Float64Array);
-    // Mol* parseDx also reads z-fastest order; verify tensor get(i, j, k) matches our linear index.
     for (const [i, j, k] of [[0, 0, 0], [2, 1, 3], [4, 3, 5]]) {
       expect(space.get(parsed.result.values as unknown as Parameters<typeof space.get>[0], i, j, k)).toBeCloseTo(
-        grid.values[i * (grid.ny * grid.nz) + j * grid.nz + k],
+        grid.values[i * (grid.dimensions[1] * grid.dimensions[2]) + j * grid.dimensions[2] + k]!,
         4,
       );
     }
-    // Mol* header.h / min are diagonal extraction from deltas (basis offset verified separately).
     expect(parsed.result.header.h[0]).toBeCloseTo(0.5, 6);
     expect(parsed.result.header.h[1]).toBeCloseTo(0.4, 6);
     expect(parsed.result.header.h[2]).toBeCloseTo(0.6, 6);
 
-    // Unit conversion helper (kT/e -> mV) and unit default 'unknown' when not supplied.
-    expect(parseOpenDx(text).unit).toBe('unknown');
-    expect(ktPerEToMilliVolts(-1, 298.15)).toBeCloseTo(-25.6926, 3);
+    // Units label normalization and Bohr length conversion to Angstrom.
+    expect(parseDxGrid(text.replace('attribute "units" string "kT/e"', 'attribute "units" string "e/kT"')).units).toBe('kT/e');
+    const bohr = parseDxGrid(text, { lengthUnits: 'bohr' });
+    expect(bohr.origin[0]).toBeCloseTo(10 * BOHR_TO_ANGSTROM, 12);
+    expect(bohr.spacing[2]).toBeCloseTo(0.6 * BOHR_TO_ANGSTROM, 12);
+    expect(bohr.values).toEqual(grid.values);
   });
 
-  it('rejects non-axis-aligned delta basis by default but supports full 3x3 basis when opted in', () => {
-    // Sheared basis: step i has +0.1 y component; trilinear in fractional basis coords stays exact.
-    const nx = 3, ny = 3, nz = 3;
-    const origin = [0, 0, 0];
-    const d0 = [1, 0.1, 0], d1 = [0, 1, 0], d2 = [0, 0, 1];
-    const f = (u: number, v: number, w: number) => 3 * u - 2 * v + 0.5 * w;
-    const vals: number[] = [];
-    for (let i = 0; i < nx; i++)
-      for (let j = 0; j < ny; j++)
-        for (let k = 0; k < nz; k++) vals.push(f(i, j, k));
-    const text = [
-      `object 1 class gridpositions counts ${nx} ${ny} ${nz}`,
-      `origin ${origin.join(' ')}`,
-      `delta ${d0.join(' ')}`,
-      `delta ${d1.join(' ')}`,
-      `delta ${d2.join(' ')}`,
-      `object 3 class array type float rank 0 items ${nx * ny * nz} data follows`,
-      vals.join(' '),
-    ].join('\n');
-    expect(() => parseOpenDx(text)).toThrow(/non-axis-aligned/);
-    const sheared = parseOpenDx(text, { requireAxisAligned: false });
-    expect(sheared.axisAligned).toBe(false);
-    // Fractional coords (0.3, 0.6, 0.4) -> position = origin + 0.3*d0 + 0.6*d1 + 0.4*d2.
-    const pos: [number, number, number] = [0.3 * 1 + 0.6 * 0, 0.3 * 0.1 + 0.6 * 1, 0.4];
-    expect(sampleOpenDxGrid(sheared, pos)).toBeCloseTo(f(0.3, 0.6, 0.4), 6);
-  });
-
-  it('enforces voxel cap and binary little-endian float32 decoding', () => {
+  it('rejects non-axis-aligned delta basis, mismatched item counts and unsupported units', () => {
     const { text } = makeLinearFieldDx();
-    expect(() => parseOpenDx(text, { voxelCap: 100 })).toThrow(/exceeds cap/);
-
-    // Binary little-endian float32 round trip with non-ASCII-aligned header check.
-    const nx = 2, ny = 2, nz = 2;
-    const header = [
-      `object 1 class gridpositions counts ${nx} ${ny} ${nz}`,
-      'origin 1 2 3',
-      'delta 2 0 0',
-      'delta 0 3 0',
-      'delta 0 0 4',
-      `object 3 class array type float rank 0 items 8 binary little endian data follows`,
-    ].join('\n') + '\n';
-    const enc = new TextEncoder().encode(header);
-    const buf = new ArrayBuffer(enc.byteLength + 32);
-    new Uint8Array(buf).set(enc);
-    const dv = new DataView(buf);
-    // Deliberately non-separable permutation-sensitive values.
-    const vals = [0.25, -1.5, 3.75, 9.125, 42, -7, 0.5, 100];
-    vals.forEach((v, idx) => dv.setFloat32(enc.byteLength + idx * 4, v, true));
-    const g = parseOpenDx(new Uint8Array(buf));
-    // Values ordered z fastest: (i=1,j=0,k=1) is index 5.
-    expect(g.values[5]).toBe(-7);
-    // Point at grid index (1, 0, 1) = origin + d0 + d2 = (3, 2, 7).
-    expect(sampleOpenDxGrid(g, [3, 2, 7])).toBeCloseTo(-7, 6);
+    expect(() =>
+      makeLinearFieldDx({ deltas: ['1 0.1 0', '0 1 0', '0 0 1'] }),
+    ).toThrow(/non-axis-aligned/);
+    expect(() => parseDxGrid(text.replace(/items 120/, 'items 121'))).toThrow(/items|data array/i);
+    expect(() =>
+      parseDxGrid(text.replace('attribute "units" string "kT/e"', 'attribute "units" string "mV"')),
+    ).toThrow(/unsupported OpenDX units/);
+    expect(() => parseDxGrid(text.replace('delta 0.5 0 0', 'delta -0.5 0 0'))).toThrow(/spacing/i);
   });
 });
 
@@ -253,6 +220,7 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
 
   it('maps per-vertex PositionLocation.position through trilinear field -> exact tColor RGB bytes (granularity vertex)', () => {
     const { grid } = makeLinearFieldDx();
+    const sampler = createPreparedGridSampler(grid);
     // Grid physical extent: x in [10, 12], y in [-5, -3.8], z in [2, 5].
     // Pick 6 non-grid-aligned vertex positions inside grid + 2 outside grid.
     const positions: [number, number, number][] = [
@@ -280,7 +248,7 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
       preferSmoothing: false,
       color: (location: Location) => {
         if (!isPositionLocation(location)) return Color(0x111111);
-        const val = sampleOpenDxGrid(grid, location.position);
+        const val = sampleField(sampler, location.position);
         return divergingColor(val, -5, 15, Color(0x7f7f7f));
       },
     };
@@ -299,7 +267,7 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
     expect(colorData.uColorTexDim.ref.value[0]).toBe(tex.width);
 
     for (let i = 0; i < n; i++) {
-      const val = sampleOpenDxGrid(grid, positions[i]);
+      const val = sampleField(sampler, positions[i]!);
       const expectedRgb = rgbBytes(divergingColor(val, -5, 15, Color(0x7f7f7f)));
       const actualRgb = Array.from(tex.array.subarray(i * 3, i * 3 + 3));
       expect(actualRgb).toEqual(expectedRgb);
@@ -311,6 +279,7 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
 
   it('granularity vertexInstance applies instance matrix to sampled positions (symmetry/assembly caveat)', () => {
     const { grid } = makeLinearFieldDx();
+    const sampler = createPreparedGridSampler(grid);
     // 2 local vertices; instance 0 identity, instance 1 translated into the grid box.
     const localVerts = new Float32Array([
       10.5, -4.5, 3.5,
@@ -325,7 +294,7 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
       preferSmoothing: false,
       color: (loc: Location) => {
         if (!isPositionLocation(loc)) return Color(0x000000);
-        return divergingColor(sampleOpenDxGrid(grid, loc.position), -5, 15, Color(0x7f7f7f));
+        return divergingColor(sampleField(sampler, loc.position), -5, 15, Color(0x7f7f7f));
       },
     };
     // Mesh.createPositionIterator reads aTransform with stride 16 (Mat4 array).
@@ -349,7 +318,8 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
   it('registers a vertex ColorTheme.Provider in ThemeRegistry, creates StructureRepresentation3D params with JSON-safe props and smoothColors off', async () => {
     const p = await ensureStructure();
     const { grid } = makeLinearFieldDx();
-    const grids = new Map<string, OpenDxGrid>([['test-field-sha256', grid]]);
+    const sampler = createPreparedGridSampler(grid);
+    const grids = new Map<string, PreparedGridSampler>([['test-field-sha256', sampler]]);
     const params = {
       fieldKey: PD.Text('test-field-sha256'),
       domain: PD.Interval([-5, 15] as [number, number]),
@@ -364,7 +334,7 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
       color: (loc: Location) => {
         if (!isPositionLocation(loc)) return props.fallbackColor;
         const g = grids.get(props.fieldKey);
-        const v = g ? sampleOpenDxGrid(g, loc.position) : undefined;
+        const v = g ? sampleField(g, loc.position) : undefined;
         return divergingColor(v, props.domain[0], props.domain[1], props.fallbackColor);
       },
     });
@@ -394,7 +364,7 @@ describe('Surface coloring extension point: Mol* ColorTheme.Provider (headless, 
       expect(theme.granularity).toBe('vertex');
       const probePos: [number, number, number] = [10.31, -4.77, 2.88];
       const c = (theme as ColorTheme<any>).color({ kind: 'position-location', position: Vec3.fromArray(Vec3(), probePos, 0), normal: Vec3.fromArray(Vec3(), [0, 0, 1], 0) } as any, false);
-      expect(rgbBytes(c)).toEqual(rgbBytes(divergingColor(sampleOpenDxGrid(grid, probePos), -5, 15)));
+      expect(rgbBytes(c)).toEqual(rgbBytes(divergingColor(sampleField(sampler, probePos), -5, 15)));
 
       // Representation params for molecular-surface with colorTheme + smoothColors off (avoid grid re-sampling).
       const repParams: any = createStructureRepresentationParams(p, structure, {

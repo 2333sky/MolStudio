@@ -49,6 +49,7 @@
 | `pocket` | extension | extension | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | MolStudio 配体邻域扩展（5 Å heavy-atom/byres）；`scope=reference-objects`（默认）只在参考对象内搜索，`scope=all-objects`（或裸 `all_objects`）回到全部对象并提示共享坐标系；每行记录距离两端的原子（最近参考原子 + 最近环境原子） |
 | `interactions` | extension | extension | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | MolStudio 相互作用扩展：`engine=native` 用 Mol* 原生 NCI 引擎（需视口），`engine=geometric` 用 heavy-atom 几何筛选（无氢原子时警告）；结果标注实际引擎；几何筛选每类都标为 candidate，默认不跨对象配对，`scope=all_objects` 需同时 `engine=geometric` |
 | `style` | extension | extension | `style ...` | MolStudio 外观扩展 |
+| `lighting` | extension | extension | `lighting [default\|simple\|full\|soft\|gentle\|flat]` | ChimeraX 光照预设扩展（6 个关键字；无参输出当前光照摘要） |
 | `h_add` | extension | extension | `h_add [selection][, protonation=<rules>][, n_terminus=<policy>]` | MolStudio 加氢扩展（pH 7 氨基酸模板 + 金属配位启发式 + 可选质子化态覆盖 + `n_terminus=<auto/force-terminal/non-terminal>` N 端策略与 `auto` 歧义告警 + 价键规则）；启发式而非 pKa 求解器，非 PyMOL 同一质子化引擎 |
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
 | `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / gradients / repack / minimize / relax / mutate / batch / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color / jobs / compare，连接 MolStudio 原生 `services/tmol` 服务，协议 `molstudio.compute/1`）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
@@ -172,7 +173,8 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `undo` / `redo` | `undo` / `redo` | extension | 单元测试 | MolStudio 命令历史，与 PyMOL 构象历史不同；Atomic 脚本内显式拒绝（整批回滚），单命令与非原子脚本可用 |
 | `pocket` | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 重原子邻域几何；默认参考对象内，`all_objects` 回到全部对象；每行记录距离两端原子；详见 `docs/verification.md` |
 | `interactions` | `interactions [selection[, cutoff]] [engine=native / geometric] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 两种引擎（`native` / `geometric`）分别标注；几何筛选每类标为 candidate、无氢时警告、默认不跨对象；原生记录请求 cutoff 与各 provider 阈值，空数组是零命中结果 |
-| `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white` |
+| `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white`；`style lighting, flat` 映射 ChimeraX Flat（`lighting default/simple/full/soft/gentle/flat`），legacy flat 仅经 Legacy UI `Flat (legacy)` |
+| `lighting` | `lighting [default/simple/full/soft/gentle/flat]` | extension | 单元测试/E2E | ChimeraX `lighting` 命令子集：6 个官方关键字；其他参数报错 |
 | `h_add` | `h_add [selection][, protonation=<rules>][, n_terminus=<policy>]` | extension | 单元测试（模板计数/几何/命名、金属配位 HIS/CYS、HID/HIE/HIP 与 ASP/GLU/CYS/LYS 覆盖、N 端 auto/force-terminal/non-terminal 策略与截断片段 fixture、形式电荷写回、report、PDB/mmCIF 源追加、undo、noop、选区过滤） | 默认 20 种标准氨基酸 pH 7 启发式模板 + 金属配位感知（His 避开配位 N 选 HID/HIE，Cys 配位默认 thiolate 0 H）+ 水 2 H + 配体价键规则；`protonation=<selector>:<state>[;...]` 覆盖可滴定残基并重建这些残基的 H 与形式电荷；`n_terminus`（`<policy>` 为 `auto` / `force-terminal` / `non-terminal`）配置 N 端归属，`auto` 在非 1 编号首残基边界发歧义 warning，`nTerminusReport` 记录逐 N 决策；结果带 `protonationReport`；无覆盖的默认追加路径已饱和时 noop（warning 与 `nTerminusReport` 仍返回） |
 | `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |
 | `set` | `set orthoscopic, on 或 off` | approximate | 单元测试 | 映射到 Mol* 透视/正交相机模式；不是 PyMOL `orthoscopic` 数值等价 |

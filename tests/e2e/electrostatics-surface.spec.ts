@@ -8,9 +8,11 @@ import { computeElectrostaticCacheKey, parseDxGrid } from '../../src/domain/elec
 
 /**
  * Mode 1 E2E: stub PDB2PQR+APBS REST service on dedicated port 8795.
- * Exercises the real Mol* viewport surface rep colorTheme, overpaint suppression,
- * domain color preservation, request cache, recolor, cancel + late completion
- * guard, stale fingerprint detach, AC6 prerequisite states and external .dx upload.
+ * Exercises the domain-owned `surfaceColoring` electrostatics state on its own
+ * dedicated Mol* surface rep (`.../surface-coloring/rep`), the viewport
+ * `SurfaceColorKey` legend, cache, recolor, cancel + late completion guard,
+ * stale fingerprint detach, AC6 prerequisite modal and external .dx upload —
+ * while the domain `surface/rep` theme, overpaint and atom colors stay untouched.
  */
 
 const PORT = 8795;
@@ -169,6 +171,18 @@ test.beforeAll(async () => {
         sendJson(job ? snapshotFor(String(job), job) : { status: 'cancelled' });
         return;
       }
+      const f32Match = /^\/v1\/electrostatics\/jobs\/([^/]+)\/values\.f32$/.exec(url);
+      if (f32Match && req.method === 'GET') {
+        const job = stubState.jobs.get(decodeURIComponent(f32Match[1]!));
+        if (!job) {
+          sendJson({ code: 'not_found', message: 'no such job' }, 404);
+          return;
+        }
+        const vals = Float32Array.from(job.grid.values as ArrayLike<number>);
+        res.writeHead(200, { ...cors, 'Content-Type': 'application/octet-stream' });
+        res.end(Buffer.from(vals.buffer));
+        return;
+      }
       const dxMatch = /^\/v1\/electrostatics\/jobs\/([^/]+)\/dx$/.exec(url);
       if (dxMatch && req.method === 'GET') {
         res.writeHead(200, { ...cors, 'Content-Type': 'text/plain' });
@@ -217,35 +231,64 @@ async function loadCrn(page: Page): Promise<string> {
 }
 
 async function openEsPanel(page: Page): Promise<void> {
-  await page.locator('[data-rail-tool="electrostatics-surface"]').click();
-  await expect(page.getByTestId('electrostatics-panel')).toBeVisible();
+  const panel = page.getByTestId('electrostatics-panel');
+  if ((await panel.count()) === 0 || !(await panel.isVisible())) {
+    await page.locator('[data-rail-tool="electrostatics-surface"]').click();
+  }
+  await expect(panel).toBeVisible();
+}
+
+async function openSolverModal(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'APBS solver settings' });
+  if ((await dialog.count()) === 0) {
+    await page.getByTestId('es-open-solver-settings').click();
+  }
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+async function closeDialog(page: Page) {
+  await page.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(page.getByRole('dialog', { name: 'APBS solver settings' })).toHaveCount(0);
 }
 
 async function inspectSurface(page: Page, objectId: string) {
   return page.evaluate(async (objId) => {
     const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
     const session = mod.session as any;
-    const adapter = session.viewer;
-    const plugin = adapter.plugin;
+    const plugin = session.viewer?.plugin;
     const repRef = `ms/proj/${objId}/surface/rep`;
     const overRef = `ms/proj/${objId}/surface/overpaint`;
-    const repCell = plugin.state.data.cells.get(repRef);
-    const overCell = plugin.state.data.cells.get(overRef);
+    const colorRef = `ms/proj/${objId}/surface-coloring/rep`;
+    const colorCompRef = `ms/proj/${objId}/surface-coloring/comp`;
+    const repCell = plugin?.state?.data?.cells?.get(repRef);
+    const overCell = plugin?.state?.data?.cells?.get(overRef);
+    const colorCell = plugin?.state?.data?.cells?.get(colorRef);
+    const colorCompCell = plugin?.state?.data?.cells?.get(colorCompRef);
     const obj = session.domain.objects.find((o: any) => o.id === objId);
     const colorEntries: any[] = [];
     if (obj?.colors) {
       if (typeof obj.colors.forEach === 'function') obj.colors.forEach((v: any, k: any) => colorEntries.push([String(k), String(v)]));
       else for (const [k, v] of Object.entries(obj.colors)) colorEntries.push([k, String(v)]);
     }
+    const params = colorCell?.transform?.params ?? {};
     return {
-      hasSurfaceRep: Boolean(repCell?.obj),
+      hasSurfaceRep: Boolean(repCell?.obj || repCell),
       colorThemeName: repCell?.transform?.params?.colorTheme?.name ?? null,
-      colorThemeParams: repCell?.transform?.params?.colorTheme?.params ?? null,
-      smoothColors: repCell?.transform?.params?.type?.params?.smoothColors ?? null,
       overpaintLayersCount: overCell?.transform?.params?.layers?.length ?? -1,
       overpaintCellExists: Boolean(overCell),
-      themeState: adapter.getElectrostaticsSurfaceThemeState?.() ?? null,
       domainColorsJson: JSON.stringify(colorEntries),
+      surfaceColoring: JSON.parse(JSON.stringify(mod.useStudio.getState().surfaceColoring)),
+      coloringRepExists: Boolean(colorCell),
+      coloringCompExists: Boolean(colorCompCell),
+      coloringThemeName: params?.colorTheme?.name ?? null,
+      colorThemeParams: params?.colorTheme?.params
+        ? JSON.parse(JSON.stringify(params.colorTheme.params))
+        : null,
+      smoothColors: params?.type?.params?.smoothColors
+        ? JSON.parse(JSON.stringify(params.type.params.smoothColors))
+        : null,
+      alpha: params?.type?.params?.alpha ?? null,
     };
   }, objectId);
 }
@@ -257,7 +300,7 @@ async function calculateAndWaitLegend(page: Page) {
 }
 
 test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', () => {
-  test('a) applies real-grid ES vertex theme over domain red, shows kT/e legend & provenance, Clear restores red overpaint without touching domain colors', async ({ page }) => {
+  test('a) applies real-grid ES theme on dedicated surfaceColoring rep with viewport kT/e legend, leaves domain surface untouched, Clear removes it', async ({ page }) => {
     const objId = await loadCrn(page);
     await runCommand(page, 'show surface');
     await runCommand(page, 'color red');
@@ -267,6 +310,7 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
     expect(before.hasSurfaceRep).toBe(true);
     expect(before.colorThemeName).not.toBe('ms-electrostatics');
     expect(before.overpaintLayersCount).toBeGreaterThan(0);
+    expect(before.coloringRepExists).toBe(false);
     const domainColorsBefore = before.domainColorsJson;
 
     await openEsPanel(page);
@@ -274,6 +318,9 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
 
     const legend = page.getByTestId('electrostatics-legend');
     await expect(legend).toHaveAttribute('data-units', 'kT/e');
+    await expect(legend).toHaveAttribute('data-source-kind', 'solver');
+    await expect(legend).toHaveAttribute('data-palette', 'red-white-blue');
+    await expect(legend).toHaveAttribute('data-theme-attached', 'true');
     await expect(page.getByTestId('electrostatics-legend-units')).toHaveText('kT/e');
     await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Red = negative potential');
     await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Blue = positive potential');
@@ -281,27 +328,41 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
     await expect(page.getByTestId('electrostatics-legend-provenance')).toContainText('PDB2PQR 3.8.0');
     await expect(page.getByTestId('electrostatics-legend-provenance')).toContainText('AMBER');
     await expect(page.getByTestId('electrostatics-legend-range')).toContainText('kT/e');
+    await expect(page.getByTestId('electrostatics-legend-params')).toContainText('method: mg-auto');
+    await expect(page.getByTestId('electrostatics-legend-params')).toContainText('pdie: 2');
 
-    await expect.poll(async () => (await inspectSurface(page, objId)).colorThemeName).toBe('ms-electrostatics');
+    await expect.poll(async () => (await inspectSurface(page, objId)).coloringThemeName).toBe('ms-electrostatics');
     const during = await inspectSurface(page, objId);
+    expect(during.coloringCompExists).toBe(true);
     expect(during.colorThemeParams?.paletteId).toBe('red-white-blue');
     expect(during.colorThemeParams?.domain?.[0]).toBeLessThan(0);
     expect(during.colorThemeParams?.domain?.[1]).toBeGreaterThan(0);
+    expect(during.colorThemeParams?.offset).toBeCloseTo(1.4, 5);
     expect(during.smoothColors?.name).toBe('off');
-    expect(during.overpaintLayersCount).toBe(0); // domain red overpaint suppressed visually
-    expect(during.themeState?.active).toBe(true);
-    expect(during.domainColorsJson).toBe(domainColorsBefore); // domain colors never mutated
+    expect(during.alpha).toBe(1);
+
+    // Domain surface rep colorTheme, overpaint layers and atom colors are never rewritten.
+    expect(during.colorThemeName).toBe(before.colorThemeName);
+    expect(during.overpaintLayersCount).toBe(before.overpaintLayersCount);
+    expect(during.domainColorsJson).toBe(domainColorsBefore);
+
+    // Domain surfaceColoring state matches the dedicated rep and stays mutually exclusive.
+    expect(during.surfaceColoring.kind).toBe('electrostatics');
+    expect(during.surfaceColoring.targetObjectId).toBe(objId);
+    expect(during.surfaceColoring.paletteId).toBe('red-white-blue');
     expect(stubState.postCount).toBe(1);
 
     await page.screenshot({ path: '/tmp/e4b-es-surface.png' });
 
     await page.getByTestId('es-clear').click();
-    await expect(legend).toBeHidden();
-    await expect.poll(async () => (await inspectSurface(page, objId)).colorThemeName).not.toBe('ms-electrostatics');
-    await expect.poll(async () => (await inspectSurface(page, objId)).overpaintLayersCount).toBeGreaterThan(0);
+    await expect(legend).toHaveCount(0);
+    await expect.poll(async () => (await inspectSurface(page, objId)).coloringRepExists).toBe(false);
+    await expect.poll(async () => (await inspectSurface(page, objId)).coloringCompExists).toBe(false);
     const after = await inspectSurface(page, objId);
     expect(after.hasSurfaceRep).toBe(true);
-    expect(after.themeState?.active).toBe(false);
+    expect(after.surfaceColoring.kind).toBe('none');
+    expect(after.colorThemeName).toBe(before.colorThemeName);
+    expect(after.overpaintLayersCount).toBe(before.overpaintLayersCount);
     expect(after.domainColorsJson).toBe(domainColorsBefore);
     expect(stubState.postCount).toBe(1);
   });
@@ -312,19 +373,25 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
     await calculateAndWaitLegend(page);
     expect(stubState.postCount).toBe(1);
 
-    // Second identical Calculate -> served from frontend memory cache (or cacheHit 1 submit 0 poll).
+    // Second identical Calculate -> served from frontend memory cache (zero new POST).
     await page.getByTestId('es-calculate').click();
-    await expect.poll(async () => (await inspectSurface(page, objId)).themeState?.active).toBe(true);
+    await expect.poll(async () => (await inspectSurface(page, objId)).surfaceColoring.kind).toBe('electrostatics');
     expect(stubState.postCount).toBe(1);
 
-    await page.getByTestId('es-palette').selectOption('blue-white-red');
+    await page.getByTestId('es-palette').click();
+    await page.getByRole('option', { name: /Blue – White – Red/ }).click();
     await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Blue = negative potential');
     await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Red = positive potential');
 
-    await page.getByTestId('es-range-mode').selectOption('manual');
+    await expect(page.getByTestId('es-manual-r')).toBeDisabled();
+    await page.getByTestId('es-range-mode').click();
+    await page.getByRole('option', { name: /Manual ±R/ }).click();
+    await expect(page.getByTestId('es-manual-r')).toBeEnabled();
     await page.getByTestId('es-manual-r').fill('10');
+    await page.getByTestId('es-manual-r').blur();
     await expect(page.getByTestId('es-legend-min')).toHaveText('-10');
     await expect(page.getByTestId('es-legend-max')).toHaveText('+10');
+    await expect(page.getByTestId('electrostatics-legend')).toHaveAttribute('data-range-r', '10');
 
     await expect
       .poll(async () => {
@@ -336,7 +403,9 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
 
     // Changing pdie shows stale/recalculate prompt and submits only when user clicks Recalculate.
     await page.getByTestId('es-pdie').fill('4');
+    await page.getByTestId('es-pdie').blur();
     await expect(page.getByTestId('es-stale')).toBeVisible();
+    await expect(page.getByTestId('es-calculate')).toHaveText(/Recalculate/);
     expect(stubState.postCount).toBe(1);
     await page.getByTestId('es-calculate').click();
     await expect.poll(() => stubState.postCount, { timeout: 20_000 }).toBe(2);
@@ -364,25 +433,28 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
     await expect(page.getByTestId('es-job-status')).toContainText('Cancelled');
     await expect(page.getByTestId('electrostatics-legend')).toHaveCount(0);
     const s = await inspectSurface(page, objId);
-    expect(s.colorThemeName).not.toBe('ms-electrostatics');
-    expect(s.themeState?.active).toBe(false);
+    expect(s.coloringThemeName).not.toBe('ms-electrostatics');
+    expect(s.coloringRepExists).toBe(false);
+    expect(s.surfaceColoring.kind).toBe('none');
   });
 
-  test('d) deleting/changing target structure detaches ES theme and surfaces stale banner without solver calls', async ({ page }) => {
+  test('d) deleting/changing target structure detaches ES coloring and surfaces stale banner without solver calls', async ({ page }) => {
     const objId = await loadCrn(page);
     await openEsPanel(page);
     await calculateAndWaitLegend(page);
-    await expect.poll(async () => (await inspectSurface(page, objId)).colorThemeName).toBe('ms-electrostatics');
+    await expect.poll(async () => (await inspectSurface(page, objId)).coloringThemeName).toBe('ms-electrostatics');
     const postsAfterApply = stubState.postCount;
 
-    // Run delete via command bar (closes pinned panel via outside-pointerdown); reopen panel.
+    // Run delete via command bar (command bar Escape closes pinned panels); reopen panel.
     await runCommand(page, 'delete all');
     await openEsPanel(page);
     await expect(page.getByTestId('es-stale')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('es-stale')).toContainText('Recalculate');
+    await expect(page.getByTestId('electrostatics-legend')).toHaveCount(0);
     const s = await inspectSurface(page, objId);
-    expect(s.themeState?.active).toBe(false);
-    expect(s.colorThemeName).not.toBe('ms-electrostatics');
+    expect(s.surfaceColoring.kind).toBe('none');
+    expect(s.coloringRepExists).toBe(false);
+    expect(s.coloringThemeName).not.toBe('ms-electrostatics');
     expect(stubState.postCount).toBe(postsAfterApply);
   });
 
@@ -391,35 +463,49 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
     await openEsPanel(page);
     const sBefore = await inspectSurface(page, objId);
 
-    // (1) Dead solver URL on 8794 (guaranteed unreachable).
+    // (1) Dead solver URL on 8794 (guaranteed unreachable) via Solver settings modal.
+    let dialog = await openSolverModal(page);
     await page.getByTestId('es-solver-url').fill('http://127.0.0.1:8794');
     await page.getByTestId('es-check-solver').click();
+    await expect(page.getByTestId('es-solver-status')).toHaveAttribute('data-status', 'unreachable', { timeout: 15_000 });
+    await expect(dialog).toBeVisible();
+    await closeDialog(page);
+
     await expect(page.getByTestId('es-prerequisite')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('es-prerequisite')).toContainText('unreachable');
     await expect(page.getByTestId('es-calculate')).toBeDisabled();
     expect(stubState.postCount).toBe(0);
-    const sDead = await inspectSurface(page, objId);
+    let sDead = await inspectSurface(page, objId);
     expect(sDead.colorThemeName).toBe(sBefore.colorThemeName);
-    expect(sDead.themeState?.active).toBe(false);
+    expect(sDead.overpaintLayersCount).toBe(sBefore.overpaintLayersCount);
+    expect(sDead.surfaceColoring.kind).toBe('none');
 
     // (2) Solver reachable but capabilities.available === false.
     stubState.capabilitiesAvailable = false;
+    dialog = await openSolverModal(page);
     await page.getByTestId('es-solver-url').fill(BASE);
     await page.getByTestId('es-check-solver').click();
+    await expect(page.getByTestId('es-solver-status')).toHaveAttribute('data-status', 'unavailable', { timeout: 15_000 });
+    await closeDialog(page);
+
     await expect(page.getByTestId('es-prerequisite')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('es-prerequisite')).toContainText('APBS binary not installed');
     await expect(page.getByTestId('es-calculate')).toBeDisabled();
     expect(stubState.postCount).toBe(0);
-    const sUnavail = await inspectSurface(page, objId);
-    expect(sUnavail.colorThemeName).toBe(sBefore.colorThemeName);
-    expect(sUnavail.themeState?.active).toBe(false);
+    sDead = await inspectSurface(page, objId);
+    expect(sDead.colorThemeName).toBe(sBefore.colorThemeName);
+    expect(sDead.overpaintLayersCount).toBe(sBefore.overpaintLayersCount);
+    expect(sDead.surfaceColoring.kind).toBe('none');
   });
 
   test('f) external .dx upload works while solver is unreachable and labels provenance as user-imported', async ({ page }) => {
     const objId = await loadCrn(page);
     await openEsPanel(page);
     // Point at dead solver to prove external .dx needs no solver service.
+    await openSolverModal(page);
     await page.getByTestId('es-solver-url').fill('http://127.0.0.1:8794');
+    await expect(page.getByTestId('es-solver-status')).toHaveAttribute('data-status', 'unreachable', { timeout: 15_000 });
+    await closeDialog(page);
     await expect(page.getByTestId('es-prerequisite')).toBeVisible({ timeout: 15_000 });
 
     const rawDx = Buffer.from(dxText, 'utf8');
@@ -428,18 +514,21 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
       mimeType: 'text/plain',
       buffer: rawDx,
     });
+    const dxDialog = page.getByRole('dialog', { name: 'Review external OpenDX grid' });
+    await expect(dxDialog).toBeVisible();
     await expect(page.getByTestId('es-dx-banner')).toBeVisible();
     await expect(page.getByTestId('es-dx-apply')).toBeDisabled();
     await page.getByTestId('es-dx-confirm').check();
     await expect(page.getByTestId('es-dx-apply')).toBeEnabled();
     await page.getByTestId('es-dx-apply').click();
 
+    await expect(dxDialog).toHaveCount(0, { timeout: 15_000 });
     const legend = page.getByTestId('electrostatics-legend');
     await expect(legend).toBeVisible();
     await expect(legend).toHaveAttribute('data-source-kind', 'external-dx');
     await expect(page.getByTestId('electrostatics-legend-provenance')).toContainText('External OpenDX grid (user-imported)');
     await expect(page.getByTestId('electrostatics-legend-units')).toHaveText('kT/e');
-    await expect.poll(async () => (await inspectSurface(page, objId)).colorThemeName).toBe('ms-electrostatics');
+    await expect.poll(async () => (await inspectSurface(page, objId)).coloringThemeName).toBe('ms-electrostatics');
     expect(stubState.postCount).toBe(0);
   });
 });

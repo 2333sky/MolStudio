@@ -21,7 +21,6 @@ import {
   Sparkles,
   Sun,
   Table2,
-  Zap,
   type LucideIcon,
 } from 'lucide-react';
 import type { OverlayInfo, PickGranularity, ToolId } from '@/domain/types';
@@ -142,9 +141,9 @@ export const RAIL_TOOLS: ToolMeta[] = [
   {
     id: 'lighting',
     toolId: 'lighting',
-    label: 'Lighting',
-    hint: 'Lighting preset and background',
-    description: 'Classic, flat, outline, soft shadows and publication presets.',
+    label: 'Graphics',
+    hint: 'ChimeraX graphics presets, lighting and camera',
+    description: 'ChimeraX lighting presets (default, simple, full, soft, gentle, flat), silhouettes, projection and background.',
     icon: Sun,
     phase: 'P0',
     availability: 'available',
@@ -255,16 +254,6 @@ export const PLANNED_TOOLS: ToolMeta[] = [
     phase: 'P2',
     availability: 'unimplemented',
     keywords: ['mutation', 'rotamer', 'residue'],
-  },
-  {
-    id: 'electrostatics',
-    label: 'Electrostatics',
-    hint: 'Surface potential',
-    description: 'Electrostatic surface potential and charge coloring.',
-    icon: Zap,
-    phase: 'P2',
-    availability: 'unimplemented',
-    keywords: ['charge', 'potential', 'surface'],
   },
   {
     id: 'density',

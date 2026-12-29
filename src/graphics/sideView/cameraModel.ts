@@ -20,7 +20,12 @@
  *
  * No React, DOM or Mol* runtime imports belong in this module.
  */
-import { CLIP_LIMITS, normalizeClipping } from '@/domain/clipping';
+import {
+  CLIP_LIMITS,
+  clippingFarActive,
+  clippingNearActive,
+  normalizeClipping,
+} from '@/domain/clipping';
 import type { CameraProjectionMode, ClippingSettings } from '@/domain/types';
 
 export type Vec3Tuple = [number, number, number];
@@ -208,8 +213,8 @@ export function projectCameraToSideView(
   const orthoHalfHeight = halfHeightAtTarget;
 
   const clipping = normalizeClipping(clippingInput);
-  const nearActive = clipping.enabled && (clipping.mode === 'near' || clipping.mode === 'slab');
-  const farActive = clipping.enabled && (clipping.mode === 'far' || clipping.mode === 'slab');
+  const nearActive = clippingNearActive(clipping);
+  const farActive = clippingFarActive(clipping);
   const nearAxialOffset = -clipping.near;
   const farAxialOffset = clipping.far;
   const nearDistanceFromEye = rawDistance - clipping.near;
@@ -376,24 +381,105 @@ export function orbitCameraByDelta(
 }
 
 /**
- * Pure inverse for clipping-plane handle drags.
+ * Pure inverse for clipping-plane handle drags (ChimeraX Side View semantics).
  * `axialDeltaAngstrom` is pointer movement projected onto `forward` (positive =
  * moving away from the eye, deeper into the scene):
  * - Near plane sits at axial `d - near`, so dragging it by `+delta` decreases `near`.
  * - Far plane sits at axial `d + far`, so dragging it by `+delta` increases `far`.
- * Slab order and CLIP_LIMITS bounds are enforced via `normalizeClipping`.
+ * Each plane moves independently within CLIP_LIMITS (one plane never pushes the
+ * other), dragging activates the dragged plane, and the other plane's activation
+ * state is preserved.
  */
 export function clippingFromPlaneDrag(
   clipping: ClippingSettings,
   plane: 'near' | 'far',
   axialDeltaAngstrom: number,
 ): ClippingSettings {
-  const base = normalizeClipping(clipping);
+  const nearActive = clippingNearActive(clipping) || plane === 'near';
+  const farActive = clippingFarActive(clipping) || plane === 'far';
   const delta = finiteOr(axialDeltaAngstrom, 0);
-  if (plane === 'near') {
-    return normalizeClipping({ ...base, near: base.near - delta });
+  const near =
+    plane === 'near'
+      ? clamp(clipping.near - delta, CLIP_LIMITS.minNear, CLIP_LIMITS.maxNear)
+      : clipping.near;
+  const far =
+    plane === 'far'
+      ? clamp(clipping.far + delta, CLIP_LIMITS.minFar, CLIP_LIMITS.maxFar)
+      : clipping.far;
+  return normalizeClipping({
+    enabled: nearActive || farActive,
+    mode: nearActive && farActive ? 'slab' : nearActive ? 'near' : 'far',
+    near,
+    far,
+    nearActive,
+    farActive,
+  });
+}
+
+/**
+ * Eye handle drag: translate the camera eye along `forward` by `axialDeltaAngstrom`
+ * (positive = forward toward the target, negative = pull back) without rotating
+ * the view. `target` and `up` stay fixed and `|target - newPosition| >= 1 Å`.
+ */
+export function cameraPositionFromEyeDrag(
+  camera: Pick<SideViewCameraState, 'position' | 'target'>,
+  axialDeltaAngstrom: number,
+): Vec3Tuple {
+  const target = tuple(camera.target);
+  const position = tuple(camera.position);
+  const forward = normalize(sub(target, position), [0, 0, -1]);
+  const distance = Math.max(0.1, lengthOf(sub(target, position)));
+  const nextDistance = clamp(distance - finiteOr(axialDeltaAngstrom, 0), 1, 100_000);
+  const newDistanceDelta = distance - nextDistance;
+  return [
+    position[0] + forward[0] * newDistanceDelta,
+    position[1] + forward[1] * newDistanceDelta,
+    position[2] + forward[2] * newDistanceDelta,
+  ];
+}
+
+export interface SideSilhouettePoint {
+  /** Axial distance from the eye along forward (angstrom). */
+  depth: number;
+  /** Signed height along camera `up` relative to target (angstrom). */
+  vertical: number;
+  /** Signed offset along camera `right` (used only for culling/degenerate guards). */
+  lateral: number;
+}
+
+/**
+ * Project atom coordinates into the Side View `(depth, vertical)` cross-section,
+ * culling atoms outside the active near/far clipping planes and behind the eye.
+ */
+export function projectAtomsToSideSilhouette(
+  atoms: Iterable<{ x: number; y: number; z: number }>,
+  projection: Pick<
+    SideViewProjection,
+    'target' | 'forward' | 'up' | 'right' | 'distance' | 'nearActive' | 'farActive' | 'nearOffset' | 'farOffset'
+  >,
+  maxPoints = 4000,
+): SideSilhouettePoint[] {
+  const out: SideSilhouettePoint[] = [];
+  const target = projection.target;
+  for (const atom of atoms) {
+    const rel: Vec3Tuple = [
+      atom.x - target[0],
+      atom.y - target[1],
+      atom.z - target[2],
+    ];
+    const axialOffset = dot(rel, projection.forward);
+    if (projection.nearActive && axialOffset < -projection.nearOffset) continue;
+    if (projection.farActive && axialOffset > projection.farOffset) continue;
+    const depth = projection.distance + axialOffset;
+    if (!(depth > 0)) continue;
+    out.push({
+      depth,
+      vertical: dot(rel, projection.up),
+      lateral: dot(rel, projection.right),
+    });
+    if (out.length >= maxPoints) break;
   }
-  return normalizeClipping({ ...base, far: base.far + delta });
+  return out;
 }
 
 export { CLIP_LIMITS };
@@ -417,7 +503,7 @@ export function frustumCrossSectionVertices(
   toDepth: number,
 ): CrossSectionPoint[] {
   const from = Math.max(0, fromDepth);
-  const to = Math.max(from + 1e-3, toDepth);
+  const to = Math.max(from, toDepth);
   if (projection.mode === 'orthographic') {
     const h = projection.orthoHalfHeight;
     return [

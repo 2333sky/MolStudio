@@ -9,10 +9,12 @@
  *   z = cos(inclination)
  * `renderer.light` schema bounds: inclination [0, 180], azimuth [0, 360].
  *
- * Note: Mol* `light.direction` is the direction *toward* the light source from
- * the shaded point in view space (`uLightDirection` dot normal). ChimeraX
- * `key_light_direction` is the direction light travels *from* in camera/view
- * space; verify sign convention before importing ChimeraX vectors.
+ * Note: Mol* `light.direction` (`uLightDirection`, dotted with surface normal)
+ * points from the shaded point *toward* the light source in view space. ChimeraX
+ * `key_light_direction` / `fill_light_direction` are ray propagation directions
+ * (the direction light shines *in*, e.g. `1,-1,-1` shines toward lower-right-back).
+ * Converting a ChimeraX light ray direction to a Mol* source direction therefore
+ * requires negating the ChimeraX vector.
  */
 export const MOLSTAR_LIGHT_ANGLE_LIMITS = {
   inclination: { min: 0, max: 180 },

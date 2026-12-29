@@ -337,8 +337,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'clip',
     stage: 'P1',
-    summary: 'Set clipping (off/near/far/slab); distances in Å',
-    syntax: 'clip off | clip near|far, <distance> | clip slab, <near>, <far>',
+    summary: 'Set clipping (off/near/far/slab/planes); distances in Å',
+    syntax: 'clip off | clip near|far, <distance> | clip slab|planes, <near>, <far>',
     example: 'clip slab, 20, 60',
     args: ['choice'],
     choices: [
@@ -346,6 +346,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
       { value: 'near', detail: 'Clip the near plane: clip near, <distance>' },
       { value: 'far', detail: 'Clip the far plane: clip far, <distance>' },
       { value: 'slab', detail: 'Clip both planes: clip slab, <near>, <far>' },
+      { value: 'planes', detail: 'Clip two independent planes (near may exceed far): clip planes, <near>, <far>' },
     ],
   },
   {
@@ -501,11 +502,27 @@ export const COMMAND_SPECS: CommandSpec[] = [
     stage: 'EXT',
     summary: 'Apply a lighting or background preset (MolStudio extension)',
     syntax: 'style <lighting|background>, <value>',
-    example: 'style lighting, flat',
+    example: 'style lighting, default',
     args: ['choice'],
     choices: [
-      { value: 'lighting', detail: 'classic, flat, outline, soft-shadows, publication' },
+      { value: 'lighting', detail: 'ChimeraX: default, simple, full, soft, gentle, flat; legacy: classic, outline, soft-shadows, publication' },
       { value: 'background', detail: 'white, a palette name or #rrggbb' },
+    ],
+  },
+  {
+    name: 'lighting',
+    stage: 'EXT',
+    summary: 'Apply a ChimeraX lighting preset or report current lighting (extension)',
+    syntax: 'lighting [default|simple|full|soft|gentle|flat]',
+    example: 'lighting simple',
+    args: ['choice'],
+    choices: [
+      { value: 'default', detail: 'Reset key/fill/ambient intensities, directions and colors to ChimeraX defaults (silhouette toggle unchanged)' },
+      { value: 'simple', detail: 'Key 1.0, fill 0.5, ambient 0.4, no shadows; keeps light directions/colors' },
+      { value: 'full', detail: 'Direct and ambient shadows, key 0.7, fill 0.3, ambient 0.8' },
+      { value: 'soft', detail: 'Ambient-only 1.5 with soft ambient occlusion' },
+      { value: 'gentle', detail: 'Ambient-only 1.5 with gentler, broader occlusion' },
+      { value: 'flat', detail: 'Ambient-only 1.45 with silhouettes enabled (ChimeraX Flat)' },
     ],
   },
   {

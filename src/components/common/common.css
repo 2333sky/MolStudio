@@ -145,6 +145,8 @@
   justify-content: center;
   width: var(--ms-control-h);
   height: var(--ms-control-h);
+  min-width: 40px;
+  min-height: 40px;
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-3);
   transition:

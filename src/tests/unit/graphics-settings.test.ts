@@ -167,14 +167,15 @@ describe('normalizeGraphicsSettings (GraphicsSettingsV1)', () => {
 });
 
 describe('graphics preset catalog metadata (§9.2, §9.9)', () => {
-  it('ships exactly the 5 ChimeraX presets with complete metadata and no PyMOL presets', () => {
-    expect(CHIMERAX_PRESETS).toHaveLength(5);
-    expect(CHIMERAX_PRESETS.map((p) => p.name)).toEqual(['Simple', 'Single Shadow', 'Soft', 'Full', 'Flat']);
+  it('ships exactly the 6 ChimeraX presets with complete metadata and no PyMOL presets', () => {
+    expect(CHIMERAX_PRESETS).toHaveLength(6);
+    expect(CHIMERAX_PRESETS.map((p) => p.name)).toEqual(['Default', 'Simple', 'Full', 'Soft', 'Gentle', 'Flat']);
     expect(CHIMERAX_PRESETS.map((p) => p.id)).toEqual([
+      'chimerax-default',
       'chimerax-simple',
-      'chimerax-single-shadow',
-      'chimerax-soft',
       'chimerax-full',
+      'chimerax-soft',
+      'chimerax-gentle',
       'chimerax-flat',
     ]);
     const allowedSources: GraphicsPresetSource[] = ['chimerax', 'molstar', 'pymol', 'molstudio'];
@@ -205,12 +206,20 @@ describe('graphics preset catalog metadata (§9.2, §9.9)', () => {
     expect(LEGACY_GRAPHICS_PRESETS.every((p) => p.legacy === true)).toBe(true);
   });
 
-  it('owns only graphics-owned fields for ChimeraX presets (never silhouette, background or camera)', () => {
+  it('owns only lighting/depth-jump fields for ChimeraX presets (never silhouette color/scale, background or camera)', () => {
+    const ambientOnly = ['chimerax-soft', 'chimerax-gentle', 'chimerax-flat'];
     for (const p of CHIMERAX_PRESETS) {
       const paths = getPresetOwnedPaths(p);
       expect(paths).not.toContain('effects.outline');
+      expect(paths).not.toContain('effects.outline.color');
+      expect(paths).not.toContain('effects.outline.scale');
+      expect(paths).toContain('effects.outline.threshold');
       expect(paths.every((path) => !path.startsWith('background') && !path.startsWith('camera'))).toBe(true);
-      expect(paths).toContain('lighting.fillLight');
+      if (ambientOnly.includes(p.id)) expect(paths).not.toContain('lighting.fillLight');
+      else expect(paths).toContain('lighting.fillLight');
+      // Only ChimeraX `lighting flat` owns sil.enabled upstream.
+      if (p.id === 'chimerax-flat') expect(paths).toContain('effects.outline.enabled');
+      else expect(paths).not.toContain('effects.outline.enabled');
     }
   });
 });
@@ -232,37 +241,58 @@ describe('applyGraphicsPreset & isPresetModified', () => {
       expect(isPresetModified(applied, preset)).toBe(false);
       expect(applied.preset).toEqual({ id: preset.id, source: 'chimerax' });
     }
-    // Switching Simple -> Soft removes fillLight and resets fog/shadow overrides.
+    // Switching Simple -> Soft switches to ambient-only lighting: Canvas3D emits only a zero-intensity key light (no fill light).
     const simple = applyGraphicsPreset(defaultGraphicsSettings(), 'chimerax-simple');
     expect(simple.lighting.fillLight).toBeDefined();
     const soft = applyGraphicsPreset(simple, 'chimerax-soft');
-    expect(soft.lighting.fillLight).toBeUndefined();
+    expect(soft.lighting.model).toBe('ambient-only');
+    expect(soft.lighting.keyLight.intensity).toBe(0);
+    const softDraft = applyViaMockSetProps(soft);
+    expect(softDraft.renderer.light).toHaveLength(1);
+    expect(softDraft.renderer.light[0].intensity).toBe(0);
     expect(soft.effects.fog.enabled).toBe(false);
     expect(soft.effects.shadow.enabled).toBe(false);
     expect(isPresetModified(simple, 'chimerax-simple')).toBe(false);
     expect(isPresetModified(simple, 'chimerax-soft')).toBe(true);
   });
 
-  it('preserves independent Silhouette, background and camera projection and flags only owned changes', () => {
+  it('preserves independent Silhouette (except Flat), background and camera projection and flags only owned changes', () => {
     const customized = mergeGraphicsSettingsPatch(defaultGraphicsSettings(), {
       background: { color: '#101418' },
       camera: { projection: 'orthographic' },
-      effects: { outline: { enabled: true, color: '#222222', scale: 1 } },
+      effects: { outline: { enabled: false, color: '#222222', scale: 1.5 } },
     });
     for (const preset of CHIMERAX_PRESETS) {
       const next = applyGraphicsPreset(customized, preset);
       expect(next.background.color).toBe('#101418');
       expect(next.camera.projection).toBe('orthographic');
-      expect(next.effects.outline).toEqual(customized.effects.outline);
+      if (preset.id === 'chimerax-flat') {
+        // ChimeraX `lighting flat` is the sole preset that enables silhouettes (threshold 0.11).
+        expect(next.effects.outline).toEqual({ ...customized.effects.outline, enabled: true, threshold: 0.11 });
+      } else {
+        expect(next.effects.outline).toEqual(customized.effects.outline);
+      }
       expect(isPresetModified(next, preset)).toBe(false);
 
-      // Non-owned changes do not mark Modified.
-      const toggledSilhouette = mergeGraphicsSettingsPatch(next, {
-        effects: { outline: { enabled: !next.effects.outline.enabled } },
+      // Non-owned changes do not mark Modified (outline color is never owned).
+      const nonOwnedChange = mergeGraphicsSettingsPatch(next, {
+        effects: { outline: { color: '#333333' } },
         background: { color: '#202830' },
         camera: { projection: next.camera.projection === 'orthographic' ? 'perspective' : 'orthographic' },
       });
-      expect(isPresetModified(toggledSilhouette, preset)).toBe(false);
+      expect(isPresetModified(nonOwnedChange, preset)).toBe(false);
+
+      if (preset.id !== 'chimerax-flat') {
+        const toggledSilhouette = mergeGraphicsSettingsPatch(next, {
+          effects: { outline: { enabled: !next.effects.outline.enabled } },
+        });
+        expect(isPresetModified(toggledSilhouette, preset)).toBe(false);
+      } else {
+        const toggledSilhouette = mergeGraphicsSettingsPatch(next, {
+          effects: { outline: { enabled: false } },
+        });
+        expect(isPresetModified(toggledSilhouette, preset)).toBe(true);
+      }
 
       // Owned change marks Modified; re-applying clears it.
       const tweaked = mergeGraphicsSettingsPatch(next, {
@@ -341,12 +371,21 @@ describe('Mol* Canvas3D props mapping (legacy parity + complete params)', () => 
   });
 
   it('maps ChimeraX multi-light presets to 2 complete light objects and respects silhouette override', () => {
+    const def = applyViaMockSetProps(applyGraphicsPreset(defaultGraphicsSettings(), 'chimerax-default'));
+    expect(def.renderer.light).toHaveLength(2);
+    expect(def.renderer.light[0].inclination).toBeCloseTo(54.7356, 2);
+    expect(def.renderer.light[0].azimuth).toBeCloseTo(135, 4);
+    expect(def.renderer.light[0].intensity).toBe(1);
+    expect(def.renderer.light[1].intensity).toBe(0.5);
+
+    // `lighting simple` keeps current key direction (150/320 from Classic) and sets key 1 / fill 0.5.
     const simple = applyGraphicsPreset(defaultGraphicsSettings(), 'chimerax-simple');
     const draft = applyViaMockSetProps(simple, '#101418');
     expect(draft.renderer.light).toHaveLength(2);
-    expect(draft.renderer.light[0].inclination).toBeCloseTo(125.264, 2);
-    expect(draft.renderer.light[0].azimuth).toBe(315);
-    expect(draft.renderer.light[0].intensity).toBe(0.78);
+    expect(draft.renderer.light[0].inclination).toBeCloseTo(150, 2);
+    expect(draft.renderer.light[0].azimuth).toBeCloseTo(320, 2);
+    expect(draft.renderer.light[0].intensity).toBe(1);
+    expect(draft.renderer.light[1].intensity).toBe(0.5);
     expect(draft.renderer.backgroundColor).toBe(0x101418);
     expect(draft.postprocessing.outline).toEqual({ name: 'off', params: {} });
 
@@ -448,7 +487,7 @@ describe('scene file, project and session round-trips', () => {
     const state = emptyDomain();
     state.lighting = { preset: 'classic', background: '#101418' };
     state.cameraMode = 'orthographic';
-    state.graphics = applyGraphicsPreset(state.graphics, 'chimerax-single-shadow');
+    state.graphics = applyGraphicsPreset(state.graphics, 'chimerax-full');
     state.graphics = mergeGraphicsSettingsPatch(state.graphics, {
       effects: { outline: { enabled: true } },
       background: { color: '#101418' },
@@ -574,7 +613,7 @@ describe('adapter full-JSON fingerprint cache and context restore seam', () => {
     expect(setProps).toHaveBeenCalledTimes(2);
     expect(draft.postprocessing.occlusion.name).toBe('on');
     expect(draft.postprocessing.shadow.name).toBe('on');
-    expect(draft.renderer.ambientIntensity).toBe(0.95);
+    expect(draft.renderer.ambientIntensity).toBe(0.8);
   });
 });
 

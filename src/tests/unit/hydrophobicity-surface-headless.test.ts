@@ -1,36 +1,59 @@
 /**
- * Headless Mol* verification for Kyte–Doolittle surface coloring on real 1hsg.pdb.
+ * Headless Mol* verification for hydrophobicity surface color themes on 1hsg.pdb.
  *
- * Uses a real `PluginContext` (no WebGL) and a real parsed `Structure` to verify:
- * - standard residues group by exact Kyte–Doolittle palette hex colors;
- * - unmapped MK1 / HOH atoms land in explicit neutral grey (#b8b8b8) layers;
- * - composed overpaint layers applied through Mol* `Overpaint.ofBundle` paint
- *   hydrophobicity on top of an underlying PyMOL red overpaint and revert cleanly;
- * - adapter cache invalidates when residue composition/atoms change;
- * - surface representation params carry smoothColors off for exact KD layers.
+ * Uses a real `PluginContext` (no WebGL) and a real parsed `Structure` to verify
+ * the domain-owned `ms-hydrophobicity-kd` and `ms-hydrophobicity-mlp` vertex
+ * ColorThemes that drive the dedicated surface-coloring representation:
+ * - standard residues map to exact Kyte–Doolittle palette hex colors;
+ * - unmapped residues (MK1) and positions without a nearby mapped atom use the
+ *   explicit neutral grey `#b8b8b8`, never `palette(0)`;
+ * - solvent / non-polymer / hydrogen atoms are excluded from the KD spatial index;
+ * - KD spatial index invalidates (version bump, rebuilt flag) when atom
+ *   composition or coordinates change;
+ * - MLP theme interpolates the MLP grid trilinearly and falls back to grey
+ *   outside the grid or when the field is missing;
+ * - surface representation params carry smoothColors off.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PluginContext } from 'molstar/lib/mol-plugin/context.js';
 import { DefaultPluginSpec } from 'molstar/lib/mol-plugin/spec.js';
 import {
-  StructureElement,
   StructureProperties,
   Unit,
   type Structure,
 } from 'molstar/lib/mol-model/structure.js';
-import { OrderedSet } from 'molstar/lib/mol-data/int.js';
+import { StructureElement } from 'molstar/lib/mol-model/structure.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
-import { Overpaint } from 'molstar/lib/mol-theme/overpaint.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
 
-import { MolstarAdapter } from '@/engine/molstarAdapter';
 import {
   KYTE_DOOLITTLE_SCALE_ID,
   UNMAPPED_HYDROPHOBICITY_COLOR,
   hydrophobicityColorForResidue,
 } from '@/domain/hydrophobicityScales';
+import {
+  clearMlpGrids,
+  putMlpGrid,
+  sampleMlpField,
+  type MlpField,
+} from '@/domain/mlpField';
+import {
+  HYDROPHOBICITY_KD_THEME_NAME,
+  HYDROPHOBICITY_MLP_THEME_NAME,
+  clearHydrophobicityKdAtoms,
+  createHydrophobicityColorFn,
+  ensureHydrophobicityKdAtoms,
+  getHydrophobicityKdIndexInfo,
+  hydrophobicityKdColorThemeProvider,
+  hydrophobicityMlpColorThemeProvider,
+  registerHydrophobicityColorThemes,
+  sampleKdValue,
+  type HydrophobicityAtomLike,
+} from '@/graphics/surfaceProperties/hydrophobicity/colorThemes';
+
+const GREY = UNMAPPED_HYDROPHOBICITY_COLOR.toLowerCase();
 
 function rgbKey(color: Color): string {
   const arr: number[] = [];
@@ -38,40 +61,14 @@ function rgbKey(color: Color): string {
   return `#${[arr[0] ?? 0, arr[1] ?? 0, arr[2] ?? 0].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** Replays Mol*'s Visual.setOverpaint layer order over the structure to get final RGB per atom key. */
-function resolveOverpaintHex(
-  layers: { bundle: StructureElement.Bundle; color: Color; clear: boolean }[],
-  structure: Structure,
-  keyOf: (unit: Unit, elementPos: number) => string,
-): Map<string, string> {
-  const overpaint = Overpaint.ofBundle(layers, structure) as Overpaint<StructureElement.Loci>;
-  const out = new Map<string, string>();
-  for (const layer of overpaint.layers) {
-    if (layer.clear) out.clear();
-    const hex = rgbKey(layer.color);
-    for (const group of layer.loci.elements) {
-      OrderedSet.forEach(group.indices, (pos) => {
-        out.set(keyOf(group.unit, pos), hex);
-      });
-    }
-  }
-  return out;
+function posLoc(x: number, y: number, z: number): any {
+  return { kind: 'position-location', position: [x, y, z] };
 }
 
-describe('Mol* headless Kyte–Doolittle bundles on 1hsg.pdb', () => {
+describe('Mol* headless hydrophobicity themes on 1hsg.pdb', () => {
   let plugin: PluginContext;
   let structure: Structure;
-  let adapter: MolstarAdapter;
-  let atoms: {
-    key: string;
-    chain: string;
-    resi: string;
-    resn: string;
-    altloc: string;
-    x: number;
-    y: number;
-    z: number;
-  }[];
+  let atoms: HydrophobicityAtomLike[];
 
   beforeAll(async () => {
     plugin = new PluginContext(DefaultPluginSpec());
@@ -83,99 +80,90 @@ describe('Mol* headless Kyte–Doolittle bundles on 1hsg.pdb', () => {
     const sel = await plugin.builders.structure.createStructure(model, { name: 'model', params: {} });
     structure = sel.obj!.data as Structure;
 
-    adapter = new MolstarAdapter();
     atoms = [];
     for (const unit of structure.units) {
       if (!Unit.isAtomic(unit)) continue;
       for (let i = 0; i < unit.elements.length; i++) {
-        const atomIndex = unit.elements[i]!;
-        const key = (adapter as any).keyAtLocation(structure, unit, atomIndex);
-        const loc = StructureElement.Location.create(structure, unit, atomIndex);
-        const chain = String(StructureProperties.chain.auth_asym_id(loc) ?? '');
-        const resSeq = Number(StructureProperties.residue.auth_seq_id(loc));
-        const insRaw = String(StructureProperties.residue.pdbx_PDB_ins_code(loc) ?? '');
-        const ins = insRaw && insRaw !== '.' && insRaw !== '?' ? insRaw : '';
-        const resi = Number.isFinite(resSeq) ? `${resSeq}${ins}` : `${resSeq}`;
+        const loc = StructureElement.Location.create(structure, unit, unit.elements[i]!);
         const resn = String(StructureProperties.atom.label_comp_id(loc) ?? '');
-        const altRaw = String(StructureProperties.atom.label_alt_id(loc) ?? '');
-        const altloc = altRaw && altRaw !== '.' && altRaw !== '?' ? altRaw : '';
-        const x = StructureProperties.atom.x(loc);
-        const y = StructureProperties.atom.y(loc);
-        const z = StructureProperties.atom.z(loc);
-        atoms.push({ key, chain, resi, resn, altloc, x, y, z });
+        const elem = String(StructureProperties.atom.type_symbol(loc) ?? '').trim().toUpperCase();
+        const isSolvent = resn === 'HOH' || resn === 'DOD' || resn === 'WAT';
+        const isHydrogen = elem === 'H' || elem === 'D';
+        const isPolymer = !isSolvent && resn !== 'MK1';
+        atoms.push({
+          resn,
+          isPolymer,
+          isSolvent,
+          isHydrogen,
+          x: StructureProperties.atom.x(loc),
+          y: StructureProperties.atom.y(loc),
+          z: StructureProperties.atom.z(loc),
+        });
       }
     }
+  });
 
-    const record = { objectId: '1hsg', structure, atoms };
-    (adapter as any).records.set('1hsg', record);
-    (adapter as any).plugin = plugin;
+  afterEach(() => {
+    clearHydrophobicityKdAtoms();
+    clearMlpGrids();
   });
 
   afterAll(() => {
     plugin?.dispose();
   });
 
-  it('parses expected residue classes and groups standard AA vs MK1/HOH by exact KD hex', async () => {
+  it('registers both hydrophobicity themes in a real colorThemeRegistry', () => {
+    registerHydrophobicityColorThemes(plugin);
+    const registry = (plugin as any).representation.structure.themes.colorThemeRegistry;
+    expect(registry.get(HYDROPHOBICITY_KD_THEME_NAME)).toBeDefined();
+    expect(registry.get(HYDROPHOBICITY_MLP_THEME_NAME)).toBeDefined();
+  });
+
+  it('maps ILE/ARG to exact KD hex colors and unmapped/far positions to neutral grey without overpaint', () => {
     const presentResn = new Set(atoms.map((a) => a.resn));
     expect(presentResn.has('ILE')).toBe(true);
     expect(presentResn.has('ARG')).toBe(true);
     expect(presentResn.has('MK1')).toBe(true);
     expect(presentResn.has('HOH')).toBe(true);
 
-    await adapter.setHydrophobicitySurface({
-      objectIds: ['1hsg'],
+    const expectedIndexed = atoms.filter(
+      (a) => a.isPolymer !== false && !a.isSolvent && !a.isHydrogen,
+    ).length;
+    const kd = ensureHydrophobicityKdAtoms('1hsg', atoms, KYTE_DOOLITTLE_SCALE_ID);
+    expect(kd.rebuilt).toBe(true);
+    expect(kd.version).toBeGreaterThan(0);
+    expect(getHydrophobicityKdIndexInfo('1hsg')).toEqual({
+      count: expectedIndexed,
+      version: kd.version,
+    });
+
+    // Same atom composition/coords is a cache hit.
+    const again = ensureHydrophobicityKdAtoms('1hsg', atoms, KYTE_DOOLITTLE_SCALE_ID);
+    expect(again).toEqual({ version: kd.version, rebuilt: false });
+
+    const theme = hydrophobicityKdColorThemeProvider.factory({} as any, {
+      ...hydrophobicityKdColorThemeProvider.defaultValues,
+      objectId: '1hsg',
       scaleId: KYTE_DOOLITTLE_SCALE_ID,
       paletteId: 'blue-red',
-      range: [-4.5, 4.5],
+      domain: [-4.5, 4.5],
     });
-    const record = (adapter as any).records.get('1hsg');
-    const allKeys = new Set(atoms.map((a) => a.key));
-    const spec = (adapter as any).hydrophobicityLayerSpec(record, allKeys);
 
-    expect(spec.layerColors.length).toBeGreaterThan(2);
-    expect(spec.layerColors.length).toBeLessThanOrEqual(21);
-    expect(spec.layerColors).toContain(UNMAPPED_HYDROPHOBICITY_COLOR);
-    expect(spec.layerColors).toContain(hydrophobicityColorForResidue('ILE'));
-    expect(spec.layerColors).toContain(hydrophobicityColorForResidue('ARG'));
+    const ile = atoms.find((a) => a.resn === 'ILE' && !a.isHydrogen)!;
+    const arg = atoms.find((a) => a.resn === 'ARG' && !a.isHydrogen)!;
+    expect(rgbKey(theme.color(posLoc(ile.x, ile.y, ile.z), false))).toBe(
+      hydrophobicityColorForResidue('ILE', 'blue-red', [-4.5, 4.5]),
+    );
+    expect(rgbKey(theme.color(posLoc(arg.x, arg.y, arg.z), false))).toBe(
+      hydrophobicityColorForResidue('ARG', 'blue-red', [-4.5, 4.5]),
+    );
 
-    const ileHex = hydrophobicityColorForResidue('ILE');
-    const argHex = hydrophobicityColorForResidue('ARG');
-    for (const hex of [ileHex, argHex, UNMAPPED_HYDROPHOBICITY_COLOR]) {
-      const layer = spec.layers.find((l: { color: Color }) => rgbKey(l.color) === hex);
-      expect(layer, `layer for ${hex}`).toBeTruthy();
-      expect(layer.bundle).toBeTruthy();
-    }
-
-    // Replay Mol* overpaint application over an underlying PyMOL red layer.
-    const redBundle = (adapter as any).bundleForStructure(structure, allKeys)!;
-    const domainRedLayers = [{ bundle: redBundle, color: Color(0xc80000), clear: false }];
-    const keyByUnitPos = new Map<string, string>();
-    for (const unit of structure.units) {
-      if (!Unit.isAtomic(unit)) continue;
-      for (let i = 0; i < unit.elements.length; i++) {
-        keyByUnitPos.set(`${unit.id}|${i}`, (adapter as any).keyAtLocation(structure, unit, unit.elements[i]));
-      }
-    }
-    const keyOf = (unit: Unit, pos: number) => keyByUnitPos.get(`${unit.id}|${pos}`)!;
-
-    const composed = [...domainRedLayers, ...spec.layers];
-    const painted = resolveOverpaintHex(composed, structure, keyOf);
-    expect(painted.size).toBe(atoms.length);
-
-    for (const atom of atoms) {
-      const finalHex = painted.get(atom.key);
-      expect(finalHex).toBeDefined();
-      if (atom.resn === 'ILE') expect(finalHex).toBe(ileHex);
-      else if (atom.resn === 'ARG') expect(finalHex).toBe(argHex);
-      else if (atom.resn === 'MK1' || atom.resn === 'HOH') {
-        expect(finalHex).toBe(UNMAPPED_HYDROPHOBICITY_COLOR);
-      }
-    }
-
-    // Domain-only layers restore the exact pre-hydrophobicity PyMOL red overpaint.
-    const restored = resolveOverpaintHex(domainRedLayers, structure, keyOf);
-    for (const hex of restored.values()) expect(hex).toBe('#c80000');
-    expect(restored.size).toBe(atoms.length);
+    // Far outside any 4 Å cutoff -> neutral grey, not palette(0).
+    expect(rgbKey(theme.color(posLoc(9999, 9999, 9999), false))).toBe(GREY);
+    // Non-position locations fall back to grey.
+    expect(rgbKey(theme.color({ kind: 'empty-loci' } as any, false))).toBe(GREY);
+    // Unmapped residues never map to palette(0).
+    expect(hydrophobicityColorForResidue('MK1', 'blue-red', [-4.5, 4.5]).toLowerCase()).toBe(GREY);
 
     // Surface representation params disable smoothing so KD colors are not blurred across residues.
     const repParams: any = createStructureRepresentationParams(plugin, undefined, {
@@ -186,36 +174,84 @@ describe('Mol* headless Kyte–Doolittle bundles on 1hsg.pdb', () => {
     expect(repParams.type.params.solidInterior).toBe(false);
   });
 
-  it('recomputes fingerprint and colors when record atoms change (no stale cache)', async () => {
-    const record = (adapter as any).records.get('1hsg');
-    const beforeStatus = await adapter.setHydrophobicitySurface({
-      objectIds: ['1hsg'],
+  it('tracks atom composition/coordinate changes via spatial index rebuilds and falls back for unmapped indexed atoms', () => {
+    const synthetic: HydrophobicityAtomLike[] = [
+      { resn: 'ILE', isPolymer: true, x: 0, y: 0, z: 0 },
+      { resn: 'ARG', isPolymer: true, x: 100, y: 0, z: 0 },
+      { resn: 'MK1', isPolymer: false, x: 200, y: 0, z: 0 },
+      { resn: 'HOH', isSolvent: true, isPolymer: false, x: 300, y: 0, z: 0 },
+    ];
+    const first = ensureHydrophobicityKdAtoms('syn', synthetic, KYTE_DOOLITTLE_SCALE_ID);
+    expect(first.rebuilt).toBe(true);
+    expect(getHydrophobicityKdIndexInfo('syn').count).toBe(2); // MK1 (non-polymer) + HOH (solvent) skipped
+
+    // An unmapped residue that IS indexed (e.g. a non-standard polymer residue) returns fallback at its own site.
+    const withUnmappedPolymer: HydrophobicityAtomLike[] = [
+      ...synthetic,
+      { resn: 'MK1', isPolymer: true, x: 500, y: 0, z: 0 },
+    ];
+    const second = ensureHydrophobicityKdAtoms('syn', withUnmappedPolymer, KYTE_DOOLITTLE_SCALE_ID);
+    expect(second.rebuilt).toBe(true);
+    expect(second.version).toBeGreaterThan(first.version);
+    expect(sampleKdValue('syn', 500, 0, 0)).toBeNull();
+
+    // Removing ARG invalidates and drops the ARG site mapping (ILE is 100 Å away > 4 Å cutoff).
+    const withoutArg = withUnmappedPolymer.filter((a) => a.resn !== 'ARG');
+    const third = ensureHydrophobicityKdAtoms('syn', withoutArg, KYTE_DOOLITTLE_SCALE_ID);
+    expect(third.rebuilt).toBe(true);
+    expect(third.version).toBeGreaterThan(second.version);
+    expect(getHydrophobicityKdIndexInfo('syn').count).toBe(2);
+
+    const theme = hydrophobicityKdColorThemeProvider.factory({} as any, {
+      ...hydrophobicityKdColorThemeProvider.defaultValues,
+      objectId: 'syn',
       scaleId: KYTE_DOOLITTLE_SCALE_ID,
       paletteId: 'blue-red',
-      range: [-4.5, 4.5],
+      domain: [-4.5, 4.5],
     });
-    const fpBefore = beforeStatus.objects[0]!.structureFingerprint;
-    const cacheHitBefore = beforeStatus.objects[0]!.cacheHit;
+    expect(rgbKey(theme.color(posLoc(0, 0, 0), false))).toBe(
+      hydrophobicityColorForResidue('ILE', 'blue-red', [-4.5, 4.5]),
+    );
+    expect(rgbKey(theme.color(posLoc(100, 0, 0), false))).toBe(GREY);
+    expect(rgbKey(theme.color(posLoc(500, 0, 0), false))).toBe(GREY);
+  });
 
-    // Simulate composition/revision update on the adapter record (ARG atoms replaced by ALA-like or removed).
-    const modifiedAtoms = atoms.filter((a) => a.resn !== 'ARG');
-    (adapter as any).records.set('1hsg', { ...record, atoms: modifiedAtoms });
-    const afterStatus = await adapter.setHydrophobicitySurface({
-      objectIds: ['1hsg'],
-      scaleId: KYTE_DOOLITTLE_SCALE_ID,
-      paletteId: 'blue-red',
-      range: [-4.5, 4.5],
+  it('colors MLP vertices by trilinear grid sample and returns grey outside the grid or without a field', () => {
+    const dimensions: [number, number, number] = [5, 5, 5];
+    const values = new Float32Array(5 * 5 * 5);
+    for (let i = 0; i < 5; i++) {
+      for (let j = 0; j < 5; j++) {
+        for (let k = 0; k < 5; k++) {
+          values[(i * 5 + j) * 5 + k] = i * 10 - 10;
+        }
+      }
+    }
+    const field: MlpField = { origin: [0, 0, 0], spacing: 1, dimensions, values };
+    const key = putMlpGrid(field, 'mlp-test-field');
+    expect(key).toBe('mlp-test-field');
+
+    const domain: [number, number] = [-20, 20];
+    const theme = hydrophobicityMlpColorThemeProvider.factory({} as any, {
+      ...hydrophobicityMlpColorThemeProvider.defaultValues,
+      fieldKey: key,
+      paletteId: 'lipophilicity',
+      domain,
     });
-    const afterObj = afterStatus.objects[0]!;
-    expect(afterObj.structureFingerprint).not.toBe(fpBefore);
-    expect(afterObj.cacheHit).toBe(false);
-    expect(afterObj.layerColors.length).toBeLessThanOrEqual(21);
-    expect(afterStatus.mappedResidueCount).toBeLessThan(beforeStatus.mappedResidueCount);
-    expect(cacheHitBefore).toBe(true);
 
-    // Restore record atoms for clean teardown.
-    (adapter as any).records.set('1hsg', { ...record, atoms });
-    await adapter.clearHydrophobicitySurface();
-    expect(adapter.getHydrophobicitySurface().active).toBe(false);
+    const expectedValue = sampleMlpField(field, 1.5, 2, 2);
+    expect(expectedValue).toBeCloseTo(5, 6);
+    const expectedColor = createHydrophobicityColorFn('lipophilicity', domain)(expectedValue);
+    expect(rgbKey(theme.color(posLoc(1.5, 2, 2), false))).toBe(rgbKey(expectedColor));
+
+    expect(rgbKey(theme.color(posLoc(100, 0, 0), false))).toBe(GREY);
+    expect(rgbKey(theme.color({ kind: 'empty-loci' } as any, false))).toBe(GREY);
+
+    const missingTheme = hydrophobicityMlpColorThemeProvider.factory({} as any, {
+      ...hydrophobicityMlpColorThemeProvider.defaultValues,
+      fieldKey: 'does-not-exist',
+      paletteId: 'lipophilicity',
+      domain,
+    });
+    expect(rgbKey(missingTheme.color(posLoc(1.5, 2, 2), false))).toBe(GREY);
   });
 });

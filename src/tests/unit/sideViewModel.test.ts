@@ -3,6 +3,7 @@ import { CLIP_LIMITS } from '@/domain/clipping';
 import { getRailExtension, hasRailExtension } from '@/app/railExtensions';
 import {
   cameraOrbitAngles,
+  cameraPositionFromEyeDrag,
   cameraPositionFromOrbit,
   clippingFromPlaneDrag,
   cross,
@@ -207,24 +208,57 @@ describe('Side View camera model', () => {
     expect(topAngles.elevationDegrees).toBeCloseTo(89.5, 6);
   });
 
-  it('maps axial handle drags back to clipping near/far with locked signs and CLIP_LIMITS clamping', () => {
+  it('maps axial handle drags to independent clipping planes with locked signs, activation and CLIP_LIMITS', () => {
     const slab = { enabled: true, mode: 'slab' as const, near: 10, far: 20 };
     // Drag near line +4 Å along forward (deeper into scene, rightwards in SVG): near decreases by 4.
-    expect(clippingFromPlaneDrag(slab, 'near', 4)).toEqual({ enabled: true, mode: 'slab', near: 6, far: 20 });
+    expect(clippingFromPlaneDrag(slab, 'near', 4)).toEqual({
+      enabled: true, mode: 'slab', near: 6, far: 20, nearActive: true, farActive: true,
+    });
     // Drag near line -5 Å along forward (toward eye, leftwards): near increases by 5.
     expect(clippingFromPlaneDrag(slab, 'near', -5).near).toBe(15);
-    // Drag far line +6 Å along forward: far increases by 6; -12 Å: far clamps to >= near.
+    // Drag far line +6 Å along forward: far increases by 6.
     expect(clippingFromPlaneDrag(slab, 'far', 6).far).toBe(26);
-    expect(clippingFromPlaneDrag(slab, 'far', -12)).toEqual({ enabled: true, mode: 'slab', near: 10, far: 10 });
-    // Near cannot cross below CLIP_LIMITS.minNear; dragging near past far pushes far in slab mode.
+    // Each plane moves independently within CLIP_LIMITS — neither plane pushes the other.
+    expect(clippingFromPlaneDrag(slab, 'far', -12).far).toBe(8);
+    expect(clippingFromPlaneDrag(slab, 'far', -5).far).toBe(15);
+    const crossedFar = clippingFromPlaneDrag(slab, 'far', -25);
+    expect(crossedFar).toEqual({
+      enabled: true, mode: 'slab', near: 10, far: 0, nearActive: true, farActive: true,
+    });
+    expect(crossedFar.near).toBe(10);
+    expect(clippingFromPlaneDrag(slab, 'far', -50).far).toBe(CLIP_LIMITS.minFar);
+
     const minNear = clippingFromPlaneDrag(slab, 'near', 50);
     expect(minNear.near).toBe(CLIP_LIMITS.minNear);
-    expect(minNear.far).toBeGreaterThanOrEqual(minNear.near);
-    const pushNear = clippingFromPlaneDrag(slab, 'near', -25);
-    expect(pushNear.near).toBe(35);
-    expect(pushNear.far).toBe(35);
-    expect(pushNear.enabled).toBe(true);
-    expect(pushNear.mode).toBe('slab');
+    expect(minNear.far).toBe(20);
+
+    const wideNear = clippingFromPlaneDrag(slab, 'near', -25);
+    expect(wideNear.near).toBe(35);
+    expect(wideNear.far).toBe(20);
+    expect(wideNear.enabled).toBe(true);
+    expect(wideNear.mode).toBe('slab');
+
+    // Dragging an inactive plane activates only that plane and keeps the other plane's state.
+    const off = { enabled: false, mode: 'slab' as const, near: 5, far: 15 };
+    expect(clippingFromPlaneDrag(off, 'far', 3)).toEqual({
+      enabled: true, mode: 'far', near: 5, far: 18, nearActive: false, farActive: true,
+    });
+  });
+
+  it('translates the eye along forward for eye drags without rotating or moving the target', () => {
+    const cam = { position: [0, 0, 100] as const, target: [1, 2, 0] as const };
+    // Orthogonal forward for a clean axis-aligned case.
+    const axis = { position: [0, 0, 100] as const, target: [0, 0, 0] as const };
+    expect(cameraPositionFromEyeDrag(axis, 2)).toEqual([0, 0, 98]);
+    expect(cameraPositionFromEyeDrag(axis, -5)).toEqual([0, 0, 105]);
+    // Distance clamp keeps the eye at least 1 Å from the target.
+    expect(cameraPositionFromEyeDrag(axis, 500)).toEqual([0, 0, 1]);
+
+    const shifted = cameraPositionFromEyeDrag({ position: cam.position, target: cam.target }, 4);
+    // |target - eye| shrinks by exactly 4 along the unchanged forward direction.
+    const d0 = Math.hypot(cam.position[0] - cam.target[0], cam.position[1] - cam.target[1], cam.position[2] - cam.target[2]);
+    const d1 = Math.hypot(shifted[0] - cam.target[0], shifted[1] - cam.target[1], shifted[2] - cam.target[2]);
+    expect(d1).toBeCloseTo(d0 - 4, 10);
   });
 
   it('registers the Side View rail extension in the view group with an SVG-only panel', () => {

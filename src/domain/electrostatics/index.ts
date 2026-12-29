@@ -20,6 +20,7 @@ export { sampleTrilinear } from './interpolate';
 export {
   canonicalJson,
   computeElectrostaticCacheKey,
+  sha256Bytes,
   sha256Hex,
   type CacheKeyInput,
 } from './cacheKey';
