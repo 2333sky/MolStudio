@@ -343,7 +343,7 @@ async function ligandSnapCandidates(page: Page): Promise<Array<{ x: number; y: n
         if (document.elementFromPoint(x, y)?.tagName === 'CANVAS') candidates.push({ x, y });
       }
     }
-      return candidates;
+    return candidates;
   });
 }
 

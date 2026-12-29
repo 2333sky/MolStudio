@@ -200,7 +200,6 @@ const FOCUS_NCI_REPR_TAG = 'structure-focus-surr-nci-repr';
 /** Tag of the overpaint layer MolStudio keeps under each native focus cell. */
 const FOCUS_OVERPAINT_TAG = 'ms-focus-overpaint';
 
-
 /**
  * Builds the `InteractionsProvider` `providers` map for click-to-focus: every
  * enabled provider keeps Mol*'s own default geometry thresholds, and disabled
