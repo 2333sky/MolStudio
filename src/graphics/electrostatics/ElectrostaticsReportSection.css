@@ -1,0 +1,126 @@
+.es-report-section {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.es-report-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.es-report-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.es-report-source-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--ms-bg-2, #f1f5f9);
+  border: 1px solid var(--ms-border-1, #e2e8f0);
+  font-weight: 600;
+}
+
+.es-report-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ms-border-1, #e2e8f0);
+  word-break: break-word;
+}
+
+.es-report-subtitle {
+  font-weight: 600;
+  color: var(--ms-text-2, #334155);
+}
+
+.es-report-param-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 4px;
+}
+
+.es-report-kv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.es-report-kv-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.es-report-kv-row dt {
+  min-width: 108px;
+  color: var(--ms-text-3, #64748b);
+}
+
+.es-report-kv-row dd {
+  margin: 0;
+}
+
+.es-report-sha {
+  font-size: 10.5px;
+  color: var(--ms-text-3, #64748b);
+}
+
+.es-report-diff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.es-report-diff-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.es-report-h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.es-report-items {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  word-break: break-word;
+}
+
+.es-report-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.es-report-truncation {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ms-text-3, #64748b);
+}
+
+.es-report-value[data-unknown="true"] {
+  color: var(--ms-text-3, #64748b);
+}

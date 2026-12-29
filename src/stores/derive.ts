@@ -13,6 +13,7 @@ import {
 } from '../domain/state';
 import { syncGraphicsWithViewSettings } from '../domain/graphicsSettings';
 import { cloneSurfaceColoring } from '../domain/surfaceColoring';
+import { cloneFieldReports } from '../domain/electrostatics/report';
 import type {
   AnalysisResultView,
   ChainSequenceView,
@@ -472,6 +473,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
     graphics: syncGraphicsWithViewSettings(domain.graphics, domain.lighting.background, domain.cameraMode),
     clipping: { ...domain.clipping },
     surfaceColoring: cloneSurfaceColoring(domain.surfaceColoring),
+    fieldReports: cloneFieldReports(domain.fieldReports),
     cameraMode: domain.cameraMode,
     stickRadius: domain.stickRadius,
     scenes: domain.scenes.map((s) => ({

@@ -518,6 +518,14 @@ class JobManager:
             "finishedAt": job.get("finishedAt"),
             "error": job.get("error"),
             "grid": grid_meta if job["status"] == "succeeded" else None,
+            "report": (
+                grid_meta["provenance"]["report"]
+                if job["status"] == "succeeded"
+                and isinstance(grid_meta, dict)
+                and isinstance(grid_meta.get("provenance"), dict)
+                and isinstance(grid_meta["provenance"].get("report"), dict)
+                else None
+            ),
         }
 
     def get(self, job_id: str) -> dict[str, Any] | None:

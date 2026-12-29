@@ -47,6 +47,7 @@ import {
   scheduleElectrostaticsSolverAutoCheck,
 } from './controller';
 import { defaultElectrostaticsRuntime, type ElectrostaticsRuntime } from './runtime';
+import { ElectrostaticsReportSection } from './ElectrostaticsReportSection';
 import { ELECTROSTATICS_EXTENSION_ID } from './register';
 import {
   useSurfaceGridStatusStore,
@@ -532,6 +533,8 @@ export function ElectrostaticsPanel({
             {gridCacheMessage(gridCacheState)}
           </div>
         )}
+
+        <ElectrostaticsReportSection fieldKey={domainEsFieldKey} />
       </div>
 
       {solverModalOpen && (

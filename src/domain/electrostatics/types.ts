@@ -9,6 +9,8 @@
  *   where i indexes x (0..nx-1), j indexes y (0..ny-1), k indexes z (0..nz-1).
  */
 
+import type { ElectrostaticFieldReport } from './report';
+
 export type Vec3 = [number, number, number];
 
 export interface ElectrostaticProvenance {
@@ -34,6 +36,7 @@ export interface ElectrostaticProvenance {
   dxUnitsHeader?: string | null;
   bohrToAngstrom?: number;
   valuesOrder?: string;
+  report?: ElectrostaticFieldReport;
   gridStatistics?: { min: number; max: number; mean: number; absmax: number };
   [key: string]: unknown;
 }
@@ -114,6 +117,7 @@ export interface ElectrostaticJobSnapshot {
   finishedAt: string | null;
   error: { code: string; message: string; stage?: string; stderrTail?: string } | null;
   grid: (Omit<ElectrostaticGridV1, 'values'> & { values?: Float32Array | number[] }) | null;
+  report?: ElectrostaticFieldReport | null;
 }
 
 export interface ElectrostaticSubmitResponse {

@@ -25,6 +25,7 @@ from typing import Any, Mapping
 from cachekey import compute_cache_key
 from dxgrid import BOHR_TO_ANGSTROM, grid_statistics, parse_dx
 from params import PrepParamsModel, SolverParamsModel
+from report import build_structure_report, collect_solver_warnings
 
 PQR_FILENAME = "protein.pqr"
 INPUT_FILENAME = "input.pdb"
@@ -38,6 +39,7 @@ ION_RADII = {"anion": 1.815, "cation": 1.875}
 AUTO_FG_PADDING = 18.0
 AUTO_CG_PADDING = 35.0
 MIN_FG_LENGTH = 40.0
+VALUES_ORDER = "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)"
 
 
 class SolverError(Exception):
@@ -689,6 +691,9 @@ def run_electrostatics_pipeline(
             )
         with open(dx_path, "r", encoding="utf-8") as fh:
             dx_text = fh.read()
+        with open(pqr_path, "r", encoding="utf-8", errors="replace") as fh:
+            pqr_text = fh.read()
+        solve_warnings = collect_solver_warnings(workdir)
 
     parsed = parse_dx(dx_text, length_units="angstrom")
     nx, ny, nz = parsed["dimensions"]
@@ -700,9 +705,30 @@ def run_electrostatics_pipeline(
         fingerprint, canonical_prep, "APBS", apbs_version, canonical_solver, 1
     )
     dx_bytes = dx_text.encode("utf-8")
+    dx_sha256 = hashlib.sha256(dx_bytes).hexdigest()
     input_sha256 = hashlib.sha256(structure_text.encode("utf-8")).hexdigest()
     values = [float(v) for v in parsed["values"]]
     created_at = datetime.now(timezone.utc).isoformat()
+    warnings = list(dict.fromkeys(list(prep_summary["warnings"]) + solve_warnings))
+    report = build_structure_report(
+        input_pdb=structure_text,
+        pqr_text=pqr_text,
+        pdb2pqr_version=p2q_version,
+        apbs_version=apbs_version,
+        pdb2pqr_argv=list(pdb2pqr_argv),
+        apbs_argv=[apbs_bin, APBS_IN_FILENAME],
+        prep_params=canonical_prep,
+        solver_params=canonical_solver,
+        origin=[float(v) for v in parsed["origin"]],
+        spacing=[float(v) for v in parsed["spacing"]],
+        dimensions=[int(nx), int(ny), int(nz)],
+        values_order=VALUES_ORDER,
+        input_sha256=input_sha256,
+        dx_sha256=dx_sha256,
+        dx_units_header=parsed["unitsHeader"],
+        dx_length_units="angstrom",
+        warnings=warnings,
+    )
 
     grid: dict[str, Any] = {
         "formatVersion": 1,
@@ -730,11 +756,12 @@ def run_electrostatics_pipeline(
             "inputSha256": input_sha256,
             "structureAtomCount": atom_count,
             "prepSummary": prep_summary,
-            "dxSha256": hashlib.sha256(dx_bytes).hexdigest(),
+            "report": report,
+            "dxSha256": dx_sha256,
             "dxLengthUnits": "angstrom",
             "dxUnitsHeader": parsed["unitsHeader"],
             "bohrToAngstrom": BOHR_TO_ANGSTROM,
-            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "valuesOrder": VALUES_ORDER,
             "gridStatistics": grid_statistics(values),
         },
     }
@@ -745,5 +772,6 @@ def run_electrostatics_pipeline(
         "dxSha256": grid["provenance"]["dxSha256"],
         "inputSha256": input_sha256,
         "dxText": dx_text,
+        "report": report,
     }
     return grid, dx_text, meta

@@ -6,6 +6,7 @@
  * panel mount, scene load or scene recall.
  */
 import {
+  createExternalDxReport,
   ElectrostaticGridError,
   canonicalJson,
   parseDxGrid,
@@ -1189,6 +1190,8 @@ export async function applyExternalDxImport(
     applied.fileName = pending.fileName;
     applied.apbsVersion = null;
     applied.pdb2pqrVersion = null;
+    const { session } = await import('@/stores/studioStore');
+    session.setFieldReport(applied.fieldKey, createExternalDxReport(validated, { fileName: pending.fileName }));
     applied.requestKey = null;
     applied.requestedPrep = requestedPrep;
     applied.requestedSolver = requestedSolver;
