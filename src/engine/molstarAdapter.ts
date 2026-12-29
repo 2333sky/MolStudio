@@ -51,11 +51,18 @@ import {
 } from '../graphics/molstarProps';
 import {
   DEFAULT_CLIPPING,
+  buildClipPlaneParam,
   clipCommandLine,
+  clippingEquals,
   clippingFarActive,
   clippingNearActive,
   normalizeClipping,
+  summarizeClippingDurations,
+  type ClipPlaneParam,
+  type ClippingCommitOutcome,
+  type ClippingPerfCounters,
 } from '../domain/clipping';
+import { ClipBatchScheduler } from './clipBatchScheduler';
 import { normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
 import { getMlpGrid, isMlpFieldConsistentWithKey } from '../domain/mlpField';
 import {
@@ -443,6 +450,28 @@ export class MolstarAdapter implements ViewerPort {
     { compRef: string; repRef: string; geometrySig: string; colorSig: string }
   >();
   private appliedClipSignatures = new Map<string, string>();
+  /** Last clip signature submitted to the builder per ref (cleared on failure). */
+  private lastSubmittedClipSig = new Map<string, string>();
+  /** Latest batch id submitted for each representation ref (rejects stale completions). */
+  private lastSubmittedClipBatch = new Map<string, number>();
+  private clipBatchSeq = 0;
+  private clipGeneration = 0;
+  private clipPreview: ClippingSettings | null = null;
+  private previewClipScheduler: ClipBatchScheduler<ClippingSettings> | null = null;
+  private lastClipBatchUpdated = 0;
+  private lastClipBatchPromise: Promise<ClippingCommitOutcome> | null = null;
+  private clipPerfRaw = {
+    clipBatchCommits: 0,
+    clipCommitFailures: 0,
+    normalRepCommits: 0,
+    dedicatedSurfaceCommits: 0,
+    normalRepNodeUpdates: 0,
+    dedicatedSurfaceNodeUpdates: 0,
+    geometryRebuilds: 0,
+    frameDurationsMs: [] as number[],
+    frameIntervalsMs: [] as number[],
+    lastFrameStartMs: null as number | null,
+  };
   private liveCameraListeners = new Set<() => void>();
   private esGridReloadInFlight = new Set<string>();
   private mlpGridReloadInFlight = new Set<string>();
@@ -751,6 +780,10 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   async unmount(): Promise<void> {
+    this.clipGeneration++;
+    this.clipPreview = null;
+    this.previewClipScheduler?.dispose();
+    this.previewClipScheduler = null;
     this.detachListeners();
     for (const sub of this.interactionSubs) {
       try {
@@ -814,6 +847,8 @@ export class MolstarAdapter implements ViewerPort {
     this.objectNodes.clear();
     this.coloringNodes.clear();
     this.appliedClipSignatures.clear();
+    this.lastSubmittedClipSig.clear();
+    this.lastSubmittedClipBatch.clear();
     this.esGridReloadInFlight.clear();
     this.mlpGridReloadInFlight.clear();
     fieldRepository.releaseOwner(VIEW_ADAPTER_SURFACE_OWNER);
@@ -1685,7 +1720,10 @@ export class MolstarAdapter implements ViewerPort {
   private async deleteRefs(refs: string[], plugin = this.plugin): Promise<void> {
     if (!plugin || refs.length === 0) return;
     const refSet = new Set(refs);
-    for (const ref of refSet) this.appliedClipSignatures.delete(ref);
+    for (const ref of refSet) {
+      this.appliedClipSignatures.delete(ref);
+      this.lastSubmittedClipSig.delete(ref);
+    }
     for (const [id, node] of [...this.coloringNodes]) {
       if (refSet.has(node.repRef) || refSet.has(node.compRef)) {
         this.coloringNodes.delete(id);
@@ -1714,7 +1752,12 @@ export class MolstarAdapter implements ViewerPort {
     this.syncFocusLabelSuppression();
     this.background = projection.background || '#ffffff';
     this.lighting = projection.lighting || 'classic';
-    this.clipping = normalizeClipping(projection.clipping);
+    const nextClip = normalizeClipping(projection.clipping);
+    if (!clippingEquals(nextClip, this.clipping)) {
+      this.clipPreview = null;
+      this.previewClipScheduler?.cancelPending();
+    }
+    this.clipping = nextClip;
     this.surfaceColoring = normalizeSurfaceColoring(projection.surfaceColoring);
     this.syncAdapterFieldOwnership();
     this.cameraMode = projection.cameraMode === 'orthographic' ? 'orthographic' : 'perspective';
@@ -1955,6 +1998,7 @@ export class MolstarAdapter implements ViewerPort {
       }
       await b.commit();
       this.appliedClipSignatures.set(repRef, JSON.stringify(typeParams.clip));
+      this.lastSubmittedClipSig.set(repRef, JSON.stringify(typeParams.clip));
       refs.push(repRef);
     } else {
       const bundle = this.bundleForStructure(record.structure, maskKeys);
@@ -1978,6 +2022,7 @@ export class MolstarAdapter implements ViewerPort {
       );
       await b.commit();
       this.appliedClipSignatures.set(repRef, JSON.stringify(typeParams.clip));
+      this.lastSubmittedClipSig.set(repRef, JSON.stringify(typeParams.clip));
       refs.push(repRef, compRef);
       // Overpaint bundles are resolved against the root structure by the
       // overpaint transform, so build them from the root structure as well
@@ -2282,7 +2327,7 @@ export class MolstarAdapter implements ViewerPort {
     const camera: any = canvas3d?.camera;
     if (this.container) {
       this.container.dataset.cameraMode = this.cameraMode;
-      this.container.dataset.clipping = clipCommandLine(this.clipping);
+      this.container.dataset.clipping = clipCommandLine(this.effectiveClipping());
     }
     if (!plugin || !canvas3d || !camera) return;
     const targetFov = this.graphicsSettings.camera?.fov;
@@ -4354,114 +4399,278 @@ export class MolstarAdapter implements ViewerPort {
     };
   }
 
-  private currentClipParam(): { variant: 'pixel'; objects: Record<string, unknown>[] } {
-    const objects: Record<string, unknown>[] = [];
-    const nearActive = clippingNearActive(this.clipping);
-    const farActive = clippingFarActive(this.clipping);
-    if (nearActive || farActive) {
-      const camera: any = this.plugin?.canvas3d?.camera;
-      const snap = camera?.getSnapshot?.() ?? camera?.state ?? {};
-      const posRaw = snap.position;
-      const tgtRaw = snap.target;
-      const pos: Vec3Like = [
-        Number(posRaw?.[0] ?? 0),
-        Number(posRaw?.[1] ?? 0),
-        Number(posRaw?.[2] ?? 10),
-      ];
-      const tgt: Vec3Like = [
-        Number(tgtRaw?.[0] ?? 0),
-        Number(tgtRaw?.[1] ?? 0),
-        Number(tgtRaw?.[2] ?? 0),
-      ];
-      const fwd = (normalize3([tgt[0] - pos[0], tgt[1] - pos[1], tgt[2] - pos[2]]) ??
-        [0, 0, -1]) as [number, number, number];
-      const rotation = clipPlaneRotation(fwd);
-      const scale = [1, 1, 1];
-      const transform = IDENTITY_MAT4_ARRAY();
-      if (nearActive) {
-        objects.push({
-          type: 'plane',
-          invert: true,
-          position: [
-            tgt[0] - fwd[0] * this.clipping.near,
-            tgt[1] - fwd[1] * this.clipping.near,
-            tgt[2] - fwd[2] * this.clipping.near,
-          ],
-          rotation,
-          scale,
-          transform,
-        });
-      }
-      if (farActive) {
-        objects.push({
-          type: 'plane',
-          invert: false,
-          position: [
-            tgt[0] + fwd[0] * this.clipping.far,
-            tgt[1] + fwd[1] * this.clipping.far,
-            tgt[2] + fwd[2] * this.clipping.far,
-          ],
-          rotation: clipPlaneRotation(fwd),
-          scale: [1, 1, 1],
-          transform: IDENTITY_MAT4_ARRAY(),
-        });
-      }
-    }
-    return { variant: 'pixel', objects };
+  private effectiveClipping(): ClippingSettings {
+    return this.clipPreview ?? this.clipping;
+  }
+
+  private currentClipParam(settings?: ClippingSettings): ClipPlaneParam {
+    const camera: any = this.plugin?.canvas3d?.camera;
+    const snap = camera?.getSnapshot?.() ?? camera?.state ?? {};
+    return buildClipPlaneParam(settings ?? this.effectiveClipping(), {
+      position: snap.position,
+      target: snap.target,
+    });
   }
 
   /**
-   * Push the current camera-relative clip planes onto every live representation
-   * `type.params.clip` (domain reps and dedicated surface-coloring reps) without
-   * touching overpaint, transparency, comp cells or camera radius/clipFar.
+   * Push the current camera-relative clip planes onto every live visible
+   * representation `type.params.clip` (domain reps and dedicated
+   * surface-coloring reps) without touching overpaint, transparency, comp cells
+   * or camera radius/clipFar. Builder cell updates run synchronously; cached
+   * `appliedClipSignatures` entries are recorded ONLY after `commit()` succeeds.
    */
   private syncClippingPlanes(): void {
-    const plugin = this.plugin;
-    if (!plugin) return;
     const clip = this.currentClipParam();
-    const sig = JSON.stringify(clip);
-    const candidates: string[] = [];
-    for (const nodes of this.objectNodes.values()) {
-      if (!nodes.visible) continue;
+    void this.submitClipBatch(clip, JSON.stringify(clip));
+  }
+
+  private collectClipUpdateTargets(sig: string): { ref: string; kind: 'normal' | 'surface' }[] {
+    const plugin = this.plugin;
+    if (!plugin) return [];
+    const candidates: { ref: string; kind: 'normal' | 'surface' }[] = [];
+    for (const [objectId, nodes] of this.objectNodes) {
+      if (!nodes.visible || this.objectVisible.get(objectId) === false) continue;
       for (const kind of Object.keys(nodes.kinds) as RepKind[]) {
         const kindNodes = nodes.kinds[kind];
         if (!kindNodes) continue;
         for (const ref of kindNodes.refs) {
           if (ref.endsWith('/comp') || ref.endsWith('/overpaint') || ref.endsWith('/transparency')) continue;
-          candidates.push(ref);
+          candidates.push({ ref, kind: 'normal' });
         }
       }
     }
-    for (const node of this.coloringNodes.values()) candidates.push(node.repRef);
+    for (const [objectId, node] of this.coloringNodes) {
+      if (this.objectVisible.get(objectId) === false) continue;
+      const objNodes = this.objectNodes.get(objectId);
+      if (objNodes && !objNodes.visible) continue;
+      candidates.push({ ref: node.repRef, kind: 'surface' });
+    }
 
-    const toUpdate: string[] = [];
-    for (const ref of candidates) {
-      if (this.appliedClipSignatures.get(ref) === sig) continue;
-      const cell = plugin.state.data.cells?.get(ref as any) as any;
+    const toUpdate: { ref: string; kind: 'normal' | 'surface' }[] = [];
+    for (const candidate of candidates) {
+      if (this.lastSubmittedClipSig.get(candidate.ref) === sig) continue;
+      const cell = plugin.state.data.cells?.get(candidate.ref as any) as any;
       const params = cell?.transform?.params;
       if (!params || !params.type) continue;
-      toUpdate.push(ref);
+      toUpdate.push(candidate);
     }
-    if (toUpdate.length === 0) return;
+    return toUpdate;
+  }
+
+  /**
+   * Execute one Mol* state batch updating `type.params.clip` on all visible
+   * targets that need it. Never rejects; failures leave cached signatures dirty.
+   */
+  private async submitClipBatch(clip: ClipPlaneParam, sig: string): Promise<ClippingCommitOutcome> {
+    const plugin = this.plugin;
+    this.lastClipBatchUpdated = 0;
+    if (!plugin) return { ok: true, updated: 0, committed: false };
+    const targets = this.collectClipUpdateTargets(sig);
+    if (targets.length === 0) return { ok: true, updated: 0, committed: false };
+
+    let b: any;
     try {
-      const b: any = plugin.state.data.build();
-      if (typeof b.to !== 'function') return;
-      for (const ref of toUpdate) {
-        this.appliedClipSignatures.set(ref, sig);
-        b.to(ref as any).update((draft: any) => ({
+      b = plugin.state.data.build();
+      if (typeof b.to !== 'function') return { ok: false, updated: 0, committed: false };
+    } catch (err) {
+      this.reportError(`Failed to update clipping planes: ${errMessage(err)}`);
+      return { ok: false, updated: 0, committed: false };
+    }
+
+    const batchId = ++this.clipBatchSeq;
+    const generation = this.clipGeneration;
+    const geomBefore = new Map<string, string>();
+    for (const target of targets) {
+      geomBefore.set(target.ref, this.clipGeometryFingerprint(plugin, target.ref));
+    }
+    try {
+      for (const target of targets) {
+        b.to(target.ref as any).update((draft: any) => ({
           ...draft,
           type: {
             ...draft?.type,
             params: { ...draft?.type?.params, clip },
           },
         }));
+        this.lastSubmittedClipBatch.set(target.ref, batchId);
+        this.lastSubmittedClipSig.set(target.ref, sig);
       }
-      Promise.resolve(b.commit()).catch((err) => {
-        this.reportError(`Failed to update clipping planes: ${errMessage(err)}`);
-      });
     } catch (err) {
+      for (const target of targets) {
+        if (this.lastSubmittedClipSig.get(target.ref) === sig) this.lastSubmittedClipSig.delete(target.ref);
+      }
       this.reportError(`Failed to update clipping planes: ${errMessage(err)}`);
+      return { ok: false, updated: 0, committed: false };
     }
+
+    const perf = this.clipPerfRaw;
+    perf.clipBatchCommits++;
+    let touchesNormal = false;
+    let touchesSurface = false;
+    for (const target of targets) {
+      if (target.kind === 'normal') {
+        perf.normalRepNodeUpdates++;
+        touchesNormal = true;
+      } else {
+        perf.dedicatedSurfaceNodeUpdates++;
+        touchesSurface = true;
+      }
+    }
+    if (touchesNormal) perf.normalRepCommits++;
+    if (touchesSurface) perf.dedicatedSurfaceCommits++;
+    this.lastClipBatchUpdated = targets.length;
+
+    const startMs = performance.now();
+    if (perf.lastFrameStartMs !== null) {
+      pushCappedSample(perf.frameIntervalsMs, startMs - perf.lastFrameStartMs);
+    }
+    perf.lastFrameStartMs = startMs;
+
+    let commitPromise: Promise<unknown>;
+    try {
+      commitPromise = Promise.resolve(b.commit());
+    } catch (err) {
+      commitPromise = Promise.reject(err);
+    }
+    const pluginAtCommit = plugin;
+    this.lastClipBatchPromise = commitPromise.then(
+      () => {
+        pushCappedSample(perf.frameDurationsMs, performance.now() - startMs);
+        for (const target of targets) {
+          const before = geomBefore.get(target.ref) ?? '';
+          const after = this.clipGeometryFingerprint(this.plugin, target.ref);
+          if (before && after && before !== after) {
+            perf.geometryRebuilds++;
+          }
+          // Transactional + supersession-safe signature cache: only record the
+          // committed signature if this mount/batch is still the latest write.
+          if (
+            this.plugin === pluginAtCommit &&
+            this.clipGeneration === generation &&
+            this.lastSubmittedClipBatch.get(target.ref) === batchId
+          ) {
+            this.appliedClipSignatures.set(target.ref, sig);
+          }
+        }
+        return { ok: true, updated: targets.length, committed: true };
+      },
+      (err: unknown) => {
+        pushCappedSample(perf.frameDurationsMs, performance.now() - startMs);
+        perf.clipCommitFailures++;
+        for (const target of targets) {
+          if (this.lastSubmittedClipSig.get(target.ref) === sig) {
+            this.lastSubmittedClipSig.delete(target.ref);
+          }
+        }
+        this.reportError(`Failed to update clipping planes: ${errMessage(err)}`);
+        return { ok: false, updated: 0, committed: false };
+      },
+    );
+    return this.lastClipBatchPromise;
+  }
+
+  private clipGeometryFingerprint(plugin: PluginUIContext | undefined, ref: string): string {
+    const cell = plugin?.state?.data?.cells?.get(ref as any) as any;
+    const repr = cell?.obj?.data?.repr;
+    if (!repr) return '';
+    const ids = Array.isArray(repr.renderObjects)
+      ? repr.renderObjects.map((ro: any) => String(ro?.id ?? '')).join(',')
+      : '';
+    return `${Number(repr.geometryVersion ?? -1)}|${ids}`;
+  }
+
+  private getPreviewClipScheduler(): ClipBatchScheduler<ClippingSettings> {
+    if (!this.previewClipScheduler) {
+      this.previewClipScheduler = new ClipBatchScheduler<ClippingSettings>({
+        commit: async (settings) => {
+          if (!this.plugin) return { ok: false };
+          const clip = this.currentClipParam(settings);
+          return this.submitClipBatch(clip, JSON.stringify(clip));
+        },
+      });
+    }
+    return this.previewClipScheduler;
+  }
+
+  /**
+   * Queue a non-history live clip preview for animation-frame batched commit.
+   * Multiple calls in one frame coalesce to a single Mol* state transaction.
+   */
+  previewClipping(settings: ClippingSettings): Promise<ClippingCommitOutcome> {
+    if (!this.plugin) return Promise.resolve({ ok: false, updated: 0, committed: false });
+    this.clipPreview = normalizeClipping(settings);
+    if (this.container) this.container.dataset.clipping = clipCommandLine(this.clipPreview);
+    this.getPreviewClipScheduler().schedule(this.clipPreview);
+    return Promise.resolve({ ok: true, updated: 0, committed: false });
+  }
+
+  /**
+   * Flush the exact clip position now (cancels pending rAF preview), clearing
+   * preview state. Resolves after the final batch commit has been attempted.
+   */
+  async commitClippingNow(settings?: ClippingSettings): Promise<ClippingCommitOutcome> {
+    if (!this.plugin) return { ok: false, updated: 0, committed: false };
+    const target = settings ? normalizeClipping(settings) : this.effectiveClipping();
+    this.clipping = target;
+    this.clipPreview = null;
+    if (this.container) this.container.dataset.clipping = clipCommandLine(target);
+    const result = await this.getPreviewClipScheduler().flushNow(target);
+    const inFlight = this.lastClipBatchPromise ? await this.lastClipBatchPromise : null;
+    if (!result.ok && inFlight && !inFlight.ok) return inFlight;
+    if (inFlight && !result.committed) return { ...inFlight, updated: this.lastClipBatchUpdated };
+    return { ok: result.ok, updated: this.lastClipBatchUpdated, committed: result.committed };
+  }
+
+  /** Cancel queued preview frames and restore live reps to committed domain clip. */
+  async cancelClippingPreview(): Promise<ClippingCommitOutcome> {
+    this.clipPreview = null;
+    this.previewClipScheduler?.cancelPending();
+    if (!this.plugin) return { ok: true, updated: 0, committed: false };
+    if (this.container) this.container.dataset.clipping = clipCommandLine(this.clipping);
+    const clip = this.currentClipParam();
+    return this.submitClipBatch(clip, JSON.stringify(clip));
+  }
+
+  /** Explicit retry entry point: flushes dirty scheduled preview or re-submits current clip. */
+  async retryPendingClip(): Promise<ClippingCommitOutcome> {
+    if (!this.plugin) return { ok: false, updated: 0, committed: false };
+    if (this.previewClipScheduler?.isDirty) {
+      const result = await this.previewClipScheduler.flushNow();
+      return { ok: result.ok, updated: this.lastClipBatchUpdated, committed: result.committed };
+    }
+    const clip = this.currentClipParam();
+    return this.submitClipBatch(clip, JSON.stringify(clip));
+  }
+
+  getClippingPerfCounters(): ClippingPerfCounters {
+    const p = this.clipPerfRaw;
+    return {
+      clipBatchCommits: p.clipBatchCommits,
+      clipCommitFailures: p.clipCommitFailures,
+      normalRepCommits: p.normalRepCommits,
+      dedicatedSurfaceCommits: p.dedicatedSurfaceCommits,
+      normalRepNodeUpdates: p.normalRepNodeUpdates,
+      dedicatedSurfaceNodeUpdates: p.dedicatedSurfaceNodeUpdates,
+      geometryRebuilds: p.geometryRebuilds,
+      frameDurationsMs: [...p.frameDurationsMs],
+      frameIntervalsMs: [...p.frameIntervalsMs],
+      summary: summarizeClippingDurations(p.frameDurationsMs),
+      intervalSummary: summarizeClippingDurations(p.frameIntervalsMs),
+    };
+  }
+
+  resetClippingPerfCounters(): void {
+    const p = this.clipPerfRaw;
+    p.clipBatchCommits = 0;
+    p.clipCommitFailures = 0;
+    p.normalRepCommits = 0;
+    p.dedicatedSurfaceCommits = 0;
+    p.normalRepNodeUpdates = 0;
+    p.dedicatedSurfaceNodeUpdates = 0;
+    p.geometryRebuilds = 0;
+    p.frameDurationsMs = [];
+    p.frameIntervalsMs = [];
+    p.lastFrameStartMs = null;
   }
 
   private async syncSurfaceColoring(projection: ViewerProjection): Promise<void> {
@@ -4512,10 +4721,6 @@ export class MolstarAdapter implements ViewerPort {
           if (existing.colorSig !== plan.colorSig) {
             await this.updateColoringRepInPlace(plan.repRef, plan);
             existing.colorSig = plan.colorSig;
-            this.appliedClipSignatures.set(
-              plan.repRef,
-              JSON.stringify((plan.repParams as any).type?.params?.clip),
-            );
           }
           keep.add(objectId);
           if (coloring.kind === 'hydrophobicity' && coloring.scaleId !== 'mlp') {
@@ -4572,10 +4777,9 @@ export class MolstarAdapter implements ViewerPort {
           geometrySig: plan.geometrySig,
           colorSig: plan.colorSig,
         });
-        this.appliedClipSignatures.set(
-          plan.repRef,
-          JSON.stringify((plan.repParams as any).type?.params?.clip),
-        );
+        const builtClipSig = JSON.stringify((plan.repParams as any).type?.params?.clip);
+        this.appliedClipSignatures.set(plan.repRef, builtClipSig);
+        this.lastSubmittedClipSig.set(plan.repRef, builtClipSig);
         keep.add(objectId);
         if (coloring.kind === 'hydrophobicity' && coloring.scaleId !== 'mlp') {
           kdActiveIds.add(objectId);
@@ -4767,6 +4971,8 @@ export class MolstarAdapter implements ViewerPort {
         },
       }));
       await Promise.resolve(b.commit());
+      this.appliedClipSignatures.set(repRef, JSON.stringify(clip));
+      this.lastSubmittedClipSig.set(repRef, JSON.stringify(clip));
     } catch (err) {
       this.reportError(`Failed to recolor surface: ${errMessage(err)}`);
     }
@@ -4946,20 +5152,9 @@ interface SurfaceColoringPlan {
 
 const IDENTITY_MAT4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
 
-function IDENTITY_MAT4_ARRAY(): number[] {
-  return [...IDENTITY_MAT4];
-}
-
-/** Axis-angle (degrees) rotating Mol*'s plane normal `[0,1,0]` to unit normal `n`. */
-function clipPlaneRotation(n: readonly number[]): { axis: number[]; angle: number } {
-  const sinA = Math.hypot(n[0], n[2]);
-  if (sinA < 1e-8) {
-    return { axis: [1, 0, 0], angle: n[1] >= 0 ? 0 : 180 };
-  }
-  return {
-    axis: [n[2] / sinA, 0, -n[0] / sinA],
-    angle: (Math.atan2(sinA, n[1]) * 180) / Math.PI,
-  };
+function pushCappedSample(list: number[], value: number, cap = 500): void {
+  list.push(value);
+  if (list.length > cap) list.splice(0, list.length - cap);
 }
 
 function hashKeyList(keys: readonly string[]): number {

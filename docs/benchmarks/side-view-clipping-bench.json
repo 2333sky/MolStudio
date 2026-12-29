@@ -1,0 +1,122 @@
+{
+  "generatedAt": "2026-12-29T12:34:19.406Z",
+  "hardware": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memoryGb": 16,
+    "platform": "darwin arm64 (27.3.0)"
+  },
+  "browserVersion": "151.0.7922.34",
+  "inputCount": 120,
+  "scene": {
+    "atomCount": 1686,
+    "repCellCount": 3
+  },
+  "results": [
+    {
+      "name": "legacy-unbatched-sync-per-input",
+      "wallMs": 88.2,
+      "wallWithSettleMs": 425.2,
+      "clipBatchCommits": 120,
+      "normalRepCommits": 120,
+      "dedicatedSurfaceCommits": 120,
+      "normalRepNodeUpdates": 240,
+      "dedicatedSurfaceNodeUpdates": 120,
+      "geometryRebuilds": 0,
+      "commitDurationMs": {
+        "mean": 0.605,
+        "p95": 1,
+        "max": 6.7
+      },
+      "frameIntervalMs": {
+        "mean": 0.73,
+        "p95": 1.2
+      },
+      "scriptLinesAdded": 0
+    },
+    {
+      "name": "legacy-setClipping-per-input",
+      "wallMs": 827.5,
+      "wallWithSettleMs": 1178.6,
+      "clipBatchCommits": 120,
+      "normalRepCommits": 120,
+      "dedicatedSurfaceCommits": 120,
+      "normalRepNodeUpdates": 240,
+      "dedicatedSurfaceNodeUpdates": 120,
+      "geometryRebuilds": 0,
+      "commitDurationMs": {
+        "mean": 6.052,
+        "p95": 12.8,
+        "max": 28.5
+      },
+      "frameIntervalMs": {
+        "mean": 6.87,
+        "p95": 13.9
+      },
+      "scriptLinesAdded": 120
+    },
+    {
+      "name": "raf-batch-same-frame-burst",
+      "wallMs": 34.1,
+      "wallWithSettleMs": 378.2,
+      "clipBatchCommits": 1,
+      "normalRepCommits": 1,
+      "dedicatedSurfaceCommits": 1,
+      "normalRepNodeUpdates": 2,
+      "dedicatedSurfaceNodeUpdates": 1,
+      "geometryRebuilds": 0,
+      "commitDurationMs": {
+        "mean": 30.3,
+        "p95": 30.3,
+        "max": 30.3
+      },
+      "frameIntervalMs": {
+        "mean": 0,
+        "p95": 0
+      },
+      "scriptLinesAdded": 1
+    },
+    {
+      "name": "raf-batch-coalesced-4-per-frame",
+      "wallMs": 446.2,
+      "wallWithSettleMs": 753,
+      "clipBatchCommits": 30,
+      "normalRepCommits": 30,
+      "dedicatedSurfaceCommits": 30,
+      "normalRepNodeUpdates": 60,
+      "dedicatedSurfaceNodeUpdates": 30,
+      "geometryRebuilds": 0,
+      "commitDurationMs": {
+        "mean": 2.263,
+        "p95": 4.5,
+        "max": 21.1
+      },
+      "frameIntervalMs": {
+        "mean": 14.46,
+        "p95": 27.4
+      },
+      "scriptLinesAdded": 1
+    },
+    {
+      "name": "raf-batch-paced-per-frame",
+      "wallMs": 1781.9,
+      "wallWithSettleMs": 2084.3,
+      "clipBatchCommits": 120,
+      "normalRepCommits": 120,
+      "dedicatedSurfaceCommits": 120,
+      "normalRepNodeUpdates": 240,
+      "dedicatedSurfaceNodeUpdates": 120,
+      "geometryRebuilds": 0,
+      "commitDurationMs": {
+        "mean": 1.2,
+        "p95": 1.9,
+        "max": 25.5
+      },
+      "frameIntervalMs": {
+        "mean": 14.69,
+        "p95": 27.4
+      },
+      "scriptLinesAdded": 1
+    }
+  ]
+}

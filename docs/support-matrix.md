@@ -185,7 +185,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `unset` | `unset <setting>`（stick_radius / orthoscopic / bg_rgb） | approximate | 单元测试 | 恢复默认值并记为一次可撤销变更 |
 | `unset` | `unset <rep>_color[, <selection>]` | approximate | 单元测试 | 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | `clip off`、`clip near, d`（0.1–500）、`clip far, d`（0–1000） | approximate | 单元测试 + E2E 相机状态 | `clip off` 恢复完整裁剪；距离越界显式报错 |
-| `clip` | `clip slab, near, far`（near ≥ 0.1，far ≥ near，far ≤ 1000） | approximate | 单元测试 + E2E 相机状态 | 近/远平面同时生效；与 PyMOL `clip slab` 参数顺序一致但相机实现不同 |
+| `clip` | `clip slab, near, far`（near ≥ 0.1，far ≥ near，far ≤ 1000） | approximate | 单元测试 + E2E 相机状态 | 近/远平面同时生效；与 PyMOL `clip slab` 参数顺序一致但相机实现不同；Side View 6 键平面语义、`near > far`/`near == far`/负值边界与 rAF 批量提交详见 [Side View two-plane clipping](graphics/side-view-clipping.md) |
 | `scene` | `scene store, name` / `scene recall, name` | approximate | 单元测试（含挂载 viewer 相机恢复） | 保存/恢复相机、裁剪、光照、stick 半径、对象可见性/表示/颜色/标签；重复名与未知名报错 |
 | `scene` | `scene rename, old, new` / `scene delete, name` / `scene list` | approximate | 单元测试 | 重命名保持稳定 scene id；删除与列出为 MolStudio 扩展行为 |
 | `scene` | `scene` 其他动作/参数 | unsupported | 单元测试 | 显式报错 `Usage:` |

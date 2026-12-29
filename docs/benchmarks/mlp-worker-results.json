@@ -1,0 +1,150 @@
+{
+  "generatedAt": "2026-12-29T12:15:12.439Z",
+  "hardware": {
+    "model": "Mac16,10",
+    "cpu": "Apple M4",
+    "physicalCores": 10,
+    "logicalCores": 10,
+    "totalMemoryBytes": 17179869184,
+    "platform": "darwin 27.3.0 arm64"
+  },
+  "runtime": {
+    "node": "v26.0.0",
+    "chromium": "151.0.7922.34"
+  },
+  "protocol": "start (transferred Float64 coords/weights) -> Z-slab chunks (<=50 progress posts) -> transferable Float32Array done",
+  "results": [
+    {
+      "requestedAtoms": 10000,
+      "boxSideAngstrom": 65,
+      "activeAtomCount": 10000,
+      "spacing": 1,
+      "maxDistance": 5,
+      "dimensions": [
+        86,
+        86,
+        86
+      ],
+      "totalVoxels": 636056,
+      "gridBytes": 2544224,
+      "gridMiB": 2.43,
+      "runs": 9,
+      "warmup": 2,
+      "metrics": {
+        "packMs": {
+          "median": 1.6,
+          "min": 1.5,
+          "max": 1.8,
+          "mean": 1.62
+        },
+        "wallMs": {
+          "median": 61.6,
+          "min": 60.1,
+          "max": 62.9,
+          "mean": 61.46
+        },
+        "endToEndMs": {
+          "median": 63.2,
+          "min": 61.7,
+          "max": 64.7,
+          "mean": 63.08
+        },
+        "workerComputeMs": {
+          "median": 56.9,
+          "min": 55.9,
+          "max": 58.3,
+          "mean": 56.98
+        },
+        "maxObservedLongTaskCount": 0,
+        "sumLongTaskCount": 0,
+        "maxLongTaskTotalMs": 0,
+        "maxLongTaskSingleMs": 0,
+        "mainPeakHeapBytesMax": 106986173
+      },
+      "maxAbsErrorVsSync": 0,
+      "syncBaseline": {
+        "wallMs": 43.2,
+        "longTaskCount": 0,
+        "longTaskTotalMs": 0,
+        "longTaskMaxMs": 0
+      },
+      "nodeWorkerThreads": {
+        "requestedAtoms": 10000,
+        "workerMaxRssBytes": 141770752,
+        "workerComputeMs": 70.06512500000099,
+        "wallMs": 93.73379100000056,
+        "dimensions": [
+          86,
+          86,
+          86
+        ]
+      }
+    },
+    {
+      "requestedAtoms": 100000,
+      "boxSideAngstrom": 140,
+      "activeAtomCount": 100000,
+      "spacing": 1,
+      "maxDistance": 5,
+      "dimensions": [
+        161,
+        161,
+        161
+      ],
+      "totalVoxels": 4173281,
+      "gridBytes": 16693124,
+      "gridMiB": 15.92,
+      "runs": 7,
+      "warmup": 1,
+      "metrics": {
+        "packMs": {
+          "median": 12.5,
+          "min": 11.9,
+          "max": 16.8,
+          "mean": 13.31
+        },
+        "wallMs": {
+          "median": 546.5,
+          "min": 478.2,
+          "max": 580.6,
+          "mean": 539.01
+        },
+        "endToEndMs": {
+          "median": 558.4,
+          "min": 495,
+          "max": 593.5,
+          "mean": 552.33
+        },
+        "workerComputeMs": {
+          "median": 541.4,
+          "min": 473.4,
+          "max": 574.7,
+          "mean": 533.2
+        },
+        "maxObservedLongTaskCount": 0,
+        "sumLongTaskCount": 0,
+        "maxLongTaskTotalMs": 0,
+        "maxLongTaskSingleMs": 0,
+        "mainPeakHeapBytesMax": 205792192
+      },
+      "maxAbsErrorVsSync": 0,
+      "syncBaseline": {
+        "wallMs": 678.1,
+        "longTaskCount": 1,
+        "longTaskTotalMs": 691,
+        "longTaskMaxMs": 691
+      },
+      "nodeWorkerThreads": {
+        "requestedAtoms": 100000,
+        "workerMaxRssBytes": 154451968,
+        "workerComputeMs": 536.4741670000003,
+        "wallMs": 580.6040410000005,
+        "dimensions": [
+          161,
+          161,
+          161
+        ]
+      }
+    }
+  ]
+}
