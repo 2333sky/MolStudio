@@ -80,14 +80,13 @@ describe('command catalogue', () => {
 });
 
 describe('command bar help', () => {
-  it('shows format, description and example for the highlighted command', () => {
+  it('shows the example of the highlighted command, summary in the tooltip', () => {
     render(<CommandBar />);
     type('col');
 
     const hint = screen.getByTestId('command-hint');
-    expect(hint.textContent).toContain('color <color|theme>[, <selection>]');
-    expect(hint.textContent).toContain('Apply a color or theme to a selection');
     expect(hint.textContent).toContain('color yellow, resn MK1');
+    expect(hint.getAttribute('title')).toBe('Apply a color or theme to a selection');
   });
 
   it('carries the input format in the completion list', () => {
@@ -163,6 +162,31 @@ describe('command bar run affordance', () => {
     });
 
     expect(mocked.studioApi.executeCommand).toHaveBeenCalledWith('hide everything', 'cli');
+  });
+
+  it('runs the typed line on Enter while completions are open', () => {
+    render(<CommandBar />);
+    type('sho');
+    expect(screen.getByRole('listbox', { name: 'Command completions' })).toBeTruthy();
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'PyMOL command input' }), {
+      key: 'Enter',
+    });
+
+    expect(mocked.studioApi.executeCommand).toHaveBeenCalledWith('sho', 'cli');
+    expect(useUiStore.getState().commandDraft).toBe('sho');
+  });
+
+  it('accepts the highlighted completion on Tab instead of running', () => {
+    render(<CommandBar />);
+    type('sho');
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'PyMOL command input' }), {
+      key: 'Tab',
+    });
+
+    expect(useUiStore.getState().commandDraft).toBe('show ');
+    expect(mocked.studioApi.executeCommand).not.toHaveBeenCalled();
   });
 });
 

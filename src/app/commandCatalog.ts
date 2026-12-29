@@ -714,7 +714,7 @@ function themeItems(token: string): CompletionItem[] {
   return COLOR_THEMES.filter((theme) => theme.startsWith(query)).map((theme) => ({
     value: theme,
     label: theme,
-    detail: 'Theme · colors the selection by this property',
+    detail: 'Theme',
     kind: 'keyword' as const,
   }));
 }
@@ -724,14 +724,14 @@ function propertyItems(token: string): CompletionItem[] {
   const global = P1_PROPERTIES.filter((name) => name.startsWith(query)).map((name) => ({
     value: name,
     label: name,
-    detail: 'Global setting',
+    detail: 'Global',
     tag: 'P1',
     kind: 'property' as const,
   }));
   const repColor = REP_COLOR_PROPERTIES.filter((name) => name.startsWith(query)).map((name) => ({
     value: name,
     label: name,
-    detail: 'Per-representation color override',
+    detail: 'Rep color',
     tag: 'P1',
     kind: 'property' as const,
   }));

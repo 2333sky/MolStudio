@@ -5,9 +5,10 @@ import type { AtomRecord } from '@/domain/atoms';
 import { addRecord, makeAdapterFixture } from './adapter-harness';
 
 // ---------------------------------------------------------------------------
-// PyMOL middle click: drive Mol*'s real InputObserver in the DOM, with
-// the GPU loci supplied by the fixture. No custom drag classifier or
-// synthetic click fallback. The browser E2E covers actual trackball pans.
+// Wheel click: drive Mol*'s real InputObserver in the DOM, with the GPU loci
+// supplied by the fixture. Only a click (not a trackball pan) centres the view
+// on the point under the cursor, in both presets. The browser E2E covers actual
+// trackball pans.
 // ---------------------------------------------------------------------------
 
 function atom(key: string, residueKey: string | undefined, x: number, y: number, z: number): AtomRecord {
@@ -59,7 +60,8 @@ function makeFixture(options: { preset?: 'modern' | 'pymol'; hit?: any } = {}): 
   document.body.appendChild(container);
   Object.defineProperty(canvas, 'clientWidth', { value: 800 });
   Object.defineProperty(canvas, 'clientHeight', { value: 600 });
-  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+  // The camera maths reads the canvas box: 800x600 CSS px at (100, 50).
+  canvas.getBoundingClientRect = () => new DOMRect(100, 50, 800, 600);
   container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
   plugin.canvas3dContext = { canvas };
   (adapter as any).container = container;
@@ -109,10 +111,10 @@ function fire(canvas: HTMLCanvasElement, type: string, x: number, y: number, but
   if (type.startsWith('pointer')) canvas.dispatchEvent(new MouseEvent(type.replace('pointer', 'mouse'), init));
 }
 
-const HIT = { objectId: 'obj', key: 'A:1:GLY:CA', cssX: 0, cssY: 0, atomX: 0, atomY: 0, depth: 0 };
+const HIT = { objectId: 'obj', key: 'A:2:GLY:CA', cssX: 0, cssY: 0, atomX: 0, atomY: 0, depth: 0 };
 
-describe('PyMOL middle-click centring', () => {
-  it('centres the camera on the residue centroid of the picked atom', () => {
+describe('wheel-click centring', () => {
+  it('centres the camera on the picked atom itself', () => {
     const { canvas, calls, clicks } = makeFixture({ hit: HIT });
 
     fire(canvas, 'pointerdown', 200, 100, 1);
@@ -120,10 +122,10 @@ describe('PyMOL middle-click centring', () => {
 
     expect(calls.setSnapshot).toHaveLength(1);
     const snap = calls.setSnapshot[0].snapshot;
-    // Residue A|1 spans x = 0 and x = 2: the centroid, not the picked atom.
-    expect(snap.target).toEqual([1, 0, 0]);
+    // The atom the user clicked, not the centroid of its residue.
+    expect(snap.target).toEqual([10, 0, 0]);
     // Centring keeps the camera distance: the eye moved by the same delta.
-    expect(snap.position).toEqual([1, 0, 10]);
+    expect(snap.position).toEqual([10, 0, 10]);
     expect(calls.setSnapshot[0].durationMs).toBe(0);
     // The session still owns click semantics (it ignores button 1 today).
     expect(clicks).toHaveLength(1);
@@ -131,16 +133,30 @@ describe('PyMOL middle-click centring', () => {
     expect(clicks[0].hit).toEqual(HIT);
   });
 
-  it('falls back to the atom position when the picked atom has no residue', () => {
-    const { canvas, calls } = makeFixture({
-      hit: { ...HIT, key: 'B:1:LIG:C1' },
-    });
+  it('resolves a picked key that carries a duplicate suffix', () => {
+    const { canvas, calls } = makeFixture({ hit: { ...HIT, key: 'A:2:GLY:CA#2' } });
 
     fire(canvas, 'pointerdown', 200, 100, 1);
     fire(canvas, 'pointerup', 200, 100, 1);
 
     expect(calls.setSnapshot).toHaveLength(1);
-    expect(calls.setSnapshot[0].snapshot.target).toEqual([0, 5, 0]);
+    expect(calls.setSnapshot[0].snapshot.target).toEqual([10, 0, 0]);
+  });
+
+  it('centres on the clicked screen point when no atom is under the cursor', () => {
+    const { canvas, calls, clicks } = makeFixture({ hit: undefined });
+
+    fire(canvas, 'pointerdown', 200, 100, 1);
+    fire(canvas, 'pointerup', 200, 100, 1);
+
+    expect(calls.setSnapshot).toHaveLength(1);
+    // The click sits 300 px left of and 250 px above the canvas centre. The fake
+    // camera projects one world unit to 0.1 viewport pixels, so the point on the
+    // plane through the target is 3000 units left and 2500 units up.
+    expect(calls.setSnapshot[0].snapshot.target).toEqual([-3000, 2500, 0]);
+    expect(calls.setSnapshot[0].snapshot.position).toEqual([-3000, 2500, 10]);
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0].hit).toBeUndefined();
   });
 
   it('keeps the middle-drag pan and never centres for it', () => {
@@ -166,24 +182,15 @@ describe('PyMOL middle-click centring', () => {
     expect(calls.setSnapshot).toHaveLength(1);
   });
 
-  it('does nothing in the Modern preset', () => {
+  it('centres in the Modern preset as well', () => {
     const { canvas, calls, clicks } = makeFixture({ preset: 'modern', hit: HIT });
 
     fire(canvas, 'pointerdown', 200, 100, 1);
     fire(canvas, 'pointerup', 200, 100, 1);
 
-    expect(calls.setSnapshot).toHaveLength(0);
-    expect(clicks).toHaveLength(0);
-  });
-
-  it('does nothing when no atom is under the cursor', () => {
-    const { canvas, calls, clicks } = makeFixture({ hit: undefined });
-
-    fire(canvas, 'pointerdown', 200, 100, 1);
-    fire(canvas, 'pointerup', 200, 100, 1);
-
-    expect(calls.setSnapshot).toHaveLength(0);
-    expect(clicks).toHaveLength(0);
+    expect(calls.setSnapshot).toHaveLength(1);
+    expect(calls.setSnapshot[0].snapshot.target).toEqual([10, 0, 0]);
+    expect(clicks).toHaveLength(1);
   });
 
   it('does not emit a Shift click for a drag out and back, and delivers the next ordinary click', () => {
