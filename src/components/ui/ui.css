@@ -72,6 +72,155 @@
   min-height: 40px;
   display: flex;
   align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+
+/* Unified native number / slider / field chrome and a11y states. */
+.ms-ui-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.ms-ui-number-field,
+.ms-ui-slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+.ms-ui-number-label,
+.ms-ui-slider-label {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ms-text-secondary, #334155);
+  overflow-wrap: anywhere;
+}
+.ms-ui-number-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--ms-border-2, rgba(15, 23, 42, 0.18));
+  border-radius: 6px;
+  background: var(--ms-bg-1, #ffffff);
+}
+.ms-ui-number-wrap:focus-within {
+  border-color: var(--ms-accent, #2563eb);
+}
+.ms-ui-number-field.is-disabled .ms-ui-number-wrap {
+  opacity: 0.6;
+  background: var(--ms-bg-2, #f1f5f9);
+}
+.ms-ui-number-wrap input.ms-ui-number-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ms-text-1, #0f172a);
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  border-radius: 6px;
+}
+.ms-ui-number-wrap input.ms-ui-number-input:disabled {
+  cursor: not-allowed;
+}
+.ms-ui-number-units {
+  flex: none;
+  padding: 0 8px 0 0;
+  font-size: 12px;
+  color: var(--ms-text-3, #64748b);
+  white-space: nowrap;
+}
+.ms-ui-number-clear {
+  flex: none;
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--ms-text-3, #64748b);
+  cursor: pointer;
+}
+.ms-ui-field-error {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #b91c1c;
+  overflow-wrap: anywhere;
+}
+.ms-ui-field-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ms-text-3, #64748b);
+  overflow-wrap: anywhere;
+}
+
+.ms-ui-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.ms-ui-slider-value {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ms-text-2, #475569);
+  overflow-wrap: anywhere;
+}
+input.ms-ui-slider-input {
+  width: 100%;
+  min-width: 40px !important;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  accent-color: var(--ms-accent, #2563eb);
+  cursor: pointer;
+}
+input.ms-ui-slider-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Unified keyboard focus-visible ring (unlayered so it wins over component layers). */
+.ms-ui-number-wrap input.ms-ui-number-input:focus-visible,
+.ms-ui-slider-wrap input.ms-ui-slider-input:focus-visible,
+.ms-ui-number-clear:focus-visible,
+.ms-ui-segmented-wrap button:focus-visible,
+.ms-ui-segmented-wrap [role='radio']:focus-visible,
+.ms-ui-color-swatch input[type='color']:focus-visible,
+.ms-tool-panel .ms-ui-btn:focus-visible,
+.ms-tool-panel button:focus-visible,
+.ms-tool-panel [role='combobox']:focus-visible {
+  outline: 2px solid var(--ms-accent, #2563eb) !important;
+  outline-offset: 2px !important;
+}
+.ms-ui-switch-wrap:has(input[role='switch']:focus-visible),
+.ms-ui-check-wrap:has(input[type='checkbox']:focus-visible) {
+  outline: 2px solid var(--ms-accent, #2563eb) !important;
+  outline-offset: 2px !important;
+  border-radius: 6px;
+}
+.ms-ui-switch-wrap input[role='switch']:focus-visible,
+.ms-ui-check-wrap input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--ms-accent, #2563eb) !important;
+  outline-offset: 2px !important;
+}
+.ms-ui-switch-wrap:has(input[role='switch']:disabled),
+.ms-ui-check-wrap:has(input[type='checkbox']:disabled) {
+  opacity: 0.65;
 }
 
 .ms-ui-collapsible button[aria-expanded] {
@@ -87,13 +236,36 @@
   min-height: 40px !important;
 }
 
+.ms-ui-segmented-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
 .ms-ui-segmented-wrap [role='radiogroup'] {
   min-height: 40px;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 .ms-ui-segmented-wrap button,
 .ms-ui-segmented-wrap [role='radio'] {
   min-height: 40px !important;
   min-width: 40px !important;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Narrow panel safeguards: grids and labels wrap instead of overflowing. */
+.ms-tool-panel .ms-gfx-section,
+.ms-tool-panel .ms-side-view,
+.ms-tool-panel .es-section,
+.ms-tool-panel .ms-hydrophob {
+  min-width: 0;
+  max-width: 100%;
+}
+.ms-tool-panel .ms-gfx-preset-btn,
+.ms-tool-panel .ms-lighting-list {
+  max-width: 100%;
+  min-width: 0;
 }
 
 .ms-ui-color-swatch {
@@ -114,4 +286,20 @@
   border-radius: 6px;
   background: transparent;
   cursor: pointer;
+}
+
+/* Narrow-viewport and zoom safety: keep flyout panels beside the left rail
+ * (never underneath it) and fully inside the containing stage horizontally. */
+body .ms-app .ms-tool-panel-host {
+  left: calc(var(--ms-rail-w) + var(--ms-space-2));
+  right: var(--ms-space-2);
+  max-width: none;
+}
+body .ms-tool-panel-host .ms-tool-panel-host__ext {
+  min-width: 0;
+  max-width: 100%;
+}
+body .ms-tool-panel-host .ms-tool-panel {
+  width: min(var(--ms-panel-w), 100%);
+  max-width: 100%;
 }

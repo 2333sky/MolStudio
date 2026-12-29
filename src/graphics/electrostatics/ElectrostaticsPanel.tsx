@@ -584,11 +584,12 @@ export function ElectrostaticsPanel({
             data-testid="es-calculate"
             label={s.applied ? 'Recalculate' : 'Calculate'}
             isDisabled={!solverAvailable || running || !targetObjectId}
-            onClick={() =>
+            onClick={() => {
+              if (!solverAvailable || running || !targetObjectId) return;
               void (computeMode === 'combined'
                 ? runElectrostaticsCalculation({ runtime, mode: 'combined' })
-                : runElectrostaticsCalculation({ runtime }))
-            }
+                : runElectrostaticsCalculation({ runtime }));
+            }}
           />
           <Button
             data-testid="es-cancel"

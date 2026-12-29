@@ -18,7 +18,7 @@
 
 .ms-sv-grid2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -91,6 +91,24 @@
 .ms-sv-eye-handle {
   cursor: ew-resize;
   outline: none;
+}
+
+.ms-sv-handle:focus-visible,
+.ms-sv-eye-handle:focus-visible {
+  outline: 2px solid var(--ms-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.ms-sv-intro,
+.ms-sv-readout__value {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .ms-sv-readouts,
+  .ms-sv-grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .ms-sv-eye-handle {

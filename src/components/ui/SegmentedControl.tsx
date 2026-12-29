@@ -9,19 +9,31 @@ export interface SegmentedControlProps {
   value: string;
   onChange: (value: string) => void;
   isDisabled?: boolean;
+  disabled?: boolean;
   children: ReactNode;
   'data-testid'?: string;
 }
 
-export function SegmentedControl({ label, value, onChange, isDisabled, children, 'data-testid': testId }: SegmentedControlProps) {
+export function SegmentedControl({
+  label,
+  value,
+  onChange,
+  isDisabled,
+  disabled,
+  children,
+  'data-testid': testId,
+}: SegmentedControlProps) {
+  const off = Boolean(isDisabled || disabled);
   return (
     <div className="ms-ui-segmented-wrap">
       <AstryxSegmentedControl
         data-testid={testId}
         label={label}
         value={value}
-        onChange={(next) => onChange(next)}
-        isDisabled={isDisabled}
+        onChange={(next) => {
+          if (!off) onChange(next);
+        }}
+        isDisabled={off}
       >
         {children}
       </AstryxSegmentedControl>

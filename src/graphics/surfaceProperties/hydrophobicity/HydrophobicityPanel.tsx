@@ -228,6 +228,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
             data-testid="hydrophob-min"
             value={range[0]}
             step={0.1}
+                        aria-describedby="hydrophob-range-hint"
             isDisabled={busy}
             onChange={(nextMin) => {
               const next: [number, number] = [nextMin, range[1]];
@@ -249,6 +250,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
             data-testid="hydrophob-max"
             value={range[1]}
             step={0.1}
+                        aria-describedby="hydrophob-range-hint"
             isDisabled={busy}
             onChange={(nextMax) => {
               const next: [number, number] = [range[0], nextMax];
@@ -266,7 +268,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
             }}
           />
         </div>
-        <div className="ms-hydrophob-range-hint">
+        <div id="hydrophob-range-hint" className="ms-hydrophob-range-hint">
           Scale domain {formatTick(scale.domain[0])} … {formatTick(scale.domain[1])}. Press Enter or
           blur to apply a range.
         </div>
@@ -410,7 +412,8 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
                   label="Recalculate MLP"
                   data-testid="hydrophob-recalculate"
                   isDisabled={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    if (busy) return;
                     void run(async () => {
                       if (!studioApi.setHydrophobicitySurface) {
                         throw new Error('Hydrophobicity surface is unavailable in this viewer.');
@@ -423,8 +426,8 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
                         mode: computeMode,
                         showLegend: activeColoring.showLegend,
                       });
-                    })
-                  }
+                    });
+                  }}
                 />
               </div>
             ) : null}
