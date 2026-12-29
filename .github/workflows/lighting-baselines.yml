@@ -1,0 +1,149 @@
+name: Lighting Visual Baselines
+
+# Manual-only by default: updating or verifying baselines requires an explicit
+# human dispatch so baseline refreshes are always reviewed deliberately.
+on:
+  # TEMPORARY_BOOTSTRAP_TRIGGER (removed before opening PR)
+  push:
+    branches: [test/graphics-lighting-visual-baselines]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify: compare committed Linux baselines; update: regenerate and upload candidates for manual review'
+        required: true
+        type: choice
+        options:
+          - verify
+          - update
+        default: verify
+      perturb:
+        description: 'Also run the intentional LIGHTING_BASELINE_PERTURB=1 self-test (expected to be caught)'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lighting-baselines-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lighting-baselines:
+    name: Chromium SwiftShader lighting baselines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      E2E_TMOL: '0'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+
+      - name: Record Chromium and GL environment
+        run: |
+          mkdir -p lighting-evidence
+          node -e "const { chromium } = require('@playwright/test'); console.log('playwright chromium revision path:', chromium.executablePath());" | tee lighting-evidence/browser-info.txt
+          git rev-parse HEAD >> lighting-evidence/browser-info.txt
+
+      - name: Verify committed Linux baselines and functional regressions
+        id: verify
+        if: ${{ github.event_name != 'push' && inputs.mode != 'update' }}
+        continue-on-error: true
+        env:
+          LIGHTING_NOISE_REPORT: '1'
+          LIGHTING_NOISE_REPORT_PATH: lighting-evidence/verify-noise.jsonl
+        run: |
+          npx playwright test \
+            tests/e2e/graphics-lighting-visual.spec.ts \
+            tests/e2e/graphics-lighting-regression.spec.ts \
+            --retries=0 --reporter=list 2>&1 | tee lighting-evidence/verify.log
+
+      - name: Generate baseline candidates for manual review (never auto-committed)
+        id: update
+        if: ${{ github.event_name == 'push' || inputs.mode == 'update' }}
+        run: |
+          npx playwright test tests/e2e/graphics-lighting-visual.spec.ts -g "baselines" \
+            --update-snapshots --retries=0 --reporter=list 2>&1 | tee lighting-evidence/update.log
+          mkdir -p lighting-evidence/snapshots
+          cp tests/e2e/graphics-lighting-visual.spec.ts-snapshots/*-linux.png lighting-evidence/snapshots/
+
+      - name: Re-verify freshly generated candidates and measure repeat noise
+        id: reverify
+        if: ${{ github.event_name == 'push' || inputs.mode == 'update' }}
+        continue-on-error: true
+        env:
+          LIGHTING_NOISE_REPORT: '1'
+          LIGHTING_NOISE_REPORT_PATH: lighting-evidence/verify-noise.jsonl
+        run: |
+          npx playwright test tests/e2e/graphics-lighting-visual.spec.ts -g "baselines" \
+            --retries=0 --reporter=list 2>&1 | tee lighting-evidence/reverify.log
+
+      - name: Functional regression suite and automated perturbation proof
+        id: regression
+        continue-on-error: true
+        run: |
+          npx playwright test tests/e2e/graphics-lighting-regression.spec.ts \
+            --retries=0 --reporter=list 2>&1 | tee lighting-evidence/regression.log
+
+      - name: Intentional preset perturbation must fail toHaveScreenshot (LIGHTING_BASELINE_PERTURB=1)
+        id: perturb
+        if: ${{ github.event_name == 'push' || inputs.perturb != false }}
+        continue-on-error: true
+        env:
+          LIGHTING_BASELINE_PERTURB: '1'
+        run: |
+          npx playwright test tests/e2e/graphics-lighting-visual.spec.ts -g "pocket scene baselines" \
+            --retries=0 --reporter=list --output=test-results-perturb 2>&1 | tee lighting-evidence/perturb.log
+          exit ${PIPESTATUS[0]}
+
+      - name: Validate perturbation failure evidence
+        if: ${{ github.event_name == 'push' || inputs.perturb != false }}
+        run: |
+          if [ "${{ steps.perturb.outcome }}" != "failure" ]; then
+            echo "Expected LIGHTING_BASELINE_PERTURB=1 to fail toHaveScreenshot, got '${{ steps.perturb.outcome }}'"
+            exit 1
+          fi
+          mkdir -p lighting-evidence/perturb-native
+          for kind in expected actual diff; do
+            f=$(find test-results-perturb -name "lighting-pocket-simple-${kind}.png" | head -1)
+            test -n "$f" && test -s "$f"
+            cp "$f" "lighting-evidence/perturb-native/"
+          done
+          ctx=$(find test-results-perturb -name "error-context.md" | head -1)
+          if [ -n "$ctx" ]; then cp "$ctx" lighting-evidence/perturb-native/error-context.md; fi
+          cp lighting-evidence/perturb.log lighting-evidence/perturb-native/perturb.log
+
+      - name: Gate on baseline verification results
+        run: |
+          if [ "${{ github.event_name != 'push' && inputs.mode != 'update' }}" = "true" ] && [ "${{ steps.verify.outcome }}" != "success" ]; then
+            echo "Baseline verification failed; inspect uploaded artifacts."
+            exit 1
+          fi
+          if [ "${{ github.event_name == 'push' || inputs.mode == 'update' }}" = "true" ] && [ "${{ steps.reverify.outcome }}" != "success" ]; then
+            echo "Re-verification of generated Linux baselines failed."
+            exit 1
+          fi
+          if [ "${{ steps.regression.outcome }}" != "success" ]; then
+            echo "Functional graphics regression tests failed."
+            exit 1
+          fi
+
+      - name: Upload baselines, noise metrics, perturbation diffs, and Playwright results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighting-baselines-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            lighting-evidence/
+            test-results/
+          if-no-files-found: error
+          retention-days: 30
