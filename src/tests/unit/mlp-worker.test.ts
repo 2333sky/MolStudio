@@ -197,7 +197,14 @@ function makeFakeRunner(rejectOnCancel = false) {
 }
 
 function domainColoring(s: StudioSession): unknown {
-  return (s as unknown as { domain: { surfaceColoring: unknown } }).domain.surfaceColoring;
+  const sc = (
+    s as unknown as {
+      domain: { surfaceColoring: { layers: Record<string, { kind: string }>; activeLayerId?: string | null } };
+    }
+  ).domain.surfaceColoring;
+  const layers = Object.values(sc.layers).filter((l) => l.kind === 'hydrophobicity');
+  const active = layers.find((l) => (l as { layerId?: string }).layerId === sc.activeLayerId) ?? layers[0];
+  return active ?? { kind: 'none' };
 }
 
 beforeEach(() => {

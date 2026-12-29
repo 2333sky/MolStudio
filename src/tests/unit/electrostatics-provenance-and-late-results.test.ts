@@ -1,3 +1,4 @@
+import { electrostaticsSurfaceLayers } from '@/domain/surfaceColoring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const idb = vi.hoisted(() => ({
@@ -185,9 +186,9 @@ function binRes(buf: ArrayBuffer): Response {
 }
 
 function domainEsColoring() {
-  const sc = useStudio.getState().surfaceColoring;
-  if (sc.kind !== 'electrostatics') throw new Error(`Expected electrostatics surfaceColoring, got ${sc.kind}`);
-  return sc;
+  const layer = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)[0];
+  if (!layer) throw new Error(`Expected electrostatics surfaceColoring layer`);
+  return layer;
 }
 
 function setupAdapterForObject(objectId: string, atoms: Array<{ key: string; resi: string; x: number; y: number; z: number; resn: string }>) {
@@ -213,7 +214,7 @@ function setupAdapterForObject(objectId: string, atoms: Array<{ key: string; res
       surface: { refs: [domainRepRef], signature: 'sig', colorSignature: 'csig' },
     },
   });
-  return { f, domainRepRef, coloringRepRef: `ms/proj/${objectId}/surface-coloring/rep` };
+  return { f, domainRepRef, coloringRepRef: `ms/proj/${objectId}/surface-coloring/${encodeURIComponent('es:' + objectId)}/rep` };
 }
 
 async function syncAdapterColoring(f: ReturnType<typeof makeAdapterFixture>, objectId: string) {
@@ -411,7 +412,7 @@ describe('P0-3 ES provenance: source vs target fingerprint, grid content and coo
       // Trigger useStudio publication -> watcher signature (now including fingerprint) detects edit.
       session.setElectrostaticsSurfaceLegendVisible(false);
       await vi.waitFor(() => {
-        expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+        expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
         expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
         expect(useElectrostaticsStore.getState().staleInfo).toBe(STALE_PARAMS_MESSAGE);
       });
@@ -459,7 +460,7 @@ describe('P0-3 ES provenance: source vs target fingerprint, grid content and coo
 
     await syncAdapterColoring(f, objA);
     expect(f.plugin.state.data.cells.get(coloringRepRef)).toBeUndefined();
-    expect((f.adapter as any).coloringNodes.has(objA)).toBe(false);
+    expect([...(f.adapter as any).coloringNodes.values()].some((n: any) => n.objectId === objA)).toBe(false);
     expect(isEsGridValidForSurfaceColoring(electrostaticGridStore.peek(keyA)!.grid, sc, fpA)).toBe(false);
 
     // Recall does not trust tampered memory; with IndexedDB also empty, recall marks missing.
@@ -585,7 +586,7 @@ describe('P0-3 late results after object deletion or Clear never recreate surfac
   }
 
   async function expectNoEsSurface(objectId: string, bannedFieldKey?: string) {
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
     expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
     if (bannedFieldKey) {
       expect(electrostaticGridStore.pinned.has(bannedFieldKey)).toBe(false);
@@ -616,7 +617,7 @@ describe('P0-3 late results after object deletion or Clear never recreate surfac
 
     // Delete target object while solver job is running.
     await session.deleteTarget({ kind: 'object', objectId: objA });
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
     expect(session.getElectrostaticsFingerprintForObject(objA)).toBeNull();
 
     release();
@@ -643,7 +644,7 @@ describe('P0-3 late results after object deletion or Clear never recreate surfac
 
       const runP = runElectrostaticsCalculation({ runtime: defaultElectrostaticsRuntime, forceSolver: true });
       await startedP;
-      expect(useStudio.getState().surfaceColoring.kind).toBe('none'); // first run not applied yet
+      expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0); // first run not applied yet
 
       if (mode === 'controller-clear') await clearElectrostaticsSurface(defaultElectrostaticsRuntime);
       else await session.clearElectrostaticsSurfaceTheme();
@@ -692,7 +693,7 @@ describe('P0-3 late results after object deletion or Clear never recreate surfac
       } else {
         await session.clearElectrostaticsSurfaceTheme();
       }
-      expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+      expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
 
       release();
       await recallP;
@@ -734,13 +735,13 @@ describe('P0-3 late results after object deletion or Clear never recreate surfac
     await startedP;
 
     await session.executeCommand('delete all');
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
     expect(session.listElectrostaticsObjects()).toHaveLength(0);
 
     release();
     const res = await runP;
     expect(res.ok).toBe(false);
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
     expect(electrostaticGridStore.pinned.has(gridStorageKey(lateGrid))).toBe(false);
   });
 });

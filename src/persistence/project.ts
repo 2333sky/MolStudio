@@ -12,7 +12,7 @@ import {
   type GraphicsSettingsV1,
 } from '../domain/graphicsSettings';
 import { DEFAULT_CLIPPING, normalizeClipping } from '../domain/clipping';
-import { cloneSurfaceColoring, normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
+import { cloneSurfaceColoring, hasSurfaceLayers, normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
 import { cloneFieldReports, normalizeFieldReports } from '../domain/electrostatics/report';
 import {
   normalizeStoredSuperpose,
@@ -229,7 +229,7 @@ export function serializeProject(
     },
     graphics: syncGraphicsWithViewSettings(state.graphics, state.lighting.background, state.cameraMode),
     clipping: { ...state.clipping },
-    ...(state.surfaceColoring && state.surfaceColoring.kind !== 'none'
+    ...(state.surfaceColoring && hasSurfaceLayers(state.surfaceColoring)
       ? { surfaceColoring: cloneSurfaceColoring(state.surfaceColoring) }
       : {}),
     ...(state.fieldReports && Object.keys(state.fieldReports).length > 0

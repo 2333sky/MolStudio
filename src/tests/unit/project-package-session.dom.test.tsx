@@ -136,9 +136,9 @@ async function buildPopulatedSession(): Promise<PopulatedProject> {
     rangeR: 6.25,
     sourceKind: 'external-dx',
   });
-  const esSc = s.getView().surfaceColoring;
-  if (esSc.kind !== 'electrostatics') throw new Error('expected electrostatics coloring');
-  const esKey = esSc.fieldKey;
+  const esLayer = Object.values(s.getView().surfaceColoring.layers).find((l) => l.kind === 'electrostatics');
+  if (!esLayer || esLayer.kind !== 'electrostatics') throw new Error('expected electrostatics layer');
+  const esKey = esLayer.fieldKey;
   expect(esKey).toBe(gridStorageKey(esGrid));
   await s.captureScene('ES view');
 
@@ -162,9 +162,11 @@ async function buildPopulatedSession(): Promise<PopulatedProject> {
     opacity: 0.85,
     showLegend: true,
   });
-  const mlpSc = s.getView().surfaceColoring;
-  if (mlpSc.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity coloring');
-  const mlpKey = mlpSc.fieldKey!;
+  const mlpLayer = Object.values(s.getView().surfaceColoring.layers).find((l) => l.kind === 'hydrophobicity');
+  if (!mlpLayer || mlpLayer.kind !== 'hydrophobicity' || !mlpLayer.fieldKey) {
+    throw new Error('expected hydrophobicity MLP layer with fieldKey');
+  }
+  const mlpKey = mlpLayer.fieldKey;
   await s.captureScene('MLP view');
 
   return { session: s, objectId, esGrid, esKey, mlpField, mlpKey };
@@ -225,22 +227,24 @@ describe('session project package integration', () => {
     await dst.openProjectPackageBytes(exported.bytes);
 
     const dstView = dst.getView();
-    expect(dstView.surfaceColoring.kind).toBe('hydrophobicity');
-    if (dstView.surfaceColoring.kind === 'hydrophobicity') {
-      expect(dstView.surfaceColoring.fieldKey).toBe(src.mlpKey);
-      expect(dstView.surfaceColoring.paletteId).toBe('blue-red');
-      expect(dstView.surfaceColoring.domain).toEqual([-2.5, 2.5]);
-      expect(dstView.surfaceColoring.showLegend).toBe(true);
+    const dstMlpLayer = Object.values(dstView.surfaceColoring.layers).find((l) => l.kind === 'hydrophobicity');
+    expect(dstMlpLayer).toBeDefined();
+    if (dstMlpLayer && dstMlpLayer.kind === 'hydrophobicity') {
+      expect(dstMlpLayer.fieldKey).toBe(src.mlpKey);
+      expect(dstMlpLayer.paletteId).toBe('blue-red');
+      expect(dstMlpLayer.domain).toEqual([-2.5, 2.5]);
+      expect(dstMlpLayer.showLegend).toBe(true);
     }
     expect(dstView.scenes.map((sc) => sc.name)).toEqual(['ES view', 'MLP view']);
     const domainScenes = (domainOf(dst) as { scenes: Array<{ name: string; surfaceColoring: SurfaceColoringState }> })
       .scenes;
     const esScene = domainScenes.find((sc) => sc.name === 'ES view')!;
-    expect(esScene.surfaceColoring.kind).toBe('electrostatics');
-    if (esScene.surfaceColoring.kind === 'electrostatics') {
-      expect(esScene.surfaceColoring.fieldKey).toBe(src.esKey);
-      expect(esScene.surfaceColoring.paletteId).toBe('red-white-blue');
-      expect(esScene.surfaceColoring.domain).toEqual([-6.25, 6.25]);
+    const esSceneLayer = Object.values(esScene.surfaceColoring.layers).find((l) => l.kind === 'electrostatics');
+    expect(esSceneLayer).toBeDefined();
+    if (esSceneLayer && esSceneLayer.kind === 'electrostatics') {
+      expect(esSceneLayer.fieldKey).toBe(src.esKey);
+      expect(esSceneLayer.paletteId).toBe('red-white-blue');
+      expect(esSceneLayer.domain).toEqual([-6.25, 6.25]);
     }
 
     // Bit-identical ES values + identical sampled values.
@@ -343,7 +347,7 @@ describe('session project package integration', () => {
       expect(getSurfaceGridCacheStatus(src.esKey)?.state).toBe('missing');
       expect(getSurfaceGridCacheStatus(src.mlpKey)?.state).toBe('missing');
     });
-    expect(dst.getView().surfaceColoring.kind).toBe('hydrophobicity');
+    expect(Object.values(dst.getView().surfaceColoring.layers).some((l) => l.kind === 'hydrophobicity' && l.fieldKey === src.mlpKey)).toBe(true);
     expect(dst.getView().scenes).toHaveLength(2);
   });
 

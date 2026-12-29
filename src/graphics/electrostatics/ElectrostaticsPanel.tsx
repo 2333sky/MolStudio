@@ -101,10 +101,12 @@ export function ElectrostaticsPanel({
   runtime = defaultElectrostaticsRuntime,
 }: ElectrostaticsPanelProps) {
   const s = useElectrostaticsStore();
-  const domainSurface = useDomainSurfaceKind();
-  const domainEsFieldKey = useStudio((st) =>
-    st.surfaceColoring.kind === 'electrostatics' ? st.surfaceColoring.fieldKey : null,
-  );
+  const domainSurfaceRaw = useStudio((st) => st.surfaceColoring);
+  const domainObjects = useStudio((st) => st.objects);
+  const esLayers = useMemo(() => electrostaticsSurfaceLayers(domainSurfaceRaw), [domainSurfaceRaw]);
+  const activeEsLayer = esLayers[0] ?? null;
+  const domainEsFieldKey = activeEsLayer?.fieldKey ?? null;
+  const [computeMode, setComputeMode] = useState<'independent' | 'combined'>('independent');
   const gridCacheState = useSurfaceGridStatusStore((st) =>
     domainEsFieldKey ? st.byKey[domainEsFieldKey]?.state : undefined,
   );
@@ -299,6 +301,16 @@ export function ElectrostaticsPanel({
                   {targetFingerprint.slice(0, 24)}…
                 </div>
               )}
+              <Selector
+                label="Compute scope"
+                data-testid="es-compute-mode"
+                value={computeMode}
+                options={[
+                  { value: 'independent', label: 'Independent (per object)' },
+                  { value: 'combined', label: 'Combined (shared frame, all objects)' },
+                ]}
+                onChange={(v) => setComputeMode(v === 'combined' ? 'combined' : 'independent')}
+              />
             </>
           )}
         </section>
@@ -475,10 +487,95 @@ export function ElectrostaticsPanel({
             onChange={(v) => s.setShowLegend(v)}
           />
           <p className="es-muted">{palettePolarityText(s.paletteId)}</p>
-          {domainSurface !== 'electrostatics' && s.applied && (
-            <p className="es-muted">An active hydrophobicity coloring is shown instead (surface coloring is mutually exclusive).</p>
+          {esLayers.length === 0 && (
+            <p className="es-muted" data-testid="es-layer-list-empty">No electrostatics surface layers applied.</p>
           )}
         </section>
+
+        {esLayers.length > 0 && (
+          <section className="es-section" aria-label="Electrostatic surface layers" data-testid="es-layer-list">
+            <h3 className="es-heading">Electrostatic layers ({esLayers.length})</h3>
+            {esLayers.map((layer) => {
+              const stale = !isSurfaceLayerRevisionCurrent(domainObjects, layer);
+              return (
+                <div
+                  key={layer.layerId}
+                  data-testid="surface-layer-row"
+                  data-layer-id={layer.layerId}
+                  data-kind="electrostatics"
+                  data-mode={layer.mode}
+                  data-visible={layer.visible !== false ? 'true' : 'false'}
+                  data-active={activeEsLayer?.layerId === layer.layerId ? 'true' : 'false'}
+                  className="es-surface-layer-row"
+                  style={{ borderTop: '1px solid rgba(15,23,42,0.12)', paddingTop: 6, marginBottom: 6 }}
+                >
+                  <div className="es-btn-row" style={{ justifyContent: 'space-between' }}>
+                    <span className="es-muted" data-testid="surface-layer-label">
+                      {layer.objectIds.join(', ')}
+                    </span>
+                    {layer.mode === 'combined' ? (
+                      <span data-testid="surface-combined-badge">Combined</span>
+                    ) : null}
+                  </div>
+                  <Selector
+                    label={`Layer palette (${layer.objectIds.join(', ')})`}
+                    data-testid="es-layer-palette"
+                    value={layer.paletteId}
+                    options={[
+                      { value: 'red-white-blue', label: 'Red – White – Blue' },
+                      { value: 'blue-white-red', label: 'Blue – White – Red' },
+                    ]}
+                    onChange={(v) => {
+                      const paletteId = v === 'blue-white-red' ? 'blue-white-red' : 'red-white-blue';
+                      s.setPaletteId(paletteId);
+                      void session.recolorElectrostaticsSurfaceTheme({
+                        paletteId,
+                        rangeR: Math.max(1, -layer.domain[0], layer.domain[1]),
+                        layerId: layer.layerId,
+                      });
+                    }}
+                  />
+                  <div className="es-btn-row">
+                    <Button
+                      label={layer.visible === false ? 'Show' : 'Hide'}
+                      data-testid="surface-layer-toggle"
+                      onClick={() => {
+                        void session.setSurfaceLayerVisible(layer.layerId, layer.visible === false);
+                      }}
+                    />
+                    <Button
+                      label="Select"
+                      data-testid="surface-layer-activate"
+                      onClick={() => {
+                        void session.setSurfaceLayerActive(layer.layerId);
+                      }}
+                    />
+                    <Button
+                      label="Remove"
+                      data-testid="surface-layer-remove"
+                      onClick={() => {
+                        void (async () => {
+                          await session.removeSurfaceLayer(layer.layerId);
+                          const remaining = electrostaticsSurfaceLayers(
+                            useStudio.getState().surfaceColoring,
+                          );
+                          if (!remaining.length) {
+                            useElectrostaticsStore.setState({ applied: null, themeAttached: false });
+                          }
+                        })();
+                      }}
+                    />
+                  </div>
+                  {stale ? (
+                    <div className="es-muted" data-testid="surface-layer-stale">
+                      Structure changed since compute (layer is stale).
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </section>
+        )}
 
         {/* Actions */}
         <div className="es-btn-row">
@@ -487,7 +584,11 @@ export function ElectrostaticsPanel({
             data-testid="es-calculate"
             label={s.applied ? 'Recalculate' : 'Calculate'}
             isDisabled={!solverAvailable || running || !targetObjectId}
-            onClick={() => void runElectrostaticsCalculation({ runtime })}
+            onClick={() =>
+              void (computeMode === 'combined'
+                ? runElectrostaticsCalculation({ runtime, mode: 'combined' })
+                : runElectrostaticsCalculation({ runtime }))
+            }
           />
           <Button
             data-testid="es-cancel"
@@ -498,7 +599,7 @@ export function ElectrostaticsPanel({
           <Button
             data-testid="es-clear"
             label="Clear"
-            isDisabled={!s.applied && !s.themeAttached && domainSurface !== 'electrostatics'}
+            isDisabled={!s.applied && !s.themeAttached && esLayers.length === 0}
             onClick={() => void clearElectrostaticsSurface(runtime)}
           />
         </div>
@@ -630,11 +731,11 @@ export function ElectrostaticsPanel({
   );
 }
 
-import { useStudio } from '@/stores/studioStore';
-
-function useDomainSurfaceKind(): string {
-  return useStudio((s) => s.surfaceColoring.kind);
-}
+import { session, useStudio } from '@/stores/studioStore';
+import {
+  electrostaticsSurfaceLayers,
+  isSurfaceLayerRevisionCurrent,
+} from '@/domain/surfaceColoring';
 
 function gridCacheMessage(state: SurfaceGridCacheState): string {
   if (state === 'unpersisted') {

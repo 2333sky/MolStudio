@@ -228,9 +228,11 @@ function binRes(buf: ArrayBuffer): Response {
 }
 
 function activeFieldKey(): string {
-  const sc = useStudio.getState().surfaceColoring;
-  if (sc.kind !== 'electrostatics') throw new Error(`Expected electrostatics surfaceColoring, got ${sc.kind}`);
-  return sc.fieldKey;
+  const sc = useStudio.getState().surfaceColoring as { layers?: Record<string, { kind: string; layerId: string; fieldKey?: string }>; activeLayerId?: string | null };
+  const list = Object.values(sc?.layers ?? {}).filter((l) => l.kind === 'electrostatics');
+  const layer = list.find((l) => l.layerId === sc.activeLayerId) ?? list[0];
+  if (!layer?.fieldKey) throw new Error(`Expected electrostatics surface layer, got ${JSON.stringify(sc)}`);
+  return layer.fieldKey;
 }
 
 beforeEach(async () => {

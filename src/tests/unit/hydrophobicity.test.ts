@@ -1,3 +1,4 @@
+import { hydrophobicitySurfaceLayers } from '@/domain/surfaceColoring';
 import { describe, expect, it } from 'vitest';
 import {
   HYDROPHOBICITY_PALETTES,
@@ -302,7 +303,7 @@ describe('StudioSession hydrophobicity surface delegates (independent domain sur
     expect(defaultStatus.scaleId).toBe(MLP_SCALE_ID);
     expect(defaultStatus.range).toEqual([-20, 20]);
     expect(defaultStatus.paletteId).toBe('lipophilicity');
-    expect((session as any).domain.surfaceColoring.fieldKey).toBeTruthy();
+    expect(hydrophobicitySurfaceLayers((session as any).domain.surfaceColoring)[0]!.fieldKey).toBeTruthy();
 
     // Explicit Kyte–Doolittle scale uses [-4.5, 4.5] and blue-red without overpaint layers.
     const status = await session.setHydrophobicitySurface!({
@@ -320,9 +321,10 @@ describe('StudioSession hydrophobicity surface delegates (independent domain sur
     expect(status.objects[0]!.surfaceRepPresent).toBe(false);
 
     const domainDuring = (session as any).domain as any;
-    expect(domainDuring.surfaceColoring.kind).toBe('hydrophobicity');
-    expect(domainDuring.surfaceColoring.fieldKey).toBeUndefined();
-    const targetKeys: string[] = domainDuring.surfaceColoring.targetKeys[objBefore.id];
+    const activeHydro = hydrophobicitySurfaceLayers(domainDuring.surfaceColoring)[0]!;
+    expect(activeHydro).toBeTruthy();
+    expect(activeHydro.fieldKey).toBeUndefined();
+    const targetKeys: string[] = activeHydro.targetKeys[objBefore.id];
     // Only polymer non-solvent atoms are targeted (water HOH excluded).
     const expectedPolymerKeys = objBefore.atoms
       .filter((a: any) => a.isPolymer && !a.isSolvent)
@@ -342,7 +344,7 @@ describe('StudioSession hydrophobicity surface delegates (independent domain sur
     const after = await session.clearHydrophobicitySurface!();
     expect(after.active).toBe(false);
     const domainAfter = (session as any).domain as any;
-    expect(domainAfter.surfaceColoring.kind).toBe('none');
+    expect(hydrophobicitySurfaceLayers(domainAfter.surfaceColoring)).toHaveLength(0);
     const colorsAfter = JSON.stringify([...domainAfter.colors.entries()].map(([id, m]: [string, Map<string, string>]) => [id, [...m.entries()]]));
     expect(colorsAfter).toBe(colorsBefore);
   });
@@ -357,7 +359,7 @@ describe('StudioSession hydrophobicity surface delegates (independent domain sur
       session.setHydrophobicitySurface!({ target: 'selection' }),
     ).rejects.toThrow(/contains no polymer residues/i);
     expect(session.getHydrophobicitySurface!().active).toBe(false);
-    expect((session as any).domain.surfaceColoring.kind).toBe('none');
+    expect(hydrophobicitySurfaceLayers((session as any).domain.surfaceColoring)).toHaveLength(0);
 
     await session.executeCommand('select sele, resi 1');
     const status = await session.setHydrophobicitySurface!({

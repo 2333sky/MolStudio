@@ -118,12 +118,14 @@ function seedScene(f: AdapterFixture): void {
     },
   });
   (f.adapter as any).coloringNodes.set('o1', {
+    objectId: 'o1',
     compRef: 'ms/proj/o1/surface-coloring/comp',
     repRef: C_SURF,
     geometrySig: 'g1',
     colorSig: 'c1',
   });
   (f.adapter as any).coloringNodes.set('o2', {
+    objectId: 'o2',
     compRef: 'ms/proj/o2/surface-coloring/comp',
     repRef: HC_SURF,
     geometrySig: 'g2',

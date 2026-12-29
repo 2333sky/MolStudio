@@ -107,13 +107,13 @@ describe('HydrophobicityPanel MLP worker progress and cancellation UI', () => {
 
     // No grid committed yet.
     const coloringBefore = session.getView().surfaceColoring;
-    expect(coloringBefore.kind).toBe('none');
+    expect(Object.keys(coloringBefore.layers)).toHaveLength(0);
 
     fireEvent.click(screen.getByTestId('mlp-cancel'));
     await waitFor(() => expect(screen.queryByTestId('mlp-progress')).toBeNull());
     expect(pending[0]!.cancelled).toBe(true);
     expect(session.getMlpComputeStatus().phase).toBe('idle');
-    expect(session.getView().surfaceColoring.kind).toBe('none');
+    expect(Object.keys(session.getView().surfaceColoring.layers)).toHaveLength(0);
     expect(screen.queryByTestId('hydrophob-error')).toBeNull();
     expect(session.getMlpComputeDebugStats().committed).toBe(0);
   });

@@ -104,6 +104,10 @@ All lists are defined in `src/graphics/presets.ts` and locked by `src/tests/unit
 
 `SceneRecord.graphics?: GraphicsSettingsV1` is canonicalized with `lighting.background` and `cameraMode`. Legacy scenes/projects without `graphics` migrate via `legacyLightingToGraphicsSettings(lighting)`; legacy scene-file checksums are verified against the exact pre-migration scene shape before migrating so older exported `.molstudio-scene.json` files still load. `scenes.ts`, `project.ts`, and browser capture/recall round-trip full `GraphicsSettingsV1` (verified in E2E `Scene capture and recall round-trip GraphicsSettingsV1 in the browser`).
 
+## Automated visual regression baselines (current 6-preset catalog)
+
+For reproducible software-WebGL (SwiftShader) visual baselines covering all six current keywords (`default`, `simple`, `full`, `soft`, `gentle`, `flat`) across three scenes (pocket, transparent surface, electrostatics surface with legend), calibrated thresholds, perturbation self-test, manual baseline-update workflow and CI artifact locations, see [`lighting-visual-baselines.md`](./lighting-visual-baselines.md). Those baselines are MolStudio-vs-MolStudio regression checks on `ubuntu-24.04` Chromium, **not** ChimeraX reference images.
+
 ## Historical contact sheets (archived PR-E1 milestone — not current 6-preset renders)
 
 The five JPEGs below are the original PR-E1 hardware-Metal Mol\* 5.14.0 captures. Their layout is **top row = light background `#ffffff`, bottom row = dark custom hex background `#101418`**, with **five columns left→right: Simple · Single Shadow · Soft · Full · Flat**, and the historical ambient/key intensities of that milestone (ambient 0.36 / 0.65 / 1.15 / 0.95 / 1.1, Flat outline not enabled by preset).

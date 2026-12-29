@@ -46,7 +46,13 @@ vi.mock('@/persistence/surfaceGrids', () => ({
 
 import { computeElectrostaticCacheKey, type ElectrostaticGridV1 } from '@/domain/electrostatics';
 import { clearMlpGrids, getMlpGrid } from '@/domain/mlpField';
-import type { SurfaceColoringState } from '@/domain/surfaceColoring';
+import {
+  electrostaticsSurfaceLayers,
+  hydrophobicitySurfaceLayers,
+  normalizeSurfaceColoring,
+  surfaceLayerFieldOwner,
+  type SurfaceColoringState,
+} from '@/domain/surfaceColoring';
 import {
   ES_CONTROLLER_APPLIED_OWNER,
   VIEW_ADAPTER_SURFACE_OWNER,
@@ -153,16 +159,38 @@ function activeColoring(): SurfaceColoringState {
   return useStudio.getState().surfaceColoring;
 }
 
+function activeMlpLayer() {
+  const layer = hydrophobicitySurfaceLayers(activeColoring()).find((l) => l.scaleId === 'mlp' && l.fieldKey);
+  if (!layer || !layer.fieldKey) throw new Error(`Expected MLP coloring, got ${JSON.stringify(activeColoring())}`);
+  return layer;
+}
+
 function activeMlpKey(): string {
-  const sc = activeColoring();
-  if (sc.kind !== 'hydrophobicity' || !sc.fieldKey) throw new Error(`Expected MLP coloring, got ${JSON.stringify(sc)}`);
-  return sc.fieldKey;
+  return activeMlpLayer().fieldKey!;
 }
 
 function activeEsKey(): string {
-  const sc = activeColoring();
-  if (sc.kind !== 'electrostatics') throw new Error(`Expected ES coloring, got ${sc.kind}`);
-  return sc.fieldKey;
+  const layer = electrostaticsSurfaceLayers(activeColoring())[0];
+  if (!layer) throw new Error(`Expected ES coloring, got ${JSON.stringify(activeColoring())}`);
+  return layer.fieldKey;
+}
+
+function hydroOrAnyLayers(raw: unknown) {
+  return normalizeSurfaceColoring(raw).layers;
+}
+
+function activeLayerHolds(key: string): boolean {
+  const sc = normalizeSurfaceColoring(activeColoring());
+  return Object.values(sc.layers).some((l) =>
+    fieldRepository.isHeldBy(key, surfaceLayerFieldOwner(l.layerId)),
+  );
+}
+
+function activeLayerOwnerRefCount(): number {
+  const stats = fieldRepository.getDebugCounters();
+  return Object.entries(stats.refCountByOwner)
+    .filter(([owner]) => owner.startsWith('surface-layer:'))
+    .reduce((sum, [, n]) => sum + (n ?? 0), 0);
 }
 
 beforeEach(async () => {
@@ -201,7 +229,7 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
       rangeR: 10,
     });
     const keyA = activeEsKey();
-    expect(fieldRepository.isHeldBy(keyA, VIEW_SURFACE_OWNER)).toBe(true);
+    expect(activeLayerHolds(keyA)).toBe(true);
 
     const sceneId = await session.captureScene('ES snapshot');
     expect(fieldRepository.isHeldBy(keyA, sceneFieldOwner(sceneId))).toBe(true);
@@ -215,8 +243,8 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
     });
     const keyB = activeEsKey();
     expect(keyB).not.toBe(keyA);
-    expect(fieldRepository.isHeldBy(keyB, VIEW_SURFACE_OWNER)).toBe(true);
-    expect(fieldRepository.isHeldBy(keyA, VIEW_SURFACE_OWNER)).toBe(false);
+    expect(activeLayerHolds(keyB)).toBe(true);
+    expect(activeLayerHolds(keyA)).toBe(false);
     expect(fieldRepository.isHeldBy(keyA, sceneFieldOwner(sceneId))).toBe(true);
     expect(fieldRepository.getOwners(keyA).some((o) => o.startsWith('history:'))).toBe(true);
 
@@ -227,7 +255,8 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
 
     // Clear active coloring: view ref dropped.
     await session.clearElectrostaticsSurfaceTheme();
-    expect(activeColoring().kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(activeColoring())).toHaveLength(0);
+    expect(hydrophobicitySurfaceLayers(activeColoring())).toHaveLength(0);
     expect(fieldRepository.getDebugCounters().refCountByOwner[VIEW_SURFACE_OWNER] ?? 0).toBe(0);
     expect(ES_CONTROLLER_APPLIED_OWNER).toBe('es:controller:applied');
   });
@@ -240,7 +269,7 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
 
     const sceneId = await session.captureScene('MLP scene');
     await session.clearHydrophobicitySurface();
-    expect(fieldRepository.isHeldBy(key, VIEW_SURFACE_OWNER)).toBe(false);
+    expect(activeLayerHolds(key)).toBe(false);
     expect(fieldRepository.isHeldBy(key, sceneFieldOwner(sceneId))).toBe(true);
 
     clearMlpGrids();
@@ -248,7 +277,7 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
 
     await session.recallScene(sceneId);
     expect(activeMlpKey()).toBe(key);
-    expect(fieldRepository.isHeldBy(key, VIEW_SURFACE_OWNER)).toBe(true);
+    expect(activeLayerHolds(key)).toBe(true);
     expect(getMlpGrid(key)).toBeDefined();
     expect(getSurfaceGridCacheStatus(key)?.state).toBe('persisted');
   });
@@ -275,7 +304,7 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
         await session.recolorElectrostaticsSurfaceTheme({ paletteId: 'blue-white-red', rangeR: 6 });
         await session.recolorElectrostaticsSurfaceTheme({ paletteId: 'red-white-blue', rangeR: 10 });
         expect(fieldRepository.getDebugCounters().totalRefCount).toBe(beforeSliderRefs);
-        expect(fieldRepository.isHeldBy(k, VIEW_SURFACE_OWNER)).toBe(true);
+        expect(activeLayerHolds(k)).toBe(true);
       } else {
         await session.setHydrophobicitySurface({ scaleId: 'mlp', target: 'all' });
         const k = activeMlpKey();
@@ -284,19 +313,19 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
         await session.recolorHydrophobicitySurface({ range: [-1.5 + (i % 3) * 0.1, 1.5], showLegend: true });
         await session.recolorHydrophobicitySurface({ range: [-1.5, 1.5], showLegend: true });
         expect(fieldRepository.getDebugCounters().totalRefCount).toBe(beforeSliderRefs);
-        expect(fieldRepository.isHeldBy(k, VIEW_SURFACE_OWNER)).toBe(true);
+        expect(activeLayerHolds(k)).toBe(true);
       }
 
       const stats = fieldRepository.getDebugCounters();
-      expect(stats.refCountByOwner[VIEW_SURFACE_OWNER]).toBe(1);
+      expect(activeLayerOwnerRefCount()).toBe(i === 0 ? 1 : 2); // ES and MLP layers coexist per layerId after both applied
       expect(stats.unreferencedBytes).toBeLessThanOrEqual(200_000);
       expect(stats.unreferencedCount).toBeLessThanOrEqual(6);
     }
 
     expect(keysSeen.size).toBeGreaterThan(20);
     // Referenced (active view + scene/history) grids are never budget-evicted.
-    const activeKey = activeColoring().kind === 'hydrophobicity' ? activeMlpKey() : activeEsKey();
-    expect(fieldRepository.isHeldBy(activeKey, VIEW_SURFACE_OWNER)).toBe(true);
+    const activeKey = activeEsKey();
+    expect(activeLayerHolds(activeKey)).toBe(true);
 
     await session.newProject();
     const end = fieldRepository.getDebugCounters();
@@ -330,7 +359,7 @@ describe('Session FieldRepository ownership: active view, scenes and history (AC
 
     await session.undo();
     expect(activeMlpKey()).toBe(mlpKey);
-    expect(fieldRepository.isHeldBy(mlpKey, VIEW_SURFACE_OWNER)).toBe(true);
+    expect(activeLayerHolds(mlpKey)).toBe(true);
     expect(getMlpGrid(mlpKey)).toBeDefined();
 
     await session.redo();
@@ -352,7 +381,7 @@ describe('Session read failures, late async results and cross-project guards (AC
     await session.restoreMlpSurfaceGridForCurrentDomain();
     expect(getSurfaceGridCacheStatus(key)?.state).toBe('missing');
     expect(fieldRepository.has(key)).toBe(false);
-    expect(fieldRepository.isHeldBy(key, VIEW_SURFACE_OWNER)).toBe(false);
+    expect(activeLayerHolds(key)).toBe(false);
 
     // Missing record (null) likewise -> missing.
     idb.loadMlpImpl = async () => null;
@@ -383,9 +412,10 @@ describe('Session read failures, late async results and cross-project guards (AC
     gate.resolve(null);
     await restoreP;
 
-    expect(activeColoring().kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(activeColoring())).toHaveLength(0);
+    expect(hydrophobicitySurfaceLayers(activeColoring())).toHaveLength(0);
     expect(fieldRepository.has(key)).toBe(false);
-    expect(fieldRepository.isHeldBy(key, VIEW_SURFACE_OWNER)).toBe(false);
+    expect(activeLayerHolds(key)).toBe(false);
     expect(fieldRepository.getDebugCounters().staleResultsDropped).toBeGreaterThanOrEqual(1);
   });
 
@@ -426,7 +456,8 @@ describe('Session read failures, late async results and cross-project guards (AC
     gate.resolve();
     await recallP;
 
-    expect(activeColoring().kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(activeColoring())).toHaveLength(0);
+    expect(hydrophobicitySurfaceLayers(activeColoring())).toHaveLength(0);
     expect(fieldRepository.has(key)).toBe(false);
     expect(fieldRepository.isHeldBy(key, ES_CONTROLLER_APPLIED_OWNER)).toBe(false);
     expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
@@ -440,7 +471,7 @@ describe('Session read failures, late async results and cross-project guards (AC
 
     const saved = session.serializeCurrentProjectJson();
     const parsed = JSON.parse(saved.json);
-    expect(parsed.surfaceColoring?.targetFingerprint).toBeTruthy();
+    expect(Object.values(hydroOrAnyLayers(parsed.surfaceColoring))[0]?.targetFingerprint).toBeTruthy();
     // Same object id & name 'protA', shifted coordinates -> different targetFingerprint.
     const shiftedPdb = makePdb(6.25);
     parsed.objects = parsed.objects.map((o: any) => ({ ...o, sourceText: shiftedPdb }));
@@ -450,12 +481,12 @@ describe('Session read failures, late async results and cross-project guards (AC
     await session.openProjectText(JSON.stringify(parsed));
 
     expect(fieldRepository.getProjectEpoch()).toBe(epochBefore + 1);
-    expect(activeColoring().kind).toBe('hydrophobicity');
-    expect(fieldRepository.isHeldBy(mlpKey, VIEW_SURFACE_OWNER)).toBe(false);
+    expect(hydrophobicitySurfaceLayers(activeColoring()).length).toBeGreaterThan(0);
+    expect(activeLayerHolds(mlpKey)).toBe(false);
 
     await session.restoreMlpSurfaceGridForCurrentDomain();
     expect(getSurfaceGridCacheStatus(mlpKey)?.state).toBe('missing');
-    expect(fieldRepository.isHeldBy(mlpKey, VIEW_SURFACE_OWNER)).toBe(false);
+    expect(activeLayerHolds(mlpKey)).toBe(false);
     expect(fieldRepository.has(mlpKey)).toBe(false);
   });
 
@@ -488,7 +519,7 @@ describe('Session read failures, late async results and cross-project guards (AC
     fieldRepository.releaseOwner(ES_CONTROLLER_APPLIED_OWNER);
 
     await session.openProjectText(JSON.stringify(parsed));
-    expect(fieldRepository.isHeldBy(key, VIEW_SURFACE_OWNER)).toBe(false);
+    expect(activeLayerHolds(key)).toBe(false);
 
     await handleElectrostaticsSceneRecall(defaultElectrostaticsRuntime);
     expect(fieldRepository.isHeldBy(key, ES_CONTROLLER_APPLIED_OWNER)).toBe(false);

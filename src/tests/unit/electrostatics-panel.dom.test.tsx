@@ -6,6 +6,7 @@ import type { ElectrostaticGridV1, ElectrostaticJobSnapshot } from '../../domain
 import { computeElectrostaticCacheKey } from '../../domain/electrostatics';
 import ElectrostaticsPanel from '../../graphics/electrostatics/ElectrostaticsPanel';
 import { SurfaceColorKey } from '@/components/viewport/SurfaceColorKey';
+import { electrostaticsSurfaceLayers } from '@/domain/surfaceColoring';
 import {
   INVALID_PARAMS_MESSAGE,
   STALE_PARAMS_MESSAGE,
@@ -181,9 +182,8 @@ function commitNumberInput(testId: string, value: string | number) {
 beforeEach(async () => {
   window.localStorage.clear();
   resetElectrostaticsStateForTests();
-  const kind = useStudio.getState().surfaceColoring.kind;
-  if (kind === 'electrostatics') await session.clearElectrostaticsSurfaceTheme();
-  else if (kind === 'hydrophobicity') await session.clearHydrophobicitySurface();
+  await session.clearElectrostaticsSurfaceTheme();
+  await session.clearHydrophobicitySurface();
   useElectrostaticsStore.setState({ solverUrl: 'http://127.0.0.1:8795', solverToken: '' });
 });
 
@@ -191,9 +191,8 @@ afterEach(async () => {
   cleanup();
   vi.unstubAllGlobals();
   resetElectrostaticsStateForTests();
-  const kind = useStudio.getState().surfaceColoring.kind;
-  if (kind === 'electrostatics') await session.clearElectrostaticsSurfaceTheme();
-  else if (kind === 'hydrophobicity') await session.clearHydrophobicitySurface();
+  await session.clearElectrostaticsSurfaceTheme();
+  await session.clearHydrophobicitySurface();
 });
 
 describe('ElectrostaticsPanel AC6 prerequisite state and stale rejection', () => {
@@ -275,7 +274,7 @@ describe('ElectrostaticsPanel AC6 prerequisite state and stale rejection', () =>
     expect(screen.getByTestId('es-stale').textContent).toContain(STALE_PARAMS_MESSAGE);
     expect(fake.clearTheme).toHaveBeenCalled();
     expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
   });
 
   it('detaches stale surface immediately on panel mount when target was deleted while panel was closed', async () => {
@@ -342,7 +341,7 @@ describe('ElectrostaticsPanel solver calculation, legend, zero-job recolor and e
     const legend = await screen.findByTestId('electrostatics-legend');
     expect(jobPostCount).toBe(1);
     expect(fake.applyTheme).toHaveBeenCalledTimes(1);
-    expect(useStudio.getState().surfaceColoring.kind).toBe('electrostatics');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring).length).toBeGreaterThan(0);
     expect(legend.getAttribute('data-units')).toBe('kT/e');
     expect(legend.getAttribute('data-cache-key')).toBe(grid.cacheKey);
     expect(legend.getAttribute('data-range-r')).toBe('6');
@@ -397,7 +396,7 @@ describe('ElectrostaticsPanel solver calculation, legend, zero-job recolor and e
     fireEvent.click(screen.getByTestId('es-clear'));
     await waitFor(() => expect(screen.queryByTestId('electrostatics-legend')).toBeNull());
     expect(fake.clearTheme).toHaveBeenCalled();
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
     expect(fake.domainColors).toEqual({ red: 255, green: 0, blue: 0 });
   });
 
@@ -427,10 +426,10 @@ describe('ElectrostaticsPanel solver calculation, legend, zero-job recolor and e
     expect(screen.getByTestId('es-legend-max').textContent).toBe('+6');
     expect(screen.queryByTestId('es-stale')).toBeNull();
 
-    const scBefore = useStudio.getState().surfaceColoring;
-    if (scBefore.kind !== 'electrostatics') throw new Error('Expected applied ES domain coloring');
-    const fieldKeyBefore = scBefore.fieldKey;
-    const domainRangeBefore = [...scBefore.domain];
+    const layerBefore = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)[0];
+    if (!layerBefore) throw new Error('Expected applied ES domain coloring');
+    const fieldKeyBefore = layerBefore.fieldKey;
+    const domainRangeBefore = [...layerBefore.domain];
     const appliedBefore = useElectrostaticsStore.getState().applied;
     expect(appliedBefore).not.toBeNull();
 
@@ -445,12 +444,10 @@ describe('ElectrostaticsPanel solver calculation, legend, zero-job recolor and e
     expect(hasParameterDrift(useElectrostaticsStore.getState().applied!)).toBe(true);
     expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
     expect(useElectrostaticsStore.getState().applied).toBe(appliedBefore);
-    const scInvalid = useStudio.getState().surfaceColoring;
-    expect(scInvalid.kind).toBe('electrostatics');
-    if (scInvalid.kind === 'electrostatics') {
-      expect(scInvalid.fieldKey).toBe(fieldKeyBefore);
-      expect(scInvalid.domain).toEqual(domainRangeBefore);
-    }
+    const layerInvalid = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)[0];
+    expect(layerInvalid).toBeTruthy();
+    expect(layerInvalid!.fieldKey).toBe(fieldKeyBefore);
+    expect(layerInvalid!.domain).toEqual(domainRangeBefore);
     expect(screen.getByTestId('electrostatics-legend').getAttribute('data-cache-key')).toBe(grid.cacheKey);
     expect(screen.getByTestId('es-legend-min').textContent).toBe('-6');
     expect(screen.getByTestId('es-legend-max').textContent).toBe('+6');
@@ -477,8 +474,8 @@ describe('ElectrostaticsPanel solver calculation, legend, zero-job recolor and e
     await waitFor(() => expect(screen.getByTestId('es-stale').getAttribute('data-reason')).toBe('invalid-parameters'));
     expect(screen.getByTestId('es-stale').textContent).toContain(INVALID_PARAMS_MESSAGE);
     expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
-    const scZero = useStudio.getState().surfaceColoring;
-    if (scZero.kind === 'electrostatics') expect(scZero.fieldKey).toBe(fieldKeyBefore);
+    const layerZero = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)[0];
+    expect(layerZero?.fieldKey).toBe(fieldKeyBefore);
     expect(jobPostCount).toBe(1);
 
     // Restoring valid, matching parameters clears banner without detaching theme.

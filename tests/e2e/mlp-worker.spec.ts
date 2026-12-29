@@ -62,7 +62,7 @@ test.describe('Issue #66 MLP Web Worker (real Chromium module Worker)', () => {
       await mod.studioApi.openPdbText(sourceText, 'dense-mlp-worker');
       // Apply a small baseline MLP field first so cancel must preserve the prior field.
       await mod.session.setHydrophobicitySurface({ scaleId: 'mlp', spacing: 2.0 });
-      const coloringBefore = structuredClone(mod.session.getView().surfaceColoring);
+      const coloringBefore = ((sc: any) => { const ls = Object.values(sc?.layers ?? {}).filter((l: any) => l.kind === 'hydrophobicity') as any[]; const a = ls.find((l) => l.layerId === sc?.activeLayerId) ?? ls[0]; return a ? structuredClone(a) : { kind: 'none' }; })(mod.session.getView().surfaceColoring);
       const statsBefore = mod.session.getMlpComputeDebugStats();
       return {
         objectCount: mod.session.getView().objects.length,
@@ -162,7 +162,7 @@ test.describe('Issue #66 MLP Web Worker (real Chromium module Worker)', () => {
     const result = await page.evaluate(async () => {
       const w = window as any;
       const mod: any = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-      const coloringAfter = structuredClone(mod.session.getView().surfaceColoring);
+      const coloringAfter = ((sc: any) => { const ls = Object.values(sc?.layers ?? {}).filter((l: any) => l.kind === 'hydrophobicity') as any[]; const a = ls.find((l) => l.layerId === sc?.activeLayerId) ?? ls[0]; return a ? structuredClone(a) : { kind: 'none' }; })(mod.session.getView().surfaceColoring);
       const statsAfter = mod.session.getMlpComputeDebugStats();
       const statusAfter = mod.session.getMlpComputeStatus();
       const mlpStoreUrl = '/src/domain/mlpField.ts';
@@ -175,7 +175,7 @@ test.describe('Issue #66 MLP Web Worker (real Chromium module Worker)', () => {
         statsAfter,
         statusAfter,
         priorGridStillPresent: mlpMod.getMlpGrid(
-          mod.session.getView().surfaceColoring.fieldKey,
+          (((sc: any) => { const ls = Object.values(sc?.layers ?? {}).filter((l: any) => l.kind === 'hydrophobicity') as any[]; const a = ls.find((l) => l.layerId === sc?.activeLayerId) ?? ls[0]; return a ? structuredClone(a) : { kind: 'none' }; })(mod.session.getView().surfaceColoring) as any).fieldKey,
         ) !== undefined,
       };
     });
@@ -263,14 +263,14 @@ test.describe('Issue #66 MLP Web Worker (real Chromium module Worker)', () => {
       // Submit B immediately after A (supersession path).
       const pB = wrap(mod.session.setHydrophobicitySurface({ scaleId: 'mlp', spacing: 1.0 }));
       const [a, b] = await Promise.all([pA, pB]);
-      const coloringAfterAB = structuredClone(mod.session.getView().surfaceColoring);
+      const coloringAfterAB = ((sc: any) => { const ls = Object.values(sc?.layers ?? {}).filter((l: any) => l.kind === 'hydrophobicity') as any[]; const a = ls.find((l) => l.layerId === sc?.activeLayerId) ?? ls[0]; return a ? structuredClone(a) : { kind: 'none' }; })(mod.session.getView().surfaceColoring);
       const statsAfterAB = mod.session.getMlpComputeDebugStats();
 
       // Now start a large compute C and immediately switch to a new project.
       const pC = wrap(mod.session.setHydrophobicitySurface({ scaleId: 'mlp', spacing: 0.35 }));
       await mod.studioApi.newProject();
       const c = await pC;
-      const coloringAfterNew = structuredClone(mod.session.getView().surfaceColoring);
+      const coloringAfterNew = ((sc: any) => { const ls = Object.values(sc?.layers ?? {}).filter((l: any) => l.kind === 'hydrophobicity') as any[]; const a = ls.find((l) => l.layerId === sc?.activeLayerId) ?? ls[0]; return a ? structuredClone(a) : { kind: 'none' }; })(mod.session.getView().surfaceColoring);
       const statsAfterNew = mod.session.getMlpComputeDebugStats();
 
       return { a, b, c, coloringAfterAB, coloringAfterNew, statsBefore, statsAfterAB, statsAfterNew, expectedBKey };
