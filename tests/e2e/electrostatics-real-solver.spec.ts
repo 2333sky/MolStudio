@@ -287,8 +287,9 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
 
     const persistedReport = await page.evaluate(async () => {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-      const sc = mod.useStudio.getState().surfaceColoring;
-      return sc.kind === 'electrostatics' ? sc.fieldReports[sc.fieldKey] ?? null : null;
+      const st = mod.useStudio.getState();
+      const sc = st.surfaceColoring;
+      return sc.kind === 'electrostatics' ? (st.fieldReports?.[sc.fieldKey] ?? null) : null;
     });
     expect(persistedReport).toEqual(exported);
 
@@ -298,8 +299,9 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
     await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Blue = negative potential');
     const afterRecolorReport = await page.evaluate(async () => {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-      const sc = mod.useStudio.getState().surfaceColoring;
-      return sc.kind === 'electrostatics' ? sc.fieldReports[sc.fieldKey] : null;
+      const st = mod.useStudio.getState();
+      const sc = st.surfaceColoring;
+      return sc.kind === 'electrostatics' ? (st.fieldReports?.[sc.fieldKey] ?? null) : null;
     });
     expect(afterRecolorReport.parameters).toEqual(exported.parameters);
 
