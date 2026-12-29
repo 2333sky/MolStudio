@@ -58,7 +58,7 @@ function makeExternalGrid(): ElectrostaticGridV1 {
     values: Array.from({ length: 64 }, (_, i) => (i % 9) - 4 + i * 0.02),
     structureFingerprint: 'sha256:external-contract-grid',
     prepParams,
-    solver: { name: 'external-dx', version: '1.0', parameters: solverParameters },
+    solver: { name: 'external-dx' as any, version: '1.0', parameters: solverParameters },
     createdAt: '2026-01-01T00:00:00.000Z',
     cacheKey: computeElectrostaticCacheKey({
       structureFingerprint: 'sha256:external-contract-grid',
@@ -141,7 +141,7 @@ async function runDomainSequence(): Promise<{ stages: Record<string, unknown>; l
   await session.applyElectrostaticsSurfaceTheme({
     grid: { ...grid, values: [...(grid.values as number[])].reverse() } as ElectrostaticGridV1,
     objectIds: [objB],
-    paletteId: 'gold-teal',
+    paletteId: 'gold-teal' as any,
     rangeR: 4,
     sourceKind: 'external-dx',
   });
@@ -369,7 +369,7 @@ describe('surface / graphics / clipping command & render contract (#72)', () => 
       values: [1, 2, 3, 4, 5, 6, 7, 8],
       structureFingerprint: 'sha256:es-contract',
       prepParams: {},
-      solver: { name: 'external-dx', version: '1', parameters: {} },
+      solver: { name: 'external-dx' as any, version: '1', parameters: {} },
       createdAt: '2026-01-01T00:00:00Z',
       cacheKey: 'contract-es-cache',
     });

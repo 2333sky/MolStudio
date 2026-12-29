@@ -63,6 +63,7 @@ import {
   type ClippingPerfCounters,
 } from '../domain/clipping';
 import { ClipBatchScheduler } from './clipBatchScheduler';
+import { SurfaceRenderer } from './surfaceRenderer';
 import {
   emptySurfaceColoring,
   normalizeSurfaceColoring,
@@ -452,11 +453,29 @@ export class MolstarAdapter implements ViewerPort {
 
   private records = new Map<string, AdapterRecord>();
   private objectNodes = new Map<string, ObjectNodes>();
-  /** Dedicated domain surface-coloring reps keyed by `<layerId>::<objectId>` (`ms/proj/<id>/surface-coloring/<encLayerId>/*`). */
-  private coloringNodes = new Map<
-    string,
-    { compRef: string; repRef: string; geometrySig: string; colorSig: string; objectId: string }
-  >();
+  /** Dedicated domain surface-coloring reps owned by SurfaceRenderer; exposed as the exact Map reference. */
+  private readonly surfaceRenderer = new SurfaceRenderer({
+    getPlugin: () => this.plugin,
+    getRecords: () => this.records,
+    getObjectVisible: () => this.objectVisible,
+    getCurrentClipParam: () => this.currentClipParam(),
+    deleteRefs: (refs) => this.deleteRefs(refs),
+    bundleForStructure: (structure, keys) => this.bundleForStructure(structure, keys),
+    getEsGrid: (fieldKey) => electrostaticGridStore.peek(fieldKey)?.grid,
+    isEsGridValid: (grid, layer) => isEsGridValidForSurfaceColoring(grid, layer),
+    getMlpGrid: (fieldKey) => getMlpGrid(fieldKey),
+    requestEsGridReload: (fieldKey) => this.requestEsGridReload(fieldKey),
+    requestMlpGridReload: (fieldKey) => this.requestMlpGridReload(fieldKey),
+    syncFieldOwnership: () => this.syncAdapterFieldOwnership(),
+    setClipSignatures: (repRef, sig) => {
+      this.appliedClipSignatures.set(repRef, sig);
+      this.lastSubmittedClipSig.set(repRef, sig);
+    },
+    reportError: (message) => this.reportError(message),
+  });
+  private get coloringNodes() {
+    return this.surfaceRenderer.coloringNodes;
+  }
   private appliedClipSignatures = new Map<string, string>();
   /** Last clip signature submitted to the builder per ref (cleared on failure). */
   private lastSubmittedClipSig = new Map<string, string>();
@@ -483,7 +502,9 @@ export class MolstarAdapter implements ViewerPort {
   private liveCameraListeners = new Set<() => void>();
   private esGridReloadInFlight = new Set<string>();
   private mlpGridReloadInFlight = new Set<string>();
-  private kdIndexedObjects = new Set<string>();
+  private get kdIndexedObjects() {
+    return this.surfaceRenderer.kdIndexedObjects;
+  }
   private surfaceColoring: SurfaceColoringState = emptySurfaceColoring();
   private adapterOwnedFieldKeys = new Set<string>();
   /** Native annotation shapes (labels / lines / markers) keyed by node id. */
@@ -680,6 +701,7 @@ export class MolstarAdapter implements ViewerPort {
         spec,
       });
       this.plugin = plugin;
+      this.surfaceRenderer.attach();
       try {
         registerElectrostaticsColorTheme(plugin);
         registerHydrophobicityColorThemes(plugin);
@@ -787,11 +809,17 @@ export class MolstarAdapter implements ViewerPort {
     this.syncFocusBehavior();
   }
 
+  /** Idempotent teardown of Mol* plugin, subscriptions, schedulers and surface nodes. */
+  async dispose(): Promise<void> {
+    await this.unmount();
+  }
+
   async unmount(): Promise<void> {
     this.clipGeneration++;
     this.clipPreview = null;
     this.previewClipScheduler?.dispose();
     this.previewClipScheduler = null;
+    this.surfaceRenderer.dispose();
     this.detachListeners();
     for (const sub of this.interactionSubs) {
       try {
@@ -4688,354 +4716,24 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   private async syncSurfaceColoring(projection: ViewerProjection): Promise<void> {
-    const plugin = this.plugin;
-    if (!plugin) return;
-    try {
-      registerElectrostaticsColorTheme(plugin);
-      registerHydrophobicityColorThemes(plugin);
-    } catch {
-      // Headless fakes without registries still exercise ref bookkeeping.
-    }
-
-    const sc = normalizeSurfaceColoring(this.surfaceColoring);
-    const byId = new Map(projection.objects.map((o) => [o.objectId, o]));
-    const keep = new Set<string>();
-    const kdActiveKeys = new Set<string>();
-
-    for (const layer of orderedSurfaceLayers(sc)) {
-      if (layer.visible === false) continue;
-      for (const objectId of layer.objectIds) {
-        const nodeKey = `${layer.layerId}::${objectId}`;
-        if (keep.has(nodeKey)) continue;
-        const obj = byId.get(objectId);
-        const record = this.records.get(objectId);
-        if (!obj || obj.visible === false || !record) continue;
-        if (this.objectVisible.get(objectId) === false) continue;
-
-        if (layer.kind === 'electrostatics') {
-          const units = (record.structure as any)?.units;
-          if (
-            Array.isArray(units) &&
-            units.some((u: any) => u?.conformation?.operator?.isIdentity !== true)
-          ) {
-            continue;
-          }
-        }
-
-        const planned = this.planSurfaceColoring(layer, objectId, record);
-        // Both 'waiting' (grid rehydrating) and 'invalid' leave nodeKey out of
-        // `keep` so the cleanup pass removes any previously attached coloring rep.
-        if (planned.status !== 'ready') continue;
-        const plan = planned.plan;
-
-        const existing = this.coloringNodes.get(nodeKey);
-        if (existing && existing.geometrySig === plan.geometrySig) {
-          if (existing.colorSig !== plan.colorSig) {
-            await this.updateColoringRepInPlace(plan.repRef, plan);
-            existing.colorSig = plan.colorSig;
-          }
-          keep.add(nodeKey);
-          if (layer.kind === 'hydrophobicity' && layer.scaleId !== 'mlp') {
-            kdActiveKeys.add(objectId);
-          }
-          continue;
-        }
-
-        const cells = plugin.state.data.cells;
-        const hasStaleCells = Boolean(
-          cells?.get(plan.repRef as any) || cells?.get(plan.compRef as any),
-        );
-        if (existing || hasStaleCells) {
-          await this.deleteRefs([plan.repRef, plan.compRef]);
-        }
-
-        const units = (record.structure as any)?.units;
-        let bundle: any = { groups: [] };
-        if (Array.isArray(units)) {
-          const computed = this.bundleForStructure(record.structure, new Set(plan.keys));
-          if (!computed) continue;
-          bundle = computed;
-        }
-
-        const b: any = plugin.state.data.build();
-        if (typeof b.to !== 'function') {
-          this.coloringNodes.set(nodeKey, {
-            compRef: plan.compRef,
-            repRef: plan.repRef,
-            geometrySig: plan.geometrySig,
-            colorSig: plan.colorSig,
-            objectId,
-          });
-          keep.add(nodeKey);
-          continue;
-        }
-        b.to(record.rootRef).apply(
-          StateTransforms.Model.StructureComponent as any,
-          {
-            type: { name: 'bundle', params: bundle },
-            nullIfEmpty: undefined,
-            label: `${record.name} surface coloring (${layer.layerId})`,
-          } as any,
-          { ref: plan.compRef },
-        );
-        b.to(plan.compRef).apply(
-          StateTransforms.Representation.StructureRepresentation3D as any,
-          plan.repParams as any,
-          { ref: plan.repRef },
-        );
-        await Promise.resolve(b.commit());
-        this.coloringNodes.set(nodeKey, {
-          compRef: plan.compRef,
-          repRef: plan.repRef,
-          geometrySig: plan.geometrySig,
-          colorSig: plan.colorSig,
-          objectId,
-        });
-        const builtClipSig = JSON.stringify((plan.repParams as any).type?.params?.clip);
-        this.appliedClipSignatures.set(plan.repRef, builtClipSig);
-        this.lastSubmittedClipSig.set(plan.repRef, builtClipSig);
-        keep.add(nodeKey);
-        if (layer.kind === 'hydrophobicity' && layer.scaleId !== 'mlp') {
-          kdActiveKeys.add(objectId);
-        }
-      }
-    }
-
-    for (const [nodeKey, node] of [...this.coloringNodes]) {
-      if (keep.has(nodeKey)) continue;
-      await this.deleteRefs([node.repRef, node.compRef]);
-      this.coloringNodes.delete(nodeKey);
-    }
-
-    // Only KD coloring uses spatial indexes (keyed by objectId); clear all others.
-    for (const kdKey of [...this.kdIndexedObjects]) {
-      if (!kdActiveKeys.has(kdKey)) {
-        clearHydrophobicityKdAtoms(kdKey);
-        this.kdIndexedObjects.delete(kdKey);
-      }
-    }
-    for (const kdKey of kdActiveKeys) this.kdIndexedObjects.add(kdKey);
-    this.syncAdapterFieldOwnership();
+    return this.surfaceRenderer.syncSurfaceColoring(projection, this.surfaceColoring);
   }
 
   private polymerKeysForRecord(record: AdapterRecord): string[] {
-    const nonSolvent = record.atoms.filter((a) => !a.isSolvent);
-    const polymer = nonSolvent.filter((a) => a.isPolymer !== false);
-    const source = polymer.length > 0 ? polymer : nonSolvent;
-    return [...new Set(source.map((a) => stripDuplicateSuffix(a.key)))];
+    return this.surfaceRenderer.polymerKeysForRecord(record);
   }
 
   private planSurfaceColoring(
     layer: SurfaceLayerState,
     objectId: string,
     record: AdapterRecord,
-  ): SurfaceColoringPlanResult {
-    const { compRef, repRef } = this.coloringRefsFor(objectId, layer.layerId);
-    const surfaceType = layer.surfaceType;
-    const typeParams: Record<string, unknown> = {
-      alpha: layer.opacity,
-      solidInterior: false,
-      smoothColors: { name: 'off', params: {} },
-      clip: this.currentClipParam(),
-    };
-    if (surfaceType === 'gaussian-surface') {
-      typeParams.radiusOffset = Math.max(0, layer.probeRadius - 1.4);
-    } else {
-      typeParams.probeRadius = layer.probeRadius;
-    }
-
-    let themeName: string;
-    let colorParams: Record<string, unknown>;
-    let keys: string[];
-    let extraSig: unknown = null;
-
-    if (layer.kind === 'electrostatics') {
-      if (!layer.fieldKey) return { status: 'invalid' };
-      const entry = electrostaticGridStore.peek(layer.fieldKey);
-      if (!entry) {
-        this.requestEsGridReload(layer.fieldKey);
-        return { status: 'waiting' };
-      }
-      if (!this.isEsGridUsableForColoring(entry.grid, layer)) {
-        return { status: 'invalid' };
-      }
-      themeName = ELECTROSTATICS_THEME_NAME;
-      colorParams = {
-        fieldKey: layer.fieldKey,
-        paletteId: normalizePaletteId(layer.paletteId),
-        domain: [layer.domain[0], layer.domain[1]],
-        offset: layer.offset,
-      };
-      keys = this.polymerKeysForRecord(record);
-    } else if (layer.scaleId === 'mlp') {
-      const fieldKey = layer.fieldKey ?? '';
-      if (!fieldKey) return { status: 'invalid' };
-      if (!this.isMlpColoringTargetCurrent(layer)) return { status: 'invalid' };
-      const field = getMlpGrid(fieldKey);
-      if (!isMlpFieldConsistentWithKey(field, fieldKey)) {
-        if (!field) this.requestMlpGridReload(fieldKey);
-        return { status: field ? 'invalid' : 'waiting' };
-      }
-      themeName = HYDROPHOBICITY_MLP_THEME_NAME;
-      colorParams = {
-        fieldKey,
-        paletteId: layer.paletteId,
-        domain: [layer.domain[0], layer.domain[1]],
-      };
-      const rawTarget = layer.targetKeys[objectId];
-      keys =
-        rawTarget && rawTarget.length > 0
-          ? [...new Set(rawTarget.map(stripDuplicateSuffix))]
-          : this.polymerKeysForRecord(record);
-    } else {
-      const rawTarget = layer.targetKeys[objectId];
-      const selectionMode = layer.target === 'selection';
-      const selSet = selectionMode ? new Set((rawTarget ?? []).map(stripDuplicateSuffix)) : null;
-      const kdAtoms = selSet
-        ? record.atoms.filter((a) => selSet.has(stripDuplicateSuffix(a.key)))
-        : record.atoms;
-      const kd = ensureHydrophobicityKdAtoms(objectId, kdAtoms, layer.scaleId, {
-        selectionKey: selectionMode ? selectionIdentityFor(rawTarget) : 'all',
-        revision: (record as { revision?: string | number }).revision ?? '',
-      });
-      extraSig = kd.version;
-      themeName = HYDROPHOBICITY_KD_THEME_NAME;
-      colorParams = {
-        objectId,
-        scaleId: layer.scaleId,
-        paletteId: layer.paletteId,
-        domain: [layer.domain[0], layer.domain[1]],
-      };
-      keys =
-        rawTarget && rawTarget.length > 0
-          ? [...new Set(rawTarget.map(stripDuplicateSuffix))]
-          : this.polymerKeysForRecord(record);
-    }
-
-    if (keys.length === 0) return { status: 'invalid' };
-
-    let repParams: Record<string, any>;
-    try {
-      repParams = createStructureRepresentationParams(this.requirePlugin(), record.structure, {
-        type: surfaceType,
-        typeParams,
-        color: themeName,
-        colorParams,
-      } as any) as Record<string, any>;
-    } catch (err) {
-      this.reportError(`Failed to prepare surface coloring for ${record.name}: ${errMessage(err)}`);
-      return { status: 'invalid' };
-    }
-
-    const recordRevision = (record as { revision?: string | number }).revision ?? '';
-    const geometrySig = JSON.stringify([
-      layer.layerId,
-      layer.kind,
-      objectId,
-      recordRevision,
-      surfaceType,
-      layer.probeRadius,
-      keys.length,
-      hashKeyList(keys),
-    ]);
-    const colorSig = JSON.stringify([
-      themeName,
-      colorParams,
-      layer.opacity,
-      extraSig,
-    ]);
-
-    return {
-      status: 'ready',
-      plan: {
-        compRef,
-        repRef,
-        keys,
-        geometrySig,
-        colorSig,
-        themeName,
-        colorParams,
-        opacity: layer.opacity,
-        repParams,
-      },
-    };
-  }
-
-  private async updateColoringRepInPlace(
-    repRef: string,
-    plan: SurfaceColoringPlan,
-  ): Promise<void> {
-    const plugin = this.plugin;
-    if (!plugin) return;
-    try {
-      const b: any = plugin.state.data.build();
-      if (typeof b.to !== 'function') return;
-      const clip = this.currentClipParam();
-      b.to(repRef as any).update((draft: any) => ({
-        ...draft,
-        colorTheme: {
-          name: plan.themeName,
-          params: { ...draft?.colorTheme?.params, ...plan.colorParams },
-        },
-        type: {
-          ...draft?.type,
-          params: {
-            ...draft?.type?.params,
-            alpha: plan.opacity,
-            smoothColors: { name: 'off', params: {} },
-            solidInterior: false,
-            clip,
-          },
-        },
-      }));
-      await Promise.resolve(b.commit());
-      this.appliedClipSignatures.set(repRef, JSON.stringify(clip));
-      this.lastSubmittedClipSig.set(repRef, JSON.stringify(clip));
-    } catch (err) {
-      this.reportError(`Failed to recolor surface: ${errMessage(err)}`);
-    }
-  }
-
-  private isEsGridUsableForColoring(
-    grid: Parameters<typeof isEsGridValidForSurfaceColoring>[0],
-    coloring: ElectrostaticsSurfaceLayer,
-  ): boolean {
-    const sig = `${coloring.fieldKey}|${coloring.structureFingerprint}|${coloring.targetFingerprint ?? ''}|${coloring.sourceKind}`;
-    if (esColoringGridCheckCache.get(grid as object) === sig) return true;
-    const ok = isEsGridValidForSurfaceColoring(grid, coloring);
-    if (ok) esColoringGridCheckCache.set(grid as object, sig);
-    return ok;
+  ) {
+    return this.surfaceRenderer.planSurfaceColoring(layer, objectId, record);
   }
 
   private isMlpColoringTargetCurrent(coloring: HydrophobicitySurfaceLayer): boolean {
-    if (!coloring.targetFingerprint) return true;
-    const atoms: AtomRecord[] = [];
-    const recordsKey: string[] = [];
-    for (const objectId of coloring.objectIds) {
-      const record = this.records.get(objectId);
-      if (!record) return false;
-      recordsKey.push(objectId);
-      const rawKeys = coloring.targetKeys[objectId];
-      if (!rawKeys || !rawKeys.length) continue;
-      const keySet = new Set(rawKeys.map(stripDuplicateSuffix));
-      for (const atom of record.atoms) {
-        if (keySet.has(stripDuplicateSuffix(atom.key))) atoms.push(atom);
-      }
-    }
-    const memoKey = `${coloring.fieldKey}|${coloring.targetFingerprint}|${recordsKey.join(',')}|${atoms.length}`;
-    const cached = this.mlpTargetFpMemo.get(memoKey);
-    if (cached && cached.count === atoms.length && cached.atoms.every((a, i) => a === atoms[i])) {
-      return cached.ok;
-    }
-    const ok = hydrophobicityStructureFingerprint(atoms) === coloring.targetFingerprint;
-    if (this.mlpTargetFpMemo.size > 8) this.mlpTargetFpMemo.clear();
-    this.mlpTargetFpMemo.set(memoKey, { count: atoms.length, atoms, ok });
-    return ok;
+    return this.surfaceRenderer.isMlpColoringTargetCurrent(coloring);
   }
-  private readonly mlpTargetFpMemo = new Map<
-    string,
-    { count: number; atoms: readonly AtomRecord[]; ok: boolean }
-  >();
 
   private esLayersWithFieldKey(fieldKey: string): ElectrostaticsSurfaceLayer[] {
     return orderedSurfaceLayers(normalizeSurfaceColoring(this.surfaceColoring)).filter(
@@ -5166,22 +4864,6 @@ export class MolstarAdapter implements ViewerPort {
         this.mlpGridReloadInFlight.delete(fieldKey);
       });
   }
-}
-
-type SurfaceColoringPlanResult =
-  | { status: 'ready'; plan: SurfaceColoringPlan }
-  | { status: 'waiting' | 'invalid' };
-
-interface SurfaceColoringPlan {
-  compRef: string;
-  repRef: string;
-  keys: string[];
-  geometrySig: string;
-  colorSig: string;
-  themeName: string;
-  colorParams: Record<string, unknown>;
-  opacity: number;
-  repParams: Record<string, any>;
 }
 
 const IDENTITY_MAT4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
