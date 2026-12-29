@@ -1,18 +1,26 @@
 {
   "main": {
     "head": "3d3e8f69274cb07374c282f0c82bf8d9db7bd3db",
-    "requested_head": "89c3aaa1ac4d3464ba9db2081b703e365b3b774e",
-    "requested_sha": "89c3aaa1ac4d3464ba9db2081b703e365b3b774e",
+    "requested_head": "b6100e94ac48c17c91e269b26a1eb62cba76ddf7",
+    "requested_sha": "b6100e94ac48c17c91e269b26a1eb62cba76ddf7",
     "run_id": 52522039330,
     "sha": "3d3e8f69274cb07374c282f0c82bf8d9db7bd3db",
     "status": "last-good"
   },
-  "pr75": {
-    "head": "82a2be0ed1355af23617250d9267316aa3f050be",
-    "requested_head": "27013e789af8bf6fa0dc42541a5c49e7e69ed10c",
-    "requested_sha": "adff120c84b67dac61607652942b878019bcc1c2",
-    "run_id": 52518928260,
-    "sha": "bd84fc1eab07e28fde7136ca3ca16b866320dd5e",
-    "status": "last-good"
+  "pr78": {
+    "head": null,
+    "requested_head": "df5ed8f17c579be4cd75bbb3f92abe8a21c771e8",
+    "requested_sha": "8e0e877e66ef8b2c275a037a82e84c52cf5ae05f",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
+  },
+  "pr79": {
+    "head": null,
+    "requested_head": "2bd40b03eb340a9f00250e9a798304c506ac0041",
+    "requested_sha": "8e5b198f5f071436a74545d244d1d3825a83be95",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
   }
 }
