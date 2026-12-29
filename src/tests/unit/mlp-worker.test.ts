@@ -36,6 +36,8 @@ vi.mock('@/persistence/surfaceGrids', () => ({
     return true;
   }),
   loadMlpGridFromCache: vi.fn(async () => null),
+  deleteMlpGridFromCache: vi.fn(async () => true),
+  deleteEsGridFromCache: vi.fn(async () => true),
   saveEsGridToCache: vi.fn(async () => true),
   loadEsGridFromCache: vi.fn(async () => null),
 }));

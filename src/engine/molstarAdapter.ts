@@ -57,7 +57,7 @@ import {
   normalizeClipping,
 } from '../domain/clipping';
 import { normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
-import { getMlpGrid, isMlpFieldConsistentWithKey, pinMlpGrid, putMlpGrid, type MlpField } from '../domain/mlpField';
+import { getMlpGrid, isMlpFieldConsistentWithKey } from '../domain/mlpField';
 import {
   DEFAULT_FOCUS_INTERACTION_TYPES,
   normalizeFocusInteractionTypes,
@@ -105,7 +105,11 @@ import {
   ensureHydrophobicityKdAtoms,
   registerHydrophobicityColorThemes,
 } from '../graphics/surfaceProperties/hydrophobicity/colorThemes';
-import { loadEsGridFromCache, loadMlpGridFromCache } from '../persistence/surfaceGrids';
+import {
+  VIEW_ADAPTER_SURFACE_OWNER,
+  fieldRepository,
+} from '../graphics/fields/fieldRepository';
+import { hydrophobicityStructureFingerprint } from '../domain/hydrophobicityScales';
 import {
   getSurfaceGridCacheStatus,
   setSurfaceGridCacheStatus,
@@ -444,6 +448,7 @@ export class MolstarAdapter implements ViewerPort {
   private mlpGridReloadInFlight = new Set<string>();
   private kdIndexedObjects = new Set<string>();
   private surfaceColoring: SurfaceColoringState = { kind: 'none' };
+  private adapterOwnedFieldKey: string | null = null;
   /** Native annotation shapes (labels / lines / markers) keyed by node id. */
   private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Mol* native measurement visuals (distance/angle/dihedral) keyed by measurement id. */
@@ -811,6 +816,8 @@ export class MolstarAdapter implements ViewerPort {
     this.appliedClipSignatures.clear();
     this.esGridReloadInFlight.clear();
     this.mlpGridReloadInFlight.clear();
+    fieldRepository.releaseOwner(VIEW_ADAPTER_SURFACE_OWNER);
+    this.adapterOwnedFieldKey = null;
     this.kdIndexedObjects.clear();
     this.liveCameraListeners.clear();
     this.surfaceColoring = { kind: 'none' };
@@ -1054,25 +1061,96 @@ export class MolstarAdapter implements ViewerPort {
     }
   }
 
-  /** Centroid of the picked atom's residue, or the atom itself when it has none. */
-  private centerCameraOnAtom(objectId: string, key: string): void {
-    const record = this.records.get(objectId);
-    if (!record) return;
-    const { atoms } = this.expandKeysToResidues(record, [key]);
-    let x = 0;
-    let y = 0;
-    let z = 0;
-    let count = 0;
-    for (const atomKey of atoms) {
-      const pos = record.posByKey.get(atomKey);
-      if (!pos) continue;
-      x += pos.x;
-      y += pos.y;
-      z += pos.z;
-      count += 1;
+  /**
+   * Wheel click: make the point under the cursor the centre of the view. A
+   * picked atom's own position wins; without an atom the clicked pixel is
+   * projected onto the plane through the current target, so any click can
+   * define the centre. Distance and clipping planes stay as they are.
+   */
+  private handleMiddleClick(info: ViewerInteractionPointer): void {
+    const record = info.hit ? this.records.get(info.hit.objectId) : undefined;
+    const position = info.hit && record ? this.positionOfKey(record, info.hit.key) : undefined;
+    const centre = position
+      ? ([position.x, position.y, position.z] as [number, number, number])
+      : this.worldPointAtScreen(info.clientX, info.clientY);
+    if (centre) this.centerCameraOn(centre);
+  }
+
+  /**
+   * World point under a screen pixel on the plane through the camera target.
+   * The scale is measured by projecting one unit along the screen axes, so it
+   * holds for any zoom, viewport size and device pixel ratio.
+   */
+  private worldPointAtScreen(clientX: number, clientY: number): [number, number, number] | undefined {
+    const plugin = this.plugin;
+    const camera: any = plugin?.canvas3d?.camera;
+    const canvas = plugin?.canvas3dContext?.canvas as HTMLCanvasElement | undefined;
+    if (!camera || !canvas) return undefined;
+    const snap = camera.getSnapshot() as any;
+    if (!snap) return undefined;
+    const rect = canvas.getBoundingClientRect();
+    const vp = camera.viewport as { width: number; height: number } | undefined;
+    if (!vp || !(vp.width > 0) || !(rect.width > 0)) return undefined;
+    const target = snap.target as number[];
+    const position = snap.position as number[];
+    const up = Array.isArray(snap.up) ? (snap.up as number[]) : [0, 1, 0];
+    let ex = position[0] - target[0];
+    let ey = position[1] - target[1];
+    let ez = position[2] - target[2];
+    const eyeLen = Math.hypot(ex, ey, ez);
+    if (!(eyeLen > 0)) return undefined;
+    ex /= eyeLen;
+    ey /= eyeLen;
+    ez /= eyeLen;
+    // Screen-left vector from eye direction and up.
+    let lx = ey * up[2] - ez * up[1];
+    let ly = ez * up[0] - ex * up[2];
+    let lz = ex * up[1] - ey * up[0];
+    const leftLen = Math.hypot(lx, ly, lz);
+    if (!(leftLen > 0)) return undefined;
+    lx /= leftLen;
+    ly /= leftLen;
+    lz /= leftLen;
+
+    const cssPerVp = rect.width / vp.width;
+    const centre = this.projectViewport(target[0], target[1], target[2]);
+    const left = this.projectViewport(target[0] + lx, target[1] + ly, target[2] + lz);
+    const above = this.projectViewport(target[0] + up[0], target[1] + up[1], target[2] + up[2]);
+    if (!centre || !left || !above) return undefined;
+    const pxPerUnitX = Math.abs(left.x - centre.x) * cssPerVp;
+    const pxPerUnitY = Math.abs(above.y - centre.y) * cssPerVp;
+    if (!(pxPerUnitX > 0) || !(pxPerUnitY > 0)) return undefined;
+    const dx = (clientX - (rect.left + rect.width / 2)) / pxPerUnitX;
+    const dy = (clientY - (rect.top + rect.height / 2)) / pxPerUnitY;
+    return [
+      target[0] - lx * dx - up[0] * dy,
+      target[1] - ly * dx - up[1] * dy,
+      target[2] - lz * dx - up[2] * dy,
+    ];
+  }
+
+  private projectViewport(x: number, y: number, z: number): { x: number; y: number } | undefined {
+    const cam: any = this.plugin?.canvas3d?.camera;
+    if (!cam) return undefined;
+    const out: any = [0, 0, 0, 0];
+    try {
+      cam.project(out, [x, y, z]);
+    } catch {
+      return undefined;
     }
-    if (count === 0) return;
-    this.centerCameraOn([x / count, y / count, z / count]);
+    if (!out || !(out[3] > 0)) return undefined;
+    return { x: out[0], y: out[1] };
+  }
+
+  /** Position of an atom key, tolerating the duplicate suffix of cloned units. */
+  private positionOfKey(record: AdapterRecord, key: string): { x: number; y: number; z: number } | undefined {
+    const direct = record.posByKey.get(key);
+    if (direct) return direct;
+    const base = stripDuplicateSuffix(key);
+    for (const [candidate, pos] of record.posByKey) {
+      if (stripDuplicateSuffix(candidate) === base) return pos;
+    }
+    return undefined;
   }
 
   private focusBehaviorParams(preset: MousePreset, intent: ViewerPointerIntent): any {
@@ -1308,12 +1386,10 @@ export class MolstarAdapter implements ViewerPort {
     const info = this.interactionPointer(ev);
     if (!info) return;
     // Mol* now owns the entire native drag/click sequence for every mouse
-    // button. Only a real auxiliary click (not a drag) centres PyMOL.
+    // button, so a middle drag pans and only a stationary click reaches here.
     if (info.button === 1) {
-      if (this.mousePreset === 'pymol' && info.hit) {
-        this.callbacks?.onClick({ ...info, timeStamp: this.lastPointerUpAt || undefined });
-        this.centerCameraOnAtom(info.hit.objectId, info.hit.key);
-      }
+      this.callbacks?.onClick({ ...info, timeStamp: this.lastPointerUpAt || undefined });
+      this.handleMiddleClick(info);
       return;
     }
     // Unsupported, nonempty native loci (e.g. a contact cylinder/label)
@@ -1640,6 +1716,7 @@ export class MolstarAdapter implements ViewerPort {
     this.lighting = projection.lighting || 'classic';
     this.clipping = normalizeClipping(projection.clipping);
     this.surfaceColoring = normalizeSurfaceColoring(projection.surfaceColoring);
+    this.syncAdapterFieldOwnership();
     this.cameraMode = projection.cameraMode === 'orthographic' ? 'orthographic' : 'perspective';
     const baseGraphics = projection.graphics
       ? normalizeGraphicsSettings(projection.graphics)
@@ -2686,17 +2763,7 @@ export class MolstarAdapter implements ViewerPort {
   projectAtom(objectId: string, key: string): { x: number; y: number } | undefined {
     const record = this.records.get(objectId);
     if (!record) return undefined;
-    let pos = record.posByKey.get(key);
-    if (!pos) {
-      // Allow duplicate-suffixed keys to resolve to their base atom.
-      const base = stripDuplicateSuffix(key);
-      for (const [k, p] of record.posByKey) {
-        if (stripDuplicateSuffix(k) === base) {
-          pos = p;
-          break;
-        }
-      }
-    }
+    const pos = this.positionOfKey(record, key);
     if (!pos) return undefined;
     const proj = this.projectPoint(pos.x, pos.y, pos.z);
     return proj ? { x: proj.x, y: proj.y } : undefined;
@@ -4584,6 +4651,7 @@ export class MolstarAdapter implements ViewerPort {
     } else if (coloring.scaleId === 'mlp') {
       const fieldKey = coloring.fieldKey ?? '';
       if (!fieldKey) return { status: 'invalid' };
+      if (!this.isMlpColoringTargetCurrent(coloring)) return { status: 'invalid' };
       const field = getMlpGrid(fieldKey);
       if (!isMlpFieldConsistentWithKey(field, fieldKey)) {
         if (!field) this.requestMlpGridReload(fieldKey);
@@ -4715,6 +4783,59 @@ export class MolstarAdapter implements ViewerPort {
     return ok;
   }
 
+  private isMlpColoringTargetCurrent(coloring: Extract<SurfaceColoringState, { kind: 'hydrophobicity' }>): boolean {
+    if (!coloring.targetFingerprint) return true;
+    const atoms: AtomRecord[] = [];
+    const recordsKey: string[] = [];
+    for (const objectId of coloring.objectIds) {
+      const record = this.records.get(objectId);
+      if (!record) return false;
+      recordsKey.push(objectId);
+      const rawKeys = coloring.targetKeys[objectId];
+      if (!rawKeys || !rawKeys.length) continue;
+      const keySet = new Set(rawKeys.map(stripDuplicateSuffix));
+      for (const atom of record.atoms) {
+        if (keySet.has(stripDuplicateSuffix(atom.key))) atoms.push(atom);
+      }
+    }
+    const memoKey = `${coloring.fieldKey}|${coloring.targetFingerprint}|${recordsKey.join(',')}|${atoms.length}`;
+    const cached = this.mlpTargetFpMemo.get(memoKey);
+    if (cached && cached.count === atoms.length && cached.atoms.every((a, i) => a === atoms[i])) {
+      return cached.ok;
+    }
+    const ok = hydrophobicityStructureFingerprint(atoms) === coloring.targetFingerprint;
+    if (this.mlpTargetFpMemo.size > 8) this.mlpTargetFpMemo.clear();
+    this.mlpTargetFpMemo.set(memoKey, { count: atoms.length, atoms, ok });
+    return ok;
+  }
+  private readonly mlpTargetFpMemo = new Map<
+    string,
+    { count: number; atoms: readonly AtomRecord[]; ok: boolean }
+  >();
+
+  /** Keep VIEW_ADAPTER_SURFACE_OWNER pinned only to the currently active surface's field. */
+  private syncAdapterFieldOwnership(): void {
+    const cur = this.surfaceColoring;
+    const key =
+      cur.kind === 'electrostatics'
+        ? cur.fieldKey
+        : cur.kind === 'hydrophobicity'
+          ? (cur.fieldKey ?? null)
+          : null;
+    if (!key) {
+      fieldRepository.releaseOwner(VIEW_ADAPTER_SURFACE_OWNER);
+      this.adapterOwnedFieldKey = null;
+      return;
+    }
+    if (this.adapterOwnedFieldKey && this.adapterOwnedFieldKey !== key) {
+      fieldRepository.release(this.adapterOwnedFieldKey, VIEW_ADAPTER_SURFACE_OWNER);
+      this.adapterOwnedFieldKey = null;
+    }
+    if (fieldRepository.acquire(key, VIEW_ADAPTER_SURFACE_OWNER)) {
+      this.adapterOwnedFieldKey = key;
+    }
+  }
+
   private requestEsGridReload(fieldKey: string): void {
     if (!fieldKey || this.esGridReloadInFlight.has(fieldKey)) return;
     this.esGridReloadInFlight.add(fieldKey);
@@ -4722,36 +4843,36 @@ export class MolstarAdapter implements ViewerPort {
       const cur = this.surfaceColoring;
       return cur.kind === 'electrostatics' && cur.fieldKey === fieldKey;
     };
+    const coloringAtStart = this.surfaceColoring as Extract<SurfaceColoringState, { kind: 'electrostatics' }>;
     const statusAtStart = getSurfaceGridCacheStatus(fieldKey)?.state;
     if (statusAtStart !== 'restoring') setSurfaceGridCacheStatus(fieldKey, 'restoring');
-    loadEsGridFromCache(fieldKey)
-      .then((entry) => {
+    // Delegate read + validation + registration to FieldRepository (single-flight, epoch guarded).
+    fieldRepository
+      .loadFromCache('es', fieldKey, {
+        isCurrent: isCurrentEsDomain,
+        validate: (grid) => isEsGridValidForSurfaceColoring(grid, coloringAtStart),
+      })
+      .then((loaded) => {
         if (!isCurrentEsDomain()) return;
-        const grid = entry?.grid;
-        if (
-          !grid ||
-          !isEsGridValidForSurfaceColoring(
-            grid,
-            this.surfaceColoring as Extract<SurfaceColoringState, { kind: 'electrostatics' }>,
-          )
-        ) {
+        if (!loaded || !isEsGridValidForSurfaceColoring(loaded.grid, this.surfaceColoring as Extract<SurfaceColoringState, { kind: 'electrostatics' }>)) {
           // Hand off to controller recall so Job recovery runs (and only then mark missing).
           emitElectrostaticsSceneRecalled();
-          if (!hasElectrostaticsSceneRecallSubscribers() && !electrostaticGridStore.peek(fieldKey)) {
+          if (!hasElectrostaticsSceneRecallSubscribers() && !fieldRepository.peekSampler(fieldKey)) {
             setSurfaceGridCacheStatus(fieldKey, 'missing');
             this.scheduleProjectionSync();
           }
           return;
         }
-        electrostaticGridStore.putAs(fieldKey, grid);
-        electrostaticGridStore.pin(fieldKey);
+        fieldRepository.acquire(fieldKey, VIEW_ADAPTER_SURFACE_OWNER);
+        fieldRepository.releaseOwnerExcept(VIEW_ADAPTER_SURFACE_OWNER, fieldKey);
+        this.adapterOwnedFieldKey = fieldKey;
         if (getSurfaceGridCacheStatus(fieldKey)?.state !== 'unpersisted') {
           setSurfaceGridCacheStatus(fieldKey, 'persisted');
         }
         this.scheduleProjectionSync();
       })
       .catch(() => {
-        if (isCurrentEsDomain() && !electrostaticGridStore.peek(fieldKey)) {
+        if (isCurrentEsDomain() && !fieldRepository.peekSampler(fieldKey)) {
           emitElectrostaticsSceneRecalled();
           if (!hasElectrostaticsSceneRecallSubscribers()) {
             setSurfaceGridCacheStatus(fieldKey, 'missing');
@@ -4772,31 +4893,27 @@ export class MolstarAdapter implements ViewerPort {
       return (
         cur.kind === 'hydrophobicity' &&
         cur.scaleId === 'mlp' &&
-        (cur.fieldKey ?? '') === fieldKey
+        (cur.fieldKey ?? '') === fieldKey &&
+        this.isMlpColoringTargetCurrent(cur)
       );
     };
     if (getSurfaceGridCacheStatus(fieldKey)?.state !== 'restoring') {
       setSurfaceGridCacheStatus(fieldKey, 'restoring');
     }
-    loadMlpGridFromCache(fieldKey)
-      .then((entry) => {
+    fieldRepository
+      .loadFromCache('mlp', fieldKey, {
+        isCurrent: isCurrentMlpDomain,
+        validate: (field) => isMlpFieldConsistentWithKey(field, fieldKey),
+      })
+      .then((loaded) => {
         if (!isCurrentMlpDomain()) return;
-        if (!entry) {
+        if (!loaded) {
           if (!getMlpGrid(fieldKey)) setSurfaceGridCacheStatus(fieldKey, 'missing');
           return;
         }
-        const field: MlpField = {
-          origin: [entry.origin[0], entry.origin[1], entry.origin[2]],
-          spacing: entry.spacing,
-          dimensions: [entry.dimensions[0], entry.dimensions[1], entry.dimensions[2]],
-          values: entry.values instanceof Float32Array ? entry.values : new Float32Array(entry.values),
-        };
-        if (!isMlpFieldConsistentWithKey(field, fieldKey)) {
-          setSurfaceGridCacheStatus(fieldKey, 'missing');
-          return;
-        }
-        putMlpGrid(field, fieldKey);
-        pinMlpGrid(fieldKey);
+        fieldRepository.acquire(fieldKey, VIEW_ADAPTER_SURFACE_OWNER);
+        fieldRepository.releaseOwnerExcept(VIEW_ADAPTER_SURFACE_OWNER, fieldKey);
+        this.adapterOwnedFieldKey = fieldKey;
         setSurfaceGridCacheStatus(fieldKey, 'persisted');
         this.scheduleProjectionSync();
       })

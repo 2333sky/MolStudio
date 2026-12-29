@@ -13,6 +13,7 @@
  * import `hydrophobicityScales.ts` so both can use it without cycles.
  */
 import { canonicalJson, sha256Bytes } from './electrostatics/cacheKey';
+import { LEGACY_MLP_PIN_OWNER, fieldRepository } from '../graphics/fields/fieldRepository';
 
 export const MLP_SCALE_ID = 'mlp';
 export const MLP_SCALE_VERSION = '1.0.0';
@@ -359,41 +360,27 @@ export function isMlpFieldConsistentWithKey(
   return true;
 }
 
-const MAX_MLP_GRIDS = 4;
-const mlpGrids = new Map<string, MlpField>();
-const pinnedMlpGrids = new Set<string>();
-
+/**
+ * Legacy MLP grid helpers bridged into `fieldRepository` (single cache/ownership
+ * source of truth; persistence is owned by FieldRepository/register callers).
+ */
 export function putMlpGrid(field: MlpField, key?: string): string {
-  const k = key ?? mlpGridStorageKey(field);
-  if (mlpGrids.has(k)) mlpGrids.delete(k);
-  mlpGrids.set(k, field);
-  while (mlpGrids.size > MAX_MLP_GRIDS) {
-    let victim: string | undefined;
-    for (const candidate of mlpGrids.keys()) {
-      if (!pinnedMlpGrids.has(candidate)) {
-        victim = candidate;
-        break;
-      }
-    }
-    if (!victim) break;
-    mlpGrids.delete(victim);
-  }
-  return k;
+  return fieldRepository.register({ kind: 'mlp', field, fieldKey: key, persist: false }).fieldKey;
 }
 
 export function getMlpGrid(key: string): MlpField | undefined {
-  return mlpGrids.get(key);
+  return fieldRepository.peekMlpField(key, false);
 }
 
 export function pinMlpGrid(key: string): void {
-  if (mlpGrids.has(key)) pinnedMlpGrids.add(key);
+  fieldRepository.acquire(key, LEGACY_MLP_PIN_OWNER);
 }
 
 export function unpinMlpGrid(key: string): void {
-  pinnedMlpGrids.delete(key);
+  fieldRepository.release(key, LEGACY_MLP_PIN_OWNER);
 }
 
+/** Clears in-memory MLP grids only; IndexedDB records are untouched. */
 export function clearMlpGrids(): void {
-  mlpGrids.clear();
-  pinnedMlpGrids.clear();
+  fieldRepository.clearMemory({ kind: 'mlp' });
 }

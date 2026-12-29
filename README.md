@@ -29,7 +29,7 @@ npm run preview     # 预览 dist/
 | 选择语言 | 链 / 残基 / 名称 / 布尔 / `byres` / `within` / 命名选择；CLI、序列栏、3D 拾取、Recipes 共用同一 AtomSet |
 | 表示与着色 | cartoon / sticks / spheres / surface / lines；着色原位更新 Mol\* overpaint 层，不重建表示几何 |
 | 序列栏 | 单击选整残基、Shift+单击范围选择、Ctrl/Cmd+单击加选、单击链标识选整链 |
-| 鼠标预设 | Modern（Mol\* 原生聚焦）与 PyMOL Classic（单击切换 `(sele)`、250 ms 内双击回滚）；PyMOL 预设下中键单击按残基质心居中 |
+| 鼠标预设 | Modern（Mol\* 原生聚焦）与 PyMOL Classic（单击切换 `(sele)`、250 ms 内双击回滚）；两种预设下滚轮（中键）单击都把点击处设为视图中心：命中原子取该原子位置，空白处取点击的屏幕位置，相机距离与裁剪不变 |
 | 测量 | Distance / Angle / Dihedral，悬停 cartoon 优先磁吸 `CA` |
 | Pocket / Interactions | 配体邻域：参考对象内 5 Å `byres` 重原子邻域（`all_objects` 可回到"共同坐标系中的全部对象"），每行同时记录最近参考原子与最近环境原子；相互作用分两种引擎并各自标注：Mol\* 原生 NCI 引擎（记录请求 cutoff 与各 provider 阈值，不写单一"生效 cutoff"）与 heavy-atom 几何筛选（每一类都标为 candidate，默认不跨对象配对） |
 | 结果导出 | 表格 CSV 保持不变；"Audit CSV" 另附清单（引擎、版本、请求 cutoff 与 provider 阈值、计算时输入快照与当前状态、已解析的输入选择）与机器列（两端原子的 objectId + atom key、未舍入距离）；零命中结果也能导出（`identity_source: no_rows`），它是审计轨迹而不是可复算包 |

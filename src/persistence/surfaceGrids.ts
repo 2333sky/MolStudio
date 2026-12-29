@@ -72,6 +72,32 @@ async function idbPut<T>(storeName: string, key: string, value: T): Promise<bool
   });
 }
 
+async function idbDelete(storeName: string, key: string): Promise<boolean> {
+  const db = await openDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).delete(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(false);
+      };
+    } catch {
+      db.close();
+      resolve(false);
+    }
+  });
+}
+
 async function idbGet<T>(storeName: string, key: string): Promise<T | null> {
   const db = await openDb();
   if (!db) return null;
@@ -147,4 +173,24 @@ export async function loadMlpGridFromCache(key: string): Promise<StoredMlpGrid |
     ...entry,
     values: entry.values instanceof Float32Array ? entry.values : new Float32Array(entry.values as unknown as number[]),
   };
+}
+
+/** Best-effort removal of a persisted ES grid record (used by FieldRepository.invalidate). */
+export async function deleteEsGridFromCache(key: string): Promise<boolean> {
+  if (!key) return false;
+  try {
+    return await idbDelete(ES_STORE, key);
+  } catch {
+    return false;
+  }
+}
+
+/** Best-effort removal of a persisted MLP field record (used by FieldRepository.invalidate). */
+export async function deleteMlpGridFromCache(key: string): Promise<boolean> {
+  if (!key) return false;
+  try {
+    return await idbDelete(MLP_STORE, key);
+  } catch {
+    return false;
+  }
 }

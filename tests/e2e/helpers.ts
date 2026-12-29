@@ -227,8 +227,7 @@ export async function runCommand(
   const close = page.locator('[aria-label="Dismiss command error"]');
   if ((await close.count()) > 0) await close.click();
   await input.fill(command);
-  await page.keyboard.press('Escape');
-  await page.locator('.ms-cmd__btn--run').click();
+  await page.keyboard.press('Enter');
   await expect
     .poll(
       async () =>
@@ -439,6 +438,8 @@ export async function openPanel(
     | 'recipes'
     | 'more',
 ): Promise<void> {
-  await page.locator(`[data-rail-tool="${tool}"]`).click();
+  const button = page.locator(`[data-rail-tool="${tool}"]`);
+  // The rail toggles: clicking a tool whose panel is already open closes it.
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
   await expect(page.getByTestId('tool-panel-host')).toBeVisible();
 }

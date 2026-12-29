@@ -41,14 +41,7 @@ import {
   type HydrophobicitySurfaceRequest,
   type HydrophobicitySurfaceStatus,
 } from '../domain/hydrophobicityScales';
-import {
-  getMlpGrid,
-  isMlpFieldConsistentWithKey,
-  pinMlpGrid,
-  putMlpGrid,
-  unpinMlpGrid,
-  type MlpField,
-} from '../domain/mlpField';
+import { isMlpFieldConsistentWithKey, type MlpField } from '../domain/mlpField';
 import { isMlpCancelledError, mlpCancelledError, planMlpField } from '../domain/mlpFieldJob';
 import {
   createMlpComputeRunner,
@@ -61,11 +54,8 @@ import {
   setMlpComputeStatus,
   type MlpComputeStatus,
 } from './mlpComputeStatus';
-import { loadMlpGridFromCache } from '../persistence/surfaceGrids';
 import {
   getSurfaceGridCacheStatus,
-  persistEsGridCache,
-  persistMlpGridCache,
   setSurfaceGridCacheStatus,
   setSurfaceGridCacheStatusIfCurrent,
 } from '../persistence/surfaceGridStatus';
@@ -190,9 +180,14 @@ import {
 import { toPdbText } from '../tmol/pdbText';
 import {
   atomsBoundingBox,
-  electrostaticGridStore,
   type BoundingBox,
 } from '../graphics/electrostatics/sampling';
+import {
+  VIEW_SURFACE_OWNER,
+  fieldRepository,
+  historyFieldOwner,
+  sceneFieldOwner,
+} from '../graphics/fields/fieldRepository';
 import {
   emitElectrostaticsSceneRecalled,
   emitElectrostaticsSurfaceCleared,
@@ -406,6 +401,7 @@ interface MlpCommitParams {
   objectIds: string[];
   target: 'all' | 'selection';
   targetKeys: Record<string, string[]>;
+  targetFingerprint: string;
   surfaceType: 'molecular-surface' | 'gaussian-surface';
   probeRadius: number;
   opacity: number;
@@ -482,6 +478,10 @@ export class StudioSession implements StudioApi {
   private dirty = false;
   private undoStack: UndoEntry[] = [];
   private redoStack: UndoEntry[] = [];
+  private readonly historyOwnerTokens = new WeakMap<object, string>();
+  private historyOwnerSeq = 0;
+  /** Tracked FieldRepository pairs (ownerId -> fieldKeys) acquired by this session. */
+  private fieldOwnershipRefs = new Map<string, Set<string>>();
 
   private viewer: ViewerPort | null = null;
   private hydrophobMapCache = new HydrophobicityMapCache();
@@ -849,6 +849,108 @@ export class StudioSession implements StudioApi {
     if (this.mlpActiveJob && !this.isMlpJobTokenCurrent(this.mlpActiveJob.token, next)) {
       this.cancelActiveMlpJob();
     }
+    this.syncFieldOwnership();
+  }
+
+  private historyOwnerIdFor(entry: UndoEntry): string {
+    let token = this.historyOwnerTokens.get(entry);
+    if (!token) {
+      token = `${++this.historyOwnerSeq}`;
+      this.historyOwnerTokens.set(entry, token);
+    }
+    return historyFieldOwner(token);
+  }
+
+  /** Current domain target atoms matching a hydrophobicity coloring's targetKeys. */
+  private mlpTargetAtomsForColoring(coloring: DomainState['surfaceColoring']): import('../domain/atoms').AtomRecord[] {
+    if (coloring.kind !== 'hydrophobicity') return [];
+    const out: import('../domain/atoms').AtomRecord[] = [];
+    for (const obj of this.domain.objects) {
+      const rawKeys = coloring.targetKeys[obj.id];
+      if (!rawKeys || !rawKeys.length) continue;
+      const keySet = new Set(rawKeys);
+      for (const atom of obj.atoms) if (keySet.has(atom.key)) out.push(atom);
+    }
+    return out;
+  }
+
+  /** Cross-project / cross-structure guard for MLP field reuse on a domain coloring. */
+  private isMlpColoringTargetCurrent(coloring: DomainState['surfaceColoring']): boolean {
+    if (coloring.kind !== 'hydrophobicity' || !coloring.targetFingerprint) return true;
+    return hydrophobicityStructureFingerprint(this.mlpTargetAtomsForColoring(coloring)) === coloring.targetFingerprint;
+  }
+
+  /**
+   * Single owner-sync point for field ownership across active view (`view:surface`),
+   * saved scenes (`scene:<id>`) and undo/redo entries (`history:<token>`).
+   * Diffs desired vs previously tracked (fieldKey, ownerId) pairs so acquire/release
+   * stay idempotent and never leak on slider moves or non-undoable commits.
+   */
+  private syncFieldOwnership(): void {
+    const fieldKeyOf = (c: DomainState['surfaceColoring'] | undefined): string | null => {
+      if (!c || c.kind === 'none') return null;
+      if (c.kind === 'electrostatics') return c.fieldKey || null;
+      return c.fieldKey || null;
+    };
+
+    const desiredByOwner = new Map<string, Set<string>>();
+    const addDesired = (owner: string, fieldKey: string | null) => {
+      if (!fieldKey) return;
+      let set = desiredByOwner.get(owner);
+      if (!set) {
+        set = new Set();
+        desiredByOwner.set(owner, set);
+      }
+      set.add(fieldKey);
+    };
+
+    const activeSc = this.domain.surfaceColoring;
+    const activeViewOk =
+      activeSc.kind !== 'hydrophobicity' || this.isMlpColoringTargetCurrent(activeSc);
+    if (activeViewOk) addDesired(VIEW_SURFACE_OWNER, fieldKeyOf(activeSc));
+
+    for (const scene of this.domain.scenes) {
+      addDesired(sceneFieldOwner(scene.id), fieldKeyOf(scene.surfaceColoring));
+    }
+
+    const collectEntryKeys = (entry: UndoEntry): string[] => {
+      const keys = new Set<string>();
+      const addC = (c: DomainState['surfaceColoring'] | undefined) => {
+        const k = fieldKeyOf(c);
+        if (k) keys.add(k);
+      };
+      addC(entry.domain.surfaceColoring);
+      for (const s of entry.domain.scenes) addC(s.surfaceColoring);
+      return [...keys];
+    };
+    for (const entry of this.undoStack) {
+      const owner = this.historyOwnerIdFor(entry);
+      for (const k of collectEntryKeys(entry)) addDesired(owner, k);
+    }
+    for (const entry of this.redoStack) {
+      const owner = this.historyOwnerIdFor(entry);
+      for (const k of collectEntryKeys(entry)) addDesired(owner, k);
+    }
+
+    const nextTracked = new Map<string, Set<string>>();
+    for (const [owner, keys] of desiredByOwner) {
+      const held = new Set<string>();
+      for (const key of keys) {
+        if (fieldRepository.isHeldBy(key, owner) || fieldRepository.acquire(key, owner)) {
+          held.add(key);
+        }
+      }
+      if (held.size > 0) nextTracked.set(owner, held);
+    }
+
+    // Release any previously tracked pair that is no longer desired/held.
+    for (const [owner, prevKeys] of this.fieldOwnershipRefs) {
+      const nextKeys = nextTracked.get(owner);
+      for (const key of prevKeys) {
+        if (!nextKeys?.has(key)) fieldRepository.release(key, owner);
+      }
+    }
+    this.fieldOwnershipRefs = nextTracked;
   }
 
   private runDomainMutation(
@@ -2695,6 +2797,7 @@ export class StudioSession implements StudioApi {
       }
       this.projectEpoch += 1;
       this.cancelActiveMlpJob();
+      fieldRepository.beginProjectEpoch();
       this.commitDomain(built.state);
       this.activeResultId =
         built.activeResultId !== null && built.state.results.some((r) => r.id === built.activeResultId)
@@ -2702,6 +2805,7 @@ export class StudioSession implements StudioApi {
           : null;
       this.undoStack = [];
       this.redoStack = [];
+      this.syncFieldOwnership();
       this.dirty = false;
       this.scriptLines = [];
       this.events = [];
@@ -2813,9 +2917,11 @@ export class StudioSession implements StudioApi {
     this.commitPendingPyMolClick();
     this.projectEpoch += 1;
     this.cancelActiveMlpJob();
+    fieldRepository.beginProjectEpoch();
     this.commitDomain(emptyDomain());
     this.undoStack = [];
     this.redoStack = [];
+    this.syncFieldOwnership();
     this.activeResultId = null;
     void clearAutosaveDraft();
     this.scriptLines = [];
@@ -3051,12 +3157,15 @@ export class StudioSession implements StudioApi {
       );
     }
 
+    const prevColoring = state.surfaceColoring;
+    let fieldKey: string | undefined;
+    let targetFingerprint: string | undefined;
     if (isMlpScaleId(scale.id)) {
-      const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(state.surfaceColoring);
-      const probeRadius = request.probeRadius ?? prevProbeRadiusOf(state.surfaceColoring);
-      const opacity = request.opacity ?? prevOpacityOf(state.surfaceColoring);
+      const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevColoring);
+      const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevColoring);
+      const opacity = request.opacity ?? prevOpacityOf(prevColoring);
       const prevShowLegend =
-        state.surfaceColoring.kind === 'hydrophobicity' ? state.surfaceColoring.showLegend ?? true : true;
+        prevColoring.kind === 'hydrophobicity' ? prevColoring.showLegend ?? true : true;
       return this.startMlpSurfaceJob(
         {
           scaleId: scale.id,
@@ -3081,14 +3190,6 @@ export class StudioSession implements StudioApi {
     }
 
     this.cancelActiveMlpJob();
-    const prevColoring = state.surfaceColoring;
-    const fieldKey: string | undefined = undefined;
-    if (prevColoring.kind === 'hydrophobicity' && prevColoring.fieldKey && prevColoring.fieldKey !== fieldKey) {
-      unpinMlpGrid(prevColoring.fieldKey);
-    }
-    if (prevColoring.kind === 'electrostatics') {
-      electrostaticGridStore.unpin(prevColoring.fieldKey);
-    }
 
     const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevColoring);
     const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevColoring);
@@ -3107,6 +3208,7 @@ export class StudioSession implements StudioApi {
         target,
         targetKeys,
         ...(fieldKey ? { fieldKey } : {}),
+        ...(targetFingerprint ? { targetFingerprint } : {}),
         surfaceType,
         probeRadius,
         opacity,
@@ -3125,7 +3227,7 @@ export class StudioSession implements StudioApi {
    * the existing surfaceColoring or grid store.
    */
   private async startMlpSurfaceJob(
-    params: Omit<MlpCommitParams, 'jobId'>,
+    params: Omit<MlpCommitParams, 'jobId' | 'targetFingerprint'>,
     targetAtoms: readonly AtomRecord[],
     planOptions: Parameters<typeof planMlpField>[1],
   ): Promise<HydrophobicitySurfaceStatus> {
@@ -3141,7 +3243,7 @@ export class StudioSession implements StudioApi {
       selectionSignature: mlpSelectionSignature(this.domain.currentSelection),
       projectEpoch: this.projectEpoch,
       lastProgress: 0,
-      commit: { ...params, jobId },
+      commit: { ...params, jobId, targetFingerprint: hydrophobicityStructureFingerprint(targetAtoms) },
     };
 
     const run = this.mlpComputeRunner(
@@ -3203,21 +3305,19 @@ export class StudioSession implements StudioApi {
 
   /**
    * Single handoff point for a completed, staleness-verified MLP field into
-   * grid storage + cache persistence + domain `surfaceColoring` (Issue #65
-   * FieldRepository can take over grid ownership inside this method only).
+   * #65 `fieldRepository` (registration, cache persistence and ownership) plus
+   * domain `surfaceColoring`. `syncFieldOwnership` in `commitDomain` diffs and
+   * releases the superseded field for view/history owners.
    */
   commitMlpFieldResult(field: MlpField, params: MlpCommitParams): HydrophobicitySurfaceStatus {
-    const fieldKey = putMlpGrid(field);
-    pinMlpGrid(fieldKey);
-    void persistMlpGridCache(fieldKey, field);
-
-    const prevColoring = this.domain.surfaceColoring;
-    if (prevColoring.kind === 'hydrophobicity' && prevColoring.fieldKey && prevColoring.fieldKey !== fieldKey) {
-      unpinMlpGrid(prevColoring.fieldKey);
-    }
-    if (prevColoring.kind === 'electrostatics') {
-      electrostaticGridStore.unpin(prevColoring.fieldKey);
-    }
+    const fieldKey = fieldRepository.register({
+      kind: 'mlp',
+      field,
+      persist: true,
+      targetFingerprint: params.targetFingerprint,
+      structureFingerprint: params.targetFingerprint,
+      ownerId: VIEW_SURFACE_OWNER,
+    }).fieldKey;
 
     this.runDomainMutation((work) => {
       work.surfaceColoring = {
@@ -3229,6 +3329,7 @@ export class StudioSession implements StudioApi {
         target: params.target,
         targetKeys: { ...params.targetKeys },
         fieldKey,
+        targetFingerprint: params.targetFingerprint,
         surfaceType: params.surfaceType,
         probeRadius: params.probeRadius,
         opacity: params.opacity,
@@ -3323,7 +3424,6 @@ export class StudioSession implements StudioApi {
     this.cancelActiveMlpJob();
     const prev = this.domain.surfaceColoring;
     if (prev.kind === 'hydrophobicity') {
-      if (prev.fieldKey) unpinMlpGrid(prev.fieldKey);
       this.runDomainMutation((work) => {
         if (work.surfaceColoring.kind !== 'hydrophobicity') return false;
         work.surfaceColoring = { kind: 'none' };
@@ -4633,18 +4733,19 @@ export class StudioSession implements StudioApi {
       }
     }
 
-    const fieldKey = electrostaticGridStore.put(validated);
-    electrostaticGridStore.pin(fieldKey);
-    if (prev.kind === 'electrostatics' && prev.fieldKey !== fieldKey) {
-      electrostaticGridStore.unpin(prev.fieldKey);
-    }
-    if (prev.kind === 'hydrophobicity' && prev.fieldKey) unpinMlpGrid(prev.fieldKey);
-
     const structureFingerprint = validated.structureFingerprint;
-    void persistEsGridCache(fieldKey, validated, {
-      ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
-      ...(options.jobId ? { jobId: options.jobId } : {}),
-    });
+    const fieldKey = fieldRepository.register({
+      kind: 'es',
+      grid: validated,
+      persist: true,
+      persistMeta: {
+        ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
+        ...(options.jobId ? { jobId: options.jobId } : {}),
+      },
+      structureFingerprint,
+      ...(effectiveTargetFp ? { targetFingerprint: effectiveTargetFp } : {}),
+      ownerId: VIEW_SURFACE_OWNER,
+    }).fieldKey;
 
     const showLegend = prev.kind === 'electrostatics' ? (prev.showLegend ?? true) : true;
     this.runDomainMutation((work) => {
@@ -4698,7 +4799,6 @@ export class StudioSession implements StudioApi {
     emitElectrostaticsSurfaceCleared();
     const prev = this.domain.surfaceColoring;
     if (prev.kind !== 'electrostatics') return;
-    electrostaticGridStore.unpin(prev.fieldKey);
     this.runDomainMutation((work) => {
       if (work.surfaceColoring.kind !== 'electrostatics') return false;
       work.surfaceColoring = { kind: 'none' };
@@ -4717,55 +4817,50 @@ export class StudioSession implements StudioApi {
       return;
     }
     const fieldKey = coloring.fieldKey;
-    const inMem = getMlpGrid(fieldKey);
+    const epochAtStart = fieldRepository.getProjectEpoch();
+    const isStillCurrent = (): boolean => {
+      if (fieldRepository.getProjectEpoch() !== epochAtStart) return false;
+      const cur = this.domain.surfaceColoring;
+      return (
+        cur.kind === 'hydrophobicity' &&
+        isMlpScaleId(cur.scaleId) &&
+        cur.fieldKey === fieldKey &&
+        this.isMlpColoringTargetCurrent(cur)
+      );
+    };
+
+    if (!this.isMlpColoringTargetCurrent(coloring)) {
+      // Cross-project / structure mismatch: never re-attach an old MLP field to new atoms.
+      setSurfaceGridCacheStatus(fieldKey, 'missing');
+      this.publish();
+      return;
+    }
+
+    const inMem = fieldRepository.peekMlpField(fieldKey);
     if (inMem && isMlpFieldConsistentWithKey(inMem, fieldKey)) {
-      pinMlpGrid(fieldKey);
+      fieldRepository.acquire(fieldKey, VIEW_SURFACE_OWNER);
+      this.syncFieldOwnership();
       const st = getSurfaceGridCacheStatus(fieldKey)?.state;
       if (st === 'missing' || st === 'restoring') {
-        void persistMlpGridCache(fieldKey, inMem);
+        void fieldRepository.persist('mlp', fieldKey);
       }
       return;
     }
 
     const seq = setSurfaceGridCacheStatus(fieldKey, 'restoring');
-    const isStillCurrent = (): boolean => {
-      const cur = this.domain.surfaceColoring;
-      return (
-        cur.kind === 'hydrophobicity' &&
-        isMlpScaleId(cur.scaleId) &&
-        cur.fieldKey === fieldKey
-      );
-    };
-    const stored = await loadMlpGridFromCache(fieldKey).catch(() => null);
+    const loaded = await fieldRepository.loadFromCache('mlp', fieldKey, {
+      isCurrent: isStillCurrent,
+      validate: (candidate) => isMlpFieldConsistentWithKey(candidate, fieldKey),
+    });
     if (!isStillCurrent()) return;
 
-    if (stored && stored.values) {
-      try {
-        const values =
-          stored.values instanceof Float32Array
-            ? stored.values
-            : new Float32Array(Array.from(stored.values as ArrayLike<number>));
-        const candidate: MlpField = {
-          origin: [Number(stored.origin[0]), Number(stored.origin[1]), Number(stored.origin[2])],
-          spacing: Number(stored.spacing),
-          dimensions: [
-            Number(stored.dimensions[0]),
-            Number(stored.dimensions[1]),
-            Number(stored.dimensions[2]),
-          ],
-          values,
-        };
-        if (isMlpFieldConsistentWithKey(candidate, fieldKey)) {
-          putMlpGrid(candidate, fieldKey);
-          pinMlpGrid(fieldKey);
-          setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'persisted');
-          this.publish();
-          if (this.viewer) this.scheduleViewerSync();
-          return;
-        }
-      } catch {
-        // Fall through to missing state below.
-      }
+    if (loaded) {
+      fieldRepository.acquire(fieldKey, VIEW_SURFACE_OWNER);
+      this.syncFieldOwnership();
+      setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'persisted');
+      this.publish();
+      if (this.viewer) this.scheduleViewerSync();
+      return;
     }
     if (!setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'missing')) {
       setSurfaceGridCacheStatus(fieldKey, 'missing');
@@ -4788,8 +4883,6 @@ export class StudioSession implements StudioApi {
   rebindElectrostaticsSurfaceFieldKey(oldKey: string, newKey: string): void {
     if (!oldKey || !newKey || oldKey === newKey) return;
     if (this.domain.surfaceColoring.kind !== 'electrostatics' || this.domain.surfaceColoring.fieldKey !== oldKey) return;
-    electrostaticGridStore.pin(newKey);
-    electrostaticGridStore.unpin(oldKey);
     this.runDomainMutation((work) => {
       if (work.surfaceColoring.kind !== 'electrostatics' || work.surfaceColoring.fieldKey !== oldKey) return false;
       work.surfaceColoring = { ...work.surfaceColoring, fieldKey: newKey };
@@ -4799,7 +4892,7 @@ export class StudioSession implements StudioApi {
 
   /** Whether a grid is still present in the bounded in-memory cache. */
   hasCachedElectrostaticGrid(fieldKey: string): boolean {
-    return electrostaticGridStore.has(fieldKey);
+    return fieldRepository.has(fieldKey, 'es');
   }
 }
 

@@ -17,6 +17,13 @@ import { studioApi, useStudio } from '@/stores/studioStore';
 
 const STAGE_ORDER: Record<CommandSpecEntry['stage'], number> = { P0: 0, EXT: 1, P1: 2 };
 
+/** Secondary text of a candidate row: its label when it differs, then its detail. */
+function completionMeta(item: CompletionItem): string {
+  return [item.label !== item.value ? item.label : '', item.detail ?? '']
+    .filter((part) => part.length > 0)
+    .join(' · ');
+}
+
 /** Compact cheat-sheet: every command with its exact format and one example. */
 function CommandReferencePanel({ onPick }: { onPick: (line: string) => void }) {
   const [query, setQuery] = useState('');
@@ -171,6 +178,14 @@ export function CommandBar() {
   );
   const showCompletions = open && completion.items.length > 0;
 
+  // Every row repeating the same description is noise: show per-row meta only
+  // when the rows actually differ.
+  const uniformMeta = useMemo(() => {
+    if (completion.items.length < 2) return false;
+    const first = completionMeta(completion.items[0]);
+    return completion.items.every((item) => completionMeta(item) === first);
+  }, [completion.items]);
+
   // Live help: the highlighted command candidate while the caret is still on the
   // command name, otherwise the command the line already starts with.
   const help = useMemo<CommandSpecEntry | null>(() => {
@@ -315,11 +330,8 @@ export function CommandBar() {
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (showCompletions) {
-        const item = completion.items[selectedIndex] ?? completion.items[0];
-        if (item) applyItem(item);
-        return;
-      }
+      // Enter always runs what was typed; Tab is the key that accepts a
+      // completion, so a finished line never gets rewritten instead of run.
       void execute();
     }
   };
@@ -474,25 +486,6 @@ export function CommandBar() {
           id='ms-cmd-pop'
           style={{ '--ms-cmd-field-left': `${fieldLeft}px` } as CSSProperties}
         >
-          {help && (
-            <div className='ms-cmd__hint' data-testid='command-hint'>
-              <p className='ms-cmd__hint-syntax'>
-                <span className='ms-cmd__hint-format'>{help.syntax}</span>
-                {help.unsupported && <span className='ms-cmd__hint-tag'>not available</span>}
-              </p>
-              <p className='ms-cmd__hint-summary'>{help.summary}</p>
-              <button
-                type='button'
-                className='ms-cmd__hint-example'
-                title={`Fill input with: ${help.example}`}
-                aria-label={`Fill example: ${help.example}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => loadCommand(help.example)}
-              >
-                <span aria-hidden='true'>e.g.</span> {help.example}
-              </button>
-            </div>
-          )}
           {showCompletions && (
             <ul
               className='ms-completions'
@@ -508,6 +501,7 @@ export function CommandBar() {
                     role='option'
                     aria-selected={index === selectedIndex}
                     className={classNames('ms-completion', index === selectedIndex && 'is-active')}
+                    title={item.kind === 'command' ? getCatalogSpec(item.value)?.summary : undefined}
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setSelectedIndex(index)}
                     onClick={() => applyItem(item)}
@@ -521,12 +515,9 @@ export function CommandBar() {
                           : item.syntax}
                       </span>
                     ) : (
-                      (item.label !== item.value || item.detail) && (
-                        <span className='ms-completion__meta'>
-                          {item.label !== item.value ? item.label : ''}
-                          {item.label !== item.value && item.detail ? ' · ' : ''}
-                          {item.detail ?? ''}
-                        </span>
+                      !uniformMeta &&
+                      completionMeta(item) && (
+                        <span className='ms-completion__meta'>{completionMeta(item)}</span>
                       )
                     )}
                   </button>
@@ -534,18 +525,26 @@ export function CommandBar() {
               ))}
             </ul>
           )}
-          <div className='ms-cmd__pop-foot'>
-            <span>
-              <kbd className='ms-kbd'>Tab</kbd> accept
-            </span>
-            <span>
-              <kbd className='ms-kbd'>↑</kbd>
-              <kbd className='ms-kbd'>↓</kbd> move
-            </span>
-            <span>
-              <kbd className='ms-kbd'>Esc</kbd> close
-            </span>
-          </div>
+          {help && (
+            <div
+              className={classNames('ms-cmd__hint', showCompletions && 'is-divided')}
+              data-testid='command-hint'
+              title={help.summary}
+            >
+              {!showCompletions && <span className='ms-cmd__hint-format'>{help.syntax}</span>}
+              {help.unsupported && <span className='ms-cmd__hint-tag'>not available</span>}
+              <button
+                type='button'
+                className='ms-cmd__hint-example'
+                title={`Fill input with: ${help.example}`}
+                aria-label={`Fill example: ${help.example}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => loadCommand(help.example)}
+              >
+                <span aria-hidden='true'>e.g.</span> {help.example}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
