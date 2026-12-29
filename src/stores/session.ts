@@ -539,10 +539,10 @@ export class StudioSession implements StudioApi {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.unmountViewer();
     this.surfaceService.dispose();
     this.graphicsService.dispose();
     this.clippingController.dispose();
+    this.unmountViewer();
     if (this.toastTimer !== null) {
       clearTimeout(this.toastTimer);
       this.toastTimer = null;

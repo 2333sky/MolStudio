@@ -178,6 +178,7 @@ export class SurfaceService {
   }
 
   onDomainCommitted(next: DomainState): void {
+    if (this.disposed) return;
     if (this.mlpActiveJob && !this.isMlpJobTokenCurrent(this.mlpActiveJob.token, next)) {
       this.cancelActiveMlpJob();
     }
@@ -212,6 +213,7 @@ export class SurfaceService {
   async setHydrophobicitySurface(
     request: HydrophobicitySurfaceRequest = {},
   ): Promise<HydrophobicitySurfaceStatus> {
+    if (this.disposed) return this.getHydrophobicitySurface();
     const scale = getHydrophobicityScale(request.scaleId ?? DEFAULT_HYDROPHOBICITY_SCALE_ID);
     const paletteId: HydrophobicityPaletteId =
       request.paletteId && HYDROPHOBICITY_PALETTE_IDS.has(request.paletteId)
@@ -464,6 +466,7 @@ export class SurfaceService {
    * releases the superseded field for view/history owners.
    */
   commitMlpFieldResult(field: MlpField, params: MlpCommitParams): HydrophobicitySurfaceStatus {
+    if (this.disposed) return this.getHydrophobicitySurface();
     const mode: SurfaceComputeMode = params.mode === 'combined' ? 'combined' : 'independent';
     const layerId =
       params.layerId ??
@@ -564,6 +567,7 @@ export class SurfaceService {
     layerId?: string;
     opacity?: number;
   }): Promise<HydrophobicitySurfaceStatus> {
+    if (this.disposed) return this.getHydrophobicitySurface();
     const curLayer = patch.layerId
       ? hydrophobicitySurfaceLayers(this.getDomain().surfaceColoring).find((l) => l.layerId === patch.layerId) ?? null
       : firstSurfaceLayer(this.getDomain().surfaceColoring, 'hydrophobicity');
@@ -605,6 +609,7 @@ export class SurfaceService {
   async clearHydrophobicitySurface(options?: {
     layerId?: string;
   }): Promise<HydrophobicitySurfaceStatus> {
+    if (this.disposed) return this.getHydrophobicitySurface();
     this.cancelActiveMlpJob();
     const removeIds = new Set(
       hydrophobicitySurfaceLayers(this.getDomain().surfaceColoring)
@@ -719,6 +724,7 @@ export class SurfaceService {
     mode?: SurfaceComputeMode;
     layerId?: string;
   }): Promise<{ objectIds: string[] }> {
+    if (this.disposed) return { objectIds: [] };
     const rangeR = options.rangeR;
     if (!Number.isFinite(rangeR) || rangeR <= 0) {
       throw new Error('Electrostatic range R must be a positive finite number.');
@@ -837,6 +843,7 @@ export class SurfaceService {
     rangeR: number;
     layerId?: string;
   }): Promise<boolean> {
+    if (this.disposed) return false;
     const r = Math.abs(options.rangeR);
     if (!Number.isFinite(r) || r <= 0) return false;
     const cur = options.layerId
@@ -866,6 +873,7 @@ export class SurfaceService {
     layerId?: string;
     targetObjectId?: string;
   }): Promise<void> {
+    if (this.disposed) return;
     const curEs = electrostaticsSurfaceLayers(this.getDomain().surfaceColoring).filter((l) => {
       if (options?.layerId && l.layerId !== options.layerId) return false;
       if (options?.targetObjectId && l.targetObjectId !== options.targetObjectId) return false;
@@ -902,6 +910,7 @@ export class SurfaceService {
    * available in memory (scene recall / undo / redo / project open).
    */
   async restoreMlpSurfaceGridForCurrentDomain(): Promise<void> {
+    if (this.disposed) return;
     const mlpLayers = hydrophobicitySurfaceLayers(this.getDomain().surfaceColoring).filter(
       (l) => isMlpScaleId(l.scaleId) && l.fieldKey,
     );
@@ -963,6 +972,7 @@ export class SurfaceService {
   }
 
   setElectrostaticsSurfaceLegendVisible(show: boolean, layerId?: string): void {
+    if (this.disposed) return;
     const target = layerId
       ? normalizeSurfaceColoring(this.getDomain().surfaceColoring).layers[layerId]
       : firstSurfaceLayer(this.getDomain().surfaceColoring, 'electrostatics');
@@ -981,6 +991,7 @@ export class SurfaceService {
 
   /** Non-undoable rebind after rehydrating a grid whose storage key was recomputed. */
   rebindElectrostaticsSurfaceFieldKey(oldKey: string, newKey: string): void {
+    if (this.disposed) return;
     if (!oldKey || !newKey || oldKey === newKey) return;
     const matching = electrostaticsSurfaceLayers(this.getDomain().surfaceColoring).filter(
       (l) => l.fieldKey === oldKey,
@@ -1007,6 +1018,7 @@ export class SurfaceService {
 
 
   async updateSurfaceLayer(layerId: string, patch: SurfaceLayerPatch): Promise<void> {
+    if (this.disposed) return;
     this.deps.runDomainMutation((work) => {
       const next = patchSurfaceLayerInColoring(work.surfaceColoring, layerId, patch);
       if (!next) return false;
@@ -1016,6 +1028,7 @@ export class SurfaceService {
   }
 
   async setSurfaceLayerVisible(layerId: string, visible: boolean): Promise<void> {
+    if (this.disposed) return;
     this.deps.runDomainMutation((work) => {
       const next = setSurfaceLayerVisibilityInColoring(work.surfaceColoring, layerId, visible);
       if (!next) return false;
@@ -1025,6 +1038,7 @@ export class SurfaceService {
   }
 
   async setSurfaceLayerActive(layerId: string): Promise<void> {
+    if (this.disposed) return;
     this.deps.runDomainMutation((work) => {
       const next = setActiveSurfaceLayerInColoring(work.surfaceColoring, layerId);
       if (!next) return false;
@@ -1034,6 +1048,7 @@ export class SurfaceService {
   }
 
   async removeSurfaceLayer(layerId: string): Promise<void> {
+    if (this.disposed) return;
     this.deps.runDomainMutation((work) => {
       const next = removeSurfaceLayersMatching(work.surfaceColoring, (l) => l.layerId === layerId);
       if (!next) return false;
@@ -1043,6 +1058,7 @@ export class SurfaceService {
   }
 
   async clearSurfaceLayers(kind?: 'electrostatics' | 'hydrophobicity'): Promise<void> {
+    if (this.disposed) return;
     if (kind === 'electrostatics' || !kind) {
       if (!kind && !electrostaticsSurfaceLayers(this.getDomain().surfaceColoring).length) {
         // fall through to generic removal below
