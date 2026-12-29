@@ -6,5 +6,21 @@
     "run_id": 52536123876,
     "sha": "a2ad85fa026dec5fff57ea9ae565e9f97af74eff",
     "status": "last-good"
+  },
+  "pr81": {
+    "head": null,
+    "requested_head": "bbebaa59586019621665b1ad5b37f7a40a11d421",
+    "requested_sha": "8e4fedab95d300f0d38373b814bf741901ae18bf",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
+  },
+  "pr82": {
+    "head": null,
+    "requested_head": "3a25e3e4e4496df838222b9d3f825754f4fdb684",
+    "requested_sha": "75cb80a82c34fda029b709b0e1d160ec26e1a64e",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
   }
 }
