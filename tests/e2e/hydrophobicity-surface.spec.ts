@@ -32,8 +32,20 @@ async function readSurfaceSnapshot(page: Page): Promise<SurfaceSnapshot> {
     const objectId = obj.id as string;
     const repRef = `ms/proj/${objectId}/surface/rep`;
     const overRef = `ms/proj/${objectId}/surface/overpaint`;
-    const colorRepRef = `ms/proj/${objectId}/surface-coloring/rep`;
-    const colorCompRef = `ms/proj/${objectId}/surface-coloring/comp`;
+    const scRaw = mod.useStudio.getState().surfaceColoring;
+    const hydroLayers = scRaw?.kind === 'layers'
+      ? Object.values(scRaw.layers as Record<string, any>).filter((l: any) => l.kind === 'hydrophobicity')
+      : [];
+    const hydroLayer = (hydroLayers.find((l: any) => l.layerId === scRaw.activeLayerId) as any)
+      ?? (hydroLayers[0] as any)
+      ?? null;
+    const cellKeys = plugin ? [...plugin.state.data.cells.keys()].map(String) : [];
+    const prefix = `ms/proj/${objectId}/surface-coloring/`;
+    const preferredRep = hydroLayer ? `${prefix}${encodeURIComponent(hydroLayer.layerId)}/rep` : '';
+    const colorRepRef = cellKeys.includes(preferredRep)
+      ? preferredRep
+      : (cellKeys.find((k: string) => k.startsWith(prefix) && k.endsWith('/rep')) ?? `${prefix}none/rep`);
+    const colorCompRef = colorRepRef.replace(/\/rep$/, '/comp');
     const colorToHex = (c: any): string => {
       if (typeof c === 'number') return `#${c.toString(16).padStart(6, '0')}`;
       return String(c);
@@ -83,7 +95,7 @@ async function readSurfaceSnapshot(page: Page): Promise<SurfaceSnapshot> {
         : null,
       coloringSmoothColors: colorParams?.type?.params?.smoothColors?.name ?? null,
       coloringCellCount,
-      surfaceColoring: JSON.parse(JSON.stringify(coloring)),
+      surfaceColoring: hydroLayer ? JSON.parse(JSON.stringify(hydroLayer)) : { kind: 'none' },
       hydroStatus: JSON.parse(JSON.stringify(session.getHydrophobicitySurface())),
     };
   });

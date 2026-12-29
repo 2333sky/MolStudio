@@ -360,6 +360,7 @@ async function attachGridToViewer(
     targetFingerprint: targetStructureFingerprint,
     targetObjectId,
     objectIds: [...appliedIds],
+    mode,
     sourceKind,
     sourceLabel: sourceKind === 'external-dx' ? EXTERNAL_DX_PROVENANCE : 'APBS solver service',
     paletteId: s.paletteId,
@@ -815,6 +816,7 @@ export function watchElectrostaticsStructureChanges(
     if (sig === lastSig) return;
     lastSig = sig;
     if (!currentApplied || !targetId) return;
+    if (currentApplied.mode === 'combined') return;
     checking = true;
     void (async () => {
       try {
@@ -1023,6 +1025,7 @@ export async function handleElectrostaticsSceneRecall(
     targetFingerprint: primaryLayer.targetFingerprint || fpNow || grid.structureFingerprint,
     targetObjectId: primaryLayer.targetObjectId,
     objectIds: [...primaryLayer.objectIds],
+    mode: primaryLayer.mode,
     sourceKind,
     sourceLabel: sourceKind === 'external-dx' ? EXTERNAL_DX_PROVENANCE : 'APBS solver service',
     paletteId: (primaryLayer.paletteId === 'blue-white-red' ? 'blue-white-red' : 'red-white-blue') as PaletteId,

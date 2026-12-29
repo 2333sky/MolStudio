@@ -112,6 +112,9 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
         target: nextTarget,
         mode: computeMode,
         showLegend,
+        replaceLayerIds: hydroLayers
+          .filter((l) => l.mode === computeMode)
+          .map((l) => l.layerId),
       });
     });
 

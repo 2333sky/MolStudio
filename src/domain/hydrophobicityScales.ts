@@ -580,6 +580,8 @@ export interface HydrophobicitySurfaceRequest {
   mode?: 'independent' | 'combined';
   /** Explicit target object ids (defaults to visible objects for 'all' or selection for 'selection'). */
   objectIds?: string[];
+  /** Layer ids superseded by this request (removed atomically in the same undo entry). */
+  replaceLayerIds?: string[];
   surfaceType?: 'molecular-surface' | 'gaussian-surface';
   probeRadius?: number;
   opacity?: number;

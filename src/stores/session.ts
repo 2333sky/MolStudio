@@ -3244,8 +3244,10 @@ export class StudioSession implements StudioApi {
       layerIds.push(layer.layerId);
     }
 
+    const replaceIds = (request.replaceLayerIds ?? []).filter((id) => !layerIds.includes(id));
     this.runDomainMutation((work) => {
       const sc = cloneSurfaceColoring(work.surfaceColoring);
+      for (const id of replaceIds) delete sc.layers[id];
       for (const d of drafts) sc.layers[d.layer.layerId] = d.layer;
       sc.activeLayerId = layerIds[layerIds.length - 1] ?? sc.activeLayerId ?? null;
       work.surfaceColoring = sc;

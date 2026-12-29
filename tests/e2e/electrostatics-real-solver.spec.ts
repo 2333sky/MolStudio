@@ -141,8 +141,15 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
       const domainThemeNames: Array<string | null> = [];
       const smoothColorsNames: Array<string | null> = [];
       const offsets: number[] = [];
-      for (const objId of themeState.objectIds ?? []) {
-        const rep = plugin?.state?.data?.cells?.get(`ms/proj/${objId}/surface-coloring/rep`);
+      const esLayers = Object.values(themeState.layers ?? {}).filter((l: any) => l.kind === 'electrostatics');
+      const firstEs: any = esLayers.find((l: any) => l.layerId === themeState.activeLayerId) ?? esLayers[0];
+      for (const objId of firstEs?.objectIds ?? []) {
+        const preferred = `ms/proj/${objId}/surface-coloring/${encodeURIComponent(firstEs.layerId)}/rep`;
+        const cellKeys = plugin ? [...plugin.state.data.cells.keys()].map(String) : [];
+        const foundKey = cellKeys.includes(preferred)
+          ? preferred
+          : cellKeys.find((k) => k.startsWith(`ms/proj/${objId}/surface-coloring/`) && k.endsWith('/rep'));
+        const rep = foundKey ? plugin?.state?.data?.cells?.get(foundKey) : undefined;
         themeNames.push(rep?.transform?.params?.colorTheme?.name ?? null);
         offsets.push(rep?.transform?.params?.colorTheme?.params?.offset ?? NaN);
         smoothColorsNames.push(rep?.transform?.params?.type?.params?.smoothColors?.name ?? null);
@@ -237,7 +244,8 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
         page.evaluate(async () => {
           const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
           const c = mod.useStudio.getState().surfaceColoring;
-          return c.kind;
+          const hasEs = Object.values(c.layers ?? {}).some((l: any) => l.kind === 'electrostatics');
+          return hasEs ? 'electrostatics' : 'none';
         }),
       )
       .toBe('none');
