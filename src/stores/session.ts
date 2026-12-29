@@ -264,6 +264,8 @@ import {
 } from '../scripting/pml';
 import { SessionHeadlessCompute } from './session/headlessCompute';
 import { SurfaceService, type MlpCommitParams } from '../graphics/surface/surfaceService';
+import { GraphicsService } from '../graphics/graphicsService';
+import { ClippingController } from '../graphics/clipping/clippingController';
 import type {
   ViewerAtomHit,
   ViewerCallbacks,
@@ -490,6 +492,8 @@ export class StudioSession implements StudioApi {
   private toastSeq = 0;
   private readonly listeners = new Set<() => void>();
   private readonly surfaceService: SurfaceService;
+  private readonly graphicsService: GraphicsService;
+  private readonly clippingController: ClippingController;
   private disposed = false;
 
   constructor(options: { createViewer?: ViewerAdapterFactory; mlpComputeRunner?: MlpComputeRunner } = {}) {
@@ -507,6 +511,22 @@ export class StudioSession implements StudioApi {
       getMlpComputeStatus: () => getMlpComputeStatus(),
       ...(options.mlpComputeRunner ? { mlpComputeRunner: options.mlpComputeRunner } : {}),
     });
+    this.graphicsService = new GraphicsService({
+      getDomain: () => this.domain,
+      runDomainMutation: (fn, undoable) => this.runDomainMutation(fn, undoable),
+      showToast: (kind, message) => this.showToast(kind, message),
+      runGuiCommand: (line) => this.runGuiCommand(line),
+    });
+    this.clippingController = new ClippingController({
+      getDomain: () => this.domain,
+      getViewer: () => this.viewer,
+      isViewerReady: () => this.viewerReady,
+      runDomainMutation: (fn, undoable) => this.runDomainMutation(fn, undoable),
+      recordGuiOperation: (line, message) => this.recordGuiOperation(line, message),
+      publish: () => this.publish(),
+      requestViewerSync: (state) => this.requestViewerSync(state),
+      pruneSelection: (sel, state) => this.pruneSelection(sel, state),
+    });
     this.log('info', 'MolStudio core ready. Load a structure to begin.');
   }
 
@@ -521,6 +541,8 @@ export class StudioSession implements StudioApi {
     this.disposed = true;
     this.unmountViewer();
     this.surfaceService.dispose();
+    this.graphicsService.dispose();
+    this.clippingController.dispose();
     if (this.toastTimer !== null) {
       clearTimeout(this.toastTimer);
       this.toastTimer = null;
@@ -1738,6 +1760,8 @@ export class StudioSession implements StudioApi {
 
   async mountViewer(container: HTMLElement): Promise<void> {
     this.surfaceService.attach();
+    this.graphicsService.attach();
+    this.clippingController.attach();
     this.disposed = false;
     if (this.mounting || (this.viewer && this.viewerReady)) return;
     this.mounting = true;
@@ -3507,72 +3531,23 @@ export class StudioSession implements StudioApi {
   }
 
   setLightingPreset(preset: LightingPreset): void {
-    void this.runGuiCommand(`style lighting, ${preset}`).catch((error) => {
-      this.showToast('error', errorMessage(error));
-    });
+    this.graphicsService.setLightingPreset(preset);
   }
 
   applyGraphicsPreset(id: string): void {
-    const def = findGraphicsPreset(id);
-    if (!def) {
-      this.showToast('error', `Unknown graphics preset '${id}'.`);
-      return;
-    }
-    this.runDomainMutation((work) => {
-      const next = applyGraphicsPreset(work.graphics, def);
-      const synced = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
-      work.graphics = synced;
-      if (isLegacyLightingPresetId(def.id)) {
-        work.lighting.preset = def.id;
-      }
-      return JSON.stringify(work.graphics) !== JSON.stringify(this.domain.graphics)
-        || (isLegacyLightingPresetId(def.id) && this.domain.lighting.preset !== def.id);
-    });
+    this.graphicsService.applyGraphicsPreset(id);
   }
 
   applyLegacyGraphicsPreset(id: string): void {
-    const def = findLegacyGraphicsPreset(id);
-    if (!def || !isLegacyLightingPresetId(def.id)) {
-      this.showToast('error', `Unknown legacy graphics preset '${id}'.`);
-      return;
-    }
-    const legacyId = def.id;
-    this.runDomainMutation((work) => {
-      const next = applyGraphicsPreset(work.graphics, def);
-      work.lighting.preset = legacyId;
-      work.graphics = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
-      return true;
-    });
+    this.graphicsService.applyLegacyGraphicsPreset(id);
   }
 
   updateGraphicsSettings(patch: GraphicsSettingsPatch): void {
-    this.runDomainMutation((work) => {
-      const next = mergeGraphicsSettingsPatch(work.graphics, patch);
-      if (patch.background?.color) {
-        const hex = backgroundToHex(patch.background.color);
-        work.lighting.background = hex;
-      }
-      if (patch.camera?.projection) {
-        work.cameraMode = patch.camera.projection === 'orthographic' ? 'orthographic' : 'perspective';
-      }
-      work.graphics = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
-      return JSON.stringify(work.graphics) !== JSON.stringify(this.domain.graphics)
-        || work.lighting.background !== this.domain.lighting.background
-        || work.cameraMode !== this.domain.cameraMode;
-    });
+    this.graphicsService.updateGraphicsSettings(patch);
   }
 
   resetGraphicsSettings(): void {
-    this.runDomainMutation((work) => {
-      work.lighting = { preset: 'classic', background: 'white' };
-      work.cameraMode = 'perspective';
-      work.graphics = syncGraphicsWithViewSettings(
-        legacyLightingToGraphicsSettings(work.lighting),
-        work.lighting.background,
-        'perspective',
-      );
-      return true;
-    });
+    this.graphicsService.resetGraphicsSettings();
   }
 
   async setBackground(color: string): Promise<void> {
@@ -3729,91 +3704,21 @@ export class StudioSession implements StudioApi {
   }
 
   async setClipping(settings: ClippingSettings): Promise<void> {
-    const next = normalizeClipping(settings);
-    let changed = false;
-    this.runDomainMutation((work) => {
-      if (clippingEquals(work.clipping, next)) return false;
-      work.clipping = next;
-      changed = true;
-      return true;
-    }, true);
-    if (changed) {
-      this.recordGuiOperation(clipCommandLine(next), `Clipping set: ${clipCommandLine(next)}`);
-      this.publish();
-    }
-    // Flush the exact final position to the viewer right away (canceling any
-    // pending rAF preview frame) so drag end never loses the last input. The
-    // scheduled viewer sync that follows is then a no-op for clip params.
-    if (this.viewer?.commitClippingNow) {
-      try {
-        await this.viewer.commitClippingNow(next);
-      } catch {
-        // viewer sync loop will retry the domain clip on next projection
-      }
-    }
+    return this.clippingController.setClipping(settings);
   }
 
   /** Live non-history clip preview coalesced by the viewer (Side View drag). */
   async previewClipping(settings: ClippingSettings): Promise<unknown> {
-    if (!this.viewer?.previewClipping) return { ok: false };
-    return this.viewer.previewClipping(normalizeClipping(settings));
+    return this.clippingController.previewClipping(settings);
   }
 
   /** Drop an uncommitted live preview without touching domain or undo history. */
   async cancelClippingPreview(): Promise<void> {
-    if (this.viewer?.cancelClippingPreview) {
-      try {
-        await this.viewer.cancelClippingPreview();
-      } catch {
-        // ignore teardown-time cancellation failures
-      }
-    }
+    return this.clippingController.cancelClippingPreview();
   }
 
   async fitClippingToSelection(): Promise<void> {
-    const sel = this.pruneSelection(this.domain.currentSelection, this.domain);
-    const useSel = selectionSize(sel) > 0 ? sel : null;
-    const points: [number, number, number][] = [];
-    for (const obj of this.domain.objects) {
-      const keys = useSel ? useSel.get(obj.id) : new Set(obj.atoms.map((atom) => atom.key));
-      if (!keys || keys.size === 0) continue;
-      for (const key of keys) {
-        const atom = obj.byKey.get(key);
-        if (atom) points.push([atom.x, atom.y, atom.z]);
-      }
-    }
-    if (points.length === 0) throw new Error('Nothing is selected or loaded to fit clipping to.');
-    const min = [Infinity, Infinity, Infinity];
-    const max = [-Infinity, -Infinity, -Infinity];
-    for (const p of points) {
-      for (let i = 0; i < 3; i++) {
-        min[i] = Math.min(min[i], p[i]);
-        max[i] = Math.max(max[i], p[i]);
-      }
-    }
-    const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-    let radius = 0;
-    for (const p of points) {
-      radius = Math.max(radius, Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]));
-    }
-    radius = Math.max(radius, 0.5);
-    const near = Math.max(0.1, Math.min(500, Math.round(radius * 0.25 * 100) / 100 || 0.1));
-    const far = Math.max(near, Math.min(1000, Math.round(radius * 2 * 100) / 100 || near));
-    const next = normalizeClipping({ enabled: true, mode: 'slab', near, far });
-    this.runDomainMutation((work) => {
-      work.clipping = next;
-      return true;
-    }, true);
-    this.recordGuiOperation(clipCommandLine(next), `Clipping fit to ${useSel ? 'selection' : 'all atoms'}: ${clipCommandLine(next)}`);
-    this.publish();
-    if (this.viewer && this.viewerReady) {
-      await this.requestViewerSync(this.domain);
-      try {
-        this.viewer.focusSelection(useSel ? cloneSelection(useSel) : this.allAtomsSelection(), {});
-      } catch {
-        // Camera fit is best-effort when no scene is visible.
-      }
-    }
+    return this.clippingController.fitClippingToSelection();
   }
 
   private allAtomsSelection(): AtomSelection {

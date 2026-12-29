@@ -28,11 +28,7 @@ import {
   type MlpComputeRunner,
   type MlpComputeRun,
 } from '../../engine/mlpFieldClient';
-import {
-  getMlpComputeStatus as readMlpStatus,
-  IDLE_MLP_COMPUTE_STATUS,
-  type MlpComputeStatus,
-} from '../../stores/mlpComputeStatus';
+import type { MlpComputeStatus } from '../../stores/mlpComputeStatus';
 import {
   getSurfaceGridCacheStatus,
   setSurfaceGridCacheStatus,
@@ -134,6 +130,8 @@ export interface SurfaceServiceDeps {
   getMlpComputeStatus: () => MlpComputeStatus;
   mlpComputeRunner?: MlpComputeRunner;
 }
+
+const IDLE_MLP_COMPUTE_STATUS: MlpComputeStatus = Object.freeze({ phase: 'idle', jobId: null, progress: 0 });
 
 const HYDROPHOBICITY_PALETTE_IDS = new Set<string>(['lipophilicity', 'blue-red', 'gold-teal']);
 
