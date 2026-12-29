@@ -11,6 +11,21 @@
  */
 import { normalizeResi, residueKeyOf } from './atoms';
 import { sha256Hex } from './electrostatics/cacheKey';
+import {
+  MLP_DOMAIN,
+  MLP_SCALE_ID,
+  MLP_SCALE_VERSION,
+  isHydrogenAtom,
+  isMlpMappedResidue,
+  mlpFiForAtom,
+  mlpMeanFiForResidue,
+} from './mlpField';
+
+function mlpAtomFiSafe(resn: string, name: string, elem?: string): number {
+  return mlpFiForAtom(resn, name, elem);
+}
+
+export { MLP_SCALE_ID, MLP_SCALE_VERSION };
 
 export const KYTE_DOOLITTLE_SCALE_ID = 'kyte-doolittle-1982';
 export const KYTE_DOOLITTLE_SCALE_VERSION = '1.0.0';
@@ -69,12 +84,24 @@ export const KYTE_DOOLITTLE_SCALE: HydrophobicityScale = Object.freeze({
   values: KYTE_DOOLITTLE_VALUES,
 });
 
+export const MLP_SCALE: HydrophobicityScale = Object.freeze({
+  id: MLP_SCALE_ID,
+  version: MLP_SCALE_VERSION,
+  name: 'MLP (lipophilicity potential)',
+  label: 'MLP — Fauchère–Pliska lipophilicity',
+  domain: MLP_DOMAIN,
+  unit: 'MLP potential',
+  citation: 'Fauchère JL, Pliska V. Eur J Med Chem. 1983;18:369–375.',
+  values: Object.freeze({}),
+});
+
 /** Extensible registry of documented scales; additional scales must be added here only. */
 export const HYDROPHOBICITY_SCALES: readonly HydrophobicityScale[] = Object.freeze([
+  MLP_SCALE,
   KYTE_DOOLITTLE_SCALE,
 ]);
 
-export type HydrophobicityPaletteId = 'blue-red' | 'gold-teal';
+export type HydrophobicityPaletteId = 'lipophilicity' | 'blue-red' | 'gold-teal';
 
 export interface HydrophobicityPalette {
   readonly id: HydrophobicityPaletteId;
@@ -90,6 +117,15 @@ export interface HydrophobicityPalette {
 }
 
 export const HYDROPHOBICITY_PALETTES: readonly HydrophobicityPalette[] = Object.freeze([
+  Object.freeze({
+    id: 'lipophilicity',
+    label: 'Lipophilicity (teal → white → gold)',
+    negativeColor: '#008b8b',
+    midpointColor: '#ffffff',
+    positiveColor: '#b8860b',
+    negativeDirectionLabel: 'Teal = lipophobic (−)',
+    positiveDirectionLabel: 'Gold = lipophilic (+)',
+  }),
   Object.freeze({
     id: 'blue-red',
     label: 'Blue–White–Red (hydrophilic → hydrophobic)',
@@ -110,10 +146,25 @@ export const HYDROPHOBICITY_PALETTES: readonly HydrophobicityPalette[] = Object.
   }),
 ]);
 
-export const DEFAULT_HYDROPHOBICITY_PALETTE: HydrophobicityPaletteId = 'blue-red';
-export const DEFAULT_HYDROPHOBICITY_RANGE: [number, number] = [-4.5, 4.5];
-export const UNMAPPED_LEGEND_LABEL = 'Unmapped / non-standard (neutral grey)';
-export const UNMAPPED_LEGEND_NOTE = 'MSE / non-standard / ligands: neutral grey';
+export const DEFAULT_HYDROPHOBICITY_SCALE_ID = MLP_SCALE_ID;
+export const DEFAULT_HYDROPHOBICITY_PALETTE: HydrophobicityPaletteId = 'lipophilicity';
+export const DEFAULT_HYDROPHOBICITY_RANGE: [number, number] = [-20, 20];
+
+export function defaultPaletteForScale(scaleId: string): HydrophobicityPaletteId {
+  return scaleId === KYTE_DOOLITTLE_SCALE_ID ? 'blue-red' : 'lipophilicity';
+}
+
+export function defaultRangeForScale(scaleId: string): [number, number] {
+  const s = HYDROPHOBICITY_SCALES.find((sc) => sc.id === scaleId);
+  return s ? [s.domain[0], s.domain[1]] : [...DEFAULT_HYDROPHOBICITY_RANGE];
+}
+
+export function isMlpScaleId(scaleId: string): boolean {
+  return scaleId === MLP_SCALE_ID;
+}
+
+export const UNMAPPED_LEGEND_LABEL = 'Unmapped / outside grid (neutral grey)';
+export const UNMAPPED_LEGEND_NOTE = 'Unmapped residues / outside grid: neutral grey';
 export const INTERPRETATION_TEXT = 'Positive = hydrophobic · Negative = hydrophilic';
 
 export function getHydrophobicityScale(scaleId: string = KYTE_DOOLITTLE_SCALE_ID): HydrophobicityScale {
@@ -150,19 +201,21 @@ export function isMappedHydrophobicityResidue(
   resn: string,
   scaleId: string = KYTE_DOOLITTLE_SCALE_ID,
 ): boolean {
+  if (isMlpScaleId(scaleId)) return isMlpMappedResidue(resn);
   const scale = getHydrophobicityScale(scaleId);
   return scale.values[normalizeCompId(resn)] !== undefined;
 }
 
 /**
- * Kyte–Doolittle value by residue comp_id (case-insensitive). Unmapped residues
- * (MSE, SEP, DA, ligands like MK1, water HOH, unknown) deterministically return
- * MISSING_HYDROPHOBICITY_VALUE (0) and are colored neutral grey by residue mapping.
+ * Value by residue comp_id (case-insensitive). For Kyte–Doolittle unmapped
+ * residues return MISSING_HYDROPHOBICITY_VALUE (0) and are colored neutral grey;
+ * for MLP returns the mean non-zero atom f_i of a known residue.
  */
 export function hydrophobicityValueForResidue(
   resn: string,
   scaleId: string = KYTE_DOOLITTLE_SCALE_ID,
 ): number {
+  if (isMlpScaleId(scaleId)) return mlpMeanFiForResidue(resn);
   const scale = getHydrophobicityScale(scaleId);
   const value = scale.values[normalizeCompId(resn)];
   return value !== undefined ? value : MISSING_HYDROPHOBICITY_VALUE;
@@ -236,6 +289,9 @@ export interface HydrophobicityAtomInput {
   resSeq?: number;
   insCode?: string;
   resn: string;
+  name?: string;
+  elem?: string;
+  isHydrogen?: boolean;
   altloc?: string;
   isSolvent?: boolean;
   x?: number;
@@ -364,6 +420,42 @@ export class HydrophobicityMapCache {
 
     const residues = new Map<string, HydrophobicityResidueEntry>();
     let mappedResidueCount = 0;
+    if (isMlpScaleId(scale.id)) {
+      const byResidueAtoms = new Map<string, HydrophobicityAtomInput[]>();
+      const metaByResidue = new Map<string, { chain: string; resi: string; compId: string }>();
+      for (const atom of atoms) {
+        const rk = hydrophobicityResidueKey(atom);
+        const list = byResidueAtoms.get(rk);
+        if (list) list.push(atom);
+        else byResidueAtoms.set(rk, [atom]);
+        if (!metaByResidue.has(rk)) {
+          metaByResidue.set(rk, {
+            chain: atom.chain,
+            resi: atom.resi || normalizeResi(atom.resSeq ?? 0, atom.insCode ?? ''),
+            compId: normalizeCompId(atom.resn),
+          });
+        }
+      }
+      for (const [rk, list] of byResidueAtoms) {
+        const meta = metaByResidue.get(rk)!;
+        const mapped = isMlpMappedResidue(meta.compId);
+        const nonH = list.filter((a) => !isHydrogenAtom(a));
+        let fiSum = 0;
+        for (const a of nonH) {
+          fiSum += mlpAtomFiSafe(meta.compId, a.name ?? '', a.elem);
+        }
+        const value = nonH.length ? fiSum / nonH.length : mlpMeanFiForResidue(meta.compId);
+        residues.set(rk, {
+          residueKey: rk,
+          chain: meta.chain,
+          resi: meta.resi,
+          compId: meta.compId,
+          value: Number.isFinite(value) ? value : 0,
+          mapped,
+        });
+        if (mapped) mappedResidueCount += 1;
+      }
+    } else {
     for (const [rk, group] of byResidue) {
       // Microheterogeneous residues (mixed comp ids) use the unmapped rule deterministically.
       const compId = group.comps.size === 1 ? group.compId : [...group.comps].sort().join('/');
@@ -379,6 +471,7 @@ export class HydrophobicityMapCache {
       };
       if (mapped) mappedResidueCount += 1;
       residues.set(rk, entry);
+    }
     }
 
     const entry: CachedHydrophobicityMap = Object.freeze({
@@ -483,6 +576,10 @@ export interface HydrophobicitySurfaceRequest {
   paletteId?: HydrophobicityPaletteId;
   range?: readonly number[];
   target?: 'all' | 'selection';
+  surfaceType?: 'molecular-surface' | 'gaussian-surface';
+  probeRadius?: number;
+  opacity?: number;
+  showLegend?: boolean;
 }
 
 /** Normalized viewer-port options after the session resolves target object ids. */
@@ -524,11 +621,12 @@ export interface HydrophobicitySurfaceStatus {
 }
 
 export function idleHydrophobicityStatus(): HydrophobicitySurfaceStatus {
+  const scale = getHydrophobicityScale(DEFAULT_HYDROPHOBICITY_SCALE_ID);
   return {
     active: false,
     applied: false,
-    scaleId: KYTE_DOOLITTLE_SCALE_ID,
-    scaleVersion: KYTE_DOOLITTLE_SCALE_VERSION,
+    scaleId: scale.id,
+    scaleVersion: scale.version,
     paletteId: DEFAULT_HYDROPHOBICITY_PALETTE,
     range: [...DEFAULT_HYDROPHOBICITY_RANGE],
     objectIds: [],

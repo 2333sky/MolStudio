@@ -130,7 +130,7 @@ export function createPaletteColorFn(
 export function potentialToColor(
   value: number,
   paletteId: PaletteId | string = DEFAULT_ELECTROSTATICS_PALETTE,
-  domain: readonly [number, number] = [-5, 5],
+  domain: readonly [number, number] = [-10, 10],
 ): Color {
   return sampleDivergingHex(value, paletteId, domain[0], domain[1]);
 }
@@ -138,7 +138,7 @@ export function potentialToColor(
 export function potentialToHexString(
   value: number,
   paletteId: PaletteId | string = DEFAULT_ELECTROSTATICS_PALETTE,
-  domain: readonly [number, number] = [-5, 5],
+  domain: readonly [number, number] = [-10, 10],
 ): string {
   return `#${(potentialToColor(value, paletteId, domain) >>> 0).toString(16).padStart(6, '0')}`;
 }

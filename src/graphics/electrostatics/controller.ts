@@ -33,6 +33,8 @@ import {
   gridCoversBoxFraction,
 } from './sampling';
 import { subscribeElectrostaticsSceneRecall } from './lifecycle';
+import { loadEsGridFromCache, saveEsGridToCache } from '@/persistence/surfaceGrids';
+import { resetElectrostaticsThemeCoverage } from './theme';
 import {
   defaultElectrostaticsRuntime,
   type ElectrostaticsRuntime,
@@ -123,7 +125,7 @@ export function hasParameterDrift(applied: AppliedElectrostatics): boolean {
       canonicalJson(solver) !== canonicalJson(applied.requestedSolver)
     );
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -192,15 +194,36 @@ export async function checkElectrostaticsSolver(options?: {
   }
 }
 
-function autoRangeFromGrid(fieldKey: string, grid: ElectrostaticGridV1): number {
+function autoRangeFromGrid(
+  fieldKey: string,
+  grid: ElectrostaticGridV1,
+  runtime: ElectrostaticsRuntime,
+  targetObjectId: string,
+): number {
   const sampler = electrostaticGridStore.peek(fieldKey);
-  if (sampler) return Math.max(Math.abs(sampler.min), Math.abs(sampler.max)) || 5;
+  const statsAbsmax = grid.provenance?.gridStatistics?.absmax;
+  const fallbackR = statsAbsmax && Number.isFinite(statsAbsmax) && statsAbsmax > 0 ? statsAbsmax : 10;
+  const points = runtime.getSurfaceSamplePoints?.(targetObjectId);
+  if (sampler && points && points.length) {
+    const vals: number[] = [];
+    for (const [x, y, z] of points) {
+      const v = sampler.sample(x, y, z);
+      if (Number.isFinite(v)) vals.push(Math.abs(v));
+    }
+    if (vals.length) {
+      vals.sort((a, b) => a - b);
+      const q = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.98))] ?? 0;
+      const peak = Math.max(q, vals[vals.length - 1] ? Math.min(vals[vals.length - 1]!, q * 1.5) : 0);
+      return Math.max(1, Math.ceil((peak || vals[vals.length - 1]!) * 10) / 10);
+    }
+  }
+  if (sampler) return Math.max(1, Math.abs(sampler.min), Math.abs(sampler.max), fallbackR * 0) || fallbackR;
   let m = 0;
   for (let i = 0; i < grid.values.length; i++) {
     const a = Math.abs(grid.values[i] as number);
     if (a > m) m = a;
   }
-  return m || 5;
+  return m || fallbackR;
 }
 
 async function attachGridToViewer(
@@ -211,18 +234,28 @@ async function attachGridToViewer(
   jobId: string | null = null,
 ): Promise<AppliedElectrostatics> {
   const s = getStore();
+  const prevFieldKey = s.applied?.fieldKey;
   const fieldKey = electrostaticGridStore.put(grid);
-  const autoRangeR = autoRangeFromGrid(fieldKey, grid);
+  electrostaticGridStore.pin(fieldKey);
+  if (prevFieldKey && prevFieldKey !== fieldKey) electrostaticGridStore.unpin(prevFieldKey);
+  const sourceKind = grid.provenance?.generator === 'external-openDx-import' ? 'external-dx' : 'solver';
+  const autoRangeR = autoRangeFromGrid(fieldKey, grid, runtime, targetObjectId);
   const rangeR = effectiveRangeR(s.rangeMode, s.manualR, autoRangeR);
   const res = await runtime.applyTheme({
     grid,
     objectIds: [targetObjectId],
     paletteId: s.paletteId,
     rangeR,
+    offset: 1.4,
+    solverUrl: s.solverUrl,
+    jobId,
+    sourceKind,
   });
+  void saveEsGridToCache(fieldKey, grid, {
+    solverUrl: s.solverUrl,
+    ...(jobId ? { jobId } : {}),
+  }).catch(() => {});
   const appliedIds = res.objectIds.length ? res.objectIds : [targetObjectId];
-
-  const sourceKind = grid.provenance?.generator === 'external-openDx-import' ? 'external-dx' : 'solver';
   const apbsVersion = sourceKind === 'solver' ? grid.solver.version || null : null;
   const pqrVersion =
     sourceKind === 'solver' && typeof grid.provenance?.pdb2pqrVersion === 'string'
@@ -392,7 +425,7 @@ export async function runElectrostaticsCalculation(options?: {
     }
 
     const validated = validateElectrostaticGrid(grid, info.fingerprint);
-    const applied = await attachGridToViewer(validated, info.objectId, info.fingerprint, runtime, grid.cacheKey ? (activeJobId ?? null) : null);
+    const applied = await attachGridToViewer(validated, info.objectId, info.fingerprint, runtime, activeJobId ?? null);
     applied.requestKey = requestKey;
     applied.requestedPrep = { ...prepRecord };
     applied.requestedSolver = { ...solverRecord };
@@ -529,7 +562,9 @@ export async function clearElectrostaticsSurface(
   if (getStore().jobStatus === 'submitting' || getStore().jobStatus === 'queued' || getStore().jobStatus === 'running') {
     cancelElectrostaticsCalculation();
   }
-  await runtime.clearTheme({ hideAutoShownSurface: true });
+  const prevFieldKey = getStore().applied?.fieldKey;
+  await runtime.clearTheme({ hideAutoShownSurface: false });
+  if (prevFieldKey) electrostaticGridStore.unpin(prevFieldKey);
   useElectrostaticsStore.setState({
     applied: null,
     themeAttached: false,
@@ -588,31 +623,157 @@ function signatureForTarget(runtime: ElectrostaticsRuntime, targetObjectId: stri
 }
 
 /**
- * Scene recall: re-applies cached grid coloring ONLY when fingerprint unchanged
- * and grid still in bounded LRU cache; otherwise explicit stale state. NEVER
- * submits a solver job and never reads grid arrays from scene JSON.
+ * Scene recall / panel remount restore:
+ * - Never calls `runtime.applyTheme` and never submits a solver job.
+ * - Rehydrates the in-memory grid store from memory, IndexedDB, or the solver's
+ *   already-computed binary result (`GET` metadata + `GET values.f32`), then lets
+ *   domain `surfaceColoring` drive the Mol* theme through normal projection sync.
  */
+async function rehydrateGridForDomain(
+  domainEs: Extract<import('@/domain/surfaceColoring').SurfaceColoringState, { kind: 'electrostatics' }>,
+  runtime: ElectrostaticsRuntime,
+): Promise<ElectrostaticGridV1 | null> {
+  const inMem = electrostaticGridStore.peek(domainEs.fieldKey);
+  if (inMem) {
+    electrostaticGridStore.pin(domainEs.fieldKey);
+    return inMem.grid;
+  }
+
+  const stored = await loadEsGridFromCache(domainEs.fieldKey).catch(() => null);
+  if (stored) {
+    try {
+      const grid = validateElectrostaticGrid(stored.grid);
+      if (!domainEs.structureFingerprint || grid.structureFingerprint === domainEs.structureFingerprint) {
+        const key = electrostaticGridStore.put(grid);
+        electrostaticGridStore.pin(key);
+        return grid;
+      }
+    } catch {
+      // Fall through to solver metadata + values.f32.
+    }
+  }
+
+  const solverUrl = domainEs.solverUrl || getStore().solverUrl;
+  const jobId = domainEs.jobId;
+  if (solverUrl && jobId) {
+    try {
+      const client = defaultClientFactory(solverUrl, getStore().solverToken || undefined);
+      const snap = await client.getJob(jobId);
+      if (snap.status === 'succeeded' && snap.grid) {
+        const values = await client.fetchJobValuesF32(jobId);
+        const grid = validateElectrostaticGrid({ ...snap.grid, values });
+        const key = electrostaticGridStore.put(grid);
+        electrostaticGridStore.pin(key);
+        if (key !== domainEs.fieldKey) {
+          const { session } = await import('@/stores/studioStore');
+          session.rebindElectrostaticsSurfaceFieldKey(domainEs.fieldKey, key);
+        }
+        return grid;
+      }
+    } catch {
+      // Fall through to stale state.
+    }
+  }
+  void runtime;
+  return null;
+}
+
 export async function handleElectrostaticsSceneRecall(
   runtime: ElectrostaticsRuntime = defaultElectrostaticsRuntime,
 ): Promise<void> {
-  const { applied } = getStore();
-  if (!applied) return;
-  const fp = runtime.getFingerprint(applied.targetObjectId);
-  const cachedEntry = electrostaticGridStore.peek(applied.fieldKey);
-  if (fp && fp === applied.structureFingerprint && cachedEntry && cachedEntry.grid.cacheKey === applied.grid.cacheKey) {
-    const rangeR = applied.rangeR;
-    await runtime.applyTheme({
-      grid: cachedEntry.grid,
-      objectIds: applied.objectIds.length ? applied.objectIds : [applied.targetObjectId],
-      paletteId: applied.paletteId,
-      rangeR,
-    });
-    useElectrostaticsStore.setState({ themeAttached: true, staleInfo: null });
+  const { useStudio } = await import('@/stores/studioStore');
+  const domainState = useStudio.getState().surfaceColoring;
+  if (domainState.kind !== 'electrostatics') {
+    useElectrostaticsStore.setState({ applied: null, themeAttached: false });
     return;
   }
 
-  await runtime.clearTheme({ hideAutoShownSurface: false });
-  useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_CACHE_MESSAGE });
+  const grid = await rehydrateGridForDomain(domainState, runtime);
+  const latestDomain = useStudio.getState().surfaceColoring;
+  if (latestDomain.kind !== 'electrostatics') return;
+  if (!grid) {
+    useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_CACHE_MESSAGE });
+    return;
+  }
+
+  const effectiveFieldKey = latestDomain.fieldKey;
+  electrostaticGridStore.pin(effectiveFieldKey);
+  const fp = runtime.getFingerprint(latestDomain.targetObjectId);
+  const prev = getStore().applied;
+  const rangeR = prev && prev.paletteId === latestDomain.paletteId
+    ? prev.rangeR
+    : Math.max(1, -latestDomain.domain[0], latestDomain.domain[1]);
+  const sourceKind = latestDomain.sourceKind === 'external-dx' ? 'external-dx' : 'solver';
+  const rebuilt: AppliedElectrostatics = {
+    fieldKey: effectiveFieldKey,
+    grid,
+    structureFingerprint: latestDomain.structureFingerprint || grid.structureFingerprint,
+    targetObjectId: latestDomain.targetObjectId,
+    objectIds: [...latestDomain.objectIds],
+    sourceKind,
+    sourceLabel: sourceKind === 'external-dx' ? EXTERNAL_DX_PROVENANCE : 'APBS solver service',
+    paletteId: (latestDomain.paletteId === 'blue-white-red' ? 'blue-white-red' : 'red-white-blue') as PaletteId,
+    rangeR,
+    autoRangeR: rangeR,
+    requestKey: null,
+    requestedPrep: { ...grid.prepParams },
+    requestedSolver: { ...grid.solver.parameters },
+    apbsVersion: sourceKind === 'solver' ? grid.solver.version || null : null,
+    pdb2pqrVersion:
+      sourceKind === 'solver' && typeof grid.provenance?.pdb2pqrVersion === 'string'
+        ? grid.provenance.pdb2pqrVersion
+        : null,
+    jobId: latestDomain.jobId ?? prev?.jobId ?? null,
+  };
+  if (fp && fp !== rebuilt.structureFingerprint) {
+    useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_CACHE_MESSAGE });
+    return;
+  }
+  useElectrostaticsStore.setState({
+    applied: rebuilt,
+    paletteId: rebuilt.paletteId,
+    themeAttached: true,
+    staleInfo: null,
+    ...(rebuilt.jobId ? { jobId: rebuilt.jobId } : {}),
+  });
+  // Force a recolor pass so an adapter whose colorSig previously lacked the grid
+  // re-evaluates now that `electrostaticGridStore` holds the grid.
+  await runtime.recolorTheme({ paletteId: rebuilt.paletteId, rangeR: rebuilt.rangeR });
+}
+
+const esWatchers = new Map<ElectrostaticsRuntime, { refs: number; unsubscribe: () => void }>();
+
+/**
+ * Reference-counted structure watcher per runtime. App bootstrap and any mounted
+ * Electrostatics panel (including custom test runtimes) share a single watcher
+ * per runtime instance; the returned disposer releases one reference.
+ */
+export function ensureElectrostaticsWatcher(
+  runtime: ElectrostaticsRuntime = defaultElectrostaticsRuntime,
+): () => void {
+  let entry = esWatchers.get(runtime);
+  if (!entry) {
+    entry = { refs: 0, unsubscribe: watchElectrostaticsStructureChanges(runtime) };
+    esWatchers.set(runtime, entry);
+  }
+  entry.refs += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const cur = esWatchers.get(runtime);
+    if (!cur) return;
+    cur.refs -= 1;
+    if (cur.refs <= 0) {
+      cur.unsubscribe();
+      esWatchers.delete(runtime);
+    }
+  };
+}
+
+export function resetElectrostaticsWatcherForTests(): void {
+  for (const entry of esWatchers.values()) entry.unsubscribe();
+  esWatchers.clear();
 }
 
 // Subscribe once per controller module lifetime (no network on recall).
@@ -718,6 +879,7 @@ export function resetElectrostaticsStateForTests(): void {
   activeAbort = null;
   activeClient = null;
   activeJobId = null;
+  resetElectrostaticsWatcherForTests();
   electrostaticGridStore.clear();
   electrostaticRequestCache.clear();
   useElectrostaticsStore.setState({
@@ -750,4 +912,5 @@ export function resetElectrostaticsStateForTests(): void {
     pendingExternal: null,
     solverToken: '',
   });
+  resetElectrostaticsThemeCoverage();
 }

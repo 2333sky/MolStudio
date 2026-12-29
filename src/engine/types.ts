@@ -97,6 +97,7 @@ export interface ViewerProjection {
   lighting: string;
   graphics?: import('../domain/graphicsSettings').GraphicsSettingsV1;
   clipping: import('../domain/types').ClippingSettings;
+  surfaceColoring?: import('../domain/surfaceColoring').SurfaceColoringState;
   cameraMode: import('../domain/types').CameraProjectionMode;
   stickRadius: number;
 }
@@ -291,48 +292,9 @@ export interface ViewerPort {
   getCameraSnapshot(): unknown;
   setCameraSnapshot(snapshot: unknown): void;
 
-  /** Hydrophobicity surface overlay (composed surface overpaint; domain colors untouched). */
-  setHydrophobicitySurface?(
-    options: import('../domain/hydrophobicityScales').HydrophobicitySurfaceOptions,
-  ): Promise<import('../domain/hydrophobicityScales').HydrophobicitySurfaceStatus>;
-  clearHydrophobicitySurface?(): Promise<
-    import('../domain/hydrophobicityScales').HydrophobicitySurfaceStatus
-  >;
-  getHydrophobicitySurface?(): import('../domain/hydrophobicityScales').HydrophobicitySurfaceStatus;
   getLiveCameraState?(): Record<string, unknown> | null;
   setLiveCameraState?(patch: Record<string, unknown>): void;
-
-  /**
-   * Apply validated electrostatic potential surface coloring (PR-E4b).
-   * Optional: headless viewer fakes may omit it. Never mutates domain colors.
-   */
-  applyElectrostaticsSurfaceTheme?(
-    options: ElectrostaticSurfaceThemeOptions,
-  ): Promise<{ objectIds: string[] }>;
-  /** Re-color an already-applied electrostatic surface without solver or geometry rebuild. */
-  recolorElectrostaticsSurfaceTheme?(options: {
-    paletteId: import('../graphics/electrostatics/palette').PaletteId;
-    domain: [number, number];
-  }): Promise<boolean>;
-  /** Remove electrostatic surface coloring and restore domain surface colors/overpaint. */
-  clearElectrostaticsSurfaceTheme?(): Promise<void>;
-  /** Inspect live electrostatic surface state (diagnostics/tests). */
-  getElectrostaticsSurfaceThemeState?(): {
-    active: boolean;
-    fieldKey: string | null;
-    paletteId: string | null;
-    domain: [number, number] | null;
-    objectIds: string[];
-  };
+  /** Subscribe to live Mol* camera changes (no polling); returns unsubscribe. */
+  subscribeLiveCamera?(cb: () => void): () => void;
 }
 
-export interface ElectrostaticSurfaceThemeOptions {
-  /** Pre-registered key in electrostaticGridStore, OR pass `grid` to register it. */
-  fieldKey?: string;
-  grid?: import('../domain/electrostatics').ElectrostaticGridV1;
-  paletteId: import('../graphics/electrostatics/palette').PaletteId;
-  domain: [number, number];
-  objectIds: string[];
-  /** Objects whose surface representation was enabled just for electrostatics. */
-  autoShownObjectIds?: string[];
-}

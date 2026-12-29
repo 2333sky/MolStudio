@@ -42,7 +42,7 @@ With conda/micromamba (recommended, full real solver):
 conda create -n electrostatics -c conda-forge python=3.12 apbs=3.5.0 pdb2pqr=3.8.0
 conda activate electrostatics
 python -m pip install -r services/electrostatics/requirements-web.txt
-uvicorn server:app --app-dir services/electrostatics --host 127.0.0.1 --port 8040
+uvicorn server:app --app-dir services/electrostatics --host 127.0.0.1 --port 8795
 ```
 
 Without PDB2PQR/APBS (e.g. macOS UI development — service runs, `/health` returns 200 with
@@ -51,7 +51,7 @@ Without PDB2PQR/APBS (e.g. macOS UI development — service runs, `/health` retu
 ```bash
 python3 -m venv /tmp/ms-es-venv
 /tmp/ms-es-venv/bin/pip install fastapi==0.115.12 uvicorn==0.34.3 httpx==0.28.1 pydantic==2.10.6
-/tmp/ms-es-venv/bin/python -m uvicorn server:app --app-dir services/electrostatics --port 8040
+/tmp/ms-es-venv/bin/python -m uvicorn server:app --app-dir services/electrostatics --port 8795
 ```
 
 Useful environment variables:
@@ -59,13 +59,14 @@ Useful environment variables:
 - `ES_MAX_ATOMS` (default `100000`, max `5000000`), `ES_MAX_STRUCTURE_BYTES` (default `5,000,000`),
   `ES_MAX_GRID_VOXELS` (default `4,000,000`, hard cap always `64,000,000`),
   `ES_TIMEOUT_SECONDS` (default `180`, range `1..3600`), `ES_MAX_CACHED_JOBS` (default `32`).
-- `ES_CORS_ORIGINS` — comma-separated allowed origins (default `localhost:5173/4173` and `127.0.0.1:5173/4173`).
+- `ES_CORS_ORIGINS` — comma-separated allowed origins (default `localhost:5173/4173`, `127.0.0.1:5173/4173`,
+  and the GitHub Pages origin `https://2333sky.github.io`).
 - `ES_TOKEN` — optional shared bearer token required as `Authorization: Bearer <token>` on all
   non-`/health` endpoints when set.
 
 ## 3. REST API contract (for E4b frontend)
 
-Base URL default when running locally: `http://127.0.0.1:8040`. All JSON responses include
+Base URL default when running locally: `http://127.0.0.1:8795`. All JSON responses include
 `Cache-Control: no-store`. Errors are JSON objects with `error` (string code) and `message`.
 
 ### Health & capabilities (always safe, never throws when binaries absent)
@@ -93,7 +94,7 @@ Request JSON (`extra="forbid"` — unknown fields rejected with 422 so no inert 
 {
   "structure": "ATOM      1  N   THR ...\n...",
   "format": "pdb",
-  "structureFingerprint": "sha256:...optional explicit fingerprint...",
+  "structureFingerprint": "sha256:...optional; ignored for hashing (server always recomputes sha256 of structure)",
   "prep": {
     "forcefield": "AMBER",
     "ph": 7.0,
@@ -162,7 +163,11 @@ Returns `JobSnapshot` (HTTP 200) or HTTP 404 `{ "error": "job_not_found", "messa
 }
 ```
 
-`grid` is non-null **only** when `status === "succeeded"`, and equals `ElectrostaticGridV1` (see §5).
+`grid` is non-null **only** when `status === "succeeded"`, and contains the `ElectrostaticGridV1` metadata
+(see §5) **without the heavy `values` array** (neither `values` nor internal `_values_f32`/`_dx` fields are
+ever serialized in snapshots). Fetch grid values via `GET .../values.f32` (preferred binary) or
+`GET .../dx` (OpenDX text fallback), or re-download from a cached job. Completed-job `cacheKey` dedup and
+active-job dedup are unchanged.
 On failure `error` is `{ code, stage, message, stderrTail? }` (e.g. `solver_timeout`, `pdb2pqr_failed`, `apbs_failed`).
 On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" }`. E4b should poll every
 500–1000 ms until `status` is in `succeeded | failed | cancelled`.
@@ -170,6 +175,14 @@ On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" 
 ### Cancel job
 
 - `POST /v1/electrostatics/jobs/{jobId}/cancel` (or `DELETE /v1/electrostatics/jobs/{jobId}`) → HTTP 200 `JobSnapshot` (idempotent). Kills the active subprocess process group (`os.killpg(..., SIGKILL)` after `start_new_session=True`), sets status `cancelled` immediately, and discards any late solver result.
+
+### Binary float32 grid values download (preferred)
+
+- `GET /v1/electrostatics/jobs/{jobId}/values.f32` → HTTP 200 `application/octet-stream` raw little-endian
+  IEEE-754 `float32` bytes (`nx*ny*nz*4` bytes, z-fastest `(i*ny + j)*nz + k` order, no header).
+  Browser `new Float32Array(await res.arrayBuffer())` reads it directly.
+- HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` when the job has not succeeded or its binary
+  payload was evicted/released; HTTP 404 `{ "error": "job_not_found" }` when unknown job.
 
 ### Raw OpenDX download
 
@@ -192,16 +205,18 @@ On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" 
 - `spacing: [sx, sy, sz]` (Angstrom, positive finite — diagonal axis spacing)
 - `dimensions: [nx, ny, nz]` (positive integers)
 - `units: "kT/e"` (canonical thermal potential unit `k_B T / e`; header `'e/kT'` or `'kBT/e'` normalized to `'kT/e'`, values unchanged)
-- `values: number[]` (or `Float32Array`), length `nx*ny*nz`, all finite. **Index order z-fastest**:
+- `values: number[]` (or `Float32Array`), length `nx*ny*nz`, all finite (returned by `solver.run_electrostatics_pipeline` and reconstructed on the client from `values.f32` or `.dx`; omitted from REST `JobSnapshot.grid`). **Index order z-fastest**:
   `values[(i * ny + j) * nz + k]` (verified against APBS 3.5.0 `src/mg/vgrid.c`).
-- `structureFingerprint: string` — `"sha256:" + sha256Hex(input PDB bytes)` (UTF-8) by default, or caller-provided fingerprint.
+- `structureFingerprint: string` — always `"sha256:" + sha256Hex(input PDB bytes)` (UTF-8), computed by the server from `structure` (any client-supplied `structureFingerprint` is ignored for hashing/cache keys).
 - `prepParams: Record<string, string | number | boolean>` — canonical prep params used.
 - `solver: { name: 'APBS', version: string, parameters: Record<string, unknown> }`
 - `createdAt: string` (ISO-8601 UTC)
 - `cacheKey: string` (64-char lowercase hex SHA-256)
 - `provenance?: object` — extra trace info: `pdb2pqrVersion`, `pdb2pqrArgv`, `apbsArgv`, `apbsInput`
   (exact `.in` text), `inputSha256`, `dxSha256`, `dxLengthUnits` (`'angstrom'`), `dxUnitsHeader`,
-  `bohrToAngstrom` (`0.529177210903`), `valuesOrder`, `gridStatistics` (`{ min, max, mean, absmax }`).
+  `bohrToAngstrom` (`0.529177210903`), `valuesOrder`, `gridStatistics` (`{ min, max, mean, absmax }`),
+  `prepSummary` (`{ inputAtomCount, pqrAtomCount, droppedAtomCount, warnings }`, where `warnings` are up to 10
+  unique PDB2PQR log lines containing `warn` case-insensitively, each truncated to 300 chars).
 
 ### Unit conversions & Bohr
 

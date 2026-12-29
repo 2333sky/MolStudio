@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -413,6 +414,13 @@ def _fake_grid(prep, sp, fingerprint, versions):
     }
 
 
+def _req(pdb: str, *, pdie: float = 2.0):
+    from server import ElectrostaticsJobRequest
+    return ElectrostaticsJobRequest.model_validate(
+        {"structure": pdb, "format": "pdb", "solver": {"pdie": pdie}}
+    )
+
+
 class PipelineAndJobTests(unittest.TestCase):
     def _settings(self, **kw) -> ServiceSettings:
         defaults = dict(max_atoms=1000, max_structure_bytes=500_000, max_grid_voxels=500_000, timeout_seconds=30.0)
@@ -628,6 +636,246 @@ class PipelineAndJobTests(unittest.TestCase):
         r2 = client.post("/v1/electrostatics/jobs", json={"structure": "REMARK only no atoms\n"})
         self.assertEqual(r2.status_code, 400)
         self.assertEqual(r2.json()["error"], "invalid_structure")
+
+    def test_values_f32_binary_endpoint_snapshot_stripping_and_not_ready_statuses(self):
+        def fake_runner(structure, prep, sp, **kw):
+            grid = _fake_grid(prep, sp, kw["structure_fingerprint"], kw["versions"])
+            grid["provenance"] = {"prepSummary": {"inputAtomCount": 327, "pqrAtomCount": 320, "droppedAtomCount": 7, "warnings": ["w1"]}}
+            return grid, "DX TEXT"
+
+        def fail_runner(structure, prep, sp, **kw):
+            raise solver.SolverError("subprocess_failed", "solve", "APBS failed")
+
+        settings = self._settings()
+        mgr = JobManager(settings, runner=fake_runner, capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(create_app(settings, manager=mgr, capability_provider=lambda **kw: self._available_caps()))
+
+        # Unknown job -> 404 job_not_found
+        r404 = client.get("/v1/electrostatics/jobs/does-not-exist/values.f32")
+        self.assertEqual(r404.status_code, 404)
+        self.assertEqual(r404.json()["error"], "job_not_found")
+
+        pdb = FIXTURE_PDB.read_text()
+        r = client.post("/v1/electrostatics/jobs", json={"structure": pdb})
+        self.assertEqual(r.status_code, 202, r.text)
+        job_id = r.json()["jobId"]
+        # Submit snapshot must not contain grid values or internal fields.
+        self.assertNotIn("values", (r.json()["job"]["grid"] or {}))
+        self.assertNotIn("_values_f32", r.json()["job"])
+
+        snap = self._wait(mgr, job_id)
+        self.assertEqual(snap["status"], "succeeded")
+        self.assertIsNotNone(snap["grid"])
+        self.assertNotIn("values", snap["grid"])
+        self.assertNotIn("_values_f32", snap)
+        self.assertNotIn("_dx", snap)
+        self.assertEqual(
+            snap["grid"]["provenance"]["prepSummary"]["droppedAtomCount"], 7
+        )
+
+        get_snap = client.get(f"/v1/electrostatics/jobs/{job_id}").json()
+        self.assertNotIn("values", get_snap["grid"])
+        self.assertNotIn("_values_f32", get_snap)
+
+        # Internal job keeps compact float32 bytes, not Python float list.
+        internal = mgr._jobs[job_id]
+        self.assertIsInstance(internal["_values_f32"], bytes)
+        self.assertEqual(len(internal["_values_f32"]), 8 * 4)
+        self.assertNotIn("values", internal["grid"])
+
+        rbin = client.get(f"/v1/electrostatics/jobs/{job_id}/values.f32")
+        self.assertEqual(rbin.status_code, 200)
+        self.assertTrue(rbin.headers["content-type"].startswith("application/octet-stream"))
+        self.assertEqual(len(rbin.content), 8 * 4)
+        unpacked = list(struct.unpack("<8f", rbin.content))
+        self.assertEqual(unpacked, [1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0])
+        self.assertEqual(rbin.headers.get("cache-control"), "no-store")
+
+        # DX fallback endpoint still works.
+        self.assertEqual(client.get(f"/v1/electrostatics/jobs/{job_id}/dx").text, "DX TEXT")
+
+        # Cache-hit submit response also omits values.
+        r_hit = client.post("/v1/electrostatics/jobs", json={"structure": pdb})
+        self.assertEqual(r_hit.status_code, 200)
+        self.assertNotIn("values", r_hit.json()["job"]["grid"])
+
+        # Failed job -> 409 job_not_succeeded on values.f32 and null grid in snapshot.
+        fail_settings = self._settings()
+        fail_mgr = JobManager(fail_settings, runner=fail_runner, capability_provider=lambda **kw: self._available_caps())
+        fail_client = TestClient(create_app(fail_settings, manager=fail_mgr, capability_provider=lambda **kw: self._available_caps()))
+        rf = fail_client.post("/v1/electrostatics/jobs", json={"structure": pdb})
+        fsnap = self._wait(fail_mgr, rf.json()["jobId"])
+        self.assertEqual(fsnap["status"], "failed")
+        self.assertIsNone(fsnap["grid"])
+        rfbin = fail_client.get(f"/v1/electrostatics/jobs/{rf.json()['jobId']}/values.f32")
+        self.assertEqual(rfbin.status_code, 409)
+        self.assertEqual(rfbin.json()["error"], "job_not_succeeded")
+
+        # Cancelled job -> 409 on values.f32.
+        started_ev = threading.Event()
+
+        def slow_runner(structure, prep, sp, **kw):
+            started_ev.set()
+            time.sleep(0.4)
+            return _fake_grid(prep, sp, kw["structure_fingerprint"], kw["versions"]), "DX"
+
+        slow_settings = self._settings()
+        slow_mgr = JobManager(slow_settings, runner=slow_runner, capability_provider=lambda **kw: self._available_caps())
+        cancel_client = TestClient(create_app(slow_settings, manager=slow_mgr, capability_provider=lambda **kw: self._available_caps()))
+        rc = cancel_client.post("/v1/electrostatics/jobs", json={"structure": pdb})
+        cid = rc.json()["jobId"]
+        self.assertTrue(started_ev.wait(timeout=3))
+        cancel_client.post(f"/v1/electrostatics/jobs/{cid}/cancel")
+        self._wait(slow_mgr, cid)
+        rcbin = cancel_client.get(f"/v1/electrostatics/jobs/{cid}/values.f32")
+        self.assertEqual(rcbin.status_code, 409)
+        self.assertEqual(rcbin.json()["error"], "job_not_succeeded")
+
+    def test_server_recomputes_structure_fingerprint_and_ignores_client_claim(self):
+        calls = []
+
+        def fake_runner(structure, prep, sp, **kw):
+            calls.append(1)
+            return _fake_grid(prep, sp, kw["structure_fingerprint"], kw["versions"]), "DX"
+
+        settings = self._settings()
+        mgr = JobManager(settings, runner=fake_runner, capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(create_app(settings, manager=mgr, capability_provider=lambda **kw: self._available_caps()))
+        pdb = FIXTURE_PDB.read_text()
+        real_fp = solver.make_structure_fingerprint(pdb)
+
+        r1 = client.post(
+            "/v1/electrostatics/jobs",
+            json={"structure": pdb, "structureFingerprint": "sha256:forged-client-hash"},
+        )
+        self.assertEqual(r1.status_code, 202, r1.text)
+        jid = r1.json()["jobId"]
+        snap = self._wait(mgr, jid)
+        self.assertEqual(snap["structureFingerprint"], real_fp)
+        self.assertEqual(snap["grid"]["structureFingerprint"], real_fp)
+
+        expected_ck = compute_cache_key(
+            real_fp,
+            snap["prepParams"],
+            "APBS",
+            "3.5.0",
+            snap["solverParameters"],
+            1,
+        )
+        self.assertEqual(r1.json()["cacheKey"], expected_ck)
+
+        # Omitting fingerprint or sending the real one deduplicates onto the same job.
+        r2 = client.post("/v1/electrostatics/jobs", json={"structure": pdb})
+        self.assertEqual(r2.status_code, 200)
+        self.assertTrue(r2.json()["cacheHit"])
+        self.assertEqual(r2.json()["jobId"], jid)
+        self.assertEqual(len(calls), 1)
+
+    def test_strict_lru_evicts_only_oldest_terminal_and_never_active_jobs(self):
+        release = threading.Event()
+        started = threading.Event()
+        started_second = threading.Event()
+
+        def controlled_runner(structure, prep, sp, **kw):
+            tag = sp.pdie
+            if tag == 2.0:
+                started.set()
+                release.wait(timeout=5)
+            elif tag == 3.0:
+                started_second.set()
+            return _fake_grid(prep, sp, kw["structure_fingerprint"], kw["versions"]), "DX"
+
+        settings = self._settings(max_cached_jobs=1)
+        mgr = JobManager(settings, runner=controlled_runner, capability_provider=lambda **kw: self._available_caps())
+        pdb = FIXTURE_PDB.read_text()
+
+        # Submit running job (pdie=2) then second job (pdie=3) -> both queued/running, none evicted.
+        r_a = mgr.submit(_req(pdb, pdie=2.0), versions={"apbs": "3.5.0", "pdb2pqr": "3.8.0"})[1]
+        self.assertTrue(started.wait(timeout=3))
+        r_b = mgr.submit(_req(pdb, pdie=3.0), versions={"apbs": "3.5.0", "pdb2pqr": "3.8.0"})[1]
+        self.assertTrue(started_second.wait(timeout=3))
+        with mgr._lock:
+            self.assertIn(r_a["jobId"], mgr._jobs)
+            self.assertIn(r_b["jobId"], mgr._jobs)
+            self.assertEqual(len(mgr._jobs), 2)  # exceeds max_cached_jobs=1, never evicts active jobs
+
+        # Release A and B -> both terminal; adding a third terminal evicts strictly to limit=1 (oldest finished first).
+        release.set()
+        self._wait(mgr, r_a["jobId"])
+        self._wait(mgr, r_b["jobId"])
+        # Touch order by finish times: A finished before B. Submit C -> evicts A (oldest terminal).
+        r_c = mgr.submit(_req(pdb, pdie=4.0), versions={"apbs": "3.5.0", "pdb2pqr": "3.8.0"})[1]
+        self._wait(mgr, r_c["jobId"])
+        with mgr._lock:
+            self.assertLessEqual(len(mgr._jobs), 1)
+            self.assertIn(r_c["jobId"], mgr._jobs)
+            self.assertNotIn(r_a["jobId"], mgr._jobs)
+            self.assertNotIn(r_b["jobId"], mgr._jobs)
+
+    def test_default_cors_allows_github_pages_origin(self):
+        env = {k: v for k, v in os.environ.items() if k != "ES_CORS_ORIGINS"}
+        with patch.dict(os.environ, env, clear=True):
+            app = create_app(self._settings(), capability_provider=lambda **kw: self._available_caps())
+        client = TestClient(app)
+        r = client.options(
+            "/v1/electrostatics/jobs",
+            headers={
+                "Origin": "https://2333sky.github.io",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers.get("access-control-allow-origin"), "https://2333sky.github.io")
+
+    def test_prep_summary_counts_atoms_dedupes_and_caps_warnings(self):
+        dx_text = make_dx_text(dims=(3, 3, 2))
+        long_line = "WARNING " + ("x" * 400)
+
+        def fake_run(argv, *, stage, workdir, **kw):
+            if stage == "prep":
+                with open(os.path.join(workdir, solver.PQR_FILENAME), "w") as fh:
+                    for i in range(10):
+                        fh.write(f"ATOM  {i+1:5d}  CA  ALA A{i+1:4d}      1.0  2.0  3.0  1.00  0.00           C\n")
+                    fh.write("HETATM    1  C1  MK1 A 100      1.0  2.0  3.0  1.00  0.00           C\n")
+                with open(os.path.join(workdir, "prep.stdout.log"), "w") as fh:
+                    fh.write("INFO normal line without keyword\n")
+                    fh.write("WARNING duplicate warning\n")
+                    fh.write("warn duplicate warning\n")  # distinct case text -> distinct string, both contain warn
+                    fh.write(long_line + "\n")
+                    for i in range(15):
+                        fh.write(f"UserWarning extra warning number {i}\n")
+            else:
+                with open(os.path.join(workdir, solver.DX_FILENAME), "w") as fh:
+                    fh.write(dx_text)
+
+        structure = FIXTURE_PDB.read_text()
+        input_atoms = sum(1 for l in structure.splitlines() if l.startswith("ATOM  ") or l.startswith("HETATM"))
+        with patch.object(solver, "run_managed_subprocess", side_effect=fake_run):
+            grid, _, _ = solver.run_electrostatics_pipeline(
+                structure,
+                PrepParamsModel(),
+                SolverParamsModel(),
+                versions={"apbs": "3.5.0", "pdb2pqr": "3.8.0"},
+            )
+        summary = grid["provenance"]["prepSummary"]
+        self.assertEqual(summary["inputAtomCount"], input_atoms)
+        self.assertEqual(summary["pqrAtomCount"], 11)
+        self.assertEqual(summary["droppedAtomCount"], max(0, input_atoms - 11))
+        self.assertEqual(len(summary["warnings"]), 10)
+        self.assertEqual(len(set(summary["warnings"])), len(summary["warnings"]))
+        for w in summary["warnings"]:
+            self.assertIn("warn", w.lower())
+            self.assertLessEqual(len(w), 300)
+        self.assertTrue(any(len(w) == 300 for w in summary["warnings"]))
+
+        # Extra atoms in PQR (e.g. added hydrogens) never produce negative droppedAtomCount.
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, solver.PQR_FILENAME), "w") as fh:
+                for i in range(30):
+                    fh.write(f"ATOM  {i+1:5d}  H   ALA A{i+1:4d}      1.0  2.0  3.0  1.00  0.00           H\n")
+            s2 = solver.collect_prep_summary(td, 10)
+        self.assertEqual(s2["droppedAtomCount"], 0)
+        self.assertEqual(s2["pqrAtomCount"], 30)
 
     @staticmethod
     def _wait(mgr: JobManager, job_id: str, timeout: float = 5.0) -> dict:

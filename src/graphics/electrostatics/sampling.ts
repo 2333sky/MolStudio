@@ -13,11 +13,6 @@
  */
 import type { ElectrostaticGridV1, Vec3 } from '@/domain/electrostatics';
 import { canonicalJson, sha256Hex } from '@/domain/electrostatics';
-import {
-  DEFAULT_ELECTROSTATICS_PALETTE,
-  normalizePaletteId,
-  type PaletteId,
-} from './palette';
 
 export interface PreparedGridSampler {
   readonly grid: ElectrostaticGridV1;
@@ -25,9 +20,11 @@ export interface PreparedGridSampler {
   readonly max: number;
   readonly absmax: number;
   sampleClamped(x: number, y: number, z: number): number;
+  /** Trilinear sample in node extents; outside the grid (beyond 1e-3 Å tolerance) returns NaN. */
+  sample(x: number, y: number, z: number): number;
 }
 
-/** O(1) clamped trilinear sampler with precomputed strides/origin/dimensions. */
+/** O(1) trilinear sampler with precomputed strides/origin/dimensions. */
 export function createPreparedGridSampler(grid: ElectrostaticGridV1): PreparedGridSampler {
   const [nx, ny, nz] = grid.dimensions;
   const [ox, oy, oz] = grid.origin;
@@ -39,6 +36,10 @@ export function createPreparedGridSampler(grid: ElectrostaticGridV1): PreparedGr
   const nx2 = Math.max(0, nx - 2);
   const ny2 = Math.max(0, ny - 2);
   const nz2 = Math.max(0, nz - 2);
+  const maxExtentX = ox + nx1 * sx;
+  const maxExtentY = oy + ny1 * sy;
+  const maxExtentZ = oz + nz1 * sz;
+  const TOL = 1e-3;
 
   let min = Infinity;
   let max = -Infinity;
@@ -52,18 +53,13 @@ export function createPreparedGridSampler(grid: ElectrostaticGridV1): PreparedGr
     max = 0;
   }
 
-  return {
-    grid,
-    min,
-    max,
-    absmax: Math.max(Math.abs(min), Math.abs(max)),
-    sampleClamped(x: number, y: number, z: number): number {
-      let fx = (x - ox) / sx;
-      let fy = (y - oy) / sy;
-      let fz = (z - oz) / sz;
-      fx = Math.min(Math.max(fx, 0), nx1);
-      fy = Math.min(Math.max(fy, 0), ny1);
-      fz = Math.min(Math.max(fz, 0), nz1);
+  const interp = (x: number, y: number, z: number): number => {
+    let fx = (x - ox) / sx;
+    let fy = (y - oy) / sy;
+    let fz = (z - oz) / sz;
+    fx = Math.min(Math.max(fx, 0), nx1);
+    fy = Math.min(Math.max(fy, 0), ny1);
+    fz = Math.min(Math.max(fz, 0), nz1);
 
       let x0 = 0, x1 = 0, tx = 0;
       if (nx !== 1) {
@@ -100,9 +96,27 @@ export function createPreparedGridSampler(grid: ElectrostaticGridV1): PreparedGr
       const c01 = c001 * (1 - tx) + c101 * tx;
       const c10 = c010 * (1 - tx) + c110 * tx;
       const c11 = c011 * (1 - tx) + c111 * tx;
-      const c0 = c00 * (1 - ty) + c10 * ty;
-      const c1 = c01 * (1 - ty) + c11 * ty;
-      return c0 * (1 - tz) + c1 * tz;
+    const c0 = c00 * (1 - ty) + c10 * ty;
+    const c1 = c01 * (1 - ty) + c11 * ty;
+    return c0 * (1 - tz) + c1 * tz;
+  };
+
+  return {
+    grid,
+    min,
+    max,
+    absmax: Math.max(Math.abs(min), Math.abs(max)),
+    sampleClamped: interp,
+    sample(x: number, y: number, z: number): number {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return NaN;
+      if (
+        x < ox - TOL || x > maxExtentX + TOL ||
+        y < oy - TOL || y > maxExtentY + TOL ||
+        z < oz - TOL || z > maxExtentZ + TOL
+      ) {
+        return NaN;
+      }
+      return interp(x, y, z);
     },
   };
 }
@@ -123,56 +137,12 @@ export function gridStorageKey(grid: ElectrostaticGridV1): string {
   );
 }
 
-export interface SampleCacheKeyInput {
-  /** Grid cacheKey or explicit grid. */
-  cacheKey?: string;
-  grid?: ElectrostaticGridV1;
-  fieldKey?: string;
-  structureFingerprint?: string;
-  surfaceType?: string;
-  probeRadius?: number | null;
-  resolution?: number | null;
-  smoothMeshParams?: unknown;
-  paletteId?: PaletteId | string;
-  rangeR?: number | null;
-  domain?: readonly [number, number];
-}
-
-/**
- * Deterministic key identifying a surface potential color sampling state.
- * Includes grid identity, structure fingerprint, surface parameters and
- * palette/range, so changing any of these produces a different cache key.
- */
-export function sampleCacheKey(input: SampleCacheKeyInput): string {
-  const gridCacheKey = input.grid?.cacheKey ?? input.cacheKey ?? input.fieldKey ?? '';
-  const rangeR = input.rangeR ?? null;
-  const domain = input.domain
-    ? [input.domain[0], input.domain[1]]
-    : rangeR !== null
-      ? [-Math.abs(rangeR), Math.abs(rangeR)]
-      : null;
-  return (
-    'ess:' +
-    sha256Hex(
-      canonicalJson({
-        gridCacheKey,
-        structureFingerprint: input.structureFingerprint ?? input.grid?.structureFingerprint ?? '',
-        surfaceType: input.surfaceType ?? 'molecular-surface',
-        probeRadius: input.probeRadius ?? 1.4,
-        resolution: input.resolution ?? 0.5,
-        smoothMeshParams: input.smoothMeshParams ?? null,
-        paletteId: normalizePaletteId(input.paletteId ?? DEFAULT_ELECTROSTATICS_PALETTE),
-        domain,
-      }),
-    )
-  );
-}
-
 export const MAX_ELECTROSTATIC_GRIDS = 4;
 
-/** Insertion-ordered Map LRU holding at most `maxSize` prepared grids. */
+/** Insertion-ordered Map LRU holding at most `maxSize` unpinned grids (plus any pinned grids). */
 export class ElectrostaticGridStore {
   private readonly entries = new Map<string, PreparedGridSampler>();
+  readonly pinned = new Set<string>();
   readonly maxSize: number;
 
   constructor(maxSize: number = MAX_ELECTROSTATIC_GRIDS) {
@@ -183,16 +153,42 @@ export class ElectrostaticGridStore {
     return this.entries.size;
   }
 
+  private evict(): void {
+    while (this.entries.size > this.maxSize) {
+      let oldest: string | undefined;
+      for (const key of this.entries.keys()) {
+        if (!this.pinned.has(key)) {
+          oldest = key;
+          break;
+        }
+      }
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  pin(fieldKey: string): void {
+    if (this.entries.has(fieldKey)) this.pinned.add(fieldKey);
+  }
+
+  unpin(fieldKey: string): void {
+    this.pinned.delete(fieldKey);
+  }
+
   put(grid: ElectrostaticGridV1): string {
     const key = gridStorageKey(grid);
     if (this.entries.has(key)) this.entries.delete(key);
     this.entries.set(key, createPreparedGridSampler(grid));
-    while (this.entries.size > this.maxSize) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest === undefined) break;
-      this.entries.delete(oldest);
-    }
+    this.evict();
     return key;
+  }
+
+  /** Re-insert a grid under an already-known storage key (e.g. after IndexedDB restore). */
+  putAs(fieldKey: string, grid: ElectrostaticGridV1): void {
+    if (!fieldKey) return;
+    if (this.entries.has(fieldKey)) this.entries.delete(fieldKey);
+    this.entries.set(fieldKey, createPreparedGridSampler(grid));
+    this.evict();
   }
 
   get(fieldKey: string): PreparedGridSampler | undefined {
@@ -220,11 +216,13 @@ export class ElectrostaticGridStore {
   }
 
   delete(fieldKey: string): boolean {
+    this.pinned.delete(fieldKey);
     return this.entries.delete(fieldKey);
   }
 
   clear(): void {
     this.entries.clear();
+    this.pinned.clear();
   }
 
   keys(): string[] {

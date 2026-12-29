@@ -237,12 +237,21 @@ function parseDistance(raw: string, what: string): number {
 
 export const clipHandler: CommandHandler = (ctx, args): CommandRunResult => {
   const state = ctx.state;
-  if (args.length === 0) throw new Error('Usage: clip off | clip near|far, <distance> | clip slab, <near>, <far>');
+  if (args.length === 0) {
+    throw new Error('Usage: clip off | clip near|far, <distance> | clip slab|planes, <near>, <far>');
+  }
   const action = argText(args[0]).toLowerCase();
   let next: ClippingSettings;
   if (action === 'off') {
     if (args.length !== 1) throw new Error('Usage: clip off');
-    next = normalizeClipping({ enabled: false });
+    next = normalizeClipping({
+      enabled: false,
+      mode: state.clipping.mode,
+      near: state.clipping.near,
+      far: state.clipping.far,
+      nearActive: false,
+      farActive: false,
+    });
   } else if (action === 'near' || action === 'far') {
     if (args.length !== 2) throw new Error(`Usage: clip ${action}, <distance>`);
     const value = parseDistance(args[1], `clip ${action}`);
@@ -255,8 +264,8 @@ export const clipHandler: CommandHandler = (ctx, args): CommandRunResult => {
     const current = state.clipping;
     next =
       action === 'near'
-        ? normalizeClipping({ enabled: true, mode: 'near', near: value, far: Math.max(value, current.far) })
-        : normalizeClipping({ enabled: true, mode: 'far', near: Math.min(value, current.near), far: value });
+        ? normalizeClipping({ enabled: true, mode: 'near', near: value, far: current.far, nearActive: true, farActive: false })
+        : normalizeClipping({ enabled: true, mode: 'far', near: current.near, far: value, nearActive: false, farActive: true });
   } else if (action === 'slab') {
     if (args.length !== 3) throw new Error('Usage: clip slab, <near>, <far>');
     const near = parseDistance(args[1], 'clip near');
@@ -265,9 +274,16 @@ export const clipHandler: CommandHandler = (ctx, args): CommandRunResult => {
     if (far < near || far > 1000) {
       throw new Error(`clip slab: far must satisfy near ≤ far ≤ 1000 Å (got near ${near}, far ${far}).`);
     }
-    next = normalizeClipping({ enabled: true, mode: 'slab', near, far });
+    next = normalizeClipping({ enabled: true, mode: 'slab', near, far, nearActive: true, farActive: true });
+  } else if (action === 'planes') {
+    if (args.length !== 3) throw new Error('Usage: clip planes, <near>, <far>');
+    const near = parseDistance(args[1], 'clip near');
+    const far = parseDistance(args[2], 'clip far');
+    if (near < 0.1 || near > 500) throw new Error(`clip planes: near must be between 0.1 and 500 Å (got ${near}).`);
+    if (far < 0 || far > 1000) throw new Error(`clip planes: far must be between 0 and 1000 Å (got ${far}).`);
+    next = normalizeClipping({ enabled: true, mode: 'slab', near, far, nearActive: true, farActive: true });
   } else {
-    throw new Error(`clip: unknown mode '${action}'. Use off, near, far or slab.`);
+    throw new Error(`clip: unknown mode '${action}'. Use off, near, far, slab or planes.`);
   }
   const changed = !clippingEquals(state.clipping, next);
   if (changed) {
@@ -279,7 +295,6 @@ export const clipHandler: CommandHandler = (ctx, args): CommandRunResult => {
     message: changed ? `Clipping: ${clipCommandLine(next)}.` : `Clipping already ${clipCommandLine(next)}.`,
   };
 };
-
 function requireName(raw: string | undefined, what: string): string {
   const name = raw === undefined ? '' : argText(raw).trim();
   if (!name) throw new Error(`${what}: scene name cannot be empty.`);

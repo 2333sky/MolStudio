@@ -10,8 +10,8 @@ export function registerElectrostaticsRailExtension(): () => void {
     label: 'Electrostatics',
     hint: 'Electrostatic potential surface (APBS PDB2PQR service)',
     icon: Zap,
-    group: 'analyze',
-    order: 210,
+    group: 'view',
+    order: 116,
     keywords: [
       'electrostatics',
       'electrostatic',

@@ -345,6 +345,55 @@ def render_apbs_input(
     return "\n".join(lines)
 
 
+def collect_prep_summary(workdir: str, input_atom_count: int) -> dict[str, Any]:
+    """Summarize PDB2PQR atom retention and warnings before the temp dir is cleaned.
+
+    Reads prep.stdout.log / prep.stderr.log produced by run_managed_subprocess,
+    keeps unique lines mentioning "warn" (case-insensitive, max 10 x 300 chars),
+    and counts ATOM/HETATM records in the emitted PQR.
+    """
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for name in ("prep.stdout.log", "prep.stderr.log"):
+        path = os.path.join(workdir, name)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                raw_lines = fh.readlines()
+        except OSError:
+            continue
+        for raw in raw_lines:
+            line = raw.strip()
+            if not line or "warn" not in line.lower():
+                continue
+            item = line[:300]
+            if item in seen:
+                continue
+            seen.add(item)
+            warnings.append(item)
+            if len(warnings) >= 10:
+                break
+        if len(warnings) >= 10:
+            break
+
+    pqr_atom_count = 0
+    pqr_path = os.path.join(workdir, PQR_FILENAME)
+    try:
+        with open(pqr_path, "r", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                parts = raw.split(None, 1)
+                if parts and parts[0] in ("ATOM", "HETATM"):
+                    pqr_atom_count += 1
+    except OSError:
+        pass
+
+    return {
+        "inputAtomCount": int(input_atom_count),
+        "pqrAtomCount": pqr_atom_count,
+        "droppedAtomCount": max(0, int(input_atom_count) - pqr_atom_count),
+        "warnings": warnings,
+    }
+
+
 def make_structure_fingerprint(structure_text: str) -> str:
     return "sha256:" + hashlib.sha256(structure_text.encode("utf-8")).hexdigest()
 
@@ -402,6 +451,8 @@ def run_electrostatics_pipeline(
             raise SolverError(
                 "prep_output_missing", "prep", "PDB2PQR succeeded without producing non-empty PQR"
             )
+
+        prep_summary = collect_prep_summary(workdir, atom_count)
 
         resolved_box = resolve_box_lengths(sp, bbox_min, bbox_max)
         apbs_in_text = render_apbs_input(PQR_FILENAME, sp, resolved_box)
@@ -470,6 +521,7 @@ def run_electrostatics_pipeline(
             "inputFormat": "pdb",
             "inputSha256": input_sha256,
             "structureAtomCount": atom_count,
+            "prepSummary": prep_summary,
             "dxSha256": hashlib.sha256(dx_bytes).hexdigest(),
             "dxLengthUnits": "angstrom",
             "dxUnitsHeader": parsed["unitsHeader"],

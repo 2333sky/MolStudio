@@ -1,15 +1,17 @@
 """FastAPI electrostatics service (own service, no MolBridge, no TMol dependency).
 
 Run locally (with apbs=3.5.0 and pdb2pqr=3.8.0 installed):
-  uvicorn server:app --host 127.0.0.1 --port 8010
+  uvicorn server:app --host 127.0.0.1 --port 8795
 """
 from __future__ import annotations
 
 import hmac
 import os
+import sys
 import threading
 import time
 import uuid
+from array import array
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
@@ -17,7 +19,7 @@ from typing import Any, Callable, Literal
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from cachekey import compute_cache_key
@@ -157,14 +159,17 @@ class JobManager:
         return detect_capabilities(limits=self.settings.public_limits())
 
     def _evict_locked(self) -> None:
-        if len(self._jobs) <= max(self.settings.max_cached_jobs * 2, 64):
+        # Strict LRU over terminal jobs only; queued/running jobs are never evicted
+        # even when active concurrency temporarily exceeds max_cached_jobs.
+        limit = max(1, self.settings.max_cached_jobs)
+        if len(self._jobs) <= limit:
             return
         finished = [
             j for j in self._jobs.values() if j["status"] in self.TERMINAL
         ]
         finished.sort(key=lambda j: j.get("finishedAt") or j["createdAt"])
         for j in finished:
-            if len(self._jobs) <= self.settings.max_cached_jobs:
+            if len(self._jobs) <= limit:
                 break
             self._jobs.pop(j["jobId"], None)
 
@@ -205,7 +210,8 @@ class JobManager:
         resolved_box = resolve_box_lengths(sp, bbox_min, bbox_max)
         prep_params = req.prep.to_canonical()
         solver_params = sp.to_canonical_box(resolved_box)
-        fingerprint = req.structure_fingerprint or make_structure_fingerprint(req.structure)
+        # Server-authoritative fingerprint: never trust a client self-reported hash.
+        fingerprint = make_structure_fingerprint(req.structure)
 
         if versions is None:
             versions = self._get_capabilities()["versions"]
@@ -252,6 +258,7 @@ class JobManager:
                 "error": None,
                 "grid": None,
                 "_dx": None,
+                "_values_f32": None,
                 "_cancel_event": threading.Event(),
             }
             self._jobs[job_id] = job
@@ -327,9 +334,22 @@ class JobManager:
                 job = self._jobs.get(job_id)
                 if job is None or job["status"] == "cancelled":
                     return  # never overwrite a cancelled job with a late result
+                values = grid.get("values") if isinstance(grid, dict) else None
+                f32_bytes: bytes | None = None
+                if isinstance(values, (list, tuple)):
+                    arr = array("f", values)
+                    if sys.byteorder != "little":
+                        arr.byteswap()
+                    f32_bytes = arr.tobytes()
+                grid_meta = (
+                    {k: v for k, v in grid.items() if k != "values"}
+                    if isinstance(grid, dict)
+                    else grid
+                )
                 job["status"] = "succeeded"
                 job["stage"] = None
-                job["grid"] = grid
+                job["grid"] = grid_meta
+                job["_values_f32"] = f32_bytes
                 job["_dx"] = dx_text
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
                 job["error"] = None
@@ -349,6 +369,7 @@ class JobManager:
                 job["stage"] = None
                 job["grid"] = None
                 job["_dx"] = None
+                job["_values_f32"] = None
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
         except Exception as exc:  # noqa: BLE001 - report explicit failure, never fake output
             with self._lock:
@@ -359,6 +380,7 @@ class JobManager:
                 job["stage"] = None
                 job["grid"] = None
                 job["_dx"] = None
+                job["_values_f32"] = None
                 job["error"] = {
                     "code": "internal_error",
                     "message": f"{type(exc).__name__}: {str(exc)[:400]}",
@@ -374,11 +396,18 @@ class JobManager:
             job["stage"] = None
             job["grid"] = None
             job["_dx"] = None
+            job["_values_f32"] = None
             job["error"] = {"code": "cancelled", "message": "job cancelled by user"}
             job["finishedAt"] = datetime.now(timezone.utc).isoformat()
 
     @staticmethod
     def _snapshot_locked(job: dict[str, Any]) -> dict[str, Any]:
+        raw_grid = job.get("grid")
+        grid_meta = (
+            {k: v for k, v in raw_grid.items() if k != "values"}
+            if isinstance(raw_grid, dict)
+            else None
+        )
         return {
             "jobId": job["jobId"],
             "status": job["status"],
@@ -391,7 +420,7 @@ class JobManager:
             "startedAt": job.get("startedAt"),
             "finishedAt": job.get("finishedAt"),
             "error": job.get("error"),
-            "grid": job.get("grid") if job["status"] == "succeeded" else None,
+            "grid": grid_meta if job["status"] == "succeeded" else None,
         }
 
     def get(self, job_id: str) -> dict[str, Any] | None:
@@ -407,6 +436,15 @@ class JobManager:
             if job["status"] != "succeeded" or job["_dx"] is None:
                 return ("", job["status"])
             return ("ok", job["_dx"])
+
+    def get_values_f32(self, job_id: str) -> tuple[str, Any] | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job["status"] != "succeeded" or job.get("_values_f32") is None:
+                return ("", job["status"])
+            return ("ok", job["_values_f32"])
 
     def cancel(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -458,7 +496,7 @@ def create_app(
         o.strip()
         for o in os.environ.get(
             "ES_CORS_ORIGINS",
-            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,https://2333sky.github.io",
         ).split(",")
         if o.strip()
     ]
@@ -595,6 +633,21 @@ def create_app(
                 content={"error": "job_not_succeeded", "status": value, "message": f"job status is {value}"},
             )
         return PlainTextResponse(value, media_type="text/plain; charset=utf-8")
+
+    @app.get("/v1/electrostatics/jobs/{job_id}/values.f32")
+    async def get_job_values_f32(job_id: str):
+        res = mgr.get_values_f32(job_id)
+        if res is None:
+            return JSONResponse(
+                status_code=404, content={"error": "job_not_found", "message": f"unknown jobId {job_id}"}
+            )
+        tag, value = res
+        if tag != "ok":
+            return JSONResponse(
+                status_code=409,
+                content={"error": "job_not_succeeded", "status": value, "message": f"job status is {value}"},
+            )
+        return Response(content=value, media_type="application/octet-stream")
 
     return app
 

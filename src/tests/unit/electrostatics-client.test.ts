@@ -254,6 +254,66 @@ describe('ElectrostaticsClient HTTP protocol and caching', () => {
     expect(validateElectrostaticGrid(makeGrid(), FP).structureFingerprint).toBe(FP);
   });
 
+  it('prefers GET /values.f32 binary values without fetching /dx when snapshot omits numeric values', async () => {
+    const grid = makeGrid();
+    const { values: _omitted, ...meta } = grid;
+    const bareGrid = { ...meta, values: [] };
+    const f32 = Float32Array.from(grid.values);
+    const buf = f32.buffer.slice(f32.byteOffset, f32.byteOffset + f32.byteLength);
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(url);
+      if (init?.method === 'POST') {
+        return jsonRes({ jobId: 'j-bin', status: 'succeeded', cacheKey: grid.cacheKey, cacheHit: false, job: makeSnapshot('j-bin', 'succeeded', bareGrid) });
+      }
+      if (url.endsWith('/values.f32')) {
+        return { ok: true, status: 200, arrayBuffer: async () => buf } as unknown as Response;
+      }
+      throw new Error('unexpected GET ' + url);
+    }));
+    const client = new ElectrostaticsClient('http://127.0.0.1:8795');
+    const result = await client.runCalculation(requestBody());
+    expect(urls.some((u) => u.endsWith('/values.f32'))).toBe(true);
+    expect(urls.some((u) => u.endsWith('/dx'))).toBe(false);
+    expect(Array.from(result.values)).toEqual(grid.values);
+    expect(result.units).toBe('kT/e');
+    expect(result.structureFingerprint).toBe(FP);
+    expect(result.cacheKey).toBe(grid.cacheKey);
+  });
+
+  it('rejects misaligned values.f32 byte length with invalid_response and falls back to /dx on values.f32 failure', async () => {
+    const client = new ElectrostaticsClient('http://127.0.0.1:8795');
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => new ArrayBuffer(6),
+    } as unknown as Response)));
+    await expect(client.fetchJobValuesF32('j-bad')).rejects.toMatchObject({ code: 'invalid_response' });
+
+    const grid = makeGrid();
+    const bareGrid = { ...grid, values: [] };
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(url);
+      if (init?.method === 'POST') {
+        return jsonRes({ jobId: 'j-dx', status: 'succeeded', cacheKey: grid.cacheKey, cacheHit: false, job: makeSnapshot('j-dx', 'succeeded', bareGrid) });
+      }
+      if (url.endsWith('/values.f32')) return textRes('not found', 404, 'Not Found');
+      if (url.endsWith('/dx')) return textRes(tinyDxText());
+      throw new Error('unexpected GET ' + url);
+    }));
+    const result = await client.runCalculation(requestBody());
+    expect(urls.findIndex((u) => u.endsWith('/values.f32'))).toBeGreaterThanOrEqual(0);
+    expect(urls.findIndex((u) => u.endsWith('/values.f32'))).toBeLessThan(urls.findIndex((u) => u.endsWith('/dx')));
+    expect(result.units).toBe('kT/e');
+    expect(Array.from(result.values)).toEqual(grid.values);
+    expect(result.structureFingerprint).toBe(FP);
+    expect(result.cacheKey).toBe(grid.cacheKey);
+    expect(result.solver.version).toBe('3.5.0');
+  });
+
   it('falls back to GET /dx OpenDX when snapshot omits numeric grid values and preserves provenance metadata', async () => {
     const grid = makeGrid();
     const bareGrid = { ...grid, values: [] };
@@ -264,6 +324,7 @@ describe('ElectrostaticsClient HTTP protocol and caching', () => {
       if (init?.method === 'POST') {
         return jsonRes({ jobId: 'j-dx', status: 'succeeded', cacheKey: grid.cacheKey, cacheHit: false, job: makeSnapshot('j-dx', 'succeeded', bareGrid) });
       }
+      if (url.endsWith('/values.f32')) return textRes('no binary endpoint', 404, 'Not Found');
       if (url.endsWith('/dx')) return textRes(tinyDxText());
       throw new Error('unexpected GET ' + url);
     }));

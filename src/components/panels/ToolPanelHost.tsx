@@ -36,6 +36,10 @@ export function ToolPanelHost() {
       // Menus/dialogs opened from a panel portal outside its DOM subtree.
       if (target.closest('.ms-popover')) return;
       if (target.closest('.ms-modal-overlay')) return;
+      // Astryx popovers/selectors render in portal layers outside the panel DOM.
+      if (target.closest('[role="listbox"]')) return;
+      if (target.closest('[role="option"]')) return;
+      if (target.closest('[data-layer-anchored]')) return;
       // The TMol wheel replaces the context menu while its panel is pinned;
       // picking a wedge must not unpin the panel that shows the job.
       if (target.closest('.ms-tmol-wheel')) return;
@@ -81,7 +85,7 @@ export function ToolPanelHost() {
       // but a rail extension may have registered one under its own id.
       if (!activeExtension?.panel) return null;
       content = (
-        <div className="ms-tool-panel-host__ext" data-tool-panel={toolPanel}>
+        <div className="ms-tool-panel-host__ext" data-tool-panel-host-ext={toolPanel}>
           <RailExtensionPanel
             extension={activeExtension}
             onClose={() => studioApi.openToolPanel(null)}

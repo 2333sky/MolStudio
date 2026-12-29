@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getState, openApp } from './helpers';
@@ -17,6 +17,37 @@ const FIXTURE_DIR = resolve(process.cwd(), 'services/electrostatics/fixtures');
 const CRN_PDB_PATH = resolve(FIXTURE_DIR, '1crn.pdb');
 const reference = JSON.parse(readFileSync(resolve(FIXTURE_DIR, 'reference_apbs.json'), 'utf8'));
 const SOLVER_URL = (process.env.ES_SOLVER_URL ?? 'http://127.0.0.1:8795').replace(/\/+$/, '');
+
+async function expectNumericInput(page: Page, testId: string, expected: number): Promise<void> {
+  await expect
+    .poll(async () => Number(await page.getByTestId(testId).inputValue()))
+    .toBe(expected);
+}
+
+async function commitStoreTriple(
+  page: Page,
+  testId: string,
+  storeKey: 'dimeText' | 'fglenText' | 'cglenText',
+  index: number,
+  value: number,
+): Promise<void> {
+  const input = page.getByTestId(testId);
+  await input.fill(String(value));
+  await input.blur();
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        async ({ key, idx }) => {
+          const mod = await import(/* @vite-ignore */ String('/src/graphics/electrostatics/store.ts'));
+          const text: string = mod.useElectrostaticsStore.getState()[key];
+          return text.split(',')[idx]?.trim() ?? '';
+        },
+        { key: storeKey, idx: index },
+      ),
+    )
+    .toBe(String(value));
+  await expect(input).toHaveValue(String(value));
+}
 
 if (process.env.ES_E2E_REAL_SOLVER === '1') {
   test('real PDB2PQR + APBS surface matches reference cacheKey and numerical probes and restores on Clear', async ({ page }) => {
@@ -38,25 +69,48 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
     await page.locator('[data-rail-tool="electrostatics-surface"]').click();
     await expect(page.getByTestId('electrostatics-panel')).toBeVisible();
 
+    // Solver connection settings live in a Modal now; close it before Calculate.
+    const solverDialog = page.getByRole('dialog', { name: 'APBS solver settings' });
+    await page.getByTestId('es-open-solver-settings').click();
+    await expect(solverDialog).toBeVisible();
     await page.getByTestId('es-solver-url').fill(SOLVER_URL);
+    await page.getByTestId('es-solver-url').blur();
+    await expect(page.getByTestId('es-check-solver')).toBeEnabled({ timeout: 30_000 });
     await page.getByTestId('es-check-solver').click();
     await expect(page.getByTestId('es-solver-status')).toHaveAttribute('data-status', 'available', { timeout: 30_000 });
+    await solverDialog.getByRole('button', { name: 'Close dialog' }).click();
+    await expect(solverDialog).toHaveCount(0);
 
     // 3. Reference preparation & solver parameters (defaults verified, grid box set to reference).
-    await expect(page.getByTestId('es-forcefield')).toHaveValue('AMBER');
-    await expect(page.getByTestId('es-ph')).toHaveValue('7');
+    await expect(page.getByTestId('es-forcefield')).toContainText('AMBER');
+    await expectNumericInput(page, 'es-ph', 7);
     await expect(page.getByTestId('es-drop-water')).toBeChecked();
-    await expect(page.getByTestId('es-pdie')).toHaveValue('2');
-    await expect(page.getByTestId('es-sdie')).toHaveValue('78.54');
-    await expect(page.getByTestId('es-ionic-strength')).toHaveValue('0.15');
-    await expect(page.getByTestId('es-temperature')).toHaveValue('298.15');
+    await expectNumericInput(page, 'es-pdie', 2);
+    await expectNumericInput(page, 'es-sdie', 78.54);
+    await expectNumericInput(page, 'es-ionic-strength', 0.15);
+    await expectNumericInput(page, 'es-temperature', 298.15);
 
-    await page.getByTestId('es-dime').fill('49, 49, 49');
-    await page.locator('[data-testid="es-advanced-box"] > summary').click();
-    await page.getByTestId('es-fglen').fill('60, 60, 60');
-    await page.getByTestId('es-cglen').fill('90, 90, 90');
+    for (let i = 0; i < 3; i++) {
+      await commitStoreTriple(page, `es-dime-${['x', 'y', 'z'][i]}`, 'dimeText', i, 49);
+    }
+
+    const advanced = page.getByTestId('es-advanced-box');
+    const advancedTrigger = advanced.locator('button[aria-expanded]');
+    if ((await advancedTrigger.getAttribute('aria-expanded')) !== 'true') {
+      await advancedTrigger.click();
+    }
+    await expect(advancedTrigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('es-fglen-x')).toBeVisible();
+
+    for (let i = 0; i < 3; i++) {
+      await commitStoreTriple(page, `es-fglen-${['x', 'y', 'z'][i]}`, 'fglenText', i, 60);
+    }
+    for (let i = 0; i < 3; i++) {
+      await commitStoreTriple(page, `es-cglen-${['x', 'y', 'z'][i]}`, 'cglenText', i, 90);
+    }
 
     // 4. Run real PDB2PQR + APBS job through the UI.
+    await expect(page.getByTestId('es-calculate')).toBeEnabled();
     await page.getByTestId('es-calculate').click();
     const legend = page.getByTestId('electrostatics-legend');
     await expect(legend).toBeVisible({ timeout: 180_000 });
@@ -64,6 +118,7 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
     // 5. Legend provenance, units and fingerprint match reference fixture.
     await expect(page.getByTestId('es-structure-fingerprint')).toHaveAttribute('data-fingerprint', reference.structureFingerprint);
     await expect(legend).toHaveAttribute('data-units', 'kT/e');
+    await expect(legend).toHaveAttribute('data-source-kind', 'solver');
     await expect(legend).toHaveAttribute('data-cache-key', reference.cacheKey);
     await expect(page.getByTestId('electrostatics-legend-units')).toHaveText('kT/e');
     await expect(page.getByTestId('electrostatics-legend-provenance')).toContainText('APBS 3.5.0');
@@ -71,21 +126,28 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
     await expect(page.getByTestId('electrostatics-legend-provenance')).toContainText('AMBER');
     await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Red = negative potential');
     await expect(page.getByTestId('electrostatics-legend-polarity')).toContainText('Blue = positive potential');
-    await expect(page.getByTestId('electrostatics-legend-apbs-input')).toContainText('mg-auto');
+    await expect(page.getByTestId('electrostatics-legend-params')).toContainText('method: mg-auto');
+    await expect(page.getByTestId('electrostatics-legend-params')).toContainText('dime: 49, 49, 49');
 
-    // 6. Mol* surface theme attached, non-degenerate color spread, domain overpaint suppressed.
+    // 6. Dedicated surfaceColoring rep has ES vertex theme; domain surface theme untouched; non-degenerate grid.
     const surfaceCheck = await page.evaluate(async () => {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-      const session = mod.session as any;
-      const adapter = session.viewer;
-      const plugin = adapter.plugin;
-      const themeState = adapter.getElectrostaticsSurfaceThemeState();
+      const plugin = (mod.session as any).viewer?.plugin;
       const storeMod = await import(/* @vite-ignore */ String('/src/graphics/electrostatics/store.ts'));
-      const applied = storeMod.useElectrostaticsStore.getState().applied;
-      let themeName: string | null = null;
-      for (const objId of themeState.objectIds) {
-        const rep = plugin.state.data.cells.get(`ms/proj/${objId}/surface/rep`);
-        if (rep?.transform?.params?.colorTheme?.name) themeName = rep.transform.params.colorTheme.name;
+      const esState = storeMod.useElectrostaticsStore.getState();
+      const themeState = mod.useStudio.getState().surfaceColoring;
+      const applied = esState.applied;
+      const themeNames: Array<string | null> = [];
+      const domainThemeNames: Array<string | null> = [];
+      const smoothColorsNames: Array<string | null> = [];
+      const offsets: number[] = [];
+      for (const objId of themeState.objectIds ?? []) {
+        const rep = plugin?.state?.data?.cells?.get(`ms/proj/${objId}/surface-coloring/rep`);
+        themeNames.push(rep?.transform?.params?.colorTheme?.name ?? null);
+        offsets.push(rep?.transform?.params?.colorTheme?.params?.offset ?? NaN);
+        smoothColorsNames.push(rep?.transform?.params?.type?.params?.smoothColors?.name ?? null);
+        const domainRep = plugin?.state?.data?.cells?.get(`ms/proj/${objId}/surface/rep`);
+        domainThemeNames.push(domainRep?.transform?.params?.colorTheme?.name ?? null);
       }
       const samplerMod = await import(/* @vite-ignore */ String('/src/domain/electrostatics/index.ts'));
       const colors = new Set<number>();
@@ -107,15 +169,26 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
         if (v > gridMax) gridMax = v;
       }
       return {
-        themeState,
-        themeName,
+        coloringKind: themeState.kind,
+        offsetState: themeState.offset,
+        themeAttached: esState.themeAttached,
+        themeNames,
+        domainThemeNames,
+        smoothColorsNames,
+        offsets,
         gridMin,
         gridMax,
         distinctSampledValues: colors.size,
       };
     });
-    expect(surfaceCheck.themeState.active).toBe(true);
-    expect(surfaceCheck.themeName).toBe('ms-electrostatics');
+    expect(surfaceCheck.coloringKind).toBe('electrostatics');
+    expect(surfaceCheck.themeAttached).toBe(true);
+    expect(surfaceCheck.themeNames.length).toBeGreaterThan(0);
+    expect(surfaceCheck.themeNames.every((n) => n === 'ms-electrostatics')).toBe(true);
+    expect(surfaceCheck.domainThemeNames.every((n) => n !== 'ms-electrostatics')).toBe(true);
+    expect(surfaceCheck.smoothColorsNames.every((n) => n === 'off')).toBe(true);
+    expect(surfaceCheck.offsets.every((v) => Math.abs(v - 1.4) < 1e-6)).toBe(true);
+    expect(surfaceCheck.offsetState).toBeCloseTo(1.4, 6);
     expect(surfaceCheck.gridMin).toBeLessThan(0);
     expect(surfaceCheck.gridMax).toBeGreaterThan(0);
     expect(surfaceCheck.distinctSampledValues).toBeGreaterThan(50);
@@ -156,17 +229,17 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
     }
     console.log(`[real-solver E2E] max abs diff vs reference across 24 probes: ${maxAbsDiff}`);
 
-    // 8. Clear restores domain surface coloring.
+    // 8. Clear removes dedicated surface coloring and legend.
     await page.getByTestId('es-clear').click();
-    await expect(legend).toBeHidden();
+    await expect(legend).toHaveCount(0);
     await expect
       .poll(async () =>
         page.evaluate(async () => {
           const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-          const adapter = (mod.session as any).viewer;
-          return adapter.getElectrostaticsSurfaceThemeState().active;
+          const c = mod.useStudio.getState().surfaceColoring;
+          return c.kind;
         }),
       )
-      .toBe(false);
+      .toBe('none');
   });
 }

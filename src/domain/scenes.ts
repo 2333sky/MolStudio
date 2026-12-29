@@ -1,6 +1,7 @@
 import type { ClippingSettings, LightingSettings, RepKind, SceneView } from './types';
 import { REP_KINDS } from './state';
 import { normalizeClipping } from './clipping';
+import { cloneSurfaceColoring, normalizeSurfaceColoring, type SurfaceColoringState } from './surfaceColoring';
 import { clampStickRadius } from './constants';
 import {
   legacyLightingToGraphicsSettings,
@@ -59,6 +60,8 @@ export interface SceneRecord {
   lighting: LightingSettings;
   /** Optional on manually built literals; always populated by cloneScene/snapshot/parse. */
   graphics?: GraphicsSettingsV1;
+  /** Optional so legacy scenes/checksums without surface coloring stay unchanged. */
+  surfaceColoring?: SurfaceColoringState;
   objects: Record<string, SceneObjectStyle>;
 }
 
@@ -86,6 +89,7 @@ export function cloneScene(scene: SceneRecord): SceneRecord {
     clipping: { ...scene.clipping },
     lighting: { ...scene.lighting },
     graphics: canonicalSceneGraphics(scene.graphics, scene.lighting, scene.cameraMode),
+    ...(scene.surfaceColoring !== undefined ? { surfaceColoring: cloneSurfaceColoring(scene.surfaceColoring) } : {}),
     objects: Object.fromEntries(
       Object.entries(scene.objects).map(([id, style]) => [
         id,
@@ -294,11 +298,17 @@ function normalizeSceneFileScene(value: unknown): { scene: SceneRecord; hasGraph
       mode: clipping.mode as ClippingSettings['mode'],
       near: clipping.near,
       far: clipping.far,
+      ...(clipping.nearActive !== undefined || clipping.farActive !== undefined
+        ? { nearActive: clipping.nearActive === true, farActive: clipping.farActive === true }
+        : {}),
     }),
     stickRadius: clampStickRadius(raw.stickRadius),
     lighting: legacyLighting,
     objects,
   };
+  if (raw.surfaceColoring !== undefined) {
+    baseScene.surfaceColoring = normalizeSurfaceColoring(raw.surfaceColoring);
+  }
   if (!hasGraphics) {
     // Legacy files (pre-graphics) checksum-verified over their exact pre-migration scene shape.
     return { scene: baseScene, hasGraphics: false };

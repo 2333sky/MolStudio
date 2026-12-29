@@ -27,18 +27,27 @@ import {
 } from '../domain/atoms';
 import { hashText } from '../domain/hash';
 import {
-  DEFAULT_HYDROPHOBICITY_PALETTE,
+  DEFAULT_HYDROPHOBICITY_SCALE_ID,
   HydrophobicityMapCache,
   idleHydrophobicityStatus,
   hydrophobicityStructureFingerprint,
+  isMlpScaleId,
   normalizeHydrophobicityRange,
+  defaultPaletteForScale,
+  defaultRangeForScale,
   computeHydrophobicityColorGroups,
   getHydrophobicityScale,
-  KYTE_DOOLITTLE_SCALE_ID,
   type HydrophobicityPaletteId,
   type HydrophobicitySurfaceRequest,
   type HydrophobicitySurfaceStatus,
 } from '../domain/hydrophobicityScales';
+import {
+  computeMlpField,
+  pinMlpGrid,
+  putMlpGrid,
+  unpinMlpGrid,
+} from '../domain/mlpField';
+import { saveEsGridToCache, saveMlpGridToCache } from '../persistence/surfaceGrids';
 import {
   APP_VERSION,
   MULTI_MODEL_WARNING,
@@ -171,6 +180,7 @@ import {
 import {
   applyGraphicsPreset,
   findGraphicsPreset,
+  findLegacyGraphicsPreset,
 } from '../graphics/presets';
 import { DEFAULT_CLIPPING, clipCommandLine, clippingEquals, normalizeClipping } from '../domain/clipping';
 import {
@@ -384,7 +394,7 @@ export class StudioSession implements StudioApi {
   private commandHistory: string[] = [];
   private ghostEcho: string | null = null;
   private activeTool: ToolId | null = null;
-  private toolPanel: ToolId | null = null;
+  private toolPanel: ToolId | string | null = null;
   private pickGranularity: PickGranularity = 'residue';
   private pickMode: SelectMode = 'replace';
   private measureKind: MeasurementKind = 'distance';
@@ -410,9 +420,7 @@ export class StudioSession implements StudioApi {
   private redoStack: UndoEntry[] = [];
 
   private viewer: ViewerPort | null = null;
-  private hydrophobSurfaceMaskBackup = new Map<string, Set<string>>();
   private hydrophobMapCache = new HydrophobicityMapCache();
-  private hydrophobLastStatus: HydrophobicitySurfaceStatus = idleHydrophobicityStatus();
   private mounting = false;
   private mountToken = 0;
   private loadedViewerIds = new Set<string>();
@@ -1575,8 +1583,6 @@ export class StudioSession implements StudioApi {
   }
 
   unmountViewer(): void {
-    this.hydrophobSurfaceMaskBackup.clear();
-    this.hydrophobLastStatus = idleHydrophobicityStatus();
     this.mountToken += 1;
     this.mounting = false;
     const v = this.viewer;
@@ -2907,170 +2913,179 @@ export class StudioSession implements StudioApi {
   }
 
   // ---------------------------------------------------------------------------
-  // Kyte–Doolittle hydrophobicity surface (additive delegates; domain colors untouched)
+  // Hydrophobicity / lipophilicity surface coloring (domain-owned; domain atom colors & masks untouched)
 
   async setHydrophobicitySurface(
     request: HydrophobicitySurfaceRequest = {},
   ): Promise<HydrophobicitySurfaceStatus> {
-    const scale = getHydrophobicityScale(request.scaleId ?? KYTE_DOOLITTLE_SCALE_ID);
-    const paletteId: HydrophobicityPaletteId = request.paletteId ?? DEFAULT_HYDROPHOBICITY_PALETTE;
-    const range = normalizeHydrophobicityRange(request.range ?? scale.domain);
+    const scale = getHydrophobicityScale(request.scaleId ?? DEFAULT_HYDROPHOBICITY_SCALE_ID);
+    const paletteId: HydrophobicityPaletteId =
+      request.paletteId && HYDROPHOBICITY_PALETTE_IDS.has(request.paletteId)
+        ? request.paletteId
+        : defaultPaletteForScale(scale.id);
+    const range = normalizeHydrophobicityRange(request.range ?? defaultRangeForScale(scale.id));
     const target = request.target ?? 'all';
     const state = this.domain;
 
-    const targetObjects = state.objects.filter((obj) => {
-      if (target === 'selection') {
-        const sel = state.currentSelection.get(obj.id);
-        return Boolean(sel && sel.size > 0);
+    const targetKeys: Record<string, string[]> = {};
+    const targetAtoms: AtomRecord[] = [];
+    for (const obj of state.objects) {
+      if (target === 'all' && state.objectVisible.get(obj.id) === false) continue;
+      const sel = target === 'selection' ? state.currentSelection.get(obj.id) : null;
+      if (target === 'selection' && (!sel || sel.size === 0)) continue;
+      const keys: string[] = [];
+      for (const atom of obj.atoms) {
+        if (!atom.isPolymer || atom.isSolvent) continue;
+        if (sel && !sel.has(atom.key)) continue;
+        keys.push(atom.key);
       }
-      return state.objectVisible.get(obj.id) !== false && obj.atoms.some((a) => a.isPolymer);
-    });
-    if (targetObjects.length === 0) {
+      if (keys.length) {
+        targetKeys[obj.id] = keys;
+        const keySet = new Set(keys);
+        for (const atom of obj.atoms) if (keySet.has(atom.key)) targetAtoms.push(atom);
+      }
+    }
+
+    const objectIds = Object.keys(targetKeys);
+    if (objectIds.length === 0) {
       throw new Error(
         target === 'selection'
-          ? 'Current selection is empty. Select polymer residues before enabling hydrophobicity.'
+          ? 'Current selection contains no polymer residues. Select polymer residues before enabling hydrophobicity.'
           : 'No visible polymer objects available for hydrophobicity surface.',
       );
     }
 
-    const targetIds = new Set(targetObjects.map((o) => o.id));
-    const targetKeysByObject = new Map<string, Set<string>>();
-    for (const obj of targetObjects) {
-      const sel = target === 'selection' ? state.currentSelection.get(obj.id) : null;
-      const keys = new Set<string>();
-      for (const atom of obj.atoms) {
-        if (atom.isSolvent) continue;
-        if (sel && !sel.has(atom.key)) continue;
-        keys.add(atom.key);
-      }
-      if (keys.size === 0) {
-        throw new Error(`No non-solvent atoms selected in '${obj.name}' for hydrophobicity surface.`);
-      }
-      targetKeysByObject.set(obj.id, keys);
+    const prevColoring = state.surfaceColoring;
+    let fieldKey: string | undefined;
+    if (isMlpScaleId(scale.id)) {
+      const field = computeMlpField(targetAtoms);
+      fieldKey = putMlpGrid(field);
+      pinMlpGrid(fieldKey);
+      void saveMlpGridToCache(fieldKey, {
+        origin: field.origin,
+        spacing: field.spacing,
+        dimensions: field.dimensions,
+        values: field.values,
+      }).catch(() => {});
+    }
+    if (prevColoring.kind === 'hydrophobicity' && prevColoring.fieldKey && prevColoring.fieldKey !== fieldKey) {
+      unpinMlpGrid(prevColoring.fieldKey);
+    }
+    if (prevColoring.kind === 'electrostatics') {
+      electrostaticGridStore.unpin(prevColoring.fieldKey);
     }
 
-    // Restore surface masks for objects dropped from a previous target before re-backing up.
-    const droppedIds = [...this.hydrophobSurfaceMaskBackup.keys()].filter((id) => !targetIds.has(id));
-    const needDomainUpdate =
-      droppedIds.length > 0 ||
-      targetObjects.some((obj) => {
-        const surface = state.masks.get(obj.id)?.surface;
-        const keys = targetKeysByObject.get(obj.id)!;
-        for (const k of keys) if (!surface?.has(k)) return true;
+    const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevColoring);
+    const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevColoring);
+    const opacity = request.opacity ?? prevOpacityOf(prevColoring);
+    const showLegend =
+      request.showLegend ??
+      (prevColoring.kind === 'hydrophobicity' ? prevColoring.showLegend ?? true : true);
+
+    this.runDomainMutation((work) => {
+      work.surfaceColoring = {
+        kind: 'hydrophobicity',
+        scaleId: scale.id,
+        paletteId,
+        domain: [range[0], range[1]],
+        objectIds,
+        target,
+        targetKeys,
+        ...(fieldKey ? { fieldKey } : {}),
+        surfaceType,
+        probeRadius,
+        opacity,
+        showLegend,
+      };
+      return true;
+    }, true);
+
+    return this.getHydrophobicitySurface();
+  }
+
+  async recolorHydrophobicitySurface(patch: {
+    paletteId?: HydrophobicityPaletteId;
+    range?: readonly number[];
+    showLegend?: boolean;
+  }): Promise<HydrophobicitySurfaceStatus> {
+    const cur = this.domain.surfaceColoring;
+    if (cur.kind !== 'hydrophobicity') return idleHydrophobicityStatus();
+    const paletteId =
+      patch.paletteId && HYDROPHOBICITY_PALETTE_IDS.has(patch.paletteId)
+        ? patch.paletteId
+        : (cur.paletteId as HydrophobicityPaletteId);
+    const range = patch.range ? normalizeHydrophobicityRange(patch.range) : cur.domain;
+    const showLegend = patch.showLegend ?? cur.showLegend ?? true;
+    this.runDomainMutation((work) => {
+      if (work.surfaceColoring.kind !== 'hydrophobicity') return false;
+      const c = work.surfaceColoring;
+      if (
+        c.paletteId === paletteId &&
+        c.domain[0] === range[0] &&
+        c.domain[1] === range[1] &&
+        (c.showLegend ?? true) === showLegend
+      ) {
         return false;
-      });
-
-    if (needDomainUpdate) {
-      this.runDomainMutation((work) => {
-        for (const id of droppedIds) {
-          const backup = this.hydrophobSurfaceMaskBackup.get(id)!;
-          const obj = work.objects.find((o) => o.id === id);
-          if (obj) {
-            const surface = ensureMask(work, id).surface;
-            surface.clear();
-            for (const k of backup) if (obj.byKey.has(k)) surface.add(k);
-          }
-          this.hydrophobSurfaceMaskBackup.delete(id);
-        }
-        for (const obj of work.objects) {
-          const keys = targetKeysByObject.get(obj.id);
-          if (!keys) continue;
-          if (!this.hydrophobSurfaceMaskBackup.has(obj.id)) {
-            this.hydrophobSurfaceMaskBackup.set(obj.id, new Set(ensureMask(work, obj.id).surface));
-          }
-          const surface = ensureMask(work, obj.id).surface;
-          for (const k of keys) surface.add(k);
-        }
-        return true;
-      }, false);
-    } else {
-      for (const id of this.hydrophobSurfaceMaskBackup.keys()) {
-        if (!targetIds.has(id)) this.hydrophobSurfaceMaskBackup.delete(id);
       }
-    }
-
-    await this.requestViewerSync();
-    const options = {
-      objectIds: [...targetIds],
-      scaleId: scale.id,
-      paletteId,
-      range,
-    };
-    if (this.viewer?.setHydrophobicitySurface) {
-      const status = await this.viewer.setHydrophobicitySurface(options);
-      this.hydrophobLastStatus = status;
-      return status;
-    }
-    this.hydrophobLastStatus = this.computeFallbackHydrophobicityStatus(options.objectIds, {
-      scaleId: scale.id,
-      paletteId,
-      range,
-    });
-    return this.hydrophobLastStatus;
+      work.surfaceColoring = {
+        ...c,
+        paletteId,
+        domain: [range[0], range[1]],
+        showLegend,
+      };
+      return true;
+    }, false);
+    return this.getHydrophobicitySurface();
   }
 
   async clearHydrophobicitySurface(): Promise<HydrophobicitySurfaceStatus> {
-    const backupIds = [...this.hydrophobSurfaceMaskBackup.keys()];
-    if (backupIds.length > 0) {
+    const prev = this.domain.surfaceColoring;
+    if (prev.kind === 'hydrophobicity') {
+      if (prev.fieldKey) unpinMlpGrid(prev.fieldKey);
       this.runDomainMutation((work) => {
-        for (const id of backupIds) {
-          const backup = this.hydrophobSurfaceMaskBackup.get(id)!;
-          const obj = work.objects.find((o) => o.id === id);
-          if (!obj) continue;
-          const surface = ensureMask(work, id).surface;
-          surface.clear();
-          for (const k of backup) if (obj.byKey.has(k)) surface.add(k);
-        }
+        if (work.surfaceColoring.kind !== 'hydrophobicity') return false;
+        work.surfaceColoring = { kind: 'none' };
         return true;
-      }, false);
+      }, true);
     }
-    this.hydrophobSurfaceMaskBackup.clear();
-    await this.requestViewerSync();
-    if (this.viewer?.clearHydrophobicitySurface) {
-      const status = await this.viewer.clearHydrophobicitySurface();
-      this.hydrophobLastStatus = status;
-      return status;
-    }
-    this.hydrophobLastStatus = idleHydrophobicityStatus();
-    return this.hydrophobLastStatus;
+    return idleHydrophobicityStatus();
   }
 
   getHydrophobicitySurface(): HydrophobicitySurfaceStatus {
-    return this.viewer?.getHydrophobicitySurface?.() ?? this.hydrophobLastStatus;
+    const coloring = this.domain.surfaceColoring;
+    if (coloring.kind !== 'hydrophobicity') return idleHydrophobicityStatus();
+    return this.computeDomainHydrophobicityStatus(coloring);
   }
 
-  private computeFallbackHydrophobicityStatus(
-    objectIds: string[],
-    opts: {
-      scaleId: string;
-      paletteId: HydrophobicityPaletteId;
-      range: [number, number];
-    },
+  private computeDomainHydrophobicityStatus(
+    coloring: Extract<DomainState['surfaceColoring'], { kind: 'hydrophobicity' }>,
   ): HydrophobicitySurfaceStatus {
-    const scale = getHydrophobicityScale(opts.scaleId);
-    const objects = objectIds
+    const scale = getHydrophobicityScale(coloring.scaleId);
+    const paletteId = (HYDROPHOBICITY_PALETTE_IDS.has(coloring.paletteId as HydrophobicityPaletteId)
+      ? coloring.paletteId
+      : defaultPaletteForScale(scale.id)) as HydrophobicityPaletteId;
+    const range = coloring.domain;
+    const objects = coloring.objectIds
       .map((id) => findObject(this.domain, id))
       .filter((o): o is NonNullable<typeof o> => Boolean(o))
       .map((obj) => {
-        const atoms = obj.atoms.filter((a) => !a.isSolvent);
+        const keys = new Set(coloring.targetKeys[obj.id] ?? []);
+        const atoms = obj.atoms.filter((a) => keys.has(a.key));
         const fingerprint = hydrophobicityStructureFingerprint(atoms, obj.revision);
-        const surface = this.domain.masks.get(obj.id)?.surface ?? new Set<string>();
         const groups = computeHydrophobicityColorGroups(atoms, {
           structureFingerprint: fingerprint,
           scaleId: scale.id,
-          paletteId: opts.paletteId,
-          range: opts.range,
+          paletteId,
+          range,
           cache: this.hydrophobMapCache,
-          restrictKeys: surface,
         });
-        const maskBase = new Set([...surface].map((k) => k.replace(/#\d+$/, '')));
-        const seen = new Set<string>();
+        let residueCount = 0;
         let mappedCount = 0;
+        const seen = new Set<string>();
         for (const atom of atoms) {
-          const base = atom.key.replace(/#\d+$/, '');
-          if (!surface.has(atom.key) && !maskBase.has(base)) continue;
           if (seen.has(atom.residueKey)) continue;
           seen.add(atom.residueKey);
+          residueCount += 1;
           if (groups.map.residues.get(atom.residueKey)?.mapped) mappedCount += 1;
         }
         return {
@@ -3080,11 +3095,11 @@ export class StudioSession implements StudioApi {
           cacheHit: groups.cacheHit,
           surfaceRepPresent: false,
           smoothColors: 'off',
-          residueCount: seen.size,
+          residueCount,
           mappedResidueCount: mappedCount,
-          unmappedResidueCount: Math.max(0, seen.size - mappedCount),
-          colorLayerCount: groups.layerColors.length,
-          layerColors: groups.layerColors,
+          unmappedResidueCount: Math.max(0, residueCount - mappedCount),
+          colorLayerCount: 0,
+          layerColors: [],
           overpaintRef: null,
         };
       });
@@ -3093,9 +3108,9 @@ export class StudioSession implements StudioApi {
       applied: true,
       scaleId: scale.id,
       scaleVersion: scale.version,
-      paletteId: opts.paletteId,
-      range: [...opts.range],
-      objectIds: [...objectIds],
+      paletteId,
+      range: [range[0], range[1]],
+      objectIds: objects.map((o) => o.objectId),
       residueCount: objects.reduce((s, o) => s + o.residueCount, 0),
       mappedResidueCount: objects.reduce((s, o) => s + o.mappedResidueCount, 0),
       unmappedResidueCount: objects.reduce((s, o) => s + o.unmappedResidueCount, 0),
@@ -3384,7 +3399,7 @@ export class StudioSession implements StudioApi {
     this.publish();
   }
 
-  openToolPanel(tool: ToolId | null): void {
+  openToolPanel(tool: ToolId | string | null): void {
     this.toolPanel = tool;
     this.publish();
   }
@@ -3469,6 +3484,21 @@ export class StudioSession implements StudioApi {
     });
   }
 
+  applyLegacyGraphicsPreset(id: string): void {
+    const def = findLegacyGraphicsPreset(id);
+    if (!def || !isLegacyLightingPresetId(def.id)) {
+      this.showToast('error', `Unknown legacy graphics preset '${id}'.`);
+      return;
+    }
+    const legacyId = def.id;
+    this.runDomainMutation((work) => {
+      const next = applyGraphicsPreset(work.graphics, def);
+      work.lighting.preset = legacyId;
+      work.graphics = syncGraphicsWithViewSettings(next, work.lighting.background, work.cameraMode);
+      return true;
+    });
+  }
+
   updateGraphicsSettings(patch: GraphicsSettingsPatch): void {
     this.runDomainMutation((work) => {
       const next = mergeGraphicsSettingsPatch(work.graphics, patch);
@@ -3489,10 +3519,11 @@ export class StudioSession implements StudioApi {
   resetGraphicsSettings(): void {
     this.runDomainMutation((work) => {
       work.lighting = { preset: 'classic', background: 'white' };
+      work.cameraMode = 'perspective';
       work.graphics = syncGraphicsWithViewSettings(
         legacyLightingToGraphicsSettings(work.lighting),
         work.lighting.background,
-        work.cameraMode,
+        'perspective',
       );
       return true;
     });
@@ -3797,6 +3828,16 @@ export class StudioSession implements StudioApi {
       this.viewer.setLiveCameraState?.(patch);
     } catch {
       // Live camera navigation is best-effort while the viewer is unavailable.
+    }
+  }
+
+  /** Subscribe to live Mol* camera changes (no polling). */
+  subscribeLiveCamera(cb: () => void): () => void {
+    if (!this.viewer?.subscribeLiveCamera) return () => {};
+    try {
+      return this.viewer.subscribeLiveCamera(cb);
+    } catch {
+      return () => {};
     }
   }
 
@@ -4160,13 +4201,7 @@ export class StudioSession implements StudioApi {
   }
 
   // ---------------------------------------------------------------------------
-  // Electrostatic potential surface delegates (PR-E4b, append-only)
-
-  private electrostaticsSurfaceContext: {
-    fieldKey: string;
-    objectIds: string[];
-    autoShownObjectIds: string[];
-  } | null = null;
+  // Electrostatic potential surface coloring (domain-owned surfaceColoring)
 
   listElectrostaticsObjects(): Array<{
     objectId: string;
@@ -4186,8 +4221,9 @@ export class StudioSession implements StudioApi {
 
   /**
    * Exact structure text & fingerprint sent to the electrostatics service.
-   * Uses the source text Mol* actually loaded (unmodified PDB bytes for PDB
-   * inputs, transformed text after Superpose), or a PDB serialization for mmCIF.
+   * Uses the source text Mol* actually loaded when PDB (including Superpose),
+   * or a PDB serialization for mmCIF. Fingerprint matches Python
+   * `make_structure_fingerprint`: `sha256:` + sha256 hex of UTF-8 PDB text.
    */
   getElectrostaticsStructureForObject(objectId?: string | null): {
     objectId: string;
@@ -4207,14 +4243,7 @@ export class StudioSession implements StudioApi {
       throw new Error('Load a protein structure before calculating electrostatic potential.');
     }
     const src = this.viewerSourceFor(obj);
-    let pdbText: string;
-    if (src.format === 'pdb' && !obj.superpose) {
-      pdbText = src.sourceText;
-    } else if (src.format === 'pdb' && obj.superpose) {
-      pdbText = src.sourceText;
-    } else {
-      pdbText = toPdbText(obj.atoms);
-    }
+    const pdbText = src.format === 'pdb' ? src.sourceText : toPdbText(obj.atoms);
     return {
       objectId: obj.id,
       name: obj.name,
@@ -4236,80 +4265,141 @@ export class StudioSession implements StudioApi {
     }
   }
 
+  /** Sample points ~3 Å around non-hydrogen polymer atoms for surface-oriented auto range. */
+  getSurfaceSamplePoints(objectId: string): Array<[number, number, number]> {
+    const obj = findObject(this.domain, objectId);
+    if (!obj) return [];
+    const out: Array<[number, number, number]> = [];
+    const d = 3.0;
+    for (const a of obj.atoms) {
+      if (!a.isPolymer || a.isSolvent || a.isHydrogen) continue;
+      out.push(
+        [a.x + d, a.y, a.z],
+        [a.x - d, a.y, a.z],
+        [a.x, a.y + d, a.z],
+        [a.x, a.y - d, a.z],
+        [a.x, a.y, a.z + d],
+        [a.x, a.y, a.z - d],
+      );
+    }
+    return out;
+  }
+
   async applyElectrostaticsSurfaceTheme(options: {
     grid: ElectrostaticGridV1;
     objectIds: string[];
     paletteId: PaletteId;
     rangeR: number;
+    offset?: number;
+    solverUrl?: string;
+    jobId?: string | null;
+    sourceKind?: 'solver' | 'external-dx';
   }): Promise<{ objectIds: string[] }> {
-    const viewer = this.viewer;
-    if (!viewer || !viewer.applyElectrostaticsSurfaceTheme) {
-      throw new Error('3D viewer is not ready for electrostatic potential surface coloring.');
-    }
     const rangeR = options.rangeR;
     if (!Number.isFinite(rangeR) || rangeR <= 0) {
       throw new Error('Electrostatic range R must be a positive finite number.');
     }
+    const objectIds = [...new Set(options.objectIds)];
+    if (!objectIds.length) throw new Error('No target object specified for electrostatics surface.');
+    const targetObjectId = objectIds[0]!;
+    const prev = this.domain.surfaceColoring;
     const fieldKey = electrostaticGridStore.put(options.grid);
-    const proj = deriveProjection(this.domain);
-    const autoShownObjectIds: string[] = [];
-    for (const objectId of options.objectIds) {
-      const projObj = proj.objects.find((o) => o.objectId === objectId);
-      if (!projObj) continue;
-      const hasSurface = (projObj.masks.surface?.size ?? 0) > 0;
-      if (!hasSurface) {
-        await this.showRep({ kind: 'object', objectId }, 'surface');
-        autoShownObjectIds.push(objectId);
-      }
+    electrostaticGridStore.pin(fieldKey);
+    if (prev.kind === 'electrostatics' && prev.fieldKey !== fieldKey) {
+      electrostaticGridStore.unpin(prev.fieldKey);
     }
-    await this.requestViewerSync();
-    const res = await viewer.applyElectrostaticsSurfaceTheme({
-      grid: options.grid,
-      fieldKey,
-      paletteId: options.paletteId,
-      domain: [-Math.abs(rangeR), Math.abs(rangeR)],
-      objectIds: options.objectIds,
-      autoShownObjectIds,
-    });
-    this.electrostaticsSurfaceContext = {
-      fieldKey,
-      objectIds: [...res.objectIds],
-      autoShownObjectIds,
-    };
-    return res;
+    if (prev.kind === 'hydrophobicity' && prev.fieldKey) unpinMlpGrid(prev.fieldKey);
+
+    let structureFingerprint = options.grid.structureFingerprint;
+    try {
+      structureFingerprint = this.getElectrostaticsStructureForObject(targetObjectId).fingerprint;
+    } catch {
+      // Keep grid fingerprint when target structure is not resolvable.
+    }
+    void saveEsGridToCache(fieldKey, options.grid, {
+      ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
+      ...(options.jobId ? { jobId: options.jobId } : {}),
+    }).catch(() => {});
+
+    const showLegend = prev.kind === 'electrostatics' ? (prev.showLegend ?? true) : true;
+    this.runDomainMutation((work) => {
+      work.surfaceColoring = {
+        kind: 'electrostatics',
+        fieldKey,
+        objectIds: [...objectIds],
+        targetObjectId,
+        paletteId: options.paletteId,
+        domain: [-Math.abs(rangeR), Math.abs(rangeR)],
+        offset: options.offset ?? 1.4,
+        surfaceType: prev.kind !== 'none' ? prev.surfaceType : 'molecular-surface',
+        probeRadius: prev.kind !== 'none' ? prev.probeRadius : 1.4,
+        opacity: prev.kind !== 'none' ? prev.opacity : 1,
+        showLegend,
+        structureFingerprint,
+        sourceKind: options.sourceKind ?? 'solver',
+        ...(options.jobId ? { jobId: options.jobId } : {}),
+        ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
+      };
+      return true;
+    }, true);
+    return { objectIds };
   }
 
   async recolorElectrostaticsSurfaceTheme(options: {
     paletteId: PaletteId;
     rangeR: number;
   }): Promise<boolean> {
-    const viewer = this.viewer;
-    if (!viewer?.recolorElectrostaticsSurfaceTheme) return false;
     const r = Math.abs(options.rangeR);
     if (!Number.isFinite(r) || r <= 0) return false;
-    return viewer.recolorElectrostaticsSurfaceTheme({
-      paletteId: options.paletteId,
-      domain: [-r, r],
-    });
+    return this.runDomainMutation((work) => {
+      if (work.surfaceColoring.kind !== 'electrostatics') return false;
+      if (work.surfaceColoring.paletteId === options.paletteId && work.surfaceColoring.domain[0] === -r && work.surfaceColoring.domain[1] === r) {
+        return false;
+      }
+      work.surfaceColoring = {
+        ...work.surfaceColoring,
+        paletteId: options.paletteId,
+        domain: [-r, r],
+      };
+      return true;
+    }, false);
   }
 
-  async clearElectrostaticsSurfaceTheme(options?: {
+  async clearElectrostaticsSurfaceTheme(_options?: {
     hideAutoShownSurface?: boolean;
   }): Promise<void> {
-    const prev = this.electrostaticsSurfaceContext;
-    this.electrostaticsSurfaceContext = null;
-    await this.viewer?.clearElectrostaticsSurfaceTheme?.();
-    if (prev && options?.hideAutoShownSurface !== false) {
-      for (const objectId of prev.autoShownObjectIds) {
-        if (!this.domain.objects.some((o) => o.id === objectId)) continue;
-        try {
-          await this.hideRep({ kind: 'object', objectId }, 'surface');
-        } catch {
-          // Object may already be gone; surface cleanup is best-effort.
-        }
-      }
-      await this.requestViewerSync();
-    }
+    const prev = this.domain.surfaceColoring;
+    if (prev.kind !== 'electrostatics') return;
+    electrostaticGridStore.unpin(prev.fieldKey);
+    this.runDomainMutation((work) => {
+      if (work.surfaceColoring.kind !== 'electrostatics') return false;
+      work.surfaceColoring = { kind: 'none' };
+      return true;
+    }, false);
+  }
+
+  /** Non-undoable legend visibility sync used by the ES store toggle. */
+  setElectrostaticsSurfaceLegendVisible(show: boolean): void {
+    if (this.domain.surfaceColoring.kind !== 'electrostatics') return;
+    this.runDomainMutation((work) => {
+      if (work.surfaceColoring.kind !== 'electrostatics') return false;
+      if ((work.surfaceColoring.showLegend ?? true) === show) return false;
+      work.surfaceColoring = { ...work.surfaceColoring, showLegend: show };
+      return true;
+    }, false);
+  }
+
+  /** Non-undoable rebind after rehydrating a grid whose storage key was recomputed. */
+  rebindElectrostaticsSurfaceFieldKey(oldKey: string, newKey: string): void {
+    if (!oldKey || !newKey || oldKey === newKey) return;
+    if (this.domain.surfaceColoring.kind !== 'electrostatics' || this.domain.surfaceColoring.fieldKey !== oldKey) return;
+    electrostaticGridStore.pin(newKey);
+    electrostaticGridStore.unpin(oldKey);
+    this.runDomainMutation((work) => {
+      if (work.surfaceColoring.kind !== 'electrostatics' || work.surfaceColoring.fieldKey !== oldKey) return false;
+      work.surfaceColoring = { ...work.surfaceColoring, fieldKey: newKey };
+      return true;
+    }, false);
   }
 
   /** Whether a grid is still present in the bounded in-memory cache. */
@@ -4317,3 +4407,16 @@ export class StudioSession implements StudioApi {
     return electrostaticGridStore.has(fieldKey);
   }
 }
+
+const HYDROPHOBICITY_PALETTE_IDS = new Set<string>(['lipophilicity', 'blue-red', 'gold-teal']);
+
+function prevSurfaceTypeOf(c: DomainState['surfaceColoring']): 'molecular-surface' | 'gaussian-surface' {
+  return c.kind !== 'none' ? c.surfaceType : 'molecular-surface';
+}
+function prevProbeRadiusOf(c: DomainState['surfaceColoring']): number {
+  return c.kind !== 'none' ? c.probeRadius : 1.4;
+}
+function prevOpacityOf(c: DomainState['surfaceColoring']): number {
+  return c.kind !== 'none' ? c.opacity : 1;
+}
+

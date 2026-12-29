@@ -70,6 +70,10 @@
 
 .ms-tool-panel__close {
   flex: none;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
 }
 
 .ms-tool-panel:focus,
@@ -1008,31 +1012,6 @@
   min-height: 48px;
 }
 
-.ms-gfx-swatch--chimerax-simple {
-  background: #cbd5e1;
-  border-color: #64748b;
-}
-
-.ms-gfx-swatch--chimerax-single-shadow {
-  background: #94a3b8;
-  border-color: #475569;
-}
-
-.ms-gfx-swatch--chimerax-soft {
-  background: #e2e8f0;
-  border-color: #94a3b8;
-}
-
-.ms-gfx-swatch--chimerax-full {
-  background: #64748b;
-  border-color: #334155;
-}
-
-.ms-gfx-swatch--chimerax-flat {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-}
-
 .ms-gfx-option__topline {
   display: flex;
   align-items: center;
@@ -1245,4 +1224,20 @@
 
 .ms-gfx-legacy .ms-lighting-list {
   margin-top: 6px;
+}
+
+.ms-gfx-preset-btn {
+  width: 100%;
+  min-height: 40px;
+  justify-content: flex-start;
+  text-align: left;
+}
+.ms-gfx-preset-btn__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  font-size: 12px;
 }

@@ -17,6 +17,7 @@ import type {
 import type { SceneRecord } from './scenes';
 import { cloneScene } from './scenes';
 import { DEFAULT_CLIPPING } from './clipping';
+import { cloneSurfaceColoring } from './surfaceColoring';
 import { normalizeStoredSuperpose, type SuperposeMetadata } from './superpose';
 import {
   cloneGraphicsSettings,
@@ -434,6 +435,7 @@ export interface DomainState {
   lighting: LightingSettings;
   graphics: GraphicsSettingsV1;
   clipping: ClippingSettings;
+  surfaceColoring: import('./surfaceColoring').SurfaceColoringState;
   cameraMode: CameraProjectionMode;
   stickRadius: number;
   scenes: SceneRecord[];
@@ -469,6 +471,7 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     lighting: { preset: 'classic', background: DEFAULT_BACKGROUND },
     graphics: legacyLightingToGraphicsSettings({ preset: 'classic', background: DEFAULT_BACKGROUND }),
     clipping: { ...DEFAULT_CLIPPING },
+    surfaceColoring: { kind: 'none' },
     cameraMode: 'perspective',
     stickRadius: 0.2,
     scenes: [],
@@ -548,6 +551,7 @@ export function cloneDomain(s: DomainState): DomainState {
     lighting: { ...s.lighting },
     graphics: cloneGraphicsSettings(s.graphics),
     clipping: { ...s.clipping },
+    surfaceColoring: cloneSurfaceColoring(s.surfaceColoring),
     cameraMode: s.cameraMode,
     stickRadius: s.stickRadius,
     scenes: s.scenes.map(cloneScene),

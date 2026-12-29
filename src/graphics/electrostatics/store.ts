@@ -173,7 +173,14 @@ export const useElectrostaticsStore = create<ElectrostaticsStoreState>((set) => 
   setPaletteId: (id) => set({ paletteId: id }),
   setRangeMode: (mode) => set({ rangeMode: mode }),
   setManualR: (r) => set({ manualR: r }),
-  setShowLegend: (show) => set({ showLegend: show }),
+  setShowLegend: (show) => {
+    set({ showLegend: show });
+    void import('@/stores/studioStore')
+      .then(({ session }) => {
+        session.setElectrostaticsSurfaceLegendVisible(show);
+      })
+      .catch(() => {});
+  },
 }));
 
 export function effectiveRangeR(

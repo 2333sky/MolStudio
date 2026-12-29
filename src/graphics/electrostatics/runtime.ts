@@ -36,9 +36,14 @@ export interface ElectrostaticsRuntime {
     objectIds: string[];
     paletteId: PaletteId;
     rangeR: number;
+    offset?: number;
+    solverUrl?: string;
+    jobId?: string | null;
+    sourceKind?: 'solver' | 'external-dx';
   }): Promise<{ objectIds: string[] }>;
   recolorTheme(options: { paletteId: PaletteId; rangeR: number }): Promise<boolean>;
   clearTheme(options?: { hideAutoShownSurface?: boolean }): Promise<void>;
+  getSurfaceSamplePoints?(objectId: string): Array<[number, number, number]>;
   subscribeObjects?(callback: () => void): () => void;
 }
 
@@ -47,6 +52,7 @@ export const defaultElectrostaticsRuntime: ElectrostaticsRuntime = {
   getStructureInfo: (objectId) => session.getElectrostaticsStructureForObject(objectId),
   getFingerprint: (objectId) => session.getElectrostaticsFingerprintForObject(objectId),
   applyTheme: (options) => session.applyElectrostaticsSurfaceTheme(options),
+  getSurfaceSamplePoints: (objectId) => session.getSurfaceSamplePoints(objectId),
   recolorTheme: (options) => session.recolorElectrostaticsSurfaceTheme(options),
   clearTheme: (options) => session.clearElectrostaticsSurfaceTheme(options),
   subscribeObjects: (callback) => useStudio.subscribe(() => callback()),

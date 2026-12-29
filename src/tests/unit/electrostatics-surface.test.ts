@@ -33,7 +33,6 @@ import {
   electrostaticRequestCacheKey,
   gridBoundingBox,
   gridCoversBoxFraction,
-  sampleCacheKey,
 } from '../../graphics/electrostatics/sampling';
 import { electrostaticsColorThemeProvider } from '../../graphics/electrostatics/theme';
 import {
@@ -50,6 +49,7 @@ import {
 } from '../../graphics/electrostatics/controller';
 import { useElectrostaticsStore } from '../../graphics/electrostatics/store';
 import type { ElectrostaticsRuntime } from '../../graphics/electrostatics/runtime';
+import { useStudio } from '../../stores/studioStore';
 
 const FIXTURE_DIR = resolve(process.cwd(), 'services/electrostatics/fixtures');
 const dxText = gunzipSync(readFileSync(resolve(FIXTURE_DIR, 'pot.dx.gz'))).toString('utf8');
@@ -194,32 +194,8 @@ describe('electrostatic potential surface grid parsing, sampling and cache keys'
     expect(store.has(keys[1]!)).toBe(true);
   });
 
-  it('produces deterministic sampleCacheKey and request cache keys sensitive to every relevant parameter', () => {
+  it('produces deterministic request cache keys sensitive to every relevant parameter', () => {
     const grid = parseReferenceGrid();
-    const baseInput = {
-      grid,
-      structureFingerprint: grid.structureFingerprint,
-      surfaceType: 'molecular-surface',
-      probeRadius: 1.4,
-      resolution: 0.5,
-      smoothMeshParams: { n: 1 },
-      paletteId: 'red-white-blue',
-      rangeR: 5,
-    };
-    const baseKey = sampleCacheKey(baseInput);
-    expect(sampleCacheKey({ ...baseInput })).toBe(baseKey);
-    const variants = [
-      { ...baseInput, rangeR: 6 },
-      { ...baseInput, paletteId: 'blue-white-red' },
-      { ...baseInput, surfaceType: 'solvent-accessible-surface' },
-      { ...baseInput, probeRadius: 1.8 },
-      { ...baseInput, resolution: 0.25 },
-      { ...baseInput, smoothMeshParams: { n: 2 } },
-      { ...baseInput, structureFingerprint: 'sha256:other' },
-      { ...baseInput, cacheKey: 'other-cache-key', grid: undefined },
-    ];
-    for (const v of variants) expect(sampleCacheKey(v)).not.toBe(baseKey);
-
     const reqBase = {
       structureFingerprint: grid.structureFingerprint,
       prepParams: { ...ref.prepParams },
@@ -358,7 +334,7 @@ function makeFakeRuntime(pdbText: string, initialFingerprint = 'sha256:' + sha25
   const applyTheme = vi.fn(async (_opts: { grid: ElectrostaticGridV1; objectIds: string[]; paletteId: string; rangeR: number }) => ({
     objectIds: ['obj-1'],
   }));
-  const recolorTheme = vi.fn(async () => true);
+  const recolorTheme = vi.fn(async (_opts: { paletteId: string; rangeR: number }) => true);
   const clearTheme = vi.fn(async () => undefined);
   let listeners: (() => void)[] = [];
   const runtime: ElectrostaticsRuntime = {
@@ -402,11 +378,13 @@ function makeFakeRuntime(pdbText: string, initialFingerprint = 'sha256:' + sha25
 describe('controller cache, scene recall and stale guards (no repeated submitJob)', () => {
   beforeEach(() => {
     resetElectrostaticsStateForTests();
+    useStudio.setState({ surfaceColoring: { kind: 'none' } });
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     resetElectrostaticsStateForTests();
+    useStudio.setState({ surfaceColoring: { kind: 'none' } });
   });
 
   it('reuses the bounded request cache for identical Calculate, recolors with zero network, and recalls scenes from LRU only', async () => {
@@ -415,6 +393,46 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
     const fp = 'sha256:' + sha256Hex('pdb-content');
     const matchingGrid: ElectrostaticGridV1 = { ...grid, structureFingerprint: fp };
     const fake = makeFakeRuntime('pdb-content', fp);
+
+    // Mirror the real session runtime bridge: domain `surfaceColoring` is the
+    // source of truth that `handleElectrostaticsSceneRecall` reads back.
+    fake.runtime.applyTheme = async (opts) => {
+      const fieldKey = electrostaticGridStore.put(opts.grid);
+      electrostaticGridStore.pin(fieldKey);
+      useStudio.setState({
+        surfaceColoring: {
+          kind: 'electrostatics',
+          fieldKey,
+          objectIds: [...opts.objectIds],
+          targetObjectId: opts.objectIds[0] ?? 'obj-1',
+          paletteId: opts.paletteId,
+          domain: [-Math.abs(opts.rangeR), Math.abs(opts.rangeR)],
+          offset: opts.offset ?? 1.4,
+          surfaceType: 'molecular-surface',
+          probeRadius: 1.4,
+          opacity: 1,
+          showLegend: true,
+          structureFingerprint: opts.grid.structureFingerprint,
+          sourceKind: opts.sourceKind ?? 'solver',
+          ...(opts.solverUrl ? { solverUrl: opts.solverUrl } : {}),
+          ...(opts.jobId ? { jobId: opts.jobId } : {}),
+        },
+      });
+      return fake.applyTheme(opts);
+    };
+    fake.runtime.recolorTheme = async (opts) => {
+      const prev = useStudio.getState().surfaceColoring;
+      if (prev.kind === 'electrostatics') {
+        useStudio.setState({
+          surfaceColoring: {
+            ...prev,
+            paletteId: opts.paletteId,
+            domain: [-Math.abs(opts.rangeR), Math.abs(opts.rangeR)],
+          },
+        });
+      }
+      return fake.recolorTheme(opts);
+    };
 
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
@@ -461,9 +479,11 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
     expect(hasParameterDrift(useElectrostaticsStore.getState().applied!)).toBe(false);
     expect(fetchMock.mock.calls.length).toBe(fetchCallsAfterFirst);
 
-    // Scene recall with cached grid + unchanged fingerprint -> re-apply from memory, 0 network.
+    // Scene recall with cached grid + unchanged domain surfaceColoring -> rehydrate from
+    // memory + force recolor pass (never applyTheme, never submit a job, 0 network).
     await handleElectrostaticsSceneRecall(fake.runtime);
-    expect(fake.applyTheme).toHaveBeenCalledTimes(3);
+    expect(fake.applyTheme).toHaveBeenCalledTimes(2);
+    expect(fake.recolorTheme).toHaveBeenCalledTimes(2);
     expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
     expect(useElectrostaticsStore.getState().staleInfo).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(fetchCallsAfterFirst);
@@ -473,15 +493,27 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
     expect(hasParameterDrift(useElectrostaticsStore.getState().applied!)).toBe(true);
     useElectrostaticsStore.getState().setSolverNumber('pdie', 2);
 
-    // Evict grid from LRU -> recall refuses to recolor and shows explicit stale cache message.
+    // Evict grid from LRU (and fail solver re-fetch) -> recall marks stale cache without
+    // submitting jobs or touching domain atom colors.
     electrostaticGridStore.clear();
     await handleElectrostaticsSceneRecall(fake.runtime);
-    expect(fake.clearTheme).toHaveBeenCalled();
     expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
     expect(useElectrostaticsStore.getState().staleInfo).toBe(STALE_CACHE_MESSAGE);
     expect(useElectrostaticsStore.getState().jobStatus).not.toBe('submitting');
-    expect(fetchMock.mock.calls.length).toBe(fetchCallsAfterFirst);
+    expect(
+      fetchMock.mock.calls.filter(
+        (c) => String(c[0]).endsWith('/v1/electrostatics/jobs') && (c[1]?.method ?? 'GET') === 'POST',
+      ),
+    ).toHaveLength(1);
     expect(fake.domainColors).toEqual({ palette: 'domain-red' });
+
+    // Domain cleared -> recall resets applied state without calling clearTheme/applyTheme.
+    useStudio.setState({ surfaceColoring: { kind: 'none' } });
+    await handleElectrostaticsSceneRecall(fake.runtime);
+    expect(useElectrostaticsStore.getState().applied).toBeNull();
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
+    expect(fake.clearTheme).not.toHaveBeenCalled();
+    expect(fake.applyTheme).toHaveBeenCalledTimes(2);
   });
 
   it('never submits a job when solver capabilities are unavailable (AC6)', async () => {

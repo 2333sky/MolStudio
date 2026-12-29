@@ -5,6 +5,7 @@ import { StudioSession } from '@/stores/session';
 import type { ViewerPort } from '@/engine/types';
 import { parseProjectJson, serializeProject } from '@/persistence/project';
 import { parsePdbRawAtomsFallback } from '@/domain/pdb';
+import { clippingEquals } from '@/domain/clipping';
 import type { RawAtom } from '@/domain/atoms';
 import {
   sceneFileChecksum,
@@ -789,7 +790,7 @@ describe('P1 GUI -> PML -> import equivalence and project reload', () => {
     await second.openPdbText(UBQ, 'ubq');
     const outcomes = await second.importPml(pml);
     expect(outcomes.every((outcome) => outcome.status !== 'error')).toBe(true);
-    expect(second.getView().clipping).toEqual(first.getView().clipping);
+    expect(clippingEquals(second.getView().clipping, first.getView().clipping)).toBe(true);
     expect(second.getView().stickRadius).toBe(0.45);
     expect(domainOf(second).selections.map((item) => item.name)).toEqual(
       domainOf(first).selections.map((item) => item.name),
@@ -804,7 +805,7 @@ describe('P1 GUI -> PML -> import equivalence and project reload', () => {
     await second.executeCommand('unset stick_radius');
     await second.executeCommand('color blue, alpha');
     await second.recallScene(domainOf(second).scenes[0].id);
-    expect(second.getView().clipping).toEqual(first.getView().clipping);
+    expect(clippingEquals(second.getView().clipping, first.getView().clipping)).toBe(true);
     expect(second.getView().stickRadius).toBe(0.45);
     expect([...(domainOf(second).colors.get(objectId) ?? new Map()).entries()].sort()).toEqual(
       [...(domainOf(first).colors.get(objectId) ?? new Map()).entries()].sort(),
@@ -878,7 +879,7 @@ describe('P1 GUI -> PML -> import equivalence and project reload', () => {
     await reopened.mountViewer({} as HTMLElement);
     await reopened.openProjectFile({ text: async () => json } as File);
     expect(reopened.getView().objects).toHaveLength(1);
-    expect(reopened.getView().clipping).toEqual({ enabled: true, mode: 'slab', near: 5, far: 18 });
+    expect(clippingEquals(reopened.getView().clipping, { enabled: true, mode: 'slab', near: 5, far: 18 })).toBe(true);
     expect(reopened.getView().stickRadius).toBe(0.4);
     expect(reopened.getView().scenes.map((scene) => scene.name)).toEqual(['saved view']);
     expect(reopened.getView().scenes[0].hasCamera).toBe(true);
@@ -891,7 +892,7 @@ describe('P1 GUI -> PML -> import equivalence and project reload', () => {
     await reopened.executeCommand('unset stick_radius');
     await reopened.executeCommand('color blue, chain A');
     await reopened.recallScene(reopened.getView().scenes[0].id);
-    expect(reopened.getView().clipping).toEqual({ enabled: true, mode: 'slab', near: 5, far: 18 });
+    expect(clippingEquals(reopened.getView().clipping, { enabled: true, mode: 'slab', near: 5, far: 18 })).toBe(true);
     expect(reopened.getView().stickRadius).toBe(0.4);
     const objectId = domainOf(reopened).objects[0].id;
     const colors = [...(domainOf(reopened).colors.get(objectId) ?? new Map()).entries()];

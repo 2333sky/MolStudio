@@ -1,0 +1,80 @@
+/* Viewport surface color key: single card inside viewport, click-through, low HUD z-index. */
+.ms-surface-color-key {
+  position: absolute;
+  left: calc(var(--ms-rail-w, 48px) + var(--ms-space-5, 20px));
+  bottom: 52px;
+  z-index: var(--ms-z-hud, 15);
+  width: min(300px, calc(100% - var(--ms-rail-w, 48px) - 40px));
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1f2937;
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-surface-color-key--dark {
+  background: rgba(17, 24, 39, 0.88);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f3f4f6;
+}
+
+.ms-surface-color-key__title {
+  font-weight: 700;
+  font-size: 11.5px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-surface-color-key__units {
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.ms-surface-color-key__swatch {
+  height: 12px;
+  width: 100%;
+  border-radius: 3px;
+  border: 1px solid rgba(107, 114, 128, 0.5);
+}
+
+.ms-surface-color-key__ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.ms-surface-color-key__row {
+  font-size: 11px;
+}
+
+.ms-surface-color-key__unmapped {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+}
+
+.ms-surface-color-key__unmapped-swatch {
+  flex: none;
+  width: 20px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(107, 114, 128, 0.6);
+}
+
+.ms-surface-color-key__meta {
+  font-size: 10px;
+  opacity: 0.88;
+  word-break: break-word;
+}
