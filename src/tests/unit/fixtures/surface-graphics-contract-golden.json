@@ -1,0 +1,4796 @@
+{
+  "legacyLoaded": {
+    "cameraMode": "orthographic",
+    "canRedo": false,
+    "canUndo": false,
+    "clipping": {
+      "enabled": true,
+      "far": 24.5,
+      "farActive": true,
+      "mode": "slab",
+      "near": 6.25,
+      "nearActive": true
+    },
+    "fieldReports": {
+      "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+        "diff": {
+          "added": [],
+          "addedHeavyCount": 0,
+          "addedHydrogenCount": 0,
+          "addedTotal": 0,
+          "addedTruncated": false,
+          "renamed": [],
+          "renamedTotal": 0,
+          "renamedTruncated": false,
+          "unmatched": [],
+          "unmatchedTotal": 0,
+          "unmatchedTruncated": false,
+          "unverified": [],
+          "unverifiedTotal": 0,
+          "unverifiedTruncated": false
+        },
+        "grid": {
+          "byteOrder": "little",
+          "dimensions": [
+            4,
+            4,
+            4
+          ],
+          "dtype": "float32",
+          "dxSha256": null,
+          "origin": [
+            -20,
+            -20,
+            -20
+          ],
+          "spacing": [
+            10,
+            10,
+            10
+          ],
+          "units": "kT/e",
+          "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+          "voxelCount": 64
+        },
+        "input": {
+          "atomCount": null,
+          "chainCount": null,
+          "format": null,
+          "heavyAtomCount": null,
+          "hydrogenCount": null,
+          "residueCount": null,
+          "sha256": null
+        },
+        "parameters": {
+          "prep": null,
+          "solver": null
+        },
+        "prepared": {
+          "addedHydrogenCount": null,
+          "atomCount": null,
+          "droppedHeavyAtomCount": null,
+          "heavyAtomCount": null,
+          "hydrogenCount": null,
+          "residueCount": null,
+          "unmatchedHeavyCount": null
+        },
+        "reportVersion": 1,
+        "sourceKind": "external-dx",
+        "tools": {
+          "apbs": {
+            "argv": null,
+            "version": null
+          },
+          "pdb2pqr": {
+            "argv": null,
+            "version": null
+          }
+        },
+        "units": {
+          "bohrToAngstrom": 0.529177210903,
+          "dxLengthUnits": "angstrom",
+          "dxUnitsHeader": null,
+          "length": "angstrom",
+          "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+          "potential": "kT/e",
+          "unitSource": "default-assumed"
+        },
+        "warnings": [
+          "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+        ]
+      },
+      "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+        "diff": {
+          "added": [],
+          "addedHeavyCount": 0,
+          "addedHydrogenCount": 0,
+          "addedTotal": 0,
+          "addedTruncated": false,
+          "renamed": [],
+          "renamedTotal": 0,
+          "renamedTruncated": false,
+          "unmatched": [],
+          "unmatchedTotal": 0,
+          "unmatchedTruncated": false,
+          "unverified": [],
+          "unverifiedTotal": 0,
+          "unverifiedTruncated": false
+        },
+        "grid": {
+          "byteOrder": "little",
+          "dimensions": [
+            4,
+            4,
+            4
+          ],
+          "dtype": "float32",
+          "dxSha256": null,
+          "origin": [
+            -20,
+            -20,
+            -20
+          ],
+          "spacing": [
+            10,
+            10,
+            10
+          ],
+          "units": "kT/e",
+          "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+          "voxelCount": 64
+        },
+        "input": {
+          "atomCount": null,
+          "chainCount": null,
+          "format": null,
+          "heavyAtomCount": null,
+          "hydrogenCount": null,
+          "residueCount": null,
+          "sha256": null
+        },
+        "parameters": {
+          "prep": null,
+          "solver": null
+        },
+        "prepared": {
+          "addedHydrogenCount": null,
+          "atomCount": null,
+          "droppedHeavyAtomCount": null,
+          "heavyAtomCount": null,
+          "hydrogenCount": null,
+          "residueCount": null,
+          "unmatchedHeavyCount": null
+        },
+        "reportVersion": 1,
+        "sourceKind": "external-dx",
+        "tools": {
+          "apbs": {
+            "argv": null,
+            "version": null
+          },
+          "pdb2pqr": {
+            "argv": null,
+            "version": null
+          }
+        },
+        "units": {
+          "bohrToAngstrom": 0.529177210903,
+          "dxLengthUnits": "angstrom",
+          "dxUnitsHeader": null,
+          "length": "angstrom",
+          "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+          "potential": "kT/e",
+          "unitSource": "default-assumed"
+        },
+        "warnings": [
+          "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+        ]
+      }
+    },
+    "graphics": {
+      "background": {
+        "color": "#123456"
+      },
+      "camera": {
+        "fov": 0.7853981633974483,
+        "projection": "orthographic"
+      },
+      "effects": {
+        "ambientOcclusion": {
+          "bias": 1.05,
+          "enabled": true,
+          "radius": 6
+        },
+        "antialiasing": "default",
+        "depthOfField": {
+          "enabled": true
+        },
+        "fog": {
+          "enabled": false,
+          "strength": 75
+        },
+        "outline": {
+          "color": "#000000",
+          "enabled": false,
+          "scale": 1,
+          "threshold": 0.33
+        },
+        "shadow": {
+          "enabled": false,
+          "maxDistance": 4,
+          "steps": 4,
+          "tolerance": 2
+        }
+      },
+      "lighting": {
+        "ambientColor": "#ffffff",
+        "ambientIntensity": 1.5,
+        "exposure": 1,
+        "keyLight": {
+          "color": "#ffffff",
+          "direction": [
+            0.383022,
+            -0.321394,
+            -0.866025
+          ],
+          "intensity": 0
+        },
+        "model": "ambient-only"
+      },
+      "material": {},
+      "output": {
+        "mode": "interactive"
+      },
+      "preset": {
+        "id": "chimerax-soft",
+        "source": "chimerax"
+      },
+      "version": 1
+    },
+    "lighting": {
+      "background": "#123456",
+      "preset": "classic"
+    },
+    "objects": [
+      {
+        "colors": {},
+        "format": "pdb",
+        "id": "alpha",
+        "labels": {},
+        "masks": {
+          "cartoon": [
+            "A:1:ILE:C",
+            "A:1:ILE:CA",
+            "A:1:ILE:CB",
+            "A:1:ILE:N",
+            "A:1:ILE:O",
+            "A:2:ILE:C",
+            "A:2:ILE:CA",
+            "A:2:ILE:CB",
+            "A:2:ILE:N",
+            "A:2:ILE:O",
+            "A:3:ILE:C",
+            "A:3:ILE:CA",
+            "A:3:ILE:CB",
+            "A:3:ILE:N",
+            "A:3:ILE:O"
+          ]
+        },
+        "name": "alpha",
+        "revision": 1,
+        "sourceHash": "fnv1a-46aa55d0",
+        "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+        "visible": true
+      },
+      {
+        "colors": {},
+        "format": "pdb",
+        "id": "beta",
+        "labels": {},
+        "masks": {
+          "cartoon": [
+            "A:1:TRP:C",
+            "A:1:TRP:CA",
+            "A:1:TRP:CB",
+            "A:1:TRP:N",
+            "A:1:TRP:O",
+            "A:2:TRP:C",
+            "A:2:TRP:CA",
+            "A:2:TRP:CB",
+            "A:2:TRP:N",
+            "A:2:TRP:O",
+            "A:3:TRP:C",
+            "A:3:TRP:CA",
+            "A:3:TRP:CB",
+            "A:3:TRP:N",
+            "A:3:TRP:O"
+          ]
+        },
+        "name": "beta",
+        "revision": 1,
+        "sourceHash": "fnv1a-b1e5dca5",
+        "structureHash": "a86da913afc16d672061e7c574b5ee63",
+        "visible": true
+      }
+    ],
+    "redoLength": 0,
+    "scenes": [
+      {
+        "clipping": {
+          "enabled": true,
+          "far": 24.5,
+          "farActive": true,
+          "mode": "slab",
+          "near": 6.25,
+          "nearActive": true
+        },
+        "id": "scene-1",
+        "name": "contract-scene",
+        "surfaceColoring": {
+          "activeLayerId": "hydro:mlp:alpha",
+          "kind": "layers",
+          "layers": {
+            "es:alpha": {
+              "domain": [
+                -3.5,
+                4.5
+              ],
+              "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+              "kind": "electrostatics",
+              "layerId": "es:alpha",
+              "mode": "independent",
+              "objectIds": [
+                "alpha"
+              ],
+              "offset": 1.7,
+              "opacity": 0.45,
+              "paletteId": "blue-white-red",
+              "participants": [
+                {
+                  "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                  "objectId": "alpha",
+                  "revision": 1
+                }
+              ],
+              "probeRadius": 1.4,
+              "showLegend": false,
+              "sourceKind": "external-dx",
+              "structureFingerprint": "sha256:external-contract-grid",
+              "surfaceType": "molecular-surface",
+              "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+              "targetObjectId": "alpha",
+              "visible": true
+            },
+            "es:beta": {
+              "domain": [
+                -4,
+                4
+              ],
+              "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+              "kind": "electrostatics",
+              "layerId": "es:beta",
+              "mode": "independent",
+              "objectIds": [
+                "beta"
+              ],
+              "offset": 1.4,
+              "opacity": 1,
+              "paletteId": "gold-teal",
+              "participants": [
+                {
+                  "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                  "objectId": "beta",
+                  "revision": 1
+                }
+              ],
+              "probeRadius": 1.4,
+              "showLegend": true,
+              "sourceKind": "external-dx",
+              "structureFingerprint": "sha256:external-contract-grid",
+              "surfaceType": "molecular-surface",
+              "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+              "targetObjectId": "beta",
+              "visible": false
+            },
+            "hydro:kyte-doolittle-1982:beta": {
+              "domain": [
+                -3.5,
+                3.5
+              ],
+              "kind": "hydrophobicity",
+              "layerId": "hydro:kyte-doolittle-1982:beta",
+              "mode": "independent",
+              "objectIds": [
+                "beta"
+              ],
+              "opacity": 0.65,
+              "paletteId": "gold-teal",
+              "participants": [
+                {
+                  "objectId": "beta",
+                  "revision": 1
+                }
+              ],
+              "probeRadius": 1.4,
+              "scaleId": "kyte-doolittle-1982",
+              "showLegend": true,
+              "surfaceType": "molecular-surface",
+              "target": "all",
+              "targetKeys": {
+                "beta": [
+                  "A:1:TRP:N",
+                  "A:1:TRP:CA",
+                  "A:1:TRP:C",
+                  "A:1:TRP:O",
+                  "A:1:TRP:CB",
+                  "A:2:TRP:N",
+                  "A:2:TRP:CA",
+                  "A:2:TRP:C",
+                  "A:2:TRP:O",
+                  "A:2:TRP:CB",
+                  "A:3:TRP:N",
+                  "A:3:TRP:CA",
+                  "A:3:TRP:C",
+                  "A:3:TRP:O",
+                  "A:3:TRP:CB"
+                ]
+              },
+              "visible": true
+            },
+            "hydro:mlp:alpha": {
+              "domain": [
+                -8,
+                8
+              ],
+              "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+              "kind": "hydrophobicity",
+              "layerId": "hydro:mlp:alpha",
+              "mode": "independent",
+              "objectIds": [
+                "alpha"
+              ],
+              "opacity": 0.88,
+              "paletteId": "blue-red",
+              "probeRadius": 1.6,
+              "scaleId": "mlp",
+              "showLegend": true,
+              "surfaceType": "gaussian-surface",
+              "target": "all",
+              "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+              "targetKeys": {
+                "alpha": [
+                  "A:1:ILE:N",
+                  "A:1:ILE:CA",
+                  "A:1:ILE:C",
+                  "A:1:ILE:O",
+                  "A:1:ILE:CB",
+                  "A:2:ILE:N",
+                  "A:2:ILE:CA",
+                  "A:2:ILE:C",
+                  "A:2:ILE:O",
+                  "A:2:ILE:CB",
+                  "A:3:ILE:N",
+                  "A:3:ILE:CA",
+                  "A:3:ILE:C",
+                  "A:3:ILE:O",
+                  "A:3:ILE:CB"
+                ]
+              },
+              "visible": true
+            }
+          }
+        }
+      }
+    ],
+    "surfaceColoring": {
+      "activeLayerId": "legacy-surface",
+      "kind": "layers",
+      "layers": {
+        "legacy-surface": {
+          "domain": [
+            -3.5,
+            4.5
+          ],
+          "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+          "kind": "electrostatics",
+          "layerId": "legacy-surface",
+          "mode": "independent",
+          "objectIds": [
+            "alpha"
+          ],
+          "offset": 1.7,
+          "opacity": 0.45,
+          "paletteId": "blue-white-red",
+          "probeRadius": 1.4,
+          "showLegend": true,
+          "sourceKind": "external-dx",
+          "structureFingerprint": "sha256:external-contract-grid",
+          "surfaceType": "molecular-surface",
+          "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+          "targetObjectId": "alpha",
+          "visible": false
+        }
+      }
+    },
+    "undoLength": 0
+  },
+  "stages": {
+    "esApplied": {
+      "cameraMode": "perspective",
+      "canRedo": false,
+      "canUndo": true,
+      "clipping": {
+        "enabled": false,
+        "far": 15,
+        "mode": "slab",
+        "near": 5
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#ffffff"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "perspective"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 0.8,
+            "enabled": false,
+            "radius": 5
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": false
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 10,
+            "steps": 16,
+            "tolerance": 0.8
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 0.4,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0.6
+          },
+          "model": "classic"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "classic",
+          "source": "molstudio"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "white",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 0,
+      "scenes": [],
+      "surfaceColoring": {
+        "activeLayerId": "es:alpha",
+        "kind": "layers",
+        "layers": {
+          "es:alpha": {
+            "domain": [
+              -7.25,
+              7.25
+            ],
+            "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+            "kind": "electrostatics",
+            "layerId": "es:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "offset": 1.7,
+            "opacity": 1,
+            "paletteId": "blue-white-red",
+            "participants": [
+              {
+                "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "objectId": "alpha",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": true,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+            "targetObjectId": "alpha",
+            "visible": true
+          }
+        }
+      },
+      "undoLength": 3
+    },
+    "graphicsClipScene": {
+      "cameraMode": "orthographic",
+      "canRedo": false,
+      "canUndo": true,
+      "clipping": {
+        "enabled": true,
+        "far": 24.5,
+        "farActive": true,
+        "mode": "slab",
+        "near": 6.25,
+        "nearActive": true
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        },
+        "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#123456"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "orthographic"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 1.05,
+            "enabled": true,
+            "radius": 6
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": true
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 4,
+            "steps": 4,
+            "tolerance": 2
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 1.5,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0
+          },
+          "model": "ambient-only"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "chimerax-soft",
+          "source": "chimerax"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "#123456",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 0,
+      "scenes": [
+        {
+          "clipping": {
+            "enabled": true,
+            "far": 24.5,
+            "farActive": true,
+            "mode": "slab",
+            "near": 6.25,
+            "nearActive": true
+          },
+          "id": "scene-1",
+          "name": "contract-scene",
+          "surfaceColoring": {
+            "activeLayerId": "hydro:mlp:alpha",
+            "kind": "layers",
+            "layers": {
+              "es:alpha": {
+                "domain": [
+                  -3.5,
+                  4.5
+                ],
+                "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+                "kind": "electrostatics",
+                "layerId": "es:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "offset": 1.7,
+                "opacity": 0.45,
+                "paletteId": "blue-white-red",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                    "objectId": "alpha",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": false,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "targetObjectId": "alpha",
+                "visible": true
+              },
+              "es:beta": {
+                "domain": [
+                  -4,
+                  4
+                ],
+                "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+                "kind": "electrostatics",
+                "layerId": "es:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "offset": 1.4,
+                "opacity": 1,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": true,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "targetObjectId": "beta",
+                "visible": false
+              },
+              "hydro:kyte-doolittle-1982:beta": {
+                "domain": [
+                  -3.5,
+                  3.5
+                ],
+                "kind": "hydrophobicity",
+                "layerId": "hydro:kyte-doolittle-1982:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "opacity": 0.65,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "scaleId": "kyte-doolittle-1982",
+                "showLegend": true,
+                "surfaceType": "molecular-surface",
+                "target": "all",
+                "targetKeys": {
+                  "beta": [
+                    "A:1:TRP:N",
+                    "A:1:TRP:CA",
+                    "A:1:TRP:C",
+                    "A:1:TRP:O",
+                    "A:1:TRP:CB",
+                    "A:2:TRP:N",
+                    "A:2:TRP:CA",
+                    "A:2:TRP:C",
+                    "A:2:TRP:O",
+                    "A:2:TRP:CB",
+                    "A:3:TRP:N",
+                    "A:3:TRP:CA",
+                    "A:3:TRP:C",
+                    "A:3:TRP:O",
+                    "A:3:TRP:CB"
+                  ]
+                },
+                "visible": true
+              },
+              "hydro:mlp:alpha": {
+                "domain": [
+                  -8,
+                  8
+                ],
+                "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+                "kind": "hydrophobicity",
+                "layerId": "hydro:mlp:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "opacity": 0.88,
+                "paletteId": "blue-red",
+                "probeRadius": 1.6,
+                "scaleId": "mlp",
+                "showLegend": true,
+                "surfaceType": "gaussian-surface",
+                "target": "all",
+                "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+                "targetKeys": {
+                  "alpha": [
+                    "A:1:ILE:N",
+                    "A:1:ILE:CA",
+                    "A:1:ILE:C",
+                    "A:1:ILE:O",
+                    "A:1:ILE:CB",
+                    "A:2:ILE:N",
+                    "A:2:ILE:CA",
+                    "A:2:ILE:C",
+                    "A:2:ILE:O",
+                    "A:2:ILE:CB",
+                    "A:3:ILE:N",
+                    "A:3:ILE:CA",
+                    "A:3:ILE:C",
+                    "A:3:ILE:O",
+                    "A:3:ILE:CB"
+                  ]
+                },
+                "visible": true
+              }
+            }
+          }
+        }
+      ],
+      "surfaceColoring": {
+        "activeLayerId": "hydro:mlp:alpha",
+        "kind": "layers",
+        "layers": {
+          "es:alpha": {
+            "domain": [
+              -3.5,
+              4.5
+            ],
+            "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+            "kind": "electrostatics",
+            "layerId": "es:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "offset": 1.7,
+            "opacity": 0.45,
+            "paletteId": "blue-white-red",
+            "participants": [
+              {
+                "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "objectId": "alpha",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": false,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+            "targetObjectId": "alpha",
+            "visible": true
+          },
+          "es:beta": {
+            "domain": [
+              -4,
+              4
+            ],
+            "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+            "kind": "electrostatics",
+            "layerId": "es:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "offset": 1.4,
+            "opacity": 1,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": true,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+            "targetObjectId": "beta",
+            "visible": false
+          },
+          "hydro:kyte-doolittle-1982:beta": {
+            "domain": [
+              -3.5,
+              3.5
+            ],
+            "kind": "hydrophobicity",
+            "layerId": "hydro:kyte-doolittle-1982:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "opacity": 0.65,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "scaleId": "kyte-doolittle-1982",
+            "showLegend": true,
+            "surfaceType": "molecular-surface",
+            "target": "all",
+            "targetKeys": {
+              "beta": [
+                "A:1:TRP:N",
+                "A:1:TRP:CA",
+                "A:1:TRP:C",
+                "A:1:TRP:O",
+                "A:1:TRP:CB",
+                "A:2:TRP:N",
+                "A:2:TRP:CA",
+                "A:2:TRP:C",
+                "A:2:TRP:O",
+                "A:2:TRP:CB",
+                "A:3:TRP:N",
+                "A:3:TRP:CA",
+                "A:3:TRP:C",
+                "A:3:TRP:O",
+                "A:3:TRP:CB"
+              ]
+            },
+            "visible": true
+          },
+          "hydro:mlp:alpha": {
+            "domain": [
+              -8,
+              8
+            ],
+            "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+            "kind": "hydrophobicity",
+            "layerId": "hydro:mlp:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "opacity": 0.88,
+            "paletteId": "blue-red",
+            "probeRadius": 1.6,
+            "scaleId": "mlp",
+            "showLegend": true,
+            "surfaceType": "gaussian-surface",
+            "target": "all",
+            "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+            "targetKeys": {
+              "alpha": [
+                "A:1:ILE:N",
+                "A:1:ILE:CA",
+                "A:1:ILE:C",
+                "A:1:ILE:O",
+                "A:1:ILE:CB",
+                "A:2:ILE:N",
+                "A:2:ILE:CA",
+                "A:2:ILE:C",
+                "A:2:ILE:O",
+                "A:2:ILE:CB",
+                "A:3:ILE:N",
+                "A:3:ILE:CA",
+                "A:3:ILE:C",
+                "A:3:ILE:O",
+                "A:3:ILE:CB"
+              ]
+            },
+            "visible": true
+          }
+        }
+      },
+      "undoLength": 12
+    },
+    "layersApplied": {
+      "cameraMode": "perspective",
+      "canRedo": false,
+      "canUndo": true,
+      "clipping": {
+        "enabled": false,
+        "far": 15,
+        "mode": "slab",
+        "near": 5
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        },
+        "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#ffffff"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "perspective"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 0.8,
+            "enabled": false,
+            "radius": 5
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": false
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 10,
+            "steps": 16,
+            "tolerance": 0.8
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 0.4,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0.6
+          },
+          "model": "classic"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "classic",
+          "source": "molstudio"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "white",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 0,
+      "scenes": [],
+      "surfaceColoring": {
+        "activeLayerId": "hydro:mlp:alpha",
+        "kind": "layers",
+        "layers": {
+          "es:alpha": {
+            "domain": [
+              -3.5,
+              4.5
+            ],
+            "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+            "kind": "electrostatics",
+            "layerId": "es:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "offset": 1.7,
+            "opacity": 0.45,
+            "paletteId": "blue-white-red",
+            "participants": [
+              {
+                "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "objectId": "alpha",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": false,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+            "targetObjectId": "alpha",
+            "visible": true
+          },
+          "es:beta": {
+            "domain": [
+              -4,
+              4
+            ],
+            "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+            "kind": "electrostatics",
+            "layerId": "es:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "offset": 1.4,
+            "opacity": 1,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": true,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+            "targetObjectId": "beta",
+            "visible": false
+          },
+          "hydro:kyte-doolittle-1982:beta": {
+            "domain": [
+              -3.5,
+              3.5
+            ],
+            "kind": "hydrophobicity",
+            "layerId": "hydro:kyte-doolittle-1982:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "opacity": 0.65,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "scaleId": "kyte-doolittle-1982",
+            "showLegend": true,
+            "surfaceType": "molecular-surface",
+            "target": "all",
+            "targetKeys": {
+              "beta": [
+                "A:1:TRP:N",
+                "A:1:TRP:CA",
+                "A:1:TRP:C",
+                "A:1:TRP:O",
+                "A:1:TRP:CB",
+                "A:2:TRP:N",
+                "A:2:TRP:CA",
+                "A:2:TRP:C",
+                "A:2:TRP:O",
+                "A:2:TRP:CB",
+                "A:3:TRP:N",
+                "A:3:TRP:CA",
+                "A:3:TRP:C",
+                "A:3:TRP:O",
+                "A:3:TRP:CB"
+              ]
+            },
+            "visible": true
+          },
+          "hydro:mlp:alpha": {
+            "domain": [
+              -8,
+              8
+            ],
+            "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+            "kind": "hydrophobicity",
+            "layerId": "hydro:mlp:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "opacity": 0.88,
+            "paletteId": "blue-red",
+            "probeRadius": 1.6,
+            "scaleId": "mlp",
+            "showLegend": true,
+            "surfaceType": "gaussian-surface",
+            "target": "all",
+            "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+            "targetKeys": {
+              "alpha": [
+                "A:1:ILE:N",
+                "A:1:ILE:CA",
+                "A:1:ILE:C",
+                "A:1:ILE:O",
+                "A:1:ILE:CB",
+                "A:2:ILE:N",
+                "A:2:ILE:CA",
+                "A:2:ILE:C",
+                "A:2:ILE:O",
+                "A:2:ILE:CB",
+                "A:3:ILE:N",
+                "A:3:ILE:CA",
+                "A:3:ILE:C",
+                "A:3:ILE:O",
+                "A:3:ILE:CB"
+              ]
+            },
+            "visible": true
+          }
+        }
+      },
+      "undoLength": 7
+    },
+    "mutated": {
+      "cameraMode": "orthographic",
+      "canRedo": false,
+      "canUndo": true,
+      "clipping": {
+        "enabled": false,
+        "far": 50,
+        "mode": "slab",
+        "near": 1
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        },
+        "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#123456"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "orthographic"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 1.05,
+            "enabled": true,
+            "radius": 6
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": true
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 4,
+            "steps": 4,
+            "tolerance": 2
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 1.5,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0
+          },
+          "model": "ambient-only"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "chimerax-soft",
+          "source": "chimerax"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "#123456",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 0,
+      "scenes": [
+        {
+          "clipping": {
+            "enabled": true,
+            "far": 24.5,
+            "farActive": true,
+            "mode": "slab",
+            "near": 6.25,
+            "nearActive": true
+          },
+          "id": "scene-1",
+          "name": "contract-scene",
+          "surfaceColoring": {
+            "activeLayerId": "hydro:mlp:alpha",
+            "kind": "layers",
+            "layers": {
+              "es:alpha": {
+                "domain": [
+                  -3.5,
+                  4.5
+                ],
+                "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+                "kind": "electrostatics",
+                "layerId": "es:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "offset": 1.7,
+                "opacity": 0.45,
+                "paletteId": "blue-white-red",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                    "objectId": "alpha",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": false,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "targetObjectId": "alpha",
+                "visible": true
+              },
+              "es:beta": {
+                "domain": [
+                  -4,
+                  4
+                ],
+                "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+                "kind": "electrostatics",
+                "layerId": "es:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "offset": 1.4,
+                "opacity": 1,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": true,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "targetObjectId": "beta",
+                "visible": false
+              },
+              "hydro:kyte-doolittle-1982:beta": {
+                "domain": [
+                  -3.5,
+                  3.5
+                ],
+                "kind": "hydrophobicity",
+                "layerId": "hydro:kyte-doolittle-1982:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "opacity": 0.65,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "scaleId": "kyte-doolittle-1982",
+                "showLegend": true,
+                "surfaceType": "molecular-surface",
+                "target": "all",
+                "targetKeys": {
+                  "beta": [
+                    "A:1:TRP:N",
+                    "A:1:TRP:CA",
+                    "A:1:TRP:C",
+                    "A:1:TRP:O",
+                    "A:1:TRP:CB",
+                    "A:2:TRP:N",
+                    "A:2:TRP:CA",
+                    "A:2:TRP:C",
+                    "A:2:TRP:O",
+                    "A:2:TRP:CB",
+                    "A:3:TRP:N",
+                    "A:3:TRP:CA",
+                    "A:3:TRP:C",
+                    "A:3:TRP:O",
+                    "A:3:TRP:CB"
+                  ]
+                },
+                "visible": true
+              },
+              "hydro:mlp:alpha": {
+                "domain": [
+                  -8,
+                  8
+                ],
+                "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+                "kind": "hydrophobicity",
+                "layerId": "hydro:mlp:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "opacity": 0.88,
+                "paletteId": "blue-red",
+                "probeRadius": 1.6,
+                "scaleId": "mlp",
+                "showLegend": true,
+                "surfaceType": "gaussian-surface",
+                "target": "all",
+                "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+                "targetKeys": {
+                  "alpha": [
+                    "A:1:ILE:N",
+                    "A:1:ILE:CA",
+                    "A:1:ILE:C",
+                    "A:1:ILE:O",
+                    "A:1:ILE:CB",
+                    "A:2:ILE:N",
+                    "A:2:ILE:CA",
+                    "A:2:ILE:C",
+                    "A:2:ILE:O",
+                    "A:2:ILE:CB",
+                    "A:3:ILE:N",
+                    "A:3:ILE:CA",
+                    "A:3:ILE:C",
+                    "A:3:ILE:O",
+                    "A:3:ILE:CB"
+                  ]
+                },
+                "visible": true
+              }
+            }
+          }
+        }
+      ],
+      "surfaceColoring": {
+        "activeLayerId": null,
+        "kind": "layers",
+        "layers": {}
+      },
+      "undoLength": 14
+    },
+    "recalled": {
+      "cameraMode": "orthographic",
+      "canRedo": false,
+      "canUndo": true,
+      "clipping": {
+        "enabled": true,
+        "far": 24.5,
+        "farActive": true,
+        "mode": "slab",
+        "near": 6.25,
+        "nearActive": true
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        },
+        "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#123456"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "orthographic"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 1.05,
+            "enabled": true,
+            "radius": 6
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": true
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 4,
+            "steps": 4,
+            "tolerance": 2
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 1.5,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0
+          },
+          "model": "ambient-only"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "chimerax-soft",
+          "source": "chimerax"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "#123456",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 0,
+      "scenes": [
+        {
+          "clipping": {
+            "enabled": true,
+            "far": 24.5,
+            "farActive": true,
+            "mode": "slab",
+            "near": 6.25,
+            "nearActive": true
+          },
+          "id": "scene-1",
+          "name": "contract-scene",
+          "surfaceColoring": {
+            "activeLayerId": "hydro:mlp:alpha",
+            "kind": "layers",
+            "layers": {
+              "es:alpha": {
+                "domain": [
+                  -3.5,
+                  4.5
+                ],
+                "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+                "kind": "electrostatics",
+                "layerId": "es:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "offset": 1.7,
+                "opacity": 0.45,
+                "paletteId": "blue-white-red",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                    "objectId": "alpha",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": false,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "targetObjectId": "alpha",
+                "visible": true
+              },
+              "es:beta": {
+                "domain": [
+                  -4,
+                  4
+                ],
+                "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+                "kind": "electrostatics",
+                "layerId": "es:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "offset": 1.4,
+                "opacity": 1,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": true,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "targetObjectId": "beta",
+                "visible": false
+              },
+              "hydro:kyte-doolittle-1982:beta": {
+                "domain": [
+                  -3.5,
+                  3.5
+                ],
+                "kind": "hydrophobicity",
+                "layerId": "hydro:kyte-doolittle-1982:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "opacity": 0.65,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "scaleId": "kyte-doolittle-1982",
+                "showLegend": true,
+                "surfaceType": "molecular-surface",
+                "target": "all",
+                "targetKeys": {
+                  "beta": [
+                    "A:1:TRP:N",
+                    "A:1:TRP:CA",
+                    "A:1:TRP:C",
+                    "A:1:TRP:O",
+                    "A:1:TRP:CB",
+                    "A:2:TRP:N",
+                    "A:2:TRP:CA",
+                    "A:2:TRP:C",
+                    "A:2:TRP:O",
+                    "A:2:TRP:CB",
+                    "A:3:TRP:N",
+                    "A:3:TRP:CA",
+                    "A:3:TRP:C",
+                    "A:3:TRP:O",
+                    "A:3:TRP:CB"
+                  ]
+                },
+                "visible": true
+              },
+              "hydro:mlp:alpha": {
+                "domain": [
+                  -8,
+                  8
+                ],
+                "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+                "kind": "hydrophobicity",
+                "layerId": "hydro:mlp:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "opacity": 0.88,
+                "paletteId": "blue-red",
+                "probeRadius": 1.6,
+                "scaleId": "mlp",
+                "showLegend": true,
+                "surfaceType": "gaussian-surface",
+                "target": "all",
+                "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+                "targetKeys": {
+                  "alpha": [
+                    "A:1:ILE:N",
+                    "A:1:ILE:CA",
+                    "A:1:ILE:C",
+                    "A:1:ILE:O",
+                    "A:1:ILE:CB",
+                    "A:2:ILE:N",
+                    "A:2:ILE:CA",
+                    "A:2:ILE:C",
+                    "A:2:ILE:O",
+                    "A:2:ILE:CB",
+                    "A:3:ILE:N",
+                    "A:3:ILE:CA",
+                    "A:3:ILE:C",
+                    "A:3:ILE:O",
+                    "A:3:ILE:CB"
+                  ]
+                },
+                "visible": true
+              }
+            }
+          }
+        }
+      ],
+      "surfaceColoring": {
+        "activeLayerId": "hydro:mlp:alpha",
+        "kind": "layers",
+        "layers": {
+          "es:alpha": {
+            "domain": [
+              -3.5,
+              4.5
+            ],
+            "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+            "kind": "electrostatics",
+            "layerId": "es:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "offset": 1.7,
+            "opacity": 0.45,
+            "paletteId": "blue-white-red",
+            "participants": [
+              {
+                "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "objectId": "alpha",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": false,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+            "targetObjectId": "alpha",
+            "visible": true
+          },
+          "es:beta": {
+            "domain": [
+              -4,
+              4
+            ],
+            "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+            "kind": "electrostatics",
+            "layerId": "es:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "offset": 1.4,
+            "opacity": 1,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": true,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+            "targetObjectId": "beta",
+            "visible": false
+          },
+          "hydro:kyte-doolittle-1982:beta": {
+            "domain": [
+              -3.5,
+              3.5
+            ],
+            "kind": "hydrophobicity",
+            "layerId": "hydro:kyte-doolittle-1982:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "opacity": 0.65,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "scaleId": "kyte-doolittle-1982",
+            "showLegend": true,
+            "surfaceType": "molecular-surface",
+            "target": "all",
+            "targetKeys": {
+              "beta": [
+                "A:1:TRP:N",
+                "A:1:TRP:CA",
+                "A:1:TRP:C",
+                "A:1:TRP:O",
+                "A:1:TRP:CB",
+                "A:2:TRP:N",
+                "A:2:TRP:CA",
+                "A:2:TRP:C",
+                "A:2:TRP:O",
+                "A:2:TRP:CB",
+                "A:3:TRP:N",
+                "A:3:TRP:CA",
+                "A:3:TRP:C",
+                "A:3:TRP:O",
+                "A:3:TRP:CB"
+              ]
+            },
+            "visible": true
+          },
+          "hydro:mlp:alpha": {
+            "domain": [
+              -8,
+              8
+            ],
+            "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+            "kind": "hydrophobicity",
+            "layerId": "hydro:mlp:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "opacity": 0.88,
+            "paletteId": "blue-red",
+            "probeRadius": 1.6,
+            "scaleId": "mlp",
+            "showLegend": true,
+            "surfaceType": "gaussian-surface",
+            "target": "all",
+            "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+            "targetKeys": {
+              "alpha": [
+                "A:1:ILE:N",
+                "A:1:ILE:CA",
+                "A:1:ILE:C",
+                "A:1:ILE:O",
+                "A:1:ILE:CB",
+                "A:2:ILE:N",
+                "A:2:ILE:CA",
+                "A:2:ILE:C",
+                "A:2:ILE:O",
+                "A:2:ILE:CB",
+                "A:3:ILE:N",
+                "A:3:ILE:CA",
+                "A:3:ILE:C",
+                "A:3:ILE:O",
+                "A:3:ILE:CB"
+              ]
+            },
+            "visible": true
+          }
+        }
+      },
+      "undoLength": 15
+    },
+    "redone": {
+      "cameraMode": "orthographic",
+      "canRedo": false,
+      "canUndo": true,
+      "clipping": {
+        "enabled": true,
+        "far": 24.5,
+        "farActive": true,
+        "mode": "slab",
+        "near": 6.25,
+        "nearActive": true
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        },
+        "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#123456"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "orthographic"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 1.05,
+            "enabled": true,
+            "radius": 6
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": true
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 4,
+            "steps": 4,
+            "tolerance": 2
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 1.5,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0
+          },
+          "model": "ambient-only"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "chimerax-soft",
+          "source": "chimerax"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "#123456",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 0,
+      "scenes": [
+        {
+          "clipping": {
+            "enabled": true,
+            "far": 24.5,
+            "farActive": true,
+            "mode": "slab",
+            "near": 6.25,
+            "nearActive": true
+          },
+          "id": "scene-1",
+          "name": "contract-scene",
+          "surfaceColoring": {
+            "activeLayerId": "hydro:mlp:alpha",
+            "kind": "layers",
+            "layers": {
+              "es:alpha": {
+                "domain": [
+                  -3.5,
+                  4.5
+                ],
+                "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+                "kind": "electrostatics",
+                "layerId": "es:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "offset": 1.7,
+                "opacity": 0.45,
+                "paletteId": "blue-white-red",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                    "objectId": "alpha",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": false,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "targetObjectId": "alpha",
+                "visible": true
+              },
+              "es:beta": {
+                "domain": [
+                  -4,
+                  4
+                ],
+                "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+                "kind": "electrostatics",
+                "layerId": "es:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "offset": 1.4,
+                "opacity": 1,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": true,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "targetObjectId": "beta",
+                "visible": false
+              },
+              "hydro:kyte-doolittle-1982:beta": {
+                "domain": [
+                  -3.5,
+                  3.5
+                ],
+                "kind": "hydrophobicity",
+                "layerId": "hydro:kyte-doolittle-1982:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "opacity": 0.65,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "scaleId": "kyte-doolittle-1982",
+                "showLegend": true,
+                "surfaceType": "molecular-surface",
+                "target": "all",
+                "targetKeys": {
+                  "beta": [
+                    "A:1:TRP:N",
+                    "A:1:TRP:CA",
+                    "A:1:TRP:C",
+                    "A:1:TRP:O",
+                    "A:1:TRP:CB",
+                    "A:2:TRP:N",
+                    "A:2:TRP:CA",
+                    "A:2:TRP:C",
+                    "A:2:TRP:O",
+                    "A:2:TRP:CB",
+                    "A:3:TRP:N",
+                    "A:3:TRP:CA",
+                    "A:3:TRP:C",
+                    "A:3:TRP:O",
+                    "A:3:TRP:CB"
+                  ]
+                },
+                "visible": true
+              },
+              "hydro:mlp:alpha": {
+                "domain": [
+                  -8,
+                  8
+                ],
+                "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+                "kind": "hydrophobicity",
+                "layerId": "hydro:mlp:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "opacity": 0.88,
+                "paletteId": "blue-red",
+                "probeRadius": 1.6,
+                "scaleId": "mlp",
+                "showLegend": true,
+                "surfaceType": "gaussian-surface",
+                "target": "all",
+                "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+                "targetKeys": {
+                  "alpha": [
+                    "A:1:ILE:N",
+                    "A:1:ILE:CA",
+                    "A:1:ILE:C",
+                    "A:1:ILE:O",
+                    "A:1:ILE:CB",
+                    "A:2:ILE:N",
+                    "A:2:ILE:CA",
+                    "A:2:ILE:C",
+                    "A:2:ILE:O",
+                    "A:2:ILE:CB",
+                    "A:3:ILE:N",
+                    "A:3:ILE:CA",
+                    "A:3:ILE:C",
+                    "A:3:ILE:O",
+                    "A:3:ILE:CB"
+                  ]
+                },
+                "visible": true
+              }
+            }
+          }
+        }
+      ],
+      "surfaceColoring": {
+        "activeLayerId": "hydro:mlp:alpha",
+        "kind": "layers",
+        "layers": {
+          "es:alpha": {
+            "domain": [
+              -3.5,
+              4.5
+            ],
+            "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+            "kind": "electrostatics",
+            "layerId": "es:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "offset": 1.7,
+            "opacity": 0.45,
+            "paletteId": "blue-white-red",
+            "participants": [
+              {
+                "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "objectId": "alpha",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": false,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+            "targetObjectId": "alpha",
+            "visible": true
+          },
+          "es:beta": {
+            "domain": [
+              -4,
+              4
+            ],
+            "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+            "kind": "electrostatics",
+            "layerId": "es:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "offset": 1.4,
+            "opacity": 1,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": true,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+            "targetObjectId": "beta",
+            "visible": false
+          },
+          "hydro:kyte-doolittle-1982:beta": {
+            "domain": [
+              -3.5,
+              3.5
+            ],
+            "kind": "hydrophobicity",
+            "layerId": "hydro:kyte-doolittle-1982:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "opacity": 0.65,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "scaleId": "kyte-doolittle-1982",
+            "showLegend": true,
+            "surfaceType": "molecular-surface",
+            "target": "all",
+            "targetKeys": {
+              "beta": [
+                "A:1:TRP:N",
+                "A:1:TRP:CA",
+                "A:1:TRP:C",
+                "A:1:TRP:O",
+                "A:1:TRP:CB",
+                "A:2:TRP:N",
+                "A:2:TRP:CA",
+                "A:2:TRP:C",
+                "A:2:TRP:O",
+                "A:2:TRP:CB",
+                "A:3:TRP:N",
+                "A:3:TRP:CA",
+                "A:3:TRP:C",
+                "A:3:TRP:O",
+                "A:3:TRP:CB"
+              ]
+            },
+            "visible": true
+          },
+          "hydro:mlp:alpha": {
+            "domain": [
+              -8,
+              8
+            ],
+            "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+            "kind": "hydrophobicity",
+            "layerId": "hydro:mlp:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "opacity": 0.88,
+            "paletteId": "blue-red",
+            "probeRadius": 1.6,
+            "scaleId": "mlp",
+            "showLegend": true,
+            "surfaceType": "gaussian-surface",
+            "target": "all",
+            "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+            "targetKeys": {
+              "alpha": [
+                "A:1:ILE:N",
+                "A:1:ILE:CA",
+                "A:1:ILE:C",
+                "A:1:ILE:O",
+                "A:1:ILE:CB",
+                "A:2:ILE:N",
+                "A:2:ILE:CA",
+                "A:2:ILE:C",
+                "A:2:ILE:O",
+                "A:2:ILE:CB",
+                "A:3:ILE:N",
+                "A:3:ILE:CA",
+                "A:3:ILE:C",
+                "A:3:ILE:O",
+                "A:3:ILE:CB"
+              ]
+            },
+            "visible": true
+          }
+        }
+      },
+      "undoLength": 15
+    },
+    "toggled": {
+      "cameraMode": "orthographic",
+      "canRedo": false,
+      "canUndo": true,
+      "clipping": {
+        "enabled": true,
+        "far": 24.5,
+        "farActive": true,
+        "mode": "slab",
+        "near": 6.25,
+        "nearActive": true
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        },
+        "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#123456"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "orthographic"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 1.05,
+            "enabled": true,
+            "radius": 6
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": true
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 4,
+            "steps": 4,
+            "tolerance": 2
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 1.5,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0
+          },
+          "model": "ambient-only"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "chimerax-soft",
+          "source": "chimerax"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "#123456",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 0,
+      "scenes": [
+        {
+          "clipping": {
+            "enabled": true,
+            "far": 24.5,
+            "farActive": true,
+            "mode": "slab",
+            "near": 6.25,
+            "nearActive": true
+          },
+          "id": "scene-1",
+          "name": "contract-scene",
+          "surfaceColoring": {
+            "activeLayerId": "hydro:mlp:alpha",
+            "kind": "layers",
+            "layers": {
+              "es:alpha": {
+                "domain": [
+                  -3.5,
+                  4.5
+                ],
+                "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+                "kind": "electrostatics",
+                "layerId": "es:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "offset": 1.7,
+                "opacity": 0.45,
+                "paletteId": "blue-white-red",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                    "objectId": "alpha",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": false,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "targetObjectId": "alpha",
+                "visible": true
+              },
+              "es:beta": {
+                "domain": [
+                  -4,
+                  4
+                ],
+                "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+                "kind": "electrostatics",
+                "layerId": "es:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "offset": 1.4,
+                "opacity": 1,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": true,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "targetObjectId": "beta",
+                "visible": false
+              },
+              "hydro:kyte-doolittle-1982:beta": {
+                "domain": [
+                  -3.5,
+                  3.5
+                ],
+                "kind": "hydrophobicity",
+                "layerId": "hydro:kyte-doolittle-1982:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "opacity": 0.65,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "scaleId": "kyte-doolittle-1982",
+                "showLegend": true,
+                "surfaceType": "molecular-surface",
+                "target": "all",
+                "targetKeys": {
+                  "beta": [
+                    "A:1:TRP:N",
+                    "A:1:TRP:CA",
+                    "A:1:TRP:C",
+                    "A:1:TRP:O",
+                    "A:1:TRP:CB",
+                    "A:2:TRP:N",
+                    "A:2:TRP:CA",
+                    "A:2:TRP:C",
+                    "A:2:TRP:O",
+                    "A:2:TRP:CB",
+                    "A:3:TRP:N",
+                    "A:3:TRP:CA",
+                    "A:3:TRP:C",
+                    "A:3:TRP:O",
+                    "A:3:TRP:CB"
+                  ]
+                },
+                "visible": true
+              },
+              "hydro:mlp:alpha": {
+                "domain": [
+                  -8,
+                  8
+                ],
+                "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+                "kind": "hydrophobicity",
+                "layerId": "hydro:mlp:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "opacity": 0.88,
+                "paletteId": "blue-red",
+                "probeRadius": 1.6,
+                "scaleId": "mlp",
+                "showLegend": true,
+                "surfaceType": "gaussian-surface",
+                "target": "all",
+                "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+                "targetKeys": {
+                  "alpha": [
+                    "A:1:ILE:N",
+                    "A:1:ILE:CA",
+                    "A:1:ILE:C",
+                    "A:1:ILE:O",
+                    "A:1:ILE:CB",
+                    "A:2:ILE:N",
+                    "A:2:ILE:CA",
+                    "A:2:ILE:C",
+                    "A:2:ILE:O",
+                    "A:2:ILE:CB",
+                    "A:3:ILE:N",
+                    "A:3:ILE:CA",
+                    "A:3:ILE:C",
+                    "A:3:ILE:O",
+                    "A:3:ILE:CB"
+                  ]
+                },
+                "visible": true
+              }
+            }
+          }
+        }
+      ],
+      "surfaceColoring": {
+        "activeLayerId": "hydro:mlp:alpha",
+        "kind": "layers",
+        "layers": {
+          "es:alpha": {
+            "domain": [
+              -3.5,
+              4.5
+            ],
+            "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+            "kind": "electrostatics",
+            "layerId": "es:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "offset": 1.7,
+            "opacity": 0.45,
+            "paletteId": "blue-white-red",
+            "participants": [
+              {
+                "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "objectId": "alpha",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": true,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+            "targetObjectId": "alpha",
+            "visible": false
+          },
+          "es:beta": {
+            "domain": [
+              -4,
+              4
+            ],
+            "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+            "kind": "electrostatics",
+            "layerId": "es:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "offset": 1.4,
+            "opacity": 1,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "showLegend": true,
+            "sourceKind": "external-dx",
+            "structureFingerprint": "sha256:external-contract-grid",
+            "surfaceType": "molecular-surface",
+            "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+            "targetObjectId": "beta",
+            "visible": false
+          },
+          "hydro:kyte-doolittle-1982:beta": {
+            "domain": [
+              -3.5,
+              3.5
+            ],
+            "kind": "hydrophobicity",
+            "layerId": "hydro:kyte-doolittle-1982:beta",
+            "mode": "independent",
+            "objectIds": [
+              "beta"
+            ],
+            "opacity": 0.65,
+            "paletteId": "gold-teal",
+            "participants": [
+              {
+                "objectId": "beta",
+                "revision": 1
+              }
+            ],
+            "probeRadius": 1.4,
+            "scaleId": "kyte-doolittle-1982",
+            "showLegend": true,
+            "surfaceType": "molecular-surface",
+            "target": "all",
+            "targetKeys": {
+              "beta": [
+                "A:1:TRP:N",
+                "A:1:TRP:CA",
+                "A:1:TRP:C",
+                "A:1:TRP:O",
+                "A:1:TRP:CB",
+                "A:2:TRP:N",
+                "A:2:TRP:CA",
+                "A:2:TRP:C",
+                "A:2:TRP:O",
+                "A:2:TRP:CB",
+                "A:3:TRP:N",
+                "A:3:TRP:CA",
+                "A:3:TRP:C",
+                "A:3:TRP:O",
+                "A:3:TRP:CB"
+              ]
+            },
+            "visible": true
+          },
+          "hydro:mlp:alpha": {
+            "domain": [
+              -8,
+              8
+            ],
+            "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+            "kind": "hydrophobicity",
+            "layerId": "hydro:mlp:alpha",
+            "mode": "independent",
+            "objectIds": [
+              "alpha"
+            ],
+            "opacity": 0.88,
+            "paletteId": "blue-red",
+            "probeRadius": 1.6,
+            "scaleId": "mlp",
+            "showLegend": true,
+            "surfaceType": "gaussian-surface",
+            "target": "all",
+            "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+            "targetKeys": {
+              "alpha": [
+                "A:1:ILE:N",
+                "A:1:ILE:CA",
+                "A:1:ILE:C",
+                "A:1:ILE:O",
+                "A:1:ILE:CB",
+                "A:2:ILE:N",
+                "A:2:ILE:CA",
+                "A:2:ILE:C",
+                "A:2:ILE:O",
+                "A:2:ILE:CB",
+                "A:3:ILE:N",
+                "A:3:ILE:CA",
+                "A:3:ILE:C",
+                "A:3:ILE:O",
+                "A:3:ILE:CB"
+              ]
+            },
+            "visible": true
+          }
+        }
+      },
+      "undoLength": 15
+    },
+    "undone": {
+      "cameraMode": "orthographic",
+      "canRedo": true,
+      "canUndo": true,
+      "clipping": {
+        "enabled": false,
+        "far": 50,
+        "mode": "slab",
+        "near": 1
+      },
+      "fieldReports": {
+        "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        },
+        "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24": {
+          "diff": {
+            "added": [],
+            "addedHeavyCount": 0,
+            "addedHydrogenCount": 0,
+            "addedTotal": 0,
+            "addedTruncated": false,
+            "renamed": [],
+            "renamedTotal": 0,
+            "renamedTruncated": false,
+            "unmatched": [],
+            "unmatchedTotal": 0,
+            "unmatchedTruncated": false,
+            "unverified": [],
+            "unverifiedTotal": 0,
+            "unverifiedTruncated": false
+          },
+          "grid": {
+            "byteOrder": "little",
+            "dimensions": [
+              4,
+              4,
+              4
+            ],
+            "dtype": "float32",
+            "dxSha256": null,
+            "origin": [
+              -20,
+              -20,
+              -20
+            ],
+            "spacing": [
+              10,
+              10,
+              10
+            ],
+            "units": "kT/e",
+            "valuesOrder": "x-outer, y-middle, z-fastest ((i*ny + j)*nz + k)",
+            "voxelCount": 64
+          },
+          "input": {
+            "atomCount": null,
+            "chainCount": null,
+            "format": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "sha256": null
+          },
+          "parameters": {
+            "prep": null,
+            "solver": null
+          },
+          "prepared": {
+            "addedHydrogenCount": null,
+            "atomCount": null,
+            "droppedHeavyAtomCount": null,
+            "heavyAtomCount": null,
+            "hydrogenCount": null,
+            "residueCount": null,
+            "unmatchedHeavyCount": null
+          },
+          "reportVersion": 1,
+          "sourceKind": "external-dx",
+          "tools": {
+            "apbs": {
+              "argv": null,
+              "version": null
+            },
+            "pdb2pqr": {
+              "argv": null,
+              "version": null
+            }
+          },
+          "units": {
+            "bohrToAngstrom": 0.529177210903,
+            "dxLengthUnits": "angstrom",
+            "dxUnitsHeader": null,
+            "length": "angstrom",
+            "note": "External .dx carries no verified solver unit header; canonical grid potential unit (kT/e default) is shown, solver provenance unknown.",
+            "potential": "kT/e",
+            "unitSource": "default-assumed"
+          },
+          "warnings": [
+            "External .dx import: solver versions, structure preparation, input structure summary and atom diff were not recorded by MolStudio and remain Unknown."
+          ]
+        }
+      },
+      "graphics": {
+        "background": {
+          "color": "#123456"
+        },
+        "camera": {
+          "fov": 0.7853981633974483,
+          "projection": "orthographic"
+        },
+        "effects": {
+          "ambientOcclusion": {
+            "bias": 1.05,
+            "enabled": true,
+            "radius": 6
+          },
+          "antialiasing": "default",
+          "depthOfField": {
+            "enabled": true
+          },
+          "fog": {
+            "enabled": false,
+            "strength": 75
+          },
+          "outline": {
+            "color": "#000000",
+            "enabled": false,
+            "scale": 1,
+            "threshold": 0.33
+          },
+          "shadow": {
+            "enabled": false,
+            "maxDistance": 4,
+            "steps": 4,
+            "tolerance": 2
+          }
+        },
+        "lighting": {
+          "ambientColor": "#ffffff",
+          "ambientIntensity": 1.5,
+          "exposure": 1,
+          "keyLight": {
+            "color": "#ffffff",
+            "direction": [
+              0.383022,
+              -0.321394,
+              -0.866025
+            ],
+            "intensity": 0
+          },
+          "model": "ambient-only"
+        },
+        "material": {},
+        "output": {
+          "mode": "interactive"
+        },
+        "preset": {
+          "id": "chimerax-soft",
+          "source": "chimerax"
+        },
+        "version": 1
+      },
+      "lighting": {
+        "background": "#123456",
+        "preset": "classic"
+      },
+      "objects": [
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "alpha",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
+            ]
+          },
+          "name": "alpha",
+          "revision": 1,
+          "sourceHash": "fnv1a-46aa55d0",
+          "structureHash": "ed1df2aa8b1d4356fb59d514884907fa",
+          "visible": true
+        },
+        {
+          "colors": {},
+          "format": "pdb",
+          "id": "beta",
+          "labels": {},
+          "masks": {
+            "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ]
+          },
+          "name": "beta",
+          "revision": 1,
+          "sourceHash": "fnv1a-b1e5dca5",
+          "structureHash": "a86da913afc16d672061e7c574b5ee63",
+          "visible": true
+        }
+      ],
+      "redoLength": 1,
+      "scenes": [
+        {
+          "clipping": {
+            "enabled": true,
+            "far": 24.5,
+            "farActive": true,
+            "mode": "slab",
+            "near": 6.25,
+            "nearActive": true
+          },
+          "id": "scene-1",
+          "name": "contract-scene",
+          "surfaceColoring": {
+            "activeLayerId": "hydro:mlp:alpha",
+            "kind": "layers",
+            "layers": {
+              "es:alpha": {
+                "domain": [
+                  -3.5,
+                  4.5
+                ],
+                "fieldKey": "esg:2b2ac5c2330bea2747af51d6019a5adc442876eebf99e3970e2d2259c766d1a6",
+                "kind": "electrostatics",
+                "layerId": "es:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "offset": 1.7,
+                "opacity": 0.45,
+                "paletteId": "blue-white-red",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                    "objectId": "alpha",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": false,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:0ddf77e6853dee129d6066993d49e4d2af55eca62b99c72add8a37ea3e025a83",
+                "targetObjectId": "alpha",
+                "visible": true
+              },
+              "es:beta": {
+                "domain": [
+                  -4,
+                  4
+                ],
+                "fieldKey": "esg:9cfc537b83f3c5f8f5f8a6ecdfddc21e6324bf38c90d3eb7f1c841fe84f44b24",
+                "kind": "electrostatics",
+                "layerId": "es:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "offset": 1.4,
+                "opacity": 1,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "fingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "showLegend": true,
+                "sourceKind": "external-dx",
+                "structureFingerprint": "sha256:external-contract-grid",
+                "surfaceType": "molecular-surface",
+                "targetFingerprint": "sha256:2df1d6c86f3314cfff1a270f59e2ba139e3ae02de5e4f32408791eafe6a58079",
+                "targetObjectId": "beta",
+                "visible": false
+              },
+              "hydro:kyte-doolittle-1982:beta": {
+                "domain": [
+                  -3.5,
+                  3.5
+                ],
+                "kind": "hydrophobicity",
+                "layerId": "hydro:kyte-doolittle-1982:beta",
+                "mode": "independent",
+                "objectIds": [
+                  "beta"
+                ],
+                "opacity": 0.65,
+                "paletteId": "gold-teal",
+                "participants": [
+                  {
+                    "objectId": "beta",
+                    "revision": 1
+                  }
+                ],
+                "probeRadius": 1.4,
+                "scaleId": "kyte-doolittle-1982",
+                "showLegend": true,
+                "surfaceType": "molecular-surface",
+                "target": "all",
+                "targetKeys": {
+                  "beta": [
+                    "A:1:TRP:N",
+                    "A:1:TRP:CA",
+                    "A:1:TRP:C",
+                    "A:1:TRP:O",
+                    "A:1:TRP:CB",
+                    "A:2:TRP:N",
+                    "A:2:TRP:CA",
+                    "A:2:TRP:C",
+                    "A:2:TRP:O",
+                    "A:2:TRP:CB",
+                    "A:3:TRP:N",
+                    "A:3:TRP:CA",
+                    "A:3:TRP:C",
+                    "A:3:TRP:O",
+                    "A:3:TRP:CB"
+                  ]
+                },
+                "visible": true
+              },
+              "hydro:mlp:alpha": {
+                "domain": [
+                  -8,
+                  8
+                ],
+                "fieldKey": "mlp:v2:74e4e06ae1d5bcdc7dd6e7059211abdfc1e37bd29a2a18f0420fe498a1e53f40",
+                "kind": "hydrophobicity",
+                "layerId": "hydro:mlp:alpha",
+                "mode": "independent",
+                "objectIds": [
+                  "alpha"
+                ],
+                "opacity": 0.88,
+                "paletteId": "blue-red",
+                "probeRadius": 1.6,
+                "scaleId": "mlp",
+                "showLegend": true,
+                "surfaceType": "gaussian-surface",
+                "target": "all",
+                "targetFingerprint": "sha256:76249fb48af35746aae0537edb41775be22d552ab3bfbb989a564f7abea69360",
+                "targetKeys": {
+                  "alpha": [
+                    "A:1:ILE:N",
+                    "A:1:ILE:CA",
+                    "A:1:ILE:C",
+                    "A:1:ILE:O",
+                    "A:1:ILE:CB",
+                    "A:2:ILE:N",
+                    "A:2:ILE:CA",
+                    "A:2:ILE:C",
+                    "A:2:ILE:O",
+                    "A:2:ILE:CB",
+                    "A:3:ILE:N",
+                    "A:3:ILE:CA",
+                    "A:3:ILE:C",
+                    "A:3:ILE:O",
+                    "A:3:ILE:CB"
+                  ]
+                },
+                "visible": true
+              }
+            }
+          }
+        }
+      ],
+      "surfaceColoring": {
+        "activeLayerId": null,
+        "kind": "layers",
+        "layers": {}
+      },
+      "undoLength": 14
+    }
+  },
+  "renderOps": [
+    {
+      "op": "snapshot"
+    },
+    {
+      "keys": [],
+      "op": "afterRemove"
+    }
+  ]
+}

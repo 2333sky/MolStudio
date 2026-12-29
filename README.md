@@ -135,6 +135,7 @@ npm run test:e2e:prod        # 生产构建 smoke（vite build --base=/ + vite p
 | [`docs/tmol-deploy.md`](docs/tmol-deploy.md) | 服务部署、环境变量与远程访问 |
 | [`docs/tmol-testing.md`](docs/tmol-testing.md) | 服务测试、验收与故障演练 |
 | [`docs/architecture-tmol.md`](docs/architecture-tmol.md) | 架构、阶段交付与验收记录 |
+| [`docs/architecture/surface-graphics-modules.md`](docs/architecture/surface-graphics-modules.md) | Surface / Graphics 模块边界、依赖注入与生命周期清理 |
 | [`docs/molbridge-migration.md`](docs/molbridge-migration.md) | MolBridge 文件级迁移计划（仅作源码参考） |
 | [`docs/workspace-pi-science.md`](docs/workspace-pi-science.md) | 工作区共享、Agent 工具与 pi-science 接入 |
 | [`docs/rail-extensions.md`](docs/rail-extensions.md) | 左栏工具扩展注册表 |
