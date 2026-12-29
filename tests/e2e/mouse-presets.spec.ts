@@ -347,6 +347,67 @@ async function ligandSnapCandidates(page: Page): Promise<Array<{ x: number; y: n
   });
 }
 
+/** Atom under a canvas point, resolved the way the adapter resolves a click. */
+async function hitAt(
+  page: Page,
+  point: { x: number; y: number },
+): Promise<{ objectId: string; key: string } | null> {
+  const box = await viewportBox(page);
+  return page.evaluate(
+    async ({ x, y, box }) => {
+      if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') return null;
+      const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+      const viewer = (mod.session as any).viewer;
+      const hit =
+        viewer?.identifyHit?.(x, y, x - box.x, y - box.y) ??
+        viewer?.pickAtomAt?.(x - box.x, y - box.y) ??
+        null;
+      return hit ? { objectId: hit.objectId, key: hit.key } : null;
+    },
+    { x: point.x, y: point.y, box },
+  );
+}
+
+/** Page coordinates an atom currently projects to. */
+async function projectAtom(
+  page: Page,
+  hit: { objectId: string; key: string },
+): Promise<{ x: number; y: number }> {
+  const box = await viewportBox(page);
+  const projected = await page.evaluate(
+    async ({ hit, box }) => {
+      const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
+      const proj = (mod.session as any).viewer.projectAtom(hit.objectId, hit.key);
+      return proj ? { x: proj.x + box.x, y: proj.y + box.y } : null;
+    },
+    { hit, box },
+  );
+  if (!projected) throw new Error(`Atom ${hit.key} does not project into the viewport`);
+  return projected;
+}
+
+/** Wheel click without any pointer travel. */
+async function wheelClick(page: Page, point: { x: number; y: number }): Promise<void> {
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.up({ button: 'middle' });
+  await page.waitForTimeout(250);
+}
+
+/** Nearest canvas point around `from` that resolves to no atom at all. */
+async function blankPointNear(page: Page, from: { x: number; y: number }): Promise<{ x: number; y: number }> {
+  for (let dy = 0; dy <= 160; dy += 20) {
+    for (const sign of [1, -1]) {
+      for (let dx = 20; dx <= 200; dx += 20) {
+        const candidate = { x: Math.round(from.x + dx), y: Math.round(from.y + dy * sign) };
+        if (!(await isCanvasPoint(page, candidate))) continue;
+        if ((await hitAt(page, candidate)) === null) return candidate;
+      }
+    }
+  }
+  throw new Error('No blank canvas point next to the atom');
+}
+
 async function prepareStructure(page: Page): Promise<void> {
   await openApp(page);
   await loadStructure(page, '1hsg.pdb');
@@ -889,5 +950,61 @@ test('Measure hover X-Ray clears when hide runs from keyboard Enter without movi
   expect(after.snap).toBeNull();
   expect(after.xrayPeek).toBe(false);
   expect(after.xrayRefs).toBe(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('wheel click makes the clicked point the view centre in both presets', async ({ page }) => {
+  test.setTimeout(180_000);
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await prepareStructure(page);
+  await page.getByTestId('mouse-preset').click();
+  await page.getByRole('menuitemradio', { name: /PyMOL Classic/ }).click();
+  await expect.poll(async () => (await getState(page)).profile.mousePreset).toBe('pymol');
+
+  const box = await viewportBox(page);
+  const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+  // A picked atom becomes the centre of the view; distance and (sele) stay put.
+  const atom = await findAtomPointByHit(page);
+  const hit = await hitAt(page, atom);
+  expect(hit, 'the picked point resolves to an atom').not.toBeNull();
+  const before = await cameraSnapshot(page);
+  await wheelClick(page, atom);
+  const after = await cameraSnapshot(page);
+  expect(vecDistance(after.target, before.target)).toBeGreaterThan(0.5);
+  expect(
+    Math.abs(vecDistance(after.position, after.target) - vecDistance(before.position, before.target)),
+  ).toBeLessThan(0.01);
+  const centred = await projectAtom(page, hit!);
+  expect(Math.hypot(centred.x - centre.x, centred.y - centre.y)).toBeLessThan(2);
+  expect((await getState(page)).selection).toEqual({ atomCount: 0, residueCount: 0 });
+
+  // A click on blank canvas centres the clicked point itself. Orthographic
+  // projection translates every depth by the same amount, so the whole scene
+  // must shift by exactly (centre - click).
+  await runCommand(page, 'set orthoscopic, 1');
+  await expect.poll(async () => (await getState(page)).cameraMode).toBe('orthographic');
+  const blank = await blankPointNear(page, centred);
+  const atomBefore = await projectAtom(page, hit!);
+  await wheelClick(page, blank);
+  const atomAfter = await projectAtom(page, hit!);
+  expect(
+    Math.hypot(
+      atomAfter.x - (atomBefore.x + centre.x - blank.x),
+      atomAfter.y - (atomBefore.y + centre.y - blank.y),
+    ),
+  ).toBeLessThan(2);
+
+  // The Modern preset shares the middle button with the same behaviour.
+  await page.getByTestId('mouse-preset').click();
+  await page.getByRole('menuitemradio', { name: /Modern/ }).click();
+  await expect.poll(async () => (await getState(page)).profile.mousePreset).toBe('modern');
+  const beforeModern = await cameraSnapshot(page);
+  await wheelClick(page, blank);
+  const afterModern = await cameraSnapshot(page);
+  expect(vecDistance(afterModern.target, beforeModern.target)).toBeGreaterThan(0.5);
+
   expect(pageErrors).toEqual([]);
 });

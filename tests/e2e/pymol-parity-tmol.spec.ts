@@ -7,10 +7,10 @@ interface CameraState {
   radius: number;
 }
 
-interface ResidueTarget {
+interface AtomTarget {
   objectId: string;
   key: string;
-  centroid: number[];
+  position: number[];
 }
 
 async function cameraSnapshot(page: Page): Promise<CameraState> {
@@ -31,14 +31,14 @@ async function cameraSnapshot(page: Page): Promise<CameraState> {
 }
 
 /**
- * A rendered atom under `point`, with the centroid of its residue — the point
- * the PyMOL middle click is expected to centre the camera on.
+ * A rendered atom under `point` — the point a wheel click centres the camera
+ * on.
  */
-async function residueTargetAt(
+async function atomTargetAt(
   page: Page,
   point: { x: number; y: number },
   origin: { x: number; y: number },
-): Promise<ResidueTarget | null> {
+): Promise<AtomTarget | null> {
   return page.evaluate(
     async ({ point, origin }) => {
       const mod = await import(/* @vite-ignore */ ['/src', 'stores', 'studioStore.ts'].join('/'));
@@ -46,21 +46,8 @@ async function residueTargetAt(
       const hit = viewer?.identifyHit?.(point.x, point.y, point.x - origin.x, point.y - origin.y);
       if (!hit) return null;
       const record = viewer.records.get(hit.objectId);
-      if (!record) return null;
-      const { atoms } = viewer.expandKeysToResidues(record, [hit.key]);
-      let x = 0;
-      let y = 0;
-      let z = 0;
-      let count = 0;
-      for (const key of atoms) {
-        const pos = record.posByKey.get(key);
-        if (!pos) continue;
-        x += pos.x;
-        y += pos.y;
-        z += pos.z;
-        count += 1;
-      }
-      return count > 0 ? { objectId: hit.objectId, key: hit.key, centroid: [x / count, y / count, z / count] } : null;
+      const pos = record ? viewer.positionOfKey(record, hit.key) : undefined;
+      return pos ? { objectId: hit.objectId, key: hit.key, position: [pos.x, pos.y, pos.z] } : null;
     },
     { point, origin },
   );
@@ -82,7 +69,7 @@ async function atomPointOffCentre(page: Page, minOffset: number): Promise<{ x: n
       point,
     );
     if (!onCanvas) continue;
-    if (await residueTargetAt(page, point, box)) return point;
+    if (await atomTargetAt(page, point, box)) return point;
   }
   throw new Error(`Could not find a pickable atom at least ${minOffset}px from the viewport centre`);
 }
@@ -141,7 +128,7 @@ test('the TMol tool sits in the rail, stays inert without a backend and opens it
   await expect.poll(async () => (await getState(page)).toolPanel).toBe('tmol');
 });
 
-test('PyMOL preset: a middle click centres the view on the residue under the cursor', async ({ page }) => {
+test('PyMOL preset: a wheel click centres the view on the atom under the cursor', async ({ page }) => {
   await openApp(page);
   await loadStructure(page);
 
@@ -151,16 +138,16 @@ test('PyMOL preset: a middle click centres the view on the residue under the cur
 
   const box = await viewportBox(page);
   const point = await atomPointOffCentre(page, 80);
-  const target = await residueTargetAt(page, point, box);
+  const target = await atomTargetAt(page, point, box);
   if (!target) throw new Error('The picked point no longer hits an atom');
 
   const before = await cameraSnapshot(page);
-  expect(distance(before.target, target.centroid)).toBeGreaterThan(1);
+  expect(distance(before.target, target.position)).toBeGreaterThan(1);
 
   await page.mouse.click(point.x, point.y, { button: 'middle' });
 
   await expect
-    .poll(async () => distance((await cameraSnapshot(page)).target, target.centroid), {
+    .poll(async () => distance((await cameraSnapshot(page)).target, target.position), {
       timeout: 15_000,
     })
     .toBeLessThan(0.05);

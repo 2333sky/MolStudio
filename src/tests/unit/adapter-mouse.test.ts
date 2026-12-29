@@ -369,20 +369,23 @@ describe('MolstarAdapter interaction mapping', () => {
     expect(clicked[0].hit).toBeUndefined();
   });
 
-  it('uses the native auxiliary click only for PyMOL centring', () => {
+  it('uses the native auxiliary click to centre on the picked atom in both presets', () => {
     const { adapter } = makeAdapterFixture();
-    const centered: string[][] = [];
+    const centered: number[][] = [];
     const clicked: any[] = [];
     (adapter as any).callbacks = makeCallbacks({ onClick: (info: any) => clicked.push(info) });
     (adapter as any).hitFromLoci = () => ({ objectId: 'obj', key: 'A:1:GLY:CA' });
-    (adapter as any).centerCameraOnAtom = (id: string, key: string) => centered.push([id, key]);
+    addRecord(adapter, 'obj', [atom('A:1:GLY:CA', '1', 4, 5, 6)]);
+    (adapter as any).centerCameraOn = (point: number[]) => centered.push(point);
     const event = { page: [10, 20], button: auxiliary, modifiers: {}, current: { loci: { kind: 'empty-loci' } } };
     (adapter as any).handleMolstarClick(event);
-    expect(centered).toHaveLength(0);
     adapter.setMousePreset('pymol');
     (adapter as any).handleMolstarClick(event);
-    expect(centered).toEqual([['obj', 'A:1:GLY:CA']]);
-    expect(clicked).toHaveLength(1);
+    expect(centered).toEqual([
+      [4, 5, 6],
+      [4, 5, 6],
+    ]);
+    expect(clicked).toHaveLength(2);
     expect(clicked[0].button).toBe(1);
   });
 });
