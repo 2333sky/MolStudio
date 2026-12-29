@@ -1647,6 +1647,7 @@ export class StudioSession implements StudioApi {
   async undo(): Promise<void> {
     this.commitPendingPyMolClick();
     if (!this.performUndo()) return;
+    if (this.viewer?.cancelClippingPreview) void this.viewer.cancelClippingPreview().catch(() => {});
     await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
@@ -1656,6 +1657,7 @@ export class StudioSession implements StudioApi {
   async redo(): Promise<void> {
     this.commitPendingPyMolClick();
     if (!this.performRedo()) return;
+    if (this.viewer?.cancelClippingPreview) void this.viewer.cancelClippingPreview().catch(() => {});
     await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
@@ -3832,6 +3834,33 @@ export class StudioSession implements StudioApi {
     if (changed) {
       this.recordGuiOperation(clipCommandLine(next), `Clipping set: ${clipCommandLine(next)}`);
       this.publish();
+    }
+    // Flush the exact final position to the viewer right away (canceling any
+    // pending rAF preview frame) so drag end never loses the last input. The
+    // scheduled viewer sync that follows is then a no-op for clip params.
+    if (this.viewer?.commitClippingNow) {
+      try {
+        await this.viewer.commitClippingNow(next);
+      } catch {
+        // viewer sync loop will retry the domain clip on next projection
+      }
+    }
+  }
+
+  /** Live non-history clip preview coalesced by the viewer (Side View drag). */
+  async previewClipping(settings: ClippingSettings): Promise<unknown> {
+    if (!this.viewer?.previewClipping) return { ok: false };
+    return this.viewer.previewClipping(normalizeClipping(settings));
+  }
+
+  /** Drop an uncommitted live preview without touching domain or undo history. */
+  async cancelClippingPreview(): Promise<void> {
+    if (this.viewer?.cancelClippingPreview) {
+      try {
+        await this.viewer.cancelClippingPreview();
+      } catch {
+        // ignore teardown-time cancellation failures
+      }
     }
   }
 
