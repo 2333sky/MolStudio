@@ -1,0 +1,117 @@
+/* Unlayered Astryx wrappers: override @layer astryx-base defaults and enforce >=40x40 targets. */
+.ms-ui-btn {
+  min-height: 40px !important;
+  min-width: 40px !important;
+}
+.ms-ui-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.ms-ui-field__label {
+  font-size: 12px;
+  color: var(--ms-text-secondary, #475569);
+}
+
+.ms-ui-number-wrap input,
+.ms-ui-text-wrap input {
+  min-height: 40px !important;
+  min-width: 40px !important;
+  font-size: 12px;
+}
+.ms-ui-selector-wrap button[role='combobox'] {
+  min-height: 40px !important;
+  min-width: 40px !important;
+}
+
+.ms-ui-switch-wrap > div,
+.ms-ui-check-wrap > div {
+  min-height: 40px !important;
+  display: flex;
+  align-items: center;
+}
+.ms-ui-switch-wrap label,
+.ms-ui-check-wrap label {
+  min-height: 40px !important;
+  display: inline-flex;
+  align-items: center;
+}
+.ms-ui-switch-wrap *:has(> input[role='switch']),
+.ms-ui-check-wrap *:has(> input[type='checkbox']) {
+  position: relative;
+}
+.ms-ui-switch-wrap input[role='switch'],
+.ms-ui-check-wrap input[type='checkbox'] {
+  position: absolute !important;
+  left: 0 !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 100% !important;
+  min-width: 40px !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  opacity: 0 !important;
+  clip: auto !important;
+  clip-path: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  z-index: 3;
+  cursor: pointer;
+}
+.ms-ui-switch-wrap input[disabled],
+.ms-ui-check-wrap input[disabled] {
+  cursor: not-allowed;
+}
+
+.ms-ui-slider-wrap [role='slider'] {
+  min-width: 40px !important;
+  min-height: 40px !important;
+}
+.ms-ui-slider-wrap {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+
+.ms-ui-collapsible button[aria-expanded] {
+  min-height: 40px !important;
+  min-width: 40px !important;
+}
+
+.ms-ui-file-wrap > div {
+  min-height: 40px !important;
+}
+.ms-ui-file-wrap [data-file-input],
+.ms-ui-file-wrap [class*='file-input'] {
+  min-height: 40px !important;
+}
+
+.ms-ui-segmented-wrap [role='radiogroup'] {
+  min-height: 40px;
+}
+.ms-ui-segmented-wrap button,
+.ms-ui-segmented-wrap [role='radio'] {
+  min-height: 40px !important;
+  min-width: 40px !important;
+}
+
+.ms-ui-color-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ms-ui-color-swatch input[type='color'] {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}

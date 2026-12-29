@@ -48,6 +48,9 @@ export interface ClippingSettings {
   mode: ClippingMode;
   near: number;
   far: number;
+  /** Explicit plane activation (independent near/far planes); omitted in legacy 4-key settings. */
+  nearActive?: boolean;
+  farActive?: boolean;
 }
 
 export interface SceneView {
@@ -346,7 +349,7 @@ export interface StudioViewState {
   ghostEcho: string | null;
 
   activeTool: ToolId | null;
-  toolPanel: ToolId | null;
+  toolPanel: ToolId | string | null;
   /** Granularity applied to 3D pointer picks (Pick panel syncs via StudioApi). */
   pickGranularity: PickGranularity;
   /** Set operation applied when a pointer pick updates the current selection. */
@@ -360,6 +363,7 @@ export interface StudioViewState {
   lighting: LightingSettings;
   graphics: GraphicsSettingsV1;
   clipping: ClippingSettings;
+  surfaceColoring: import('./surfaceColoring').SurfaceColoringState;
   cameraMode: CameraProjectionMode;
   stickRadius: number;
   scenes: SceneView[];
@@ -442,6 +446,12 @@ export interface StudioApi {
   ): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
   clearHydrophobicitySurface?(): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
   getHydrophobicitySurface?(): import('./hydrophobicityScales').HydrophobicitySurfaceStatus;
+  /** Non-destructive palette/range/legend update of active hydrophobicity surfaceColoring. */
+  recolorHydrophobicitySurface?(patch: {
+    paletteId?: import('./hydrophobicityScales').HydrophobicityPaletteId;
+    range?: readonly number[];
+    showLegend?: boolean;
+  }): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
   /** PyMOL object-level color (`set_object_color`): uncolored atoms inherit it. */
   setObjectColor(objectId: ObjectId, color: string): Promise<void>;
   /** Drop the object-level color so uncolored atoms follow the representation default. */
@@ -468,7 +478,7 @@ export interface StudioApi {
 
   // Tools & layout
   setActiveTool(tool: ToolId | null): void;
-  openToolPanel(tool: ToolId | null): void;
+  openToolPanel(tool: ToolId | string | null): void;
   setPickGranularity(granularity: PickGranularity): void;
   setPickMode(mode: SelectMode): void;
   setMeasureKind(kind: MeasurementKind): void;
@@ -478,6 +488,7 @@ export interface StudioApi {
   setLightingPreset(preset: LightingPreset): void;
   setBackground(color: string): Promise<void>;
   applyGraphicsPreset(id: string): void;
+  applyLegacyGraphicsPreset(id: string): void;
   updateGraphicsSettings(patch: GraphicsSettingsPatch): void;
   resetGraphicsSettings(): void;
   setSequenceVisible(visible: boolean): void;
@@ -498,6 +509,8 @@ export interface StudioApi {
   getLiveCameraState(): Record<string, unknown> | null;
   /** Immediate non-animated camera patch that bypasses queued framing/undo. */
   setLiveCameraState(patch: Record<string, unknown>): void;
+  /** Subscribe to live Mol* camera changes (no polling); returns unsubscribe. */
+  subscribeLiveCamera?(cb: () => void): () => void;
   captureScene(name: string): Promise<string>;
   recallScene(sceneId: string): Promise<void>;
   renameScene(sceneId: string, name: string): Promise<void>;

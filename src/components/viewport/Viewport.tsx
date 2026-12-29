@@ -29,6 +29,7 @@ import { Popover } from '@/components/common/Popover';
 import { SceneContextMenu } from './SceneContextMenu';
 import { NoRepsHint } from './NoRepsHint';
 import { InteractionLegend } from './InteractionLegend';
+import { SurfaceColorKey } from './SurfaceColorKey';
 import './Viewport.css';
 
 const MEASURE_REQUIRED: Record<MeasurementKind, number> = {
@@ -333,6 +334,7 @@ export function Viewport() {
       <NoRepsHint />
 
       <InteractionLegend />
+      <SurfaceColorKey />
 
       {(() => {
         const enabledFocusTypes: readonly FocusInteractionType[] =

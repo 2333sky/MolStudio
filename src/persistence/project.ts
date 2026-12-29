@@ -12,6 +12,7 @@ import {
   type GraphicsSettingsV1,
 } from '../domain/graphicsSettings';
 import { DEFAULT_CLIPPING, normalizeClipping } from '../domain/clipping';
+import { cloneSurfaceColoring, normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
 import {
   normalizeStoredSuperpose,
   type SuperposeMetadata,
@@ -116,6 +117,7 @@ export interface ProjectFile {
   lighting: LightingSettings;
   graphics?: GraphicsSettingsV1;
   clipping?: ClippingSettings;
+  surfaceColoring?: SurfaceColoringState;
   cameraMode?: CameraProjectionMode;
   stickRadius?: number;
   scenes?: SceneRecord[];
@@ -225,6 +227,9 @@ export function serializeProject(
     },
     graphics: syncGraphicsWithViewSettings(state.graphics, state.lighting.background, state.cameraMode),
     clipping: { ...state.clipping },
+    ...(state.surfaceColoring && state.surfaceColoring.kind !== 'none'
+      ? { surfaceColoring: cloneSurfaceColoring(state.surfaceColoring) }
+      : {}),
     cameraMode: state.cameraMode,
     stickRadius: state.stickRadius,
     scenes: state.scenes.map(cloneScene),
@@ -462,7 +467,17 @@ function parseClippingValue(raw: unknown, where: string): ClippingSettings {
   if (typeof near !== 'number' || !Number.isFinite(near)) fail(`${where}.near must be a finite number`);
   if (typeof far !== 'number' || !Number.isFinite(far)) fail(`${where}.far must be a finite number`);
   if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') fail(`${where}.enabled must be a boolean`);
-  return normalizeClipping({ enabled: raw.enabled === true, mode, near, far });
+  if (raw.nearActive !== undefined && typeof raw.nearActive !== 'boolean') fail(`${where}.nearActive must be a boolean`);
+  if (raw.farActive !== undefined && typeof raw.farActive !== 'boolean') fail(`${where}.farActive must be a boolean`);
+  return normalizeClipping({
+    enabled: raw.enabled === true,
+    mode,
+    near,
+    far,
+    ...(raw.nearActive !== undefined || raw.farActive !== undefined
+      ? { nearActive: raw.nearActive === true, farActive: raw.farActive === true }
+      : {}),
+  });
 }
 
 function parseCameraSnapshotValue(raw: unknown, where: string): CameraSnapshot | null {
@@ -558,7 +573,19 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
       };
     }
     const graphics = canonicalSceneGraphics(entry.graphics, lighting, cameraMode);
-    return { id, name, createdAt, camera, cameraMode, clipping, stickRadius, lighting, graphics, objects };
+    return {
+      id,
+      name,
+      createdAt,
+      camera,
+      cameraMode,
+      clipping,
+      stickRadius,
+      lighting,
+      graphics,
+      objects,
+      ...(entry.surfaceColoring !== undefined ? { surfaceColoring: normalizeSurfaceColoring(entry.surfaceColoring) } : {}),
+    };
   });
 }
 
@@ -838,6 +865,7 @@ export function parseProjectJson(text: string): ProjectFile {
       raw.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     ),
     clipping: parseClippingValue(raw.clipping, 'project.clipping'),
+    ...(raw.surfaceColoring !== undefined ? { surfaceColoring: normalizeSurfaceColoring(raw.surfaceColoring) } : {}),
     cameraMode: raw.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     stickRadius:
       typeof raw.stickRadius === 'number' && Number.isFinite(raw.stickRadius)
@@ -961,6 +989,7 @@ export function buildDomainFromProject(
       file.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     ),
     clipping: normalizeClipping(file.clipping ?? DEFAULT_CLIPPING),
+    surfaceColoring: normalizeSurfaceColoring(file.surfaceColoring),
     cameraMode: file.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
     stickRadius: typeof file.stickRadius === 'number' ? file.stickRadius : 0.2,
     scenes: [],

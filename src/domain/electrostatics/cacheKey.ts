@@ -17,7 +17,11 @@ function rotr(x: number, n: number): number {
 
 /** SHA-256 hex digest of a UTF-8 string. Verified against standard vectors. */
 export function sha256Hex(message: string): string {
-  const bytes = new TextEncoder().encode(message);
+  return sha256Bytes(new TextEncoder().encode(message));
+}
+
+/** SHA-256 hex digest of raw bytes (supports large binary payloads). */
+export function sha256Bytes(bytes: Uint8Array): string {
   const bitLen = bytes.length * 8;
   const paddedLen = ((bytes.length + 9 + 63) >> 6) << 6;
   const buf = new Uint8Array(paddedLen);

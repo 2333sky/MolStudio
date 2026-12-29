@@ -20,6 +20,15 @@ export interface ElectrostaticProvenance {
   inputFormat?: string;
   inputSha256?: string;
   structureAtomCount?: number;
+  prepSummary?: {
+    inputAtomCount: number;
+    pqrAtomCount: number;
+    droppedAtomCount: number | null;
+    atomRetentionVerified?: boolean;
+    inputHeavyAtomCount?: number;
+    pqrHeavyAtomCount?: number;
+    warnings: string[];
+  };
   dxSha256?: string;
   dxLengthUnits?: 'angstrom' | 'bohr';
   dxUnitsHeader?: string | null;
@@ -104,7 +113,7 @@ export interface ElectrostaticJobSnapshot {
   startedAt: string | null;
   finishedAt: string | null;
   error: { code: string; message: string; stage?: string; stderrTail?: string } | null;
-  grid: ElectrostaticGridV1 | null;
+  grid: (Omit<ElectrostaticGridV1, 'values'> & { values?: Float32Array | number[] }) | null;
 }
 
 export interface ElectrostaticSubmitResponse {

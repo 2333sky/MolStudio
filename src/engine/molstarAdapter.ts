@@ -37,19 +37,6 @@ import { MarkerAction } from 'molstar/lib/mol-util/marker-action.js';
 import 'molstar/build/viewer/molstar.css';
 
 import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
-import {
-  HydrophobicityMapCache,
-  computeHydrophobicityColorGroups,
-  getHydrophobicityPalette,
-  getHydrophobicityScale,
-  hydrophobicityResidueKey,
-  hydrophobicityStructureFingerprint,
-  idleHydrophobicityStatus,
-  normalizeHydrophobicityRange,
-  type HydrophobicityObjectSurfaceStats,
-  type HydrophobicitySurfaceOptions,
-  type HydrophobicitySurfaceStatus,
-} from '../domain/hydrophobicityScales';
 import { normalizeBackgroundSetting } from '../domain/lighting';
 import {
   defaultGraphicsSettings,
@@ -62,7 +49,15 @@ import {
   applyGraphicsToCanvasDraft,
   graphicsViewFingerprint,
 } from '../graphics/molstarProps';
-import { DEFAULT_CLIPPING, clipCommandLine, normalizeClipping } from '../domain/clipping';
+import {
+  DEFAULT_CLIPPING,
+  clipCommandLine,
+  clippingFarActive,
+  clippingNearActive,
+  normalizeClipping,
+} from '../domain/clipping';
+import { normalizeSurfaceColoring, type SurfaceColoringState } from '../domain/surfaceColoring';
+import { getMlpGrid, isMlpFieldConsistentWithKey, pinMlpGrid, putMlpGrid, type MlpField } from '../domain/mlpField';
 import {
   DEFAULT_FOCUS_INTERACTION_TYPES,
   normalizeFocusInteractionTypes,
@@ -93,14 +88,32 @@ import type {
   ViewerPort,
   ViewerProjection,
   ViewerProjectionObject,
-  ElectrostaticSurfaceThemeOptions,
 } from './types';
 import {
   ELECTROSTATICS_THEME_NAME,
   registerElectrostaticsColorTheme,
 } from '../graphics/electrostatics/theme';
-import { electrostaticGridStore } from '../graphics/electrostatics/sampling';
-import { normalizePaletteId, type PaletteId } from '../graphics/electrostatics/palette';
+import {
+  electrostaticGridStore,
+  isEsGridValidForSurfaceColoring,
+} from '../graphics/electrostatics/sampling';
+import { normalizePaletteId } from '../graphics/electrostatics/palette';
+import {
+  HYDROPHOBICITY_KD_THEME_NAME,
+  HYDROPHOBICITY_MLP_THEME_NAME,
+  clearHydrophobicityKdAtoms,
+  ensureHydrophobicityKdAtoms,
+  registerHydrophobicityColorThemes,
+} from '../graphics/surfaceProperties/hydrophobicity/colorThemes';
+import { loadEsGridFromCache, loadMlpGridFromCache } from '../persistence/surfaceGrids';
+import {
+  getSurfaceGridCacheStatus,
+  setSurfaceGridCacheStatus,
+} from '../persistence/surfaceGridStatus';
+import {
+  emitElectrostaticsSceneRecalled,
+  hasElectrostaticsSceneRecallSubscribers,
+} from '../graphics/electrostatics/lifecycle';
 import {
   applyAnnotationShape,
   buildDashesShape,
@@ -287,6 +300,25 @@ function stripDuplicateSuffix(key: string): string {
   return key.replace(/#\d+$/, '');
 }
 
+/** Selection identity digest for KD index invalidation (`target === 'selection'`). */
+function selectionIdentityFor(rawTarget: readonly string[] | undefined): string {
+  if (!rawTarget || rawTarget.length === 0) return 'selection:empty';
+  const sorted = rawTarget.map(stripDuplicateSuffix).sort();
+  const joined = sorted.join('\n');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < joined.length; i++) {
+    const c = joined.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+  }
+  return `selection:${sorted.length}:${h1.toString(16)}:${h2.toString(16)}`;
+}
+
+/** Validate an MLP field's shape and content-addressed key (never trust raw key alone). */
+/** Per-grid-object cache of successful `isEsGridValidForSurfaceColoring` checks. */
+const esColoringGridCheckCache = new WeakMap<object, string>();
+
 /** Screen-space grid cell size in CSS px for CPU picking (larger than max query radius 48px). */
 const PICK_CACHE_CELL = 64;
 
@@ -401,16 +433,17 @@ export class MolstarAdapter implements ViewerPort {
 
   private records = new Map<string, AdapterRecord>();
   private objectNodes = new Map<string, ObjectNodes>();
-  private hydrophobOptions: HydrophobicitySurfaceOptions | null = null;
-  private hydrophobSavedSmoothColors = new Map<string, unknown>();
-  private hydrophobLastAppliedSig = new Map<string, string>();
-  private hydrophobObjectStats = new Map<string, HydrophobicityObjectSurfaceStats>();
-  private hydrophobCache = new HydrophobicityMapCache(64);
-  private hydrophobFingerprintCache = new WeakMap<readonly AtomRecord[], string>();
-  private hydrophobLastStatus: HydrophobicitySurfaceStatus = idleHydrophobicityStatus();
-  private hydrophobGeneration = 0;
-  private hydrophobAppliedGeneration = 0;
-  private hydrophobWaiters: { generation: number; resolve: (s: HydrophobicitySurfaceStatus) => void }[] = [];
+  /** Dedicated domain surface-coloring reps (`ms/proj/<id>/surface-coloring/*`). */
+  private coloringNodes = new Map<
+    string,
+    { compRef: string; repRef: string; geometrySig: string; colorSig: string }
+  >();
+  private appliedClipSignatures = new Map<string, string>();
+  private liveCameraListeners = new Set<() => void>();
+  private esGridReloadInFlight = new Set<string>();
+  private mlpGridReloadInFlight = new Set<string>();
+  private kdIndexedObjects = new Set<string>();
+  private surfaceColoring: SurfaceColoringState = { kind: 'none' };
   /** Native annotation shapes (labels / lines / markers) keyed by node id. */
   private annotationNodes = new Map<string, { refs: string[]; signature: string }>();
   /** Mol* native measurement visuals (distance/angle/dihedral) keyed by measurement id. */
@@ -434,11 +467,6 @@ export class MolstarAdapter implements ViewerPort {
   private cameraMode: CameraProjectionMode = 'perspective';
   private stickRadius = 0.2;
   private appliedCameraKey: string | null = null;
-  /** Orbit radius before clipping was enabled, restored when clipping turns off. */
-  private savedClipRadius: number | null = null;
-  private savedClipRadiusMax: number | null = null;
-  /** True once this projection applied an enabled clipping state. */
-  private clippingApplied = false;
 
   private xrayRefs: string[] = [];
   private xraySignature = '';
@@ -610,6 +638,12 @@ export class MolstarAdapter implements ViewerPort {
         spec,
       });
       this.plugin = plugin;
+      try {
+        registerElectrostaticsColorTheme(plugin);
+        registerHydrophobicityColorThemes(plugin);
+      } catch (err) {
+        this.reportError(`Failed to register surface color themes: ${errMessage(err)}`);
+      }
       // SelectLoci keeps its native selection marking (and re-marks rebuilt
       // representations) but never selects on its own: the studio session owns
       // click semantics and pushes (sele) through setSelection.
@@ -635,6 +669,11 @@ export class MolstarAdapter implements ViewerPort {
         plugin.behaviors.interaction.click.subscribe((ev: any) => this.handleMolstarClick(ev)),
         plugin.behaviors.interaction.hover.subscribe((ev: any) => this.handleMolstarHover(ev)),
       );
+      const cameraStateSub = plugin.canvas3d?.camera?.stateChanged?.subscribe?.(() => {
+        this.syncClippingPlanes();
+        this.notifyLiveCameraListeners();
+      });
+      if (cameraStateSub) this.interactionSubs.push(cameraStateSub);
       // The native focus representation draws interactions without distance
       // labels; follow its focus entry to label exactly what it draws.
       this.subscribeFocusLabels();
@@ -768,6 +807,16 @@ export class MolstarAdapter implements ViewerPort {
     this.cleanupDom();
     this.records.clear();
     this.objectNodes.clear();
+    this.coloringNodes.clear();
+    this.appliedClipSignatures.clear();
+    this.esGridReloadInFlight.clear();
+    this.mlpGridReloadInFlight.clear();
+    this.kdIndexedObjects.clear();
+    this.liveCameraListeners.clear();
+    this.surfaceColoring = { kind: 'none' };
+    this.appliedCameraKey = null;
+    this.appliedViewKey = null;
+    clearHydrophobicityKdAtoms();
     this.xrayRefs = [];
     this.xraySignature = '';
     this.latestProjection = null;
@@ -1530,10 +1579,15 @@ export class MolstarAdapter implements ViewerPort {
     }
     const nodes = this.objectNodes.get(objectId);
     this.objectNodes.delete(objectId);
-    this.hydrophobSavedSmoothColors.delete(objectId);
-    this.hydrophobLastAppliedSig.delete(objectId);
-    this.hydrophobObjectStats.delete(objectId);
+    const coloring = this.coloringNodes.get(objectId);
+    this.coloringNodes.delete(objectId);
+    this.kdIndexedObjects.delete(objectId);
+    clearHydrophobicityKdAtoms(objectId);
     const refs = nodes ? objectNodeRefs(nodes) : [];
+    if (coloring) {
+      if (!refs.includes(coloring.repRef)) refs.push(coloring.repRef);
+      if (!refs.includes(coloring.compRef)) refs.push(coloring.compRef);
+    }
     refs.push(record.rootRef);
     // Include the source-data/model cells too: deleting only the structure
     // cell leaves orphaned raw-data/trajectory/model nodes behind.
@@ -1554,6 +1608,13 @@ export class MolstarAdapter implements ViewerPort {
 
   private async deleteRefs(refs: string[], plugin = this.plugin): Promise<void> {
     if (!plugin || refs.length === 0) return;
+    const refSet = new Set(refs);
+    for (const ref of refSet) this.appliedClipSignatures.delete(ref);
+    for (const [id, node] of [...this.coloringNodes]) {
+      if (refSet.has(node.repRef) || refSet.has(node.compRef)) {
+        this.coloringNodes.delete(id);
+      }
+    }
     try {
       const b = plugin.state.data.build();
       for (const ref of refs) {
@@ -1578,6 +1639,7 @@ export class MolstarAdapter implements ViewerPort {
     this.background = projection.background || '#ffffff';
     this.lighting = projection.lighting || 'classic';
     this.clipping = normalizeClipping(projection.clipping);
+    this.surfaceColoring = normalizeSurfaceColoring(projection.surfaceColoring);
     this.cameraMode = projection.cameraMode === 'orthographic' ? 'orthographic' : 'perspective';
     const baseGraphics = projection.graphics
       ? normalizeGraphicsSettings(projection.graphics)
@@ -1591,8 +1653,12 @@ export class MolstarAdapter implements ViewerPort {
       this.objectVisible.set(obj.objectId, obj.visible);
     }
     this.applyViewSettings();
-    if (!this.plugin) return;
-    this.pendingProjection = projection;
+    this.scheduleProjectionSync();
+  }
+
+  private scheduleProjectionSync(): void {
+    if (!this.plugin || !this.latestProjection) return;
+    this.pendingProjection = this.latestProjection;
     if (!this.syncing) {
       this.syncing = true;
       const loop = this.runProjectionLoop().finally(() => {
@@ -1740,10 +1806,10 @@ export class MolstarAdapter implements ViewerPort {
     await this.syncAnnotations(projection);
     await this.syncMeasurements(projection);
     await this.syncNativeInteractions(projection);
-    await this.syncHydrophobicitySurfaces(projection);
+    await this.syncSurfaceColoring(projection);
     // A colour change must reach a live focus representation too.
     await this.scheduleFocusOverpaint();
-    await this.reapplyElectrostaticsSurfaceThemeAfterSync();
+    this.syncClippingPlanes();
   }
 
   private async rebuildKind(
@@ -1759,12 +1825,7 @@ export class MolstarAdapter implements ViewerPort {
     const repType = REP_TRANSFORM[kind];
     const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
     if (kind === 'sticks') typeParams.sizeFactor = this.stickRadius;
-    if (kind === 'surface' && this.isHydrophobTarget(obj.objectId)) {
-      typeParams.smoothColors = { name: 'off', params: {} };
-      if (!this.hydrophobSavedSmoothColors.has(obj.objectId)) {
-        this.hydrophobSavedSmoothColors.set(obj.objectId, { name: 'auto', params: {} });
-      }
-    }
+    typeParams.clip = this.currentClipParam();
     const repParams = createStructureRepresentationParams(plugin, undefined, {
       type: repType as any,
       ...(Object.keys(typeParams).length > 0 ? { typeParams } : {}),
@@ -1805,10 +1866,7 @@ export class MolstarAdapter implements ViewerPort {
         obj.repColors?.get(kind),
         this.objectColorLayer(obj, record),
       );
-      const layers =
-        kind === 'surface' && this.isHydrophobTarget(obj.objectId)
-          ? [...domainLayers, ...this.hydrophobicityLayerSpec(record, maskKeys).layers]
-          : domainLayers;
+      const layers = domainLayers;
       if (layers.length > 0) {
         const overRef = this.overpaintRefFor(record.objectId, kind);
         b.to(repRef).apply(
@@ -1819,6 +1877,7 @@ export class MolstarAdapter implements ViewerPort {
         refs.unshift(overRef);
       }
       await b.commit();
+      this.appliedClipSignatures.set(repRef, JSON.stringify(typeParams.clip));
       refs.push(repRef);
     } else {
       const bundle = this.bundleForStructure(record.structure, maskKeys);
@@ -1841,6 +1900,7 @@ export class MolstarAdapter implements ViewerPort {
         { ref: repRef },
       );
       await b.commit();
+      this.appliedClipSignatures.set(repRef, JSON.stringify(typeParams.clip));
       refs.push(repRef, compRef);
       // Overpaint bundles are resolved against the root structure by the
       // overpaint transform, so build them from the root structure as well
@@ -1893,10 +1953,7 @@ export class MolstarAdapter implements ViewerPort {
       obj.repColors?.get(kind),
       this.objectColorLayer(obj, record),
     );
-    const layers =
-      kind === 'surface' && this.isHydrophobTarget(obj.objectId)
-        ? [...domainLayers, ...this.hydrophobicityLayerSpec(record, maskKeys ?? new Set<string>()).layers]
-        : domainLayers;
+    const layers = domainLayers;
     const overRef = this.overpaintRefFor(obj.objectId, kind);
     const repRef = this.repRefFor(obj.objectId, kind);
     if (layers.length === 0) {
@@ -1937,6 +1994,7 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   private lociForStructure(structure: Structure, keys: ReadonlySet<string>): StructureElement.Loci | undefined {
+    if (!structure || !Array.isArray((structure as any).units)) return undefined;
     const desired = new Set<string>();
     for (const key of keys) desired.add(stripDuplicateSuffix(key));
     if (desired.size === 0) return undefined;
@@ -2135,74 +2193,45 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
-   * Applies camera mode and view clipping. Clipping is expressed in angstrom
-   * around the camera target: `near` is the visible half-depth toward the
-   * camera, `far` the half-depth away from it. Mol*'s camera model derives
-   * planes from `radius`/`radiusMax` (near = distance - radius, far =
-   * distance + (clipFar ? radius : radiusMax)), so near-only lowers `radius`,
-   * far-only raises `radiusMax`, and slab combines both. No AtomSet is touched.
+   * Applies camera projection mode and FOV only. View clipping is expressed as
+   * Mol* `clip` plane objects on representation `type.params` (see
+   * `currentClipParam`/`syncClippingPlanes`), never by rewriting `radius`,
+   * `radiusMax`, `minNear`, `minFar` or `clipFar`, so orbit/zoom distances stay
+   * owned by Mol* and the user.
    */
   private applyCameraProjection(): void {
     const plugin = this.plugin;
     const canvas3d: any = plugin?.canvas3d;
     const camera: any = canvas3d?.camera;
-    if (!plugin || !canvas3d || !camera) return;
-    const key = JSON.stringify([this.clipping, this.cameraMode]);
     if (this.container) {
       this.container.dataset.cameraMode = this.cameraMode;
       this.container.dataset.clipping = clipCommandLine(this.clipping);
     }
-    if (key === this.appliedCameraKey) return;
-    this.appliedCameraKey = key;
-    try {
-      const state: any = camera.state ?? {};
-      const sphere = this.visibleSceneSphere();
-      const factor = Number(canvas3d.props?.sceneRadiusFactor ?? 1);
-      const sceneMax = Math.max(sphere.radius * factor, 0.01, Number(state.radiusMax) || 0);
-      const clip = this.clipping;
-      const patch: any = { mode: this.cameraMode };
-      if (!clip.enabled) {
-        if (this.clippingApplied) {
-          patch.radiusMax =
-            this.savedClipRadiusMax !== null && Number.isFinite(this.savedClipRadiusMax)
-              ? Math.max(sceneMax, this.savedClipRadiusMax)
-              : sceneMax;
-          if (this.savedClipRadius !== null && Number.isFinite(this.savedClipRadius)) {
-            patch.radius = this.savedClipRadius;
-          }
-          patch.clipFar = true;
-          patch.minNear = 5;
-          patch.minFar = 0;
-          this.savedClipRadius = null;
-          this.savedClipRadiusMax = null;
-          this.clippingApplied = false;
+    if (!plugin || !canvas3d || !camera) return;
+    const targetFov = this.graphicsSettings.camera?.fov;
+    const key = JSON.stringify([this.cameraMode, targetFov ?? null]);
+    if (key !== this.appliedCameraKey) {
+      try {
+        const state: any = camera.state ?? {};
+        const patch: Record<string, unknown> = {};
+        if (state.mode !== this.cameraMode) patch.mode = this.cameraMode;
+        if (
+          typeof targetFov === 'number' &&
+          Number.isFinite(targetFov) &&
+          targetFov > 0 &&
+          Math.abs(Number(state.fov) - targetFov) > 1e-6
+        ) {
+          patch.fov = targetFov;
         }
-      } else {
-        if (this.savedClipRadius === null && Number.isFinite(Number(state.radius))) {
-          this.savedClipRadius = Number(state.radius);
-          this.savedClipRadiusMax = Number.isFinite(Number(state.radiusMax)) ? Number(state.radiusMax) : null;
+        this.appliedCameraKey = key;
+        if (Object.keys(patch).length > 0) {
+          camera.setState(patch, 0);
         }
-        this.clippingApplied = true;
-        const near = Math.max(0.1, clip.near);
-        const far = Math.max(near, clip.far);
-        patch.clipFar = false;
-        patch.minNear = 0.1;
-        patch.minFar = 0;
-        if (clip.mode === 'near') {
-          patch.radiusMax = sceneMax;
-          patch.radius = near;
-        } else if (clip.mode === 'far') {
-          patch.radiusMax = far;
-          patch.radius = sceneMax;
-        } else {
-          patch.radiusMax = far;
-          patch.radius = near;
-        }
+      } catch (err) {
+        this.reportError(`Failed to apply camera mode: ${errMessage(err)}`);
       }
-      camera.setState(patch, 0);
-    } catch (err) {
-      this.reportError(`Failed to apply clipping or camera mode: ${errMessage(err)}`);
     }
+    this.syncClippingPlanes();
   }
 
   // ---------------------------------------------------------------------------
@@ -2255,7 +2284,11 @@ export class MolstarAdapter implements ViewerPort {
   private handleSceneCommit(): void {
     const plugin = this.plugin;
     const canvas3d: any = plugin?.canvas3d;
-    if (!plugin || !canvas3d || !this.isSceneReady()) return;
+    if (!plugin || !canvas3d) return;
+    if (!this.isSceneReady()) {
+      this.notifyLiveCameraListeners();
+      return;
+    }
     if (!this.sceneFramed) {
       // The first visible scene was just framed by Mol*'s automatic reset.
       // From now on the app owns camera changes: disable Mol*'s automatic
@@ -2277,19 +2310,14 @@ export class MolstarAdapter implements ViewerPort {
         camera.setState({ radiusMax }, 0);
       }
     }
-    if (this.clipping.enabled || this.cameraMode === 'orthographic') {
-      // A scene commit updates radiusMax from the visible sphere; re-assert
-      // view clipping/projection afterwards so far/slab planes keep their
-      // configured depth.
-      this.appliedCameraKey = null;
-      this.applyCameraProjection();
-    }
+    this.syncClippingPlanes();
     if (!this.flushPendingCamera() && this.autoFramePending) {
       // A cleared project got its first visible scene: frame it through
       // Mol*'s camera manager. Mol*'s reset-on-scene-change is disabled after
       // the first scene (`manualReset`), so the app issues the reset explicitly.
       if (this.frameVisibleScene()) this.autoFramePending = false;
     }
+    this.notifyLiveCameraListeners();
   }
 
   /**
@@ -2339,10 +2367,8 @@ export class MolstarAdapter implements ViewerPort {
       this.reportError(`Failed to apply camera: ${errMessage(err)}`);
       return false;
     }
-    if (this.clipping.enabled || this.cameraMode === 'orthographic') {
-      this.appliedCameraKey = null;
-      this.applyCameraProjection();
-    }
+    this.syncClippingPlanes();
+    this.notifyLiveCameraListeners();
     return true;
   }
 
@@ -2717,6 +2743,8 @@ export class MolstarAdapter implements ViewerPort {
       },
       0,
     );
+    this.syncClippingPlanes();
+    this.notifyLiveCameraListeners();
     return true;
   }
 
@@ -2744,6 +2772,8 @@ export class MolstarAdapter implements ViewerPort {
         extraRadius: buffer,
         durationMs: 0,
       });
+      this.syncClippingPlanes();
+      this.notifyLiveCameraListeners();
     } catch (err) {
       this.reportError(`Failed to focus selection: ${errMessage(err)}`);
     }
@@ -2808,6 +2838,8 @@ export class MolstarAdapter implements ViewerPort {
     } catch (err) {
       this.reportError(`Failed to turn camera: ${errMessage(err)}`);
     }
+    this.syncClippingPlanes();
+    this.notifyLiveCameraListeners();
   }
 
   /**
@@ -2841,6 +2873,8 @@ export class MolstarAdapter implements ViewerPort {
     } catch (err) {
       this.reportError(`Failed to move camera: ${errMessage(err)}`);
     }
+    this.syncClippingPlanes();
+    this.notifyLiveCameraListeners();
   }
 
   /**
@@ -2908,14 +2942,11 @@ export class MolstarAdapter implements ViewerPort {
         },
         0,
       );
-      // A new radius moves the clip planes; re-assert the configured view.
-      if (this.clipping.enabled || this.cameraMode === 'orthographic') {
-        this.appliedCameraKey = null;
-        this.applyCameraProjection();
-      }
     } catch (err) {
       this.reportError(`Failed to orient selection: ${errMessage(err)}`);
     }
+    this.syncClippingPlanes();
+    this.notifyLiveCameraListeners();
   }
 
   resetCamera(): void {
@@ -2923,6 +2954,8 @@ export class MolstarAdapter implements ViewerPort {
     if (!plugin) return;
     try {
       plugin.managers.camera.reset(undefined, 0);
+      this.syncClippingPlanes();
+      this.notifyLiveCameraListeners();
     } catch (err) {
       this.reportError(`Failed to reset camera: ${errMessage(err)}`);
     }
@@ -2961,6 +2994,10 @@ export class MolstarAdapter implements ViewerPort {
         up: Array.from(snap.up as ArrayLike<number>),
         ...(Number.isFinite(near) ? { near } : {}),
         ...(Number.isFinite(far) ? { far } : {}),
+        nearClipActive: clippingNearActive(this.clipping),
+        farClipActive: clippingFarActive(this.clipping),
+        nearOffset: this.clipping.near,
+        farOffset: this.clipping.far,
         viewportAspect: vw > 0 && vh > 0 ? vw / vh : 1,
         ...(sphere.count > 0 ? { sceneCenter: [...sphere.center], sceneRadius: sphere.radius } : {}),
       };
@@ -2984,8 +3021,27 @@ export class MolstarAdapter implements ViewerPort {
     if (Object.keys(clean).length === 0) return;
     try {
       camera.setState(clean, 0);
+      this.syncClippingPlanes();
+      this.notifyLiveCameraListeners();
     } catch (err) {
       this.reportError(`Failed to update live camera: ${errMessage(err)}`);
+    }
+  }
+
+  subscribeLiveCamera(cb: () => void): () => void {
+    this.liveCameraListeners.add(cb);
+    return () => {
+      this.liveCameraListeners.delete(cb);
+    };
+  }
+
+  private notifyLiveCameraListeners(): void {
+    for (const cb of [...this.liveCameraListeners]) {
+      try {
+        cb();
+      } catch {
+        // ignore listener errors so one bad subscriber cannot break camera sync
+      }
     }
   }
 
@@ -4221,489 +4277,585 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   // ---------------------------------------------------------------------------
-  // Electrostatic potential surface coloring (PR-E4b, self-contained block)
+  // Domain-owned surface coloring (ES potential / KD hydrophobicity / MLP) and
+  // camera-relative `clip` plane objects on representation `type.params`.
 
-  private esSurfaceThemeState: {
-    fieldKey: string;
-    paletteId: PaletteId;
-    domain: [number, number];
-    objectIds: string[];
-    autoShownObjectIds: string[];
-  } | null = null;
-
-  private async writeElectrostaticsThemeToObjects(
-    state: { fieldKey: string; paletteId: PaletteId; domain: [number, number] },
-    objectIds: readonly string[],
-    suppressMissing: boolean,
-  ): Promise<string[]> {
-    const plugin = this.requirePlugin();
-    registerElectrostaticsColorTheme(plugin);
-    if (!electrostaticGridStore.peek(state.fieldKey)) {
-      if (suppressMissing) return [];
-      throw new Error('Electrostatic potential grid is not present in the in-memory cache. Recalculate.');
-    }
-
-    const b = plugin.state.data.build();
-    const applied: string[] = [];
-    let touched = false;
-    for (const objectId of objectIds) {
-      const repRef = this.repRefFor(objectId, 'surface');
-      const repCell = plugin.state.data.cells.get(repRef as any) as any;
-      const oldParams = repCell?.transform?.params as Record<string, any> | undefined;
-      if (!oldParams || !repCell?.obj) {
-        if (suppressMissing) continue;
-        throw new Error(`Surface representation for ${objectId} is not ready for electrostatics coloring.`);
-      }
-      b.to(repRef as any).update({
-        ...oldParams,
-        type: {
-          ...oldParams.type,
-          params: {
-            ...oldParams.type?.params,
-            smoothColors: { name: 'off', params: {} },
-            solidInterior: false,
-          },
-        },
-        colorTheme: {
-          name: ELECTROSTATICS_THEME_NAME,
-          params: {
-            fieldKey: state.fieldKey,
-            paletteId: state.paletteId,
-            domain: [state.domain[0], state.domain[1]],
-          },
-        },
-      } as any);
-      touched = true;
-
-      // Domain overpaint (e.g. `color red`) would hide the ES colorTheme.
-      // Suppress layers visually without mutating domain `obj.colors` or
-      // domain overpaint definitions; restored on Clear.
-      const overRef = this.overpaintRefFor(objectId, 'surface');
-      const overCell = plugin.state.data.cells.get(overRef as any) as any;
-      const overParams = overCell?.transform?.params as Record<string, any> | undefined;
-      if (overParams && Array.isArray(overParams.layers) && overParams.layers.length > 0) {
-        b.to(overRef as any).update({ ...overParams, layers: [] } as any);
-      }
-      applied.push(objectId);
-    }
-    if (touched) await b.commit();
-    return applied;
-  }
-
-  private async reapplyElectrostaticsSurfaceThemeAfterSync(): Promise<void> {
-    const state = this.esSurfaceThemeState;
-    if (!state || !this.plugin) return;
-    try {
-      await this.writeElectrostaticsThemeToObjects(state, state.objectIds, true);
-    } catch {
-      // Projection sync is best-effort; explicit Apply/Clear surface errors to caller.
-    }
-  }
-
-  async applyElectrostaticsSurfaceTheme(
-    options: ElectrostaticSurfaceThemeOptions,
-  ): Promise<{ objectIds: string[] }> {
-    const domain = options.domain;
-    if (!Array.isArray(domain) || domain.length !== 2 || !(domain[0] < 0) || !(domain[1] > 0)) {
-      throw new Error('Electrostatic range must be symmetric [-R, +R] with R > 0.');
-    }
-    const fieldKey = options.grid
-      ? electrostaticGridStore.put(options.grid)
-      : options.fieldKey;
-    if (!fieldKey || !electrostaticGridStore.peek(fieldKey)) {
-      throw new Error('Electrostatic grid is not available in the in-memory cache.');
-    }
-    const objectIds = options.objectIds.length
-      ? [...new Set(options.objectIds)]
-      : [...this.records.keys()].filter((id) => this.latestProjection?.objects.find((o) => o.objectId === id)?.visible);
-
-    // Validate coordinate frame for ALL targets before touching Mol* state.
-    for (const objectId of objectIds) {
-      const record = this.records.get(objectId);
-      if (!record) throw new Error(`Object ${objectId} is not loaded in the 3D viewer.`);
-      const nonIdentity = record.structure.units.some((unit) => unit.conformation.operator.isIdentity !== true);
-      if (nonIdentity) {
-        throw new Error(
-          'Electrostatic surface coloring requires the structure asymmetric-unit frame (identity symmetry operator).',
-        );
-      }
-    }
-
-    this.esSurfaceThemeState = {
-      fieldKey,
-      paletteId: normalizePaletteId(options.paletteId),
-      domain: [domain[0], domain[1]],
-      objectIds,
-      autoShownObjectIds: [...(options.autoShownObjectIds ?? [])],
+  private coloringRefsFor(objectId: string): { compRef: string; repRef: string } {
+    return {
+      compRef: `ms/proj/${objectId}/surface-coloring/comp`,
+      repRef: `ms/proj/${objectId}/surface-coloring/rep`,
     };
-    // Surface reps requested by `session.showRep` are built asynchronously by
-    // `runProjectionLoop` (ViewerPort.project is synchronous fire-and-forget).
-    // Await the projection loop so a newly shown surface is committed before
-    // we bind its colorTheme (never fail spuriously with "rep not ready").
-    await this.waitForProjectionIdle();
-    if (this.latestProjection) {
-      const missingSurface = objectIds.some((objectId) => {
-        const repRef = this.repRefFor(objectId, 'surface');
-        return !this.plugin?.state.data.cells.get(repRef as any)?.obj;
-      });
-      if (missingSurface) await this.syncProjection(this.latestProjection);
-    }
-    const applied = await this.writeElectrostaticsThemeToObjects(this.esSurfaceThemeState, objectIds, false);
-    return { objectIds: applied };
   }
 
-  async recolorElectrostaticsSurfaceTheme(options: {
-    paletteId: PaletteId;
-    domain: [number, number];
-  }): Promise<boolean> {
-    const state = this.esSurfaceThemeState;
-    if (!state || !this.plugin) return false;
-    const domain = options.domain;
-    if (!Array.isArray(domain) || domain.length !== 2 || !(domain[0] < 0) || !(domain[1] > 0)) {
-      throw new Error('Electrostatic range must be symmetric [-R, +R] with R > 0.');
-    }
-    state.paletteId = normalizePaletteId(options.paletteId);
-    state.domain = [domain[0], domain[1]];
-    await this.writeElectrostaticsThemeToObjects(state, state.objectIds, true);
-    return true;
-  }
-
-  async clearElectrostaticsSurfaceTheme(): Promise<void> {
-    const prev = this.esSurfaceThemeState;
-    this.esSurfaceThemeState = null;
-    if (!this.plugin || !prev) return;
-
-    // Rebuild affected surface reps from current domain state so domain
-    // colorTheme and overpaint layers are restored exactly.
-    for (const objectId of prev.objectIds) {
-      const nodes = this.objectNodes.get(objectId);
-      const surface = nodes?.kinds.surface;
-      if (nodes && surface) {
-        await this.deleteRefs(surface.refs);
-        delete nodes.kinds.surface;
+  private currentClipParam(): { variant: 'pixel'; objects: Record<string, unknown>[] } {
+    const objects: Record<string, unknown>[] = [];
+    const nearActive = clippingNearActive(this.clipping);
+    const farActive = clippingFarActive(this.clipping);
+    if (nearActive || farActive) {
+      const camera: any = this.plugin?.canvas3d?.camera;
+      const snap = camera?.getSnapshot?.() ?? camera?.state ?? {};
+      const posRaw = snap.position;
+      const tgtRaw = snap.target;
+      const pos: Vec3Like = [
+        Number(posRaw?.[0] ?? 0),
+        Number(posRaw?.[1] ?? 0),
+        Number(posRaw?.[2] ?? 10),
+      ];
+      const tgt: Vec3Like = [
+        Number(tgtRaw?.[0] ?? 0),
+        Number(tgtRaw?.[1] ?? 0),
+        Number(tgtRaw?.[2] ?? 0),
+      ];
+      const fwd = (normalize3([tgt[0] - pos[0], tgt[1] - pos[1], tgt[2] - pos[2]]) ??
+        [0, 0, -1]) as [number, number, number];
+      const rotation = clipPlaneRotation(fwd);
+      const scale = [1, 1, 1];
+      const transform = IDENTITY_MAT4_ARRAY();
+      if (nearActive) {
+        objects.push({
+          type: 'plane',
+          invert: true,
+          position: [
+            tgt[0] - fwd[0] * this.clipping.near,
+            tgt[1] - fwd[1] * this.clipping.near,
+            tgt[2] - fwd[2] * this.clipping.near,
+          ],
+          rotation,
+          scale,
+          transform,
+        });
+      }
+      if (farActive) {
+        objects.push({
+          type: 'plane',
+          invert: false,
+          position: [
+            tgt[0] + fwd[0] * this.clipping.far,
+            tgt[1] + fwd[1] * this.clipping.far,
+            tgt[2] + fwd[2] * this.clipping.far,
+          ],
+          rotation: clipPlaneRotation(fwd),
+          scale: [1, 1, 1],
+          transform: IDENTITY_MAT4_ARRAY(),
+        });
       }
     }
-    if (this.latestProjection) {
-      await this.syncProjection(this.latestProjection);
-    }
+    return { variant: 'pixel', objects };
   }
 
-  getElectrostaticsSurfaceThemeState(): {
-    active: boolean;
-    fieldKey: string | null;
-    paletteId: string | null;
-    domain: [number, number] | null;
-    objectIds: string[];
-  } {
-    const s = this.esSurfaceThemeState;
-    return s
-      ? { active: true, fieldKey: s.fieldKey, paletteId: s.paletteId, domain: [...s.domain], objectIds: [...s.objectIds] }
-      : { active: false, fieldKey: null, paletteId: null, domain: null, objectIds: [] };
-  }
-
-  // Hydrophobicity surface overlay (Kyte–Doolittle)
-  //
-  // Option A (composed single overpaint cell): KD overpaint layers are appended
-  // after domain colorLayers in the existing `<object>/surface/overpaint` cell.
-  // Later layers win in Mol* overpaint, so domain obj.colors / PyMOL color state
-  // is never read-mutated or overwritten. On disable (or target removal) domain
-  // layers alone are written back and the prior smoothColors value is restored.
-
-  private isHydrophobTarget(objectId: string): boolean {
-    return Boolean(
-      this.hydrophobOptions &&
-        this.hydrophobOptions.objectIds.includes(objectId) &&
-        this.objectVisible.get(objectId) !== false,
-    );
-  }
-
-  private hydrophobFingerprintFor(record: AdapterRecord): string {
-    const cached = this.hydrophobFingerprintCache.get(record.atoms);
-    if (cached) return cached;
-    const fp = hydrophobicityStructureFingerprint(record.atoms);
-    this.hydrophobFingerprintCache.set(record.atoms, fp);
-    return fp;
-  }
-
-  private hydrophobicityLayerSpec(
-    record: AdapterRecord,
-    maskKeys: ReadonlySet<string>,
-  ) {
-    const options = this.hydrophobOptions!;
-    const fingerprint = this.hydrophobFingerprintFor(record);
-    const groups = computeHydrophobicityColorGroups(record.atoms, {
-      structureFingerprint: fingerprint,
-      scaleId: options.scaleId,
-      paletteId: options.paletteId,
-      range: options.range,
-      cache: this.hydrophobCache,
-      restrictKeys: maskKeys,
-    });
-    const layers: { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] = [];
-    for (const hex of groups.layerColors) {
-      const keys = groups.groupsByHex.get(hex);
-      if (!keys || keys.length === 0) continue;
-      const bundle = this.bundleForStructure(record.structure, new Set(keys));
-      if (bundle) layers.push({ bundle, color: parseHexColor(hex), clear: false });
-    }
-    return { layers, groups, fingerprint, layerColors: groups.layerColors };
-  }
-
-  private hydrophobRepSmoothColors(repRef: string): { name?: string } {
-    const plugin = this.plugin as any;
-    const transform = plugin?.state?.data?.tree?.transforms?.get(repRef);
-    const value = transform?.params?.type?.params?.smoothColors;
-    return (value ?? { name: 'auto', params: {} }) as { name?: string };
-  }
-
-  private async setHydrophobRepSmoothColors(repRef: string, value: unknown): Promise<void> {
+  /**
+   * Push the current camera-relative clip planes onto every live representation
+   * `type.params.clip` (domain reps and dedicated surface-coloring reps) without
+   * touching overpaint, transparency, comp cells or camera radius/clipFar.
+   */
+  private syncClippingPlanes(): void {
     const plugin = this.plugin;
     if (!plugin) return;
-    const current = this.hydrophobRepSmoothColors(repRef);
-    if (JSON.stringify(current) === JSON.stringify(value)) return;
-    const b = plugin.state.data.build();
-    b.to(repRef as any).update((draft: any) => {
-      if (draft?.type?.params) draft.type.params.smoothColors = value;
-    });
-    await b.commit();
-  }
-
-  private buildHydrophobObjectStats(
-    record: AdapterRecord,
-    maskKeys: ReadonlySet<string> | undefined,
-  ): HydrophobicityObjectSurfaceStats {
-    const options = this.hydrophobOptions!;
-    const mask =
-      maskKeys ?? new Set(record.atoms.filter((atom) => !atom.isSolvent).map((atom) => atom.key));
-    const spec = this.hydrophobicityLayerSpec(record, mask);
-    const maskBase = new Set([...mask].map(stripDuplicateSuffix));
-    const seenResidues = new Set<string>();
-    let mappedCount = 0;
-    for (const atom of record.atoms) {
-      const base = stripDuplicateSuffix(atom.key);
-      if (!mask.has(atom.key) && !maskBase.has(base)) continue;
-      const rk = hydrophobicityResidueKey(atom);
-      if (seenResidues.has(rk)) continue;
-      seenResidues.add(rk);
-      if (spec.groups.map.residues.get(rk)?.mapped) mappedCount += 1;
-    }
-    const surfaceNodes = this.objectNodes.get(record.objectId)?.kinds.surface;
-    const repRef = this.repRefFor(record.objectId, 'surface');
-    const surfaceRepPresent = Boolean(surfaceNodes && this.plugin?.state.data.cells.get(repRef));
-    return {
-      objectId: record.objectId,
-      structureFingerprint: spec.fingerprint,
-      cacheKey: spec.groups.layerCacheKey,
-      cacheHit: spec.groups.cacheHit,
-      surfaceRepPresent,
-      smoothColors: String(this.hydrophobRepSmoothColors(repRef).name ?? 'auto'),
-      residueCount: seenResidues.size,
-      mappedResidueCount: mappedCount,
-      unmappedResidueCount: Math.max(0, seenResidues.size - mappedCount),
-      colorLayerCount: surfaceRepPresent ? spec.layerColors.length : 0,
-      layerColors: surfaceRepPresent ? [...spec.layerColors] : [],
-      overpaintRef: surfaceNodes?.overpaintRef ?? null,
-    };
-  }
-
-  private async syncHydrophobicitySurfaces(projection: ViewerProjection): Promise<void> {
-    if (!this.plugin) return;
-    const activeIds = new Set(this.hydrophobOptions?.objectIds ?? []);
-    for (const id of Array.from(this.hydrophobSavedSmoothColors.keys())) {
-      if (this.records.has(id) && !activeIds.has(id)) continue;
-      if (!this.records.has(id)) this.hydrophobSavedSmoothColors.delete(id);
-    }
-
-    // Restore prior smoothColors and domain-only overpaint for objects no longer targeted.
-    for (const id of Array.from(this.hydrophobSavedSmoothColors.keys())) {
-      if (activeIds.has(id)) continue;
-      const saved = this.hydrophobSavedSmoothColors.get(id);
-      const record = this.records.get(id);
-      const obj = projection.objects.find((o) => o.objectId === id);
-      const surfaceNodes = this.objectNodes.get(id)?.kinds.surface;
-      this.hydrophobSavedSmoothColors.delete(id);
-      this.hydrophobLastAppliedSig.delete(id);
-      this.hydrophobObjectStats.delete(id);
-      if (!record || !obj || !surfaceNodes) continue;
-      const repRef = this.repRefFor(id, 'surface');
-      if (this.plugin.state.data.cells.get(repRef)) {
-        await this.setHydrophobRepSmoothColors(repRef, saved);
+    const clip = this.currentClipParam();
+    const sig = JSON.stringify(clip);
+    const candidates: string[] = [];
+    for (const nodes of this.objectNodes.values()) {
+      if (!nodes.visible) continue;
+      for (const kind of Object.keys(nodes.kinds) as RepKind[]) {
+        const kindNodes = nodes.kinds[kind];
+        if (!kindNodes) continue;
+        for (const ref of kindNodes.refs) {
+          if (ref.endsWith('/comp') || ref.endsWith('/overpaint') || ref.endsWith('/transparency')) continue;
+          candidates.push(ref);
+        }
       }
-      await this.updateOverpaint(obj, record, 'surface', surfaceNodes);
-      surfaceNodes.colorSignature = this.colorSignature(obj, 'surface');
     }
-    // Clean signature entries for vanished objects.
-    for (const id of Array.from(this.hydrophobLastAppliedSig.keys())) {
-      if (!this.records.has(id)) this.hydrophobLastAppliedSig.delete(id);
+    for (const node of this.coloringNodes.values()) candidates.push(node.repRef);
+
+    const toUpdate: string[] = [];
+    for (const ref of candidates) {
+      if (this.appliedClipSignatures.get(ref) === sig) continue;
+      const cell = plugin.state.data.cells?.get(ref as any) as any;
+      const params = cell?.transform?.params;
+      if (!params || !params.type) continue;
+      toUpdate.push(ref);
     }
-    for (const id of Array.from(this.hydrophobObjectStats.keys())) {
-      if (!activeIds.has(id) || !this.records.has(id)) this.hydrophobObjectStats.delete(id);
+    if (toUpdate.length === 0) return;
+    try {
+      const b: any = plugin.state.data.build();
+      if (typeof b.to !== 'function') return;
+      for (const ref of toUpdate) {
+        this.appliedClipSignatures.set(ref, sig);
+        b.to(ref as any).update((draft: any) => ({
+          ...draft,
+          type: {
+            ...draft?.type,
+            params: { ...draft?.type?.params, clip },
+          },
+        }));
+      }
+      Promise.resolve(b.commit()).catch((err) => {
+        this.reportError(`Failed to update clipping planes: ${errMessage(err)}`);
+      });
+    } catch (err) {
+      this.reportError(`Failed to update clipping planes: ${errMessage(err)}`);
+    }
+  }
+
+  private async syncSurfaceColoring(projection: ViewerProjection): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    try {
+      registerElectrostaticsColorTheme(plugin);
+      registerHydrophobicityColorThemes(plugin);
+    } catch {
+      // Headless fakes without registries still exercise ref bookkeeping.
     }
 
-    if (this.hydrophobOptions) {
-      for (const objectId of this.hydrophobOptions.objectIds) {
+    const coloring = this.surfaceColoring;
+    const byId = new Map(projection.objects.map((o) => [o.objectId, o]));
+    const keep = new Set<string>();
+    const seen = new Set<string>();
+    const kdActiveIds = new Set<string>();
+
+    if (coloring.kind !== 'none') {
+      for (const objectId of coloring.objectIds) {
+        if (seen.has(objectId)) continue;
+        seen.add(objectId);
+        const obj = byId.get(objectId);
         const record = this.records.get(objectId);
-        if (!record) continue;
-        const obj = projection.objects.find((o) => o.objectId === objectId);
-        const surfaceNodes = this.objectNodes.get(objectId)?.kinds.surface;
-        const maskKeys = obj?.masks.surface;
-        if (obj && maskKeys && maskKeys.size > 0 && surfaceNodes && obj.visible !== false) {
-          const repRef = this.repRefFor(objectId, 'surface');
-          if (!this.hydrophobSavedSmoothColors.has(objectId)) {
-            this.hydrophobSavedSmoothColors.set(objectId, this.hydrophobRepSmoothColors(repRef));
-          }
-          await this.setHydrophobRepSmoothColors(repRef, { name: 'off', params: {} });
-          const fp = this.hydrophobFingerprintFor(record);
-          const maskSig = this.maskSignature(obj, 'surface');
-          const sig = JSON.stringify([
-            fp,
-            this.hydrophobOptions.scaleId,
-            this.hydrophobOptions.paletteId,
-            this.hydrophobOptions.range,
-            maskSig,
-            surfaceNodes.colorSignature,
-            surfaceNodes.signature,
-            surfaceNodes.overpaintRef,
-          ]);
-          if (this.hydrophobLastAppliedSig.get(objectId) !== sig || !surfaceNodes.overpaintRef) {
-            await this.updateOverpaint(obj, record, 'surface', surfaceNodes);
-            surfaceNodes.colorSignature = this.colorSignature(obj, 'surface');
-            this.hydrophobLastAppliedSig.set(objectId, sig);
+        if (!obj || obj.visible === false || !record) continue;
+        if (this.objectVisible.get(objectId) === false) continue;
+
+        if (coloring.kind === 'electrostatics') {
+          const units = (record.structure as any)?.units;
+          if (
+            Array.isArray(units) &&
+            units.some((u: any) => u?.conformation?.operator?.isIdentity !== true)
+          ) {
+            continue;
           }
         }
-        this.hydrophobObjectStats.set(objectId, this.buildHydrophobObjectStats(record, maskKeys));
-      }
-      const stats = [...this.hydrophobObjectStats.values()];
-      this.hydrophobLastStatus = {
-        active: true,
-        applied: true,
-        scaleId: this.hydrophobOptions.scaleId,
-        scaleVersion: getHydrophobicityScale(this.hydrophobOptions.scaleId).version,
-        paletteId: this.hydrophobOptions.paletteId,
-        range: [...this.hydrophobOptions.range],
-        objectIds: [...this.hydrophobOptions.objectIds],
-        residueCount: stats.reduce((s, o) => s + o.residueCount, 0),
-        mappedResidueCount: stats.reduce((s, o) => s + o.mappedResidueCount, 0),
-        unmappedResidueCount: stats.reduce((s, o) => s + o.unmappedResidueCount, 0),
-        objects: stats,
-        cache: {
-          size: this.hydrophobCache.size,
-          hits: this.hydrophobCache.hits,
-          misses: this.hydrophobCache.misses,
-        },
-      };
-    } else {
-      this.hydrophobLastStatus = idleHydrophobicityStatus();
-    }
 
-    this.hydrophobAppliedGeneration = this.hydrophobGeneration;
-    const pending = this.hydrophobWaiters;
-    this.hydrophobWaiters = pending.filter((w) => w.generation > this.hydrophobAppliedGeneration);
-    for (const w of pending) {
-      if (w.generation <= this.hydrophobAppliedGeneration) w.resolve(this.getHydrophobicitySurface());
-    }
-  }
+        const planned = this.planSurfaceColoring(objectId, record, coloring);
+        // Both 'waiting' (grid rehydrating) and 'invalid' (missing fieldKey, empty
+        // target or rep params failure) leave objectId out of `keep` so the cleanup
+        // pass below removes any previously attached coloring rep instead of
+        // displaying stale colors that no longer match domain.surfaceColoring.
+        if (planned.status !== 'ready') continue;
+        const plan = planned.plan;
 
-  private waitForHydrophobGeneration(generation: number): Promise<HydrophobicitySurfaceStatus> {
-    if (this.hydrophobAppliedGeneration >= generation) {
-      return Promise.resolve(this.getHydrophobicitySurface());
-    }
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.hydrophobWaiters = this.hydrophobWaiters.filter((w) => w.resolve !== wrappedResolve);
-        resolve(this.getHydrophobicitySurface());
-      }, 8000);
-      const wrappedResolve = (status: HydrophobicitySurfaceStatus) => {
-        clearTimeout(timer);
-        resolve(status);
-      };
-      this.hydrophobWaiters.push({ generation, resolve: wrappedResolve });
-    });
-  }
+        const existing = this.coloringNodes.get(objectId);
+        if (existing && existing.geometrySig === plan.geometrySig) {
+          if (existing.colorSig !== plan.colorSig) {
+            await this.updateColoringRepInPlace(plan.repRef, plan);
+            existing.colorSig = plan.colorSig;
+            this.appliedClipSignatures.set(
+              plan.repRef,
+              JSON.stringify((plan.repParams as any).type?.params?.clip),
+            );
+          }
+          keep.add(objectId);
+          if (coloring.kind === 'hydrophobicity' && coloring.scaleId !== 'mlp') {
+            kdActiveIds.add(objectId);
+          }
+          continue;
+        }
 
-  private flushHydrophobStatusWithoutProjection(): HydrophobicitySurfaceStatus {
-    if (this.hydrophobOptions) {
-      const stats = this.hydrophobOptions.objectIds
-        .map((id) => this.records.get(id))
-        .filter((r): r is AdapterRecord => Boolean(r))
-        .map((r) =>
-          this.buildHydrophobObjectStats(
-            r,
-            this.latestProjection?.objects.find((o) => o.objectId === r.objectId)?.masks.surface,
-          ),
+        const cells = plugin.state.data.cells;
+        const hasStaleCells = Boolean(
+          cells?.get(plan.repRef as any) || cells?.get(plan.compRef as any),
         );
-      this.hydrophobLastStatus = {
-        active: true,
-        applied: false,
-        scaleId: this.hydrophobOptions.scaleId,
-        scaleVersion: getHydrophobicityScale(this.hydrophobOptions.scaleId).version,
-        paletteId: this.hydrophobOptions.paletteId,
-        range: [...this.hydrophobOptions.range],
-        objectIds: [...this.hydrophobOptions.objectIds],
-        residueCount: stats.reduce((s, o) => s + o.residueCount, 0),
-        mappedResidueCount: stats.reduce((s, o) => s + o.mappedResidueCount, 0),
-        unmappedResidueCount: stats.reduce((s, o) => s + o.unmappedResidueCount, 0),
-        objects: stats,
-        cache: {
-          size: this.hydrophobCache.size,
-          hits: this.hydrophobCache.hits,
-          misses: this.hydrophobCache.misses,
-        },
-      };
+        if (existing || hasStaleCells) {
+          await this.deleteRefs([plan.repRef, plan.compRef]);
+        }
+
+        const units = (record.structure as any)?.units;
+        let bundle: any = { groups: [] };
+        if (Array.isArray(units)) {
+          const computed = this.bundleForStructure(record.structure, new Set(plan.keys));
+          if (!computed) continue;
+          bundle = computed;
+        }
+
+        const b: any = plugin.state.data.build();
+        if (typeof b.to !== 'function') {
+          this.coloringNodes.set(objectId, {
+            compRef: plan.compRef,
+            repRef: plan.repRef,
+            geometrySig: plan.geometrySig,
+            colorSig: plan.colorSig,
+          });
+          keep.add(objectId);
+          continue;
+        }
+        b.to(record.rootRef).apply(
+          StateTransforms.Model.StructureComponent as any,
+          {
+            type: { name: 'bundle', params: bundle },
+            nullIfEmpty: undefined,
+            label: `${record.name} surface coloring`,
+          } as any,
+          { ref: plan.compRef },
+        );
+        b.to(plan.compRef).apply(
+          StateTransforms.Representation.StructureRepresentation3D as any,
+          plan.repParams as any,
+          { ref: plan.repRef },
+        );
+        await Promise.resolve(b.commit());
+        this.coloringNodes.set(objectId, {
+          compRef: plan.compRef,
+          repRef: plan.repRef,
+          geometrySig: plan.geometrySig,
+          colorSig: plan.colorSig,
+        });
+        this.appliedClipSignatures.set(
+          plan.repRef,
+          JSON.stringify((plan.repParams as any).type?.params?.clip),
+        );
+        keep.add(objectId);
+        if (coloring.kind === 'hydrophobicity' && coloring.scaleId !== 'mlp') {
+          kdActiveIds.add(objectId);
+        }
+      }
+    }
+
+    for (const [objectId, node] of [...this.coloringNodes]) {
+      if (keep.has(objectId)) continue;
+      await this.deleteRefs([node.repRef, node.compRef]);
+      this.coloringNodes.delete(objectId);
+    }
+
+    // Only KD coloring uses per-object spatial indexes; clear all others.
+    for (const objectId of [...this.kdIndexedObjects]) {
+      if (!kdActiveIds.has(objectId)) {
+        clearHydrophobicityKdAtoms(objectId);
+        this.kdIndexedObjects.delete(objectId);
+      }
+    }
+    for (const objectId of kdActiveIds) this.kdIndexedObjects.add(objectId);
+  }
+
+  private polymerKeysForRecord(record: AdapterRecord): string[] {
+    const nonSolvent = record.atoms.filter((a) => !a.isSolvent);
+    const polymer = nonSolvent.filter((a) => a.isPolymer !== false);
+    const source = polymer.length > 0 ? polymer : nonSolvent;
+    return [...new Set(source.map((a) => stripDuplicateSuffix(a.key)))];
+  }
+
+  private planSurfaceColoring(
+    objectId: string,
+    record: AdapterRecord,
+    coloring: Exclude<SurfaceColoringState, { kind: 'none' }>,
+  ): SurfaceColoringPlanResult {
+    const { compRef, repRef } = this.coloringRefsFor(objectId);
+    const surfaceType = coloring.surfaceType;
+    const typeParams: Record<string, unknown> = {
+      alpha: coloring.opacity,
+      solidInterior: false,
+      smoothColors: { name: 'off', params: {} },
+      clip: this.currentClipParam(),
+    };
+    if (surfaceType === 'gaussian-surface') {
+      typeParams.radiusOffset = Math.max(0, coloring.probeRadius - 1.4);
     } else {
-      this.hydrophobLastStatus = idleHydrophobicityStatus();
+      typeParams.probeRadius = coloring.probeRadius;
     }
-    this.hydrophobAppliedGeneration = this.hydrophobGeneration;
-    const pending = this.hydrophobWaiters.splice(0);
-    for (const w of pending) w.resolve(this.getHydrophobicitySurface());
-    return this.hydrophobLastStatus;
-  }
 
-  async setHydrophobicitySurface(
-    options: HydrophobicitySurfaceOptions,
-  ): Promise<HydrophobicitySurfaceStatus> {
-    const scale = getHydrophobicityScale(options.scaleId);
-    const palette = getHydrophobicityPalette(options.paletteId);
-    const range = normalizeHydrophobicityRange(options.range);
-    const objectIds = Array.from(new Set(options.objectIds));
-    this.hydrophobOptions = {
-      objectIds,
-      scaleId: scale.id,
-      paletteId: palette.id,
-      range,
-    };
-    const generation = ++this.hydrophobGeneration;
-    if (!this.plugin || !this.latestProjection) {
-      return this.flushHydrophobStatusWithoutProjection();
+    let themeName: string;
+    let colorParams: Record<string, unknown>;
+    let keys: string[];
+    let extraSig: unknown = null;
+
+    if (coloring.kind === 'electrostatics') {
+      if (!coloring.fieldKey) return { status: 'invalid' };
+      const entry = electrostaticGridStore.peek(coloring.fieldKey);
+      if (!entry) {
+        this.requestEsGridReload(coloring.fieldKey);
+        return { status: 'waiting' };
+      }
+      if (!this.isEsGridUsableForColoring(entry.grid, coloring)) {
+        return { status: 'invalid' };
+      }
+      themeName = ELECTROSTATICS_THEME_NAME;
+      colorParams = {
+        fieldKey: coloring.fieldKey,
+        paletteId: normalizePaletteId(coloring.paletteId),
+        domain: [coloring.domain[0], coloring.domain[1]],
+        offset: coloring.offset,
+      };
+      keys = this.polymerKeysForRecord(record);
+    } else if (coloring.scaleId === 'mlp') {
+      const fieldKey = coloring.fieldKey ?? '';
+      if (!fieldKey) return { status: 'invalid' };
+      const field = getMlpGrid(fieldKey);
+      if (!isMlpFieldConsistentWithKey(field, fieldKey)) {
+        if (!field) this.requestMlpGridReload(fieldKey);
+        return { status: field ? 'invalid' : 'waiting' };
+      }
+      themeName = HYDROPHOBICITY_MLP_THEME_NAME;
+      colorParams = {
+        fieldKey,
+        paletteId: coloring.paletteId,
+        domain: [coloring.domain[0], coloring.domain[1]],
+      };
+      const rawTarget = coloring.targetKeys[objectId];
+      keys =
+        rawTarget && rawTarget.length > 0
+          ? [...new Set(rawTarget.map(stripDuplicateSuffix))]
+          : this.polymerKeysForRecord(record);
+    } else {
+      const rawTarget = coloring.targetKeys[objectId];
+      const selectionMode = coloring.target === 'selection';
+      const selSet = selectionMode ? new Set((rawTarget ?? []).map(stripDuplicateSuffix)) : null;
+      const kdAtoms = selSet
+        ? record.atoms.filter((a) => selSet.has(stripDuplicateSuffix(a.key)))
+        : record.atoms;
+      const kd = ensureHydrophobicityKdAtoms(objectId, kdAtoms, coloring.scaleId, {
+        selectionKey: selectionMode ? selectionIdentityFor(rawTarget) : 'all',
+        revision: (record as { revision?: string | number }).revision ?? '',
+      });
+      extraSig = kd.version;
+      themeName = HYDROPHOBICITY_KD_THEME_NAME;
+      colorParams = {
+        objectId,
+        scaleId: coloring.scaleId,
+        paletteId: coloring.paletteId,
+        domain: [coloring.domain[0], coloring.domain[1]],
+      };
+      keys =
+        rawTarget && rawTarget.length > 0
+          ? [...new Set(rawTarget.map(stripDuplicateSuffix))]
+          : this.polymerKeysForRecord(record);
     }
-    const waiter = this.waitForHydrophobGeneration(generation);
-    this.project({ ...this.latestProjection });
-    return waiter;
-  }
 
-  async clearHydrophobicitySurface(): Promise<HydrophobicitySurfaceStatus> {
-    this.hydrophobOptions = null;
-    const generation = ++this.hydrophobGeneration;
-    if (!this.plugin || !this.latestProjection) {
-      return this.flushHydrophobStatusWithoutProjection();
+    if (keys.length === 0) return { status: 'invalid' };
+
+    let repParams: Record<string, any>;
+    try {
+      repParams = createStructureRepresentationParams(this.requirePlugin(), record.structure, {
+        type: surfaceType,
+        typeParams,
+        color: themeName,
+        colorParams,
+      } as any) as Record<string, any>;
+    } catch (err) {
+      this.reportError(`Failed to prepare surface coloring for ${record.name}: ${errMessage(err)}`);
+      return { status: 'invalid' };
     }
-    const waiter = this.waitForHydrophobGeneration(generation);
-    this.project({ ...this.latestProjection });
-    return waiter;
-  }
 
-  getHydrophobicitySurface(): HydrophobicitySurfaceStatus {
+    const geometrySig = JSON.stringify([
+      coloring.kind,
+      objectId,
+      surfaceType,
+      coloring.probeRadius,
+      keys.length,
+      hashKeyList(keys),
+    ]);
+    const colorSig = JSON.stringify([
+      themeName,
+      colorParams,
+      coloring.opacity,
+      extraSig,
+    ]);
+
     return {
-      ...this.hydrophobLastStatus,
-      range: [...this.hydrophobLastStatus.range],
-      objectIds: [...this.hydrophobLastStatus.objectIds],
-      objects: this.hydrophobLastStatus.objects.map((o) => ({
-        ...o,
-        layerColors: [...o.layerColors],
-      })),
-      cache: { ...this.hydrophobLastStatus.cache },
+      status: 'ready',
+      plan: {
+        compRef,
+        repRef,
+        keys,
+        geometrySig,
+        colorSig,
+        themeName,
+        colorParams,
+        opacity: coloring.opacity,
+        repParams,
+      },
     };
   }
+
+  private async updateColoringRepInPlace(
+    repRef: string,
+    plan: SurfaceColoringPlan,
+  ): Promise<void> {
+    const plugin = this.plugin;
+    if (!plugin) return;
+    try {
+      const b: any = plugin.state.data.build();
+      if (typeof b.to !== 'function') return;
+      const clip = this.currentClipParam();
+      b.to(repRef as any).update((draft: any) => ({
+        ...draft,
+        colorTheme: {
+          name: plan.themeName,
+          params: { ...draft?.colorTheme?.params, ...plan.colorParams },
+        },
+        type: {
+          ...draft?.type,
+          params: {
+            ...draft?.type?.params,
+            alpha: plan.opacity,
+            smoothColors: { name: 'off', params: {} },
+            solidInterior: false,
+            clip,
+          },
+        },
+      }));
+      await Promise.resolve(b.commit());
+    } catch (err) {
+      this.reportError(`Failed to recolor surface: ${errMessage(err)}`);
+    }
+  }
+
+  private isEsGridUsableForColoring(
+    grid: Parameters<typeof isEsGridValidForSurfaceColoring>[0],
+    coloring: Extract<SurfaceColoringState, { kind: 'electrostatics' }>,
+  ): boolean {
+    const sig = `${coloring.fieldKey}|${coloring.structureFingerprint}|${coloring.targetFingerprint ?? ''}|${coloring.sourceKind}`;
+    if (esColoringGridCheckCache.get(grid as object) === sig) return true;
+    const ok = isEsGridValidForSurfaceColoring(grid, coloring);
+    if (ok) esColoringGridCheckCache.set(grid as object, sig);
+    return ok;
+  }
+
+  private requestEsGridReload(fieldKey: string): void {
+    if (!fieldKey || this.esGridReloadInFlight.has(fieldKey)) return;
+    this.esGridReloadInFlight.add(fieldKey);
+    const isCurrentEsDomain = () => {
+      const cur = this.surfaceColoring;
+      return cur.kind === 'electrostatics' && cur.fieldKey === fieldKey;
+    };
+    const statusAtStart = getSurfaceGridCacheStatus(fieldKey)?.state;
+    if (statusAtStart !== 'restoring') setSurfaceGridCacheStatus(fieldKey, 'restoring');
+    loadEsGridFromCache(fieldKey)
+      .then((entry) => {
+        if (!isCurrentEsDomain()) return;
+        const grid = entry?.grid;
+        if (
+          !grid ||
+          !isEsGridValidForSurfaceColoring(
+            grid,
+            this.surfaceColoring as Extract<SurfaceColoringState, { kind: 'electrostatics' }>,
+          )
+        ) {
+          // Hand off to controller recall so Job recovery runs (and only then mark missing).
+          emitElectrostaticsSceneRecalled();
+          if (!hasElectrostaticsSceneRecallSubscribers() && !electrostaticGridStore.peek(fieldKey)) {
+            setSurfaceGridCacheStatus(fieldKey, 'missing');
+            this.scheduleProjectionSync();
+          }
+          return;
+        }
+        electrostaticGridStore.putAs(fieldKey, grid);
+        electrostaticGridStore.pin(fieldKey);
+        if (getSurfaceGridCacheStatus(fieldKey)?.state !== 'unpersisted') {
+          setSurfaceGridCacheStatus(fieldKey, 'persisted');
+        }
+        this.scheduleProjectionSync();
+      })
+      .catch(() => {
+        if (isCurrentEsDomain() && !electrostaticGridStore.peek(fieldKey)) {
+          emitElectrostaticsSceneRecalled();
+          if (!hasElectrostaticsSceneRecallSubscribers()) {
+            setSurfaceGridCacheStatus(fieldKey, 'missing');
+            this.scheduleProjectionSync();
+          }
+        }
+      })
+      .finally(() => {
+        this.esGridReloadInFlight.delete(fieldKey);
+      });
+  }
+
+  private requestMlpGridReload(fieldKey: string): void {
+    if (!fieldKey || this.mlpGridReloadInFlight.has(fieldKey)) return;
+    this.mlpGridReloadInFlight.add(fieldKey);
+    const isCurrentMlpDomain = () => {
+      const cur = this.surfaceColoring;
+      return (
+        cur.kind === 'hydrophobicity' &&
+        cur.scaleId === 'mlp' &&
+        (cur.fieldKey ?? '') === fieldKey
+      );
+    };
+    if (getSurfaceGridCacheStatus(fieldKey)?.state !== 'restoring') {
+      setSurfaceGridCacheStatus(fieldKey, 'restoring');
+    }
+    loadMlpGridFromCache(fieldKey)
+      .then((entry) => {
+        if (!isCurrentMlpDomain()) return;
+        if (!entry) {
+          if (!getMlpGrid(fieldKey)) setSurfaceGridCacheStatus(fieldKey, 'missing');
+          return;
+        }
+        const field: MlpField = {
+          origin: [entry.origin[0], entry.origin[1], entry.origin[2]],
+          spacing: entry.spacing,
+          dimensions: [entry.dimensions[0], entry.dimensions[1], entry.dimensions[2]],
+          values: entry.values instanceof Float32Array ? entry.values : new Float32Array(entry.values),
+        };
+        if (!isMlpFieldConsistentWithKey(field, fieldKey)) {
+          setSurfaceGridCacheStatus(fieldKey, 'missing');
+          return;
+        }
+        putMlpGrid(field, fieldKey);
+        pinMlpGrid(fieldKey);
+        setSurfaceGridCacheStatus(fieldKey, 'persisted');
+        this.scheduleProjectionSync();
+      })
+      .catch(() => {
+        if (isCurrentMlpDomain() && !getMlpGrid(fieldKey)) {
+          setSurfaceGridCacheStatus(fieldKey, 'missing');
+        }
+      })
+      .finally(() => {
+        this.mlpGridReloadInFlight.delete(fieldKey);
+      });
+  }
+}
+
+type SurfaceColoringPlanResult =
+  | { status: 'ready'; plan: SurfaceColoringPlan }
+  | { status: 'waiting' | 'invalid' };
+
+interface SurfaceColoringPlan {
+  compRef: string;
+  repRef: string;
+  keys: string[];
+  geometrySig: string;
+  colorSig: string;
+  themeName: string;
+  colorParams: Record<string, unknown>;
+  opacity: number;
+  repParams: Record<string, any>;
+}
+
+const IDENTITY_MAT4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
+
+function IDENTITY_MAT4_ARRAY(): number[] {
+  return [...IDENTITY_MAT4];
+}
+
+/** Axis-angle (degrees) rotating Mol*'s plane normal `[0,1,0]` to unit normal `n`. */
+function clipPlaneRotation(n: readonly number[]): { axis: number[]; angle: number } {
+  const sinA = Math.hypot(n[0], n[2]);
+  if (sinA < 1e-8) {
+    return { axis: [1, 0, 0], angle: n[1] >= 0 ? 0 : 180 };
+  }
+  return {
+    axis: [n[2] / sinA, 0, -n[0] / sinA],
+    angle: (Math.atan2(sinA, n[1]) * 180) / Math.PI,
+  };
+}
+
+function hashKeyList(keys: readonly string[]): number {
+  let h = 2166136261;
+  for (const key of keys) {
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    h ^= 124;
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
 function refDepth(ref: string): number {

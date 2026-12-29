@@ -65,13 +65,14 @@ afterAll(() => {
 
 function colorsForPositions(
   positions: [number, number, number][],
-  props: { fieldKey: string; paletteId: PaletteId; domain: [number, number] },
+  props: { fieldKey: string; paletteId: PaletteId; domain: [number, number]; offset?: number },
 ): Uint8Array {
   const fieldKey = props.fieldKey;
   const theme = electrostaticsColorThemeProvider.factory({} as any, {
     fieldKey,
     paletteId: props.paletteId,
     domain: props.domain,
+    offset: props.offset ?? 1.4,
     fallbackColor: FALLBACK_POTENTIAL_COLOR,
   } as any);
 
@@ -156,7 +157,8 @@ describe('Mol* electrostatics vertex colorTheme (ms-electrostatics)', () => {
     const points: [number, number, number][] = [negPoint, posPoint];
 
     const domain: [number, number] = [-20, 20];
-    const rgb = colorsForPositions(points, { fieldKey, paletteId: 'red-white-blue', domain });
+    // Exact position comparison disables the default 1.4 Å ChimeraX normal offset.
+    const rgb = colorsForPositions(points, { fieldKey, paletteId: 'red-white-blue', domain, offset: 0 });
     const negRgb = rgbAt(rgb, 0);
     const posRgb = rgbAt(rgb, 1);
     expect(negRgb[0]).toBeGreaterThan(negRgb[2]); // red dominant
@@ -166,6 +168,13 @@ describe('Mol* electrostatics vertex colorTheme (ms-electrostatics)', () => {
     const expectedPos = sampleTrilinear(grid, posPoint[0], posPoint[1], posPoint[2], { outside: 'clamp' });
     expect(negRgb).toEqual(Color.toArray(potentialToColor(expectedNeg, 'red-white-blue', domain), [], 0));
     expect(posRgb).toEqual(Color.toArray(potentialToColor(expectedPos, 'red-white-blue', domain), [], 0));
+
+    // Default ChimeraX 1.4 Å surface-normal offset samples along mesh normals (+z in this dummy mesh).
+    const offsetRgb = colorsForPositions(points, { fieldKey, paletteId: 'red-white-blue', domain, offset: 1.4 });
+    const offsetNeg = sampleTrilinear(grid, negPoint[0], negPoint[1], negPoint[2] + 1.4, { outside: 'clamp' });
+    expect(rgbAt(offsetRgb, 0)).toEqual(
+      Color.toArray(potentialToColor(offsetNeg, 'red-white-blue', domain), [], 0),
+    );
   });
 
   it('changes surface colors when symmetric range R changes (R=2 vs R=20) and when palette polarity flips', () => {

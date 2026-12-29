@@ -3,6 +3,7 @@ import {
   HYDROPHOBICITY_PALETTES,
   HYDROPHOBICITY_SCALE_VERSION,
   HYDROPHOBICITY_SCALES,
+  DEFAULT_HYDROPHOBICITY_SCALE_ID,
   KYTE_DOOLITTLE_DOMAIN,
   KYTE_DOOLITTLE_SCALE_ID,
   KYTE_DOOLITTLE_SCALE_VERSION,
@@ -16,9 +17,11 @@ import {
   hydrophobicityColorbarCss,
   hydrophobicityStructureFingerprint,
   hydrophobicityValueForResidue,
+  getHydrophobicityPalette,
   isMappedHydrophobicityResidue,
   normalizeHydrophobicityRange,
 } from '@/domain/hydrophobicityScales';
+import { MLP_DOMAIN, MLP_SCALE_ID } from '@/domain/mlpField';
 import { normalizeResi, residueKeyOf } from '@/domain/atoms';
 import { StudioSession } from '@/stores/session';
 
@@ -59,13 +62,21 @@ describe('Kyte–Doolittle scale table and domain', () => {
     expect(hydrophobicityValueForResidue('ILE')).toBe(4.5);
   });
 
-  it('exposes documented scale id, version and citation', () => {
+  it('exposes documented scale ids, versions and citations for MLP and Kyte–Doolittle', () => {
     expect(KYTE_DOOLITTLE_SCALE_ID).toBe('kyte-doolittle-1982');
     expect(KYTE_DOOLITTLE_SCALE_VERSION).toBeTruthy();
     expect(HYDROPHOBICITY_SCALE_VERSION).toBe(KYTE_DOOLITTLE_SCALE_VERSION);
-    expect(HYDROPHOBICITY_SCALES.map((s) => s.id)).toContain('kyte-doolittle-1982');
-    expect(HYDROPHOBICITY_SCALES[0]!.citation).toContain('1982');
-    expect(HYDROPHOBICITY_SCALES[0]!.citation).toContain('157');
+    const ids = HYDROPHOBICITY_SCALES.map((s) => s.id);
+    expect(ids).toContain('kyte-doolittle-1982');
+    expect(ids).toContain(DEFAULT_HYDROPHOBICITY_SCALE_ID);
+    expect(DEFAULT_HYDROPHOBICITY_SCALE_ID).toBe(MLP_SCALE_ID);
+    const kd = HYDROPHOBICITY_SCALES.find((s) => s.id === KYTE_DOOLITTLE_SCALE_ID)!;
+    expect(kd.citation).toContain('1982');
+    expect(kd.citation).toContain('157');
+    const mlp = HYDROPHOBICITY_SCALES.find((s) => s.id === MLP_SCALE_ID)!;
+    expect(mlp.citation).toContain('1983');
+    expect(mlp.citation).toContain('Fauchère');
+    expect(MLP_DOMAIN).toEqual([-20, 20]);
   });
 
   it('maps hydrophobic and hydrophilic residues with the expected signs', () => {
@@ -95,35 +106,37 @@ describe('Diverging hydrophobicity palettes and range validation', () => {
   it('provides at least two diverging palettes with correct direction, endpoints and midpoint', () => {
     expect(HYDROPHOBICITY_PALETTES.length).toBeGreaterThanOrEqual(2);
     for (const palette of HYDROPHOBICITY_PALETTES) {
-      const minColor = hydrophobicityColorForValue(-4.5, palette.id);
-      const zeroColor = hydrophobicityColorForValue(0, palette.id);
-      const maxColor = hydrophobicityColorForValue(4.5, palette.id);
+      const minColor = hydrophobicityColorForValue(-4.5, palette.id, KYTE_DOOLITTLE_DOMAIN);
+      const zeroColor = hydrophobicityColorForValue(0, palette.id, KYTE_DOOLITTLE_DOMAIN);
+      const maxColor = hydrophobicityColorForValue(4.5, palette.id, KYTE_DOOLITTLE_DOMAIN);
       expect(minColor).toBe(palette.negativeColor);
       expect(maxColor).toBe(palette.positiveColor);
       expect(zeroColor).toBe(palette.midpointColor);
       expect(minColor).not.toBe(maxColor);
       expect(zeroColor).not.toBe(UNMAPPED_HYDROPHOBICITY_COLOR);
-      // Negative direction = hydrophilic, positive = hydrophobic (labels on palette).
-      expect(palette.negativeDirectionLabel.toLowerCase()).toContain('hydrophilic');
-      expect(palette.positiveDirectionLabel.toLowerCase()).toContain('hydrophobic');
+      expect(palette.negativeDirectionLabel).toContain('(−)');
+      expect(palette.positiveDirectionLabel).toContain('(+)');
       // Colorbar CSS is derived from the exact same colors and range.
-      const css = hydrophobicityColorbarCss(palette.id, [-4.5, 4.5]);
+      const css = hydrophobicityColorbarCss(palette.id, KYTE_DOOLITTLE_DOMAIN);
       expect(css).toContain(palette.negativeColor);
       expect(css).toContain(palette.midpointColor);
       expect(css).toContain(palette.positiveColor);
     }
-    const blueRedMin = hexToRgb(hydrophobicityColorForValue(-4.5, 'blue-red'));
-    const blueRedMax = hexToRgb(hydrophobicityColorForValue(4.5, 'blue-red'));
+    expect(getHydrophobicityPalette('blue-red').negativeDirectionLabel.toLowerCase()).toContain('hydrophilic');
+    expect(getHydrophobicityPalette('blue-red').positiveDirectionLabel.toLowerCase()).toContain('hydrophobic');
+    expect(getHydrophobicityPalette('lipophilicity').negativeColor).toBe('#008b8b');
+    const blueRedMin = hexToRgb(hydrophobicityColorForValue(-4.5, 'blue-red', KYTE_DOOLITTLE_DOMAIN));
+    const blueRedMax = hexToRgb(hydrophobicityColorForValue(4.5, 'blue-red', KYTE_DOOLITTLE_DOMAIN));
     expect(blueRedMin[2]).toBeGreaterThan(blueRedMin[0]); // blue at hydrophilic end
     expect(blueRedMax[0]).toBeGreaterThan(blueRedMax[2]); // red at hydrophobic end
     // Clamping outside range matches exact endpoints.
-    expect(hydrophobicityColorForValue(-99, 'blue-red')).toBe(minColorHex('blue-red'));
-    expect(hydrophobicityColorForValue(99, 'blue-red')).toBe(hydrophobicityColorForValue(4.5, 'blue-red'));
+    expect(hydrophobicityColorForValue(-99, 'blue-red', KYTE_DOOLITTLE_DOMAIN)).toBe(
+      hydrophobicityColorForValue(-4.5, 'blue-red', KYTE_DOOLITTLE_DOMAIN),
+    );
+    expect(hydrophobicityColorForValue(99, 'blue-red', KYTE_DOOLITTLE_DOMAIN)).toBe(
+      hydrophobicityColorForValue(4.5, 'blue-red', KYTE_DOOLITTLE_DOMAIN),
+    );
   });
-
-  function minColorHex(id: 'blue-red' | 'gold-teal') {
-    return hydrophobicityColorForValue(-4.5, id);
-  }
 
   it('validates range min < max and finite numbers', () => {
     expect(normalizeHydrophobicityRange([-4.5, 4.5])).toEqual([-4.5, 4.5]);
@@ -261,40 +274,75 @@ const MINI_PDB = [
   'END',
 ].join('\n');
 
-describe('StudioSession hydrophobicity surface delegates (domain state preservation)', () => {
-  it('adds non-solvent atoms to surface masks and restores exact prior masks/colors on disable', async () => {
+describe('StudioSession hydrophobicity surface delegates (independent domain surfaceColoring)', () => {
+  it('writes domain.surfaceColoring without touching masks or atom colors and clears cleanly', async () => {
     const session = new StudioSession();
     const loaded = await session.openPdbText(MINI_PDB, 'mini');
     expect(loaded.status).toBe('ok');
     await session.setColor({ kind: 'all' }, 'red');
     const domainBefore = (session as any).domain as any;
     const colorsBefore = JSON.stringify([...domainBefore.colors.entries()].map(([id, m]: [string, Map<string, string>]) => [id, [...m.entries()]]));
+    const serializeMasks = () =>
+      JSON.stringify(
+        [...domainBefore.masks.entries()].map(([id, m]: [string, any]) => [
+          id,
+          Object.fromEntries(
+            Object.keys(m)
+              .sort()
+              .map((k) => [k, m[k] instanceof Set ? [...m[k]].sort() : m[k]]),
+          ),
+        ]),
+      );
+    const masksBefore = serializeMasks();
     const objBefore = domainBefore.objects[0];
-    const surfaceMaskBefore = new Set<string>(domainBefore.masks.get(objBefore.id)?.surface ?? []);
 
-    const status = await session.setHydrophobicitySurface!({ target: 'all' });
+    // Default scale is MLP with domain [-20, 20].
+    const defaultStatus = await session.setHydrophobicitySurface!({ target: 'all' });
+    expect(defaultStatus.active).toBe(true);
+    expect(defaultStatus.scaleId).toBe(MLP_SCALE_ID);
+    expect(defaultStatus.range).toEqual([-20, 20]);
+    expect(defaultStatus.paletteId).toBe('lipophilicity');
+    expect((session as any).domain.surfaceColoring.fieldKey).toBeTruthy();
+
+    // Explicit Kyte–Doolittle scale uses [-4.5, 4.5] and blue-red without overpaint layers.
+    const status = await session.setHydrophobicitySurface!({
+      target: 'all',
+      scaleId: KYTE_DOOLITTLE_SCALE_ID,
+    });
     expect(status.active).toBe(true);
+    expect(status.scaleId).toBe(KYTE_DOOLITTLE_SCALE_ID);
+    expect(status.range).toEqual([-4.5, 4.5]);
+    expect(status.paletteId).toBe('blue-red');
     expect(status.mappedResidueCount).toBeGreaterThanOrEqual(4);
-    expect(status.unmappedResidueCount).toBeGreaterThanOrEqual(1);
-    expect(status.objects[0]!.layerColors.length).toBeLessThanOrEqual(21);
-    expect(status.objects[0]!.layerColors).toContain('#b8b8b8');
+    expect(status.mappedResidueCount + status.unmappedResidueCount).toBe(status.residueCount);
+    expect(status.objects[0]!.layerColors).toEqual([]);
+    expect(status.objects[0]!.colorLayerCount).toBe(0);
+    expect(status.objects[0]!.surfaceRepPresent).toBe(false);
 
     const domainDuring = (session as any).domain as any;
+    expect(domainDuring.surfaceColoring.kind).toBe('hydrophobicity');
+    expect(domainDuring.surfaceColoring.fieldKey).toBeUndefined();
+    const targetKeys: string[] = domainDuring.surfaceColoring.targetKeys[objBefore.id];
+    // Only polymer non-solvent atoms are targeted (water HOH excluded).
+    const expectedPolymerKeys = objBefore.atoms
+      .filter((a: any) => a.isPolymer && !a.isSolvent)
+      .map((a: any) => a.key);
+    expect([...targetKeys].sort()).toEqual([...expectedPolymerKeys].sort());
+    const waterKeys = objBefore.atoms.filter((a: any) => a.isSolvent).map((a: any) => a.key);
+    for (const wk of waterKeys) expect(targetKeys).not.toContain(wk);
+    // Residue 25 and insertion-code 25A are both represented.
+    expect(status.residueCount).toBeGreaterThanOrEqual(4);
+
+    // Atom colors and surface masks were never mutated.
     const colorsDuring = JSON.stringify([...domainDuring.colors.entries()].map(([id, m]: [string, Map<string, string>]) => [id, [...m.entries()]]));
     expect(colorsDuring).toBe(colorsBefore);
-    const surfaceDuring: Set<string> = domainDuring.masks.get(objBefore.id)!.surface;
-    // Non-solvent atoms included; solvent water HOH not auto-added.
-    expect(surfaceDuring.size).toBeGreaterThan(surfaceMaskBefore.size);
-    const waterKeys = objBefore.atoms.filter((a: any) => a.isSolvent).map((a: any) => a.key);
-    for (const wk of waterKeys) expect(surfaceDuring.has(wk)).toBe(false);
-    // Insertion code 25A and 25 both represented separately.
-    expect(status.objects[0]!.residueCount).toBeGreaterThanOrEqual(5);
+    const masksDuring = serializeMasks();
+    expect(masksDuring).toBe(masksBefore);
 
     const after = await session.clearHydrophobicitySurface!();
     expect(after.active).toBe(false);
     const domainAfter = (session as any).domain as any;
-    const surfaceAfter: Set<string> = domainAfter.masks.get(objBefore.id)?.surface ?? new Set();
-    expect([...surfaceAfter].sort()).toEqual([...surfaceMaskBefore].sort());
+    expect(domainAfter.surfaceColoring.kind).toBe('none');
     const colorsAfter = JSON.stringify([...domainAfter.colors.entries()].map(([id, m]: [string, Map<string, string>]) => [id, [...m.entries()]]));
     expect(colorsAfter).toBe(colorsBefore);
   });
@@ -307,11 +355,15 @@ describe('StudioSession hydrophobicity surface delegates (domain state preservat
     ).rejects.toThrow(/min < max/);
     await expect(
       session.setHydrophobicitySurface!({ target: 'selection' }),
-    ).rejects.toThrow(/selection is empty/i);
+    ).rejects.toThrow(/contains no polymer residues/i);
     expect(session.getHydrophobicitySurface!().active).toBe(false);
+    expect((session as any).domain.surfaceColoring.kind).toBe('none');
 
     await session.executeCommand('select sele, resi 1');
-    const status = await session.setHydrophobicitySurface!({ target: 'selection' });
+    const status = await session.setHydrophobicitySurface!({
+      target: 'selection',
+      scaleId: KYTE_DOOLITTLE_SCALE_ID,
+    });
     expect(status.active).toBe(true);
     expect(status.mappedResidueCount).toBe(1);
     await session.clearHydrophobicitySurface!();

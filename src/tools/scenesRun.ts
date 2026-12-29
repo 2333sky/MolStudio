@@ -10,6 +10,7 @@ import {
 import { ensureRepColors, findObject, nextId, REP_KINDS } from '../domain/state';
 import type { RepKind } from '../domain/types';
 import { syncGraphicsWithViewSettings } from '../domain/graphicsSettings';
+import { cloneSurfaceColoring, DEFAULT_SURFACE_COLORING } from '../domain/surfaceColoring';
 
 /** Build a complete scene snapshot of the visual domain state plus a live camera (if available). */
 export function snapshotScene(state: DomainState, name: string, rawCamera: unknown): SceneRecord {
@@ -44,6 +45,7 @@ export function snapshotScene(state: DomainState, name: string, rawCamera: unkno
     stickRadius: state.stickRadius,
     lighting: { ...state.lighting },
     graphics: canonicalSceneGraphics(state.graphics, state.lighting, state.cameraMode),
+    surfaceColoring: cloneSurfaceColoring(state.surfaceColoring),
     objects,
   };
 }
@@ -71,6 +73,7 @@ export function requireSceneById(state: DomainState, sceneId: string): SceneReco
 export function applySceneToState(state: DomainState, scene: SceneRecord): void {
   const source = cloneScene(scene);
   state.clipping = { ...source.clipping };
+  state.surfaceColoring = cloneSurfaceColoring(source.surfaceColoring ?? DEFAULT_SURFACE_COLORING);
   state.cameraMode = source.cameraMode;
   state.stickRadius = source.stickRadius;
   state.lighting = { ...source.lighting };

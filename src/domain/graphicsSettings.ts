@@ -79,6 +79,8 @@ export interface GraphicsSettingsV1 {
   };
   camera: {
     projection: GraphicsCameraProjection;
+    /** Full vertical field of view in radians (Mol* Camera.Snapshot convention). */
+    fov: number;
   };
   output: {
     mode: GraphicsOutputMode;
@@ -109,6 +111,9 @@ export type GraphicsSettingsPatch = {
 /** Verified minimum cameraFog intensity on Mol* 5.14 (below 65 is near-inert per E0 spike). */
 export const MIN_VERIFIED_FOG_INTENSITY = 65;
 export const MAX_VERIFIED_FOG_INTENSITY = 100;
+export const DEFAULT_CAMERA_FOV_RADIANS = Math.PI / 4;
+export const MIN_CAMERA_FOV_RADIANS = 0.1;
+export const MAX_CAMERA_FOV_RADIANS = 2.5;
 
 const LIGHT_MODELS: readonly GraphicsLightingModel[] = ['classic', 'ambient-only', 'multi-light', 'custom'];
 const ANTIALIASING_MODES: readonly GraphicsAntialiasing[] = ['off', 'default', 'high'];
@@ -221,7 +226,7 @@ function baseGraphicsSettings(): GraphicsSettingsV1 {
       antialiasing: 'default',
     },
     background: { color: '#ffffff' },
-    camera: { projection: 'perspective' },
+    camera: { projection: 'perspective', fov: DEFAULT_CAMERA_FOV_RADIANS },
     output: { mode: 'interactive' },
   };
 }
@@ -358,6 +363,7 @@ export function normalizeGraphicsSettings(raw: unknown): GraphicsSettingsV1 {
   const c = isPlainObject(input.camera) ? input.camera : {};
   out.camera = {
     projection: oneOf(c.projection, ['perspective', 'orthographic'] as const, base.camera.projection),
+    fov: finiteInRange(c.fov, base.camera.fov, MIN_CAMERA_FOV_RADIANS, MAX_CAMERA_FOV_RADIANS),
   };
 
   const o = isPlainObject(input.output) ? input.output : {};

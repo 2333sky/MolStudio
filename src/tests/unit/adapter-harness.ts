@@ -1,10 +1,15 @@
 import { MolstarAdapter } from '@/engine/molstarAdapter';
 import type { AtomRecord } from '@/domain/atoms';
+import { StructureRepresentationRegistry } from 'molstar/lib/mol-repr/structure/registry.js';
+import { ColorTheme } from 'molstar/lib/mol-theme/color.js';
+import { SizeTheme } from 'molstar/lib/mol-theme/size.js';
+import { registerElectrostaticsColorTheme } from '@/graphics/electrostatics/theme';
+import { registerHydrophobicityColorThemes } from '@/graphics/surfaceProperties/hydrophobicity/colorThemes';
 
 // ---------------------------------------------------------------------------
 // Shared minimal fakes for the MolstarAdapter unit tests: enough camera,
-// plugin, canvas and container behaviour to exercise scheduling, focus
-// delegation and interaction mapping without WebGL or a DOM.
+// plugin, canvas, state-tree and container behaviour to exercise scheduling,
+// focus delegation, surface coloring and clipping without WebGL or a DOM.
 // ---------------------------------------------------------------------------
 
 export interface FakeCameraState {
@@ -27,10 +32,19 @@ export class FakeCamera {
     mode: 'perspective',
     up: [0, 1, 0],
   };
+  near = 1;
+  far = 100;
   viewport = { x: 0, y: 0, width: 800, height: 600 };
   zoom = 10;
   setCalls: { snapshot: any; durationMs: number }[] = [];
   focusCalls: { target: number[]; radius: number }[] = [];
+  private stateListeners = new Set<(state: FakeCameraState) => void>();
+  stateChanged = {
+    subscribe: (cb: (state: FakeCameraState) => void) => {
+      this.stateListeners.add(cb);
+      return { unsubscribe: () => this.stateListeners.delete(cb) };
+    },
+  };
 
   getSnapshot(): FakeCameraState {
     return {
@@ -46,10 +60,13 @@ export class FakeCamera {
     if (typeof snapshot?.target !== 'undefined') this.state.target = [...snapshot.target] as any;
     if (typeof snapshot?.position !== 'undefined') this.state.position = [...snapshot.position] as any;
     if (typeof snapshot?.up !== 'undefined') this.state.up = [...snapshot.up] as any;
+    if (typeof snapshot?.mode !== 'undefined') this.state.mode = snapshot.mode;
+    if (typeof snapshot?.fov !== 'undefined') this.state.fov = snapshot.fov;
     if (typeof snapshot?.radius !== 'undefined') this.state.radius = snapshot.radius;
     if (typeof snapshot?.radiusMax !== 'undefined') this.state.radiusMax = snapshot.radiusMax;
     if (this.state.radius > this.state.radiusMax) this.state.radius = this.state.radiusMax;
     if (this.state.radius < 0.01) this.state.radius = 0.01;
+    for (const cb of [...this.stateListeners]) cb(this.state);
   }
 
   getTargetDistance(radius: number): number {
@@ -159,12 +176,68 @@ export function makeAdapterFixture(): AdapterFixture {
     selects: [],
   };
   const container = {
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    classList: { add() {}, remove() {} },
     getBoundingClientRect: () => ({ left: 80, top: 30, right: 980, bottom: 730, width: 900, height: 700 }),
     querySelector: (selector: string) => (selector === 'canvas' ? canvas : null),
+  };
+  const cells = new Map<string, any>();
+  let autoRefSeq = 0;
+  const makeBuilder = () => {
+    let currentRef: string | undefined;
+    const builder: any = {
+      to(ref: string) {
+        currentRef = ref;
+        return builder;
+      },
+      apply(_tr: any, params: any, opts?: { ref?: string }) {
+        const ref = opts?.ref ?? `ms/fake/auto-${++autoRefSeq}`;
+        cells.set(ref, {
+          transform: { ref, params, parent: currentRef },
+          obj: { data: {} },
+        });
+        currentRef = ref;
+        return builder;
+      },
+      update(paramsOrFn: any) {
+        if (currentRef) {
+          const cell = cells.get(currentRef) ?? {
+            transform: { ref: currentRef, params: {} },
+            obj: { data: {} },
+          };
+          const oldParams = cell.transform?.params ?? {};
+          const result =
+            typeof paramsOrFn === 'function' ? paramsOrFn(oldParams) : paramsOrFn;
+          const nextParams = result === undefined ? oldParams : result;
+          cells.set(currentRef, {
+            ...cell,
+            transform: { ...cell.transform, params: nextParams },
+          });
+        }
+        return builder;
+      },
+      delete(ref: string) {
+        deleted.push(ref);
+        cells.delete(ref);
+        return builder;
+      },
+      commit: async () => undefined,
+    };
+    return builder;
   };
   const plugin: any = {
     canvas3d,
     canvas3dContext: { canvas },
+    representation: {
+      structure: {
+        registry: new StructureRepresentationRegistry(),
+        themes: {
+          colorThemeRegistry: ColorTheme.createRegistry(),
+          sizeThemeRegistry: SizeTheme.createRegistry(),
+        },
+      },
+    },
     managers: {
       camera: {
         focusLoci: (loci: any, options: any) => calls.focusLoci.push({ loci, options }),
@@ -208,13 +281,13 @@ export function makeAdapterFixture(): AdapterFixture {
         calls.updateBehavior.push({ behavior, params });
       },
       data: {
-        build: () => ({
-          delete: (ref: string) => deleted.push(ref),
-          commit: async () => undefined,
-        }),
+        cells,
+        build: makeBuilder,
       },
     },
   };
+  registerElectrostaticsColorTheme(plugin);
+  registerHydrophobicityColorThemes(plugin);
   const adapter = new MolstarAdapter();
   (adapter as any).plugin = plugin;
   (adapter as any).container = container;

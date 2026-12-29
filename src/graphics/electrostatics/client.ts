@@ -128,9 +128,9 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function hasNumericValues(grid: unknown): boolean {
+function hasNumericValues(grid: ElectrostaticJobSnapshot['grid']): grid is ElectrostaticGridV1 {
   if (!grid || typeof grid !== 'object') return false;
-  const values = (grid as ElectrostaticGridV1).values;
+  const values = grid.values;
   return (Array.isArray(values) || ArrayBuffer.isView(values)) && (values as ArrayLike<number>).length > 0;
 }
 
@@ -338,6 +338,26 @@ export class ElectrostaticsClient {
     return text;
   }
 
+  /** Fetch raw little-endian Float32 potential values without JSON array overhead. */
+  async fetchJobValuesF32(jobId: string, signal?: AbortSignal): Promise<Float32Array> {
+    const res = await this.networkGet(
+      `/v1/electrostatics/jobs/${encodeURIComponent(jobId)}/values.f32`,
+      signal,
+      'application/octet-stream',
+    );
+    if (!res.ok) throw await this.parseErrorResponse(res);
+    const buf = await res.arrayBuffer();
+    throwIfAborted(signal);
+    if (buf.byteLength === 0 || buf.byteLength % 4 !== 0) {
+      throw new ElectrostaticClientError(
+        'invalid_response',
+        `values.f32 byte length ${buf.byteLength} is not a positive multiple of 4`,
+        res.status,
+      );
+    }
+    return new Float32Array(buf);
+  }
+
   async runCalculation(
     request: ElectrostaticJobRequestBody,
     options: RunCalculationOptions = {},
@@ -373,7 +393,20 @@ async function resolveSucceededGrid(
     return grid;
   }
 
-  // Fallback path: server omitted `values` in JSON snapshot; fetch OpenDX text.
+  // Preferred binary path: snapshot carries metadata without `values`.
+  if (snap.grid) {
+    try {
+      const values = await client.fetchJobValuesF32(snap.jobId, signal);
+      throwIfAborted(signal);
+      const candidate = { ...snap.grid, values };
+      return validateElectrostaticGrid(candidate, expectedFingerprint);
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw createAbortError();
+      // Fall through to OpenDX text fallback.
+    }
+  }
+
+  // Fallback path: fetch OpenDX text.
   const dxText = await client.fetchJobDx(snap.jobId, signal);
   throwIfAborted(signal);
   const version = typeof snap.grid?.solver?.version === 'string' ? snap.grid.solver.version : 'unknown';

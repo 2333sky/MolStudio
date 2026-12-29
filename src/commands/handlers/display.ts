@@ -21,15 +21,19 @@ import {
   type DomainObject,
   type DomainState,
 } from '../../domain/state';
-import { LIGHTING_PRESETS, residueOneLetter } from '../../domain/constants';
+import { residueOneLetter } from '../../domain/constants';
 import {
   isLegacyLightingPresetId,
   syncGraphicsWithViewSettings,
 } from '../../domain/graphicsSettings';
 import {
+  CHIMERAX_LIGHTING_KEYWORDS,
+  LEGACY_GRAPHICS_PRESETS,
   applyGraphicsPreset,
   findGraphicsPreset,
+  findLegacyGraphicsPreset,
   isPresetModified,
+  type GraphicsPresetDefinition,
 } from '../../graphics/presets';
 import type { RepKind } from '../../domain/types';
 import { hashText } from '../../domain/hash';
@@ -669,34 +673,60 @@ export const bgColorHandler: CommandHandler = (ctx, args) => {
   return { status: 'ok', message: `Background set to ${value}.` };
 };
 
+const SUPPORTED_LIGHTING_CHOICES =
+  'default, simple, full, soft, gentle, flat (ChimeraX lighting keywords); classic, outline, soft-shadows, publication (legacy MolStudio; use Flat (legacy) or applyLegacyGraphicsPreset for legacy flat)';
+
+function resolveStyleLightingPreset(value: string): GraphicsPresetDefinition {
+  const raw = value.trim();
+  const lower = raw.toLowerCase();
+  if ((CHIMERAX_LIGHTING_KEYWORDS as readonly string[]).includes(lower)) {
+    return findGraphicsPreset(lower)!;
+  }
+  if (lower.startsWith('chimerax-')) {
+    const def = findGraphicsPreset(lower);
+    if (def && def.source === 'chimerax') return def;
+  }
+  const legacyById = findLegacyGraphicsPreset(lower);
+  if (legacyById) return legacyById;
+  const legacyByName = LEGACY_GRAPHICS_PRESETS.find((p) => p.name.toLowerCase() === lower);
+  if (legacyByName) return legacyByName;
+  const byName = findGraphicsPreset(raw);
+  if (byName && byName.source === 'chimerax') return byName;
+  throw new Error(`Unknown lighting preset '${value}'. Supported presets: ${SUPPORTED_LIGHTING_CHOICES}.`);
+}
+
+function applyLightingPresetToDomain(
+  state: DomainState,
+  def: GraphicsPresetDefinition,
+  markChanged: () => void,
+): CommandRunResult {
+  const graphics = syncGraphicsWithViewSettings(state.graphics, state.lighting.background, state.cameraMode);
+  const isLegacy = Boolean(def.legacy && isLegacyLightingPresetId(def.id));
+  if (isLegacy) {
+    if (state.lighting.preset === def.id && graphics.preset?.id === def.id && !isPresetModified(graphics, def)) {
+      return { status: 'noop', message: `Lighting preset is already '${def.id}' (legacy).` };
+    }
+    state.graphics = applyGraphicsPreset(graphics, def);
+    state.lighting.preset = def.id as DomainState['lighting']['preset'];
+    markChanged();
+    return { status: 'ok', message: `Lighting preset set to '${def.name}' (legacy '${def.id}').` };
+  }
+  if (graphics.preset?.id === def.id && !isPresetModified(graphics, def)) {
+    return { status: 'noop', message: `Lighting preset is already '${def.id}'.` };
+  }
+  state.graphics = applyGraphicsPreset(graphics, def);
+  markChanged();
+  return { status: 'ok', message: `Lighting preset set to '${def.name}' (${def.id}).` };
+}
+
 export const styleHandler: CommandHandler = (ctx, args) => {
   guardArgs(args, 2, 2, 'style <lighting|background>, <value>');
   const state = ctx.state;
   const prop = argText(args[0]).toLowerCase();
   const value = argText(args[1]);
   if (prop === 'lighting') {
-    const preset = value.toLowerCase();
-    const legacyMatch = LIGHTING_PRESETS.find((p) => p.id === preset);
-    const def = findGraphicsPreset(preset);
-    if (!def) {
-      throw new Error(
-        `Unknown lighting preset '${value}'. Supported presets: ${[...LIGHTING_PRESETS.map((p) => p.id), 'chimerax-simple', 'chimerax-single-shadow', 'chimerax-soft', 'chimerax-full', 'chimerax-flat'].join(', ')}.`,
-      );
-    }
-    const graphics = syncGraphicsWithViewSettings(state.graphics, state.lighting.background, state.cameraMode);
-    if (
-      (legacyMatch ? state.lighting.preset === legacyMatch.id : true) &&
-      graphics.preset?.id === def.id &&
-      !isPresetModified(graphics, def)
-    ) {
-      return { status: 'noop', message: `Lighting preset is already '${def.id}'.` };
-    }
-    state.graphics = applyGraphicsPreset(graphics, def);
-    if (legacyMatch && isLegacyLightingPresetId(legacyMatch.id)) {
-      state.lighting.preset = legacyMatch.id;
-    }
-    ctx.markChanged();
-    return { status: 'ok', message: `Lighting preset set to '${def.id}'.` };
+    const def = resolveStyleLightingPreset(value);
+    return applyLightingPresetToDomain(state, def, () => ctx.markChanged());
   }
   if (prop === 'background') {
     const bg = parseBackground(value, state.customColors);
@@ -709,6 +739,37 @@ export const styleHandler: CommandHandler = (ctx, args) => {
     return { status: 'ok', message: `Background set to ${bg}.` };
   }
   throw new Error(`Unsupported style property '${prop}'. Supported properties: lighting, background.`);
+};
+
+/**
+ * ChimeraX-compatible `lighting [preset]` command (extension):
+ * - `lighting` (no argument): report current lighting summary.
+ * - `lighting <default|simple|full|soft|gentle|flat>`: apply that exact ChimeraX
+ *   preset (keyword `'flat'` maps to `chimerax-flat`, never legacy flat).
+ */
+export const lightingHandler: CommandHandler = (ctx, args) => {
+  guardArgs(args, 0, 1, 'lighting [default|simple|full|soft|gentle|flat]');
+  const state = ctx.state;
+  if (args.length === 0) {
+    const g = state.graphics;
+    const activeId = g.preset?.id ?? 'custom';
+    const modified = g.preset ? isPresetModified(g, g.preset.id) : false;
+    return {
+      status: 'ok',
+      message:
+        `Lighting: preset=${activeId}${modified ? ' (modified)' : ''}, model=${g.lighting.model}, ` +
+        `ambient=${g.lighting.ambientIntensity}, key=${g.lighting.keyLight.intensity}, ` +
+        `fill=${g.lighting.fillLight?.intensity ?? 'n/a'}, silhouette=${g.effects.outline.enabled ? 'on' : 'off'}`,
+    };
+  }
+  const keyword = argText(args[0]).trim().toLowerCase();
+  if (!(CHIMERAX_LIGHTING_KEYWORDS as readonly string[]).includes(keyword)) {
+    throw new Error(
+      `lighting: unknown ChimeraX lighting preset '${argText(args[0])}'. Supported keywords: ${CHIMERAX_LIGHTING_KEYWORDS.join(', ')}.`,
+    );
+  }
+  const def = findGraphicsPreset(keyword)!;
+  return applyLightingPresetToDomain(state, def, () => ctx.markChanged());
 };
 
 function setObjectEnabled(ctx: CommandContext, args: string[], enabled: boolean): CommandRunResult {
@@ -767,6 +828,7 @@ function deleteEverything(ctx: CommandContext): CommandRunResult {
   const results = state.results.length;
   if (
     objects === 0 &&
+    state.surfaceColoring.kind === 'none' &&
     selections === 0 &&
     measurements === 0 &&
     results === 0 &&
@@ -776,6 +838,7 @@ function deleteEverything(ctx: CommandContext): CommandRunResult {
     return { status: 'noop', message: 'Nothing to delete: the session is already empty.' };
   }
   state.objects = [];
+  state.surfaceColoring = { kind: 'none' };
   state.selections = [];
   state.currentSelection = emptySelection();
   state.masks.clear();

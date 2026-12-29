@@ -1,48 +1,63 @@
 /**
- * Electrostatic potential surface rail panel (PR-E4b, issue #22 §3 Phase 4).
+ * Electrostatic potential surface rail panel (PR #61/#63 review fixes).
  *
  * - Real APBS potential via PDB2PQR + APBS service only; never atom-charge or
  *   Coulomb approximations. Solver unavailable -> explicit prerequisite banner
  *   (`es-prerequisite`), Calculate disabled, surface colors untouched.
- * - Palette/range changes recolor the existing surface grid with ZERO new
- *   solver jobs. `Cancel` calls `/cancel` + aborts. `Clear` restores prior
- *   surface colors, domain overpaint and representation masks.
- * - External `.dx` import works without a solver, labelled explicitly as
- *   user-imported with a bounding-box confirmation gate.
+ * - Solver URL/token live in a modal (`Modal` portal), grid coloring state lives
+ *   in domain `surfaceColoring`, and the scientific key lives in the viewport
+ *   `SurfaceColorKey` overlay — never inside this panel.
+ * - Palette/range changes recolor the existing grid with ZERO new solver jobs.
+ * - External `.dx` import works without a solver and confirms via a modal gate.
  */
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Zap } from 'lucide-react';
+import { Modal } from '@/components/common/Modal';
+import { ToolPanel } from '@/components/panels/ToolPanel';
 import {
-  paletteCssGradient,
-  palettePolarityText,
-  legendTickLabels,
-  formatRangeLabel,
-  type PaletteId,
-} from './palette';
-import { gridBoundingBox } from './sampling';
+  Button,
+  CheckboxInput,
+  Collapsible,
+  Field,
+  FileInput,
+  NumberInput,
+  Selector,
+  Switch,
+  TextInput,
+} from '@/components/ui';
+import type { RailExtension } from '@/app/railExtensions';
+import { palettePolarityText, type PaletteId } from './palette';
 import {
   DEFAULT_SOLVER_URL,
   useElectrostaticsStore,
-  type AppliedElectrostatics,
 } from './store';
 import {
-  EXTERNAL_DX_PROVENANCE,
+  INVALID_PARAMS_MESSAGE,
   STALE_PARAMS_MESSAGE,
   applyExternalDxImport,
   cancelElectrostaticsCalculation,
   checkElectrostaticsSolver,
   clearElectrostaticsSurface,
+  ensureElectrostaticsWatcher,
+  getParameterValidationError,
   hasParameterDrift,
   prepareExternalDxImport,
   recolorElectrostaticsDisplay,
   runElectrostaticsCalculation,
-  watchElectrostaticsStructureChanges,
+  scheduleElectrostaticsSolverAutoCheck,
 } from './controller';
 import { defaultElectrostaticsRuntime, type ElectrostaticsRuntime } from './runtime';
+import { ELECTROSTATICS_EXTENSION_ID } from './register';
+import {
+  useSurfaceGridStatusStore,
+  type SurfaceGridCacheState,
+} from '@/persistence/surfaceGridStatus';
 import './ElectrostaticsPanel.css';
 
 export interface ElectrostaticsPanelProps {
-  runtime?: ElectrostaticsRuntime;
+  extension?: RailExtension;
   onClose?: () => void;
+  runtime?: ElectrostaticsRuntime;
 }
 
 export function readFileAsText(file: File): Promise<string> {
@@ -55,119 +70,45 @@ export function readFileAsText(file: File): Promise<string> {
   });
 }
 
-function cleanVersion(v: unknown, fallback = 'unknown'): string {
-  return typeof v === 'string' && v.trim() && v !== 'undefined' ? v : fallback;
+function parseTripleOr(text: string, fallback: [number, number, number]): [number, number, number] {
+  const parts = text.split(/[\s,]+/).filter((p) => p.length > 0).map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return [...fallback];
+  return [parts[0]!, parts[1]!, parts[2]!];
 }
 
-export function ElectrostaticsLegend({
-  applied,
-  themeAttached,
-}: {
-  applied: AppliedElectrostatics;
-  themeAttached: boolean;
-}) {
-  const { grid } = applied;
-  const ticks = legendTickLabels(applied.rangeR);
-  const gradient = paletteCssGradient(applied.paletteId);
-  const polarity = palettePolarityText(applied.paletteId, applied.rangeR);
-  const isExternal = applied.sourceKind === 'external-dx';
-  const prov = grid.provenance ?? {};
-  const apbsVersion = cleanVersion(applied.apbsVersion ?? grid.solver?.version);
-  const pdb2pqrVersion = cleanVersion(
-    applied.pdb2pqrVersion ?? (typeof prov.pdb2pqrVersion === 'string' ? prov.pdb2pqrVersion : null),
-  );
-  const forcefield = cleanVersion(grid.prepParams?.forcefield);
-  const phValue = grid.prepParams?.ph;
-  const phText = typeof phValue === 'number' && Number.isFinite(phValue) ? String(phValue) : 'unknown';
-  const dropText =
-    typeof grid.prepParams?.dropWater === 'boolean' ? (grid.prepParams.dropWater ? 'yes' : 'no') : 'unknown';
-  const apbsInput = typeof prov.apbsInput === 'string' ? prov.apbsInput : '';
-  const apbsArgv = Array.isArray(prov.apbsArgv) ? prov.apbsArgv.join(' ') : '';
-
-  return (
-    <section
-      className="es-legend"
-      data-testid="electrostatics-legend"
-      data-job-id={applied.jobId ?? ''}
-      data-cache-key={grid.cacheKey}
-      data-units={grid.units}
-      data-range-r={String(applied.rangeR)}
-      data-palette={applied.paletteId}
-      data-source-kind={applied.sourceKind}
-      data-theme-attached={String(themeAttached)}
-    >
-      <h3 className="es-legend-title">Electrostatic potential</h3>
-      <div
-        className="es-legend-swatch"
-        data-testid="electrostatics-legend-swatch"
-        style={{ background: gradient }}
-      />
-      <div className="es-legend-ticks" aria-hidden="true">
-        <span data-testid="es-legend-min">{ticks.min}</span>
-        <span data-testid="es-legend-mid">{ticks.mid}</span>
-        <span data-testid="es-legend-max">{ticks.max}</span>
-      </div>
-      <div data-testid="electrostatics-legend-range">
-        Range: {ticks.min} to {ticks.max} <span data-testid="electrostatics-legend-units">{grid.units}</span> (midpoint {ticks.mid})
-      </div>
-      <div data-testid="electrostatics-legend-polarity">{polarity}</div>
-      <div className="es-muted">
-        Midpoint 0 {grid.units} is neutral (white). Values beyond {ticks.min} and {ticks.max} {grid.units} are clamped to the endpoint colors.
-      </div>
-      {!themeAttached && (
-        <div className="es-banner" role="status">
-          Theme detached — surface currently uses domain colors.
-        </div>
-      )}
-      <div className="es-muted" data-testid="electrostatics-legend-params">
-        {isExternal
-          ? `${forcefield} prep · grid params recorded from import`
-          : `APBS ${apbsVersion} · pdie ${String(grid.solver.parameters.pdie ?? 'unknown')} · sdie ${String(grid.solver.parameters.sdie ?? 'unknown')} · I ${String(grid.solver.parameters.ionicStrength ?? 'unknown')} M`}
-      </div>
-      <div data-testid="electrostatics-legend-provenance">
-        {isExternal ? (
-          <>
-            <div><strong>Source:</strong> {EXTERNAL_DX_PROVENANCE}</div>
-            <div className="es-muted">
-              File: {applied.fileName ?? 'pot.dx'} · solver/protonation provenance is not asserted for imported grids.
-            </div>
-          </>
-        ) : (
-          <>
-            <div>Calculated via solver service: APBS {apbsVersion} · PDB2PQR {pdb2pqrVersion}</div>
-            <div className="es-muted">
-              Forcefield {forcefield} · pH {phText} · drop water {dropText} · target fingerprint {applied.structureFingerprint.slice(0, 19)}…
-            </div>
-          </>
-        )}
-      </div>
-      <details className="es-advanced" data-testid="electrostatics-legend-apbs-input">
-        <summary>APBS input, argv and parameters</summary>
-        {isExternal ? (
-          <p className="es-muted">External grid: no APBS run was executed or recorded by this session.</p>
-        ) : (
-          <>
-            <div className="es-muted">APBS input (.in)</div>
-            <pre className="es-pre">{apbsInput || 'APBS .in text not included in snapshot'}</pre>
-            <div className="es-muted">APBS argv</div>
-            <pre className="es-pre">{apbsArgv || 'argv not provided'}</pre>
-          </>
-        )}
-        <div className="es-muted">Prep parameters</div>
-        <pre className="es-pre">{JSON.stringify(grid.prepParams)}</pre>
-        <div className="es-muted">Solver parameters</div>
-        <pre className="es-pre">{JSON.stringify(grid.solver.parameters)}</pre>
-      </details>
-      <div className="es-muted es-mono" data-testid="electrostatics-legend-cachekey" title={grid.cacheKey}>
-        cacheKey: {grid.cacheKey.slice(0, 12)}…
-      </div>
-    </section>
-  );
+function parseOptionalTriple(text: string): [number | null, number | null, number | null] {
+  const parts = text.split(',').map((p) => p.trim());
+  const num = (p: string | undefined): number | null => {
+    if (!p) return null;
+    const n = Number(p);
+    return Number.isFinite(n) ? n : null;
+  };
+  if (parts.length !== 3) return [null, null, null];
+  return [num(parts[0]), num(parts[1]), num(parts[2])];
 }
 
-export function ElectrostaticsPanel({ runtime = defaultElectrostaticsRuntime }: ElectrostaticsPanelProps) {
+function formatOptionalTriple(parts: Array<number | null>, idx: number, value: number | null): string {
+  const next = [...parts];
+  next[idx] = value;
+  if (next.every((v) => v === null)) return '';
+  return next.map((v) => (v === null ? '' : String(v))).join(', ');
+}
+
+export function ElectrostaticsPanel({
+  extension,
+  onClose,
+  runtime = defaultElectrostaticsRuntime,
+}: ElectrostaticsPanelProps) {
   const s = useElectrostaticsStore();
+  const domainSurface = useDomainSurfaceKind();
+  const domainEsFieldKey = useStudio((st) =>
+    st.surfaceColoring.kind === 'electrostatics' ? st.surfaceColoring.fieldKey : null,
+  );
+  const gridCacheState = useSurfaceGridStatusStore((st) =>
+    domainEsFieldKey ? st.byKey[domainEsFieldKey]?.state : undefined,
+  );
   const [objects, setObjects] = useState(() => runtime.listObjects());
+  const [solverModalOpen, setSolverModalOpen] = useState(false);
   const [dxConfirmed, setDxConfirmed] = useState(false);
   const [dxFileError, setDxFileError] = useState<string | null>(null);
 
@@ -177,15 +118,13 @@ export function ElectrostaticsPanel({ runtime = defaultElectrostaticsRuntime }: 
     return unsub ? unsub : undefined;
   }, [runtime]);
 
-  // Auto-check solver on mount and whenever solver URL/token changes (debounced).
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void checkElectrostaticsSolver();
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [s.solverUrl, s.solverToken]);
+  // Ensure structure-fingerprint staleness is watched even when panel uses a
+  // non-default runtime (app bootstrap registers the default runtime watcher).
+  useEffect(() => ensureElectrostaticsWatcher(runtime), [runtime]);
 
-  useEffect(() => watchElectrostaticsStructureChanges(runtime), [runtime]);
+  // Auto-check solver on mount and whenever solver URL/token changes (debounced).
+  // Skipped if an explicit solver check already started during the debounce window.
+  useEffect(() => scheduleElectrostaticsSolverAutoCheck(), [s.solverUrl, s.solverToken]);
 
   const targetObjectId =
     s.targetObjectId && objects.some((o) => o.objectId === s.targetObjectId)
@@ -214,14 +153,23 @@ export function ElectrostaticsPanel({ runtime = defaultElectrostaticsRuntime }: 
     s.jobStatus === 'submitting' || s.jobStatus === 'queued' || s.jobStatus === 'running';
 
   const parameterDrift = s.applied ? hasParameterDrift(s.applied) : false;
-  const staleBanner = s.staleInfo ?? (parameterDrift ? STALE_PARAMS_MESSAGE : null);
+  const invalidParameters = s.applied ? getParameterValidationError() !== null : false;
+  const staleBanner =
+    s.staleInfo ?? (invalidParameters ? INVALID_PARAMS_MESSAGE : parameterDrift ? STALE_PARAMS_MESSAGE : null);
+  const staleReason = s.staleInfo
+    ? 'stale'
+    : invalidParameters
+      ? 'invalid-parameters'
+      : parameterDrift
+        ? 'parameter-drift'
+        : undefined;
 
-  const handleCalculate = () => {
-    void runElectrostaticsCalculation({ runtime });
-  };
+  const dime = parseTripleOr(s.dimeText, [65, 65, 65]);
+  const fglen = parseOptionalTriple(s.fglenText);
+  const cglen = parseOptionalTriple(s.cglenText);
 
-  const handleDxChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleDxFile = async (files: File | File[] | null) => {
+    const file = Array.isArray(files) ? files[0] : files;
     setDxFileError(null);
     if (!file) return;
     try {
@@ -231,10 +179,12 @@ export function ElectrostaticsPanel({ runtime = defaultElectrostaticsRuntime }: 
       else setDxConfirmed(false);
     } catch (err) {
       setDxFileError(err instanceof Error ? err.message : String(err));
-    } finally {
-      // Allow re-importing the same file later.
-      e.target.value = '';
     }
+  };
+
+  const closeDxModal = () => {
+    s.setPendingExternal(null);
+    setDxConfirmed(false);
   };
 
   const handleApplyDx = async () => {
@@ -242,437 +192,455 @@ export function ElectrostaticsPanel({ runtime = defaultElectrostaticsRuntime }: 
     if (res.ok) setDxConfirmed(false);
   };
 
-  const numInput = (value: number) => (Number.isFinite(value) ? value : '');
-  const onNum = (setter: (v: number) => void) => (e: ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value;
-    setter(raw === '' ? Number.NaN : Number(raw));
-  };
-
-  const pendingBox = s.pendingExternal ? gridBoundingBox(s.pendingExternal.grid) : null;
-
-  return (
-    <div className="es-panel" data-testid="electrostatics-panel">
-      {/* Solver connection */}
-      <section className="es-section" aria-label="Solver connection">
-        <h3 className="es-heading">APBS solver service</h3>
-        <div className="es-row">
-          <label htmlFor="es-solver-url">Solver URL</label>
-          <input
-            id="es-solver-url"
-            data-testid="es-solver-url"
-            type="text"
-            value={s.solverUrl}
-            placeholder={DEFAULT_SOLVER_URL}
-            onChange={(e) => s.setSolverUrl(e.target.value)}
-          />
-        </div>
-        <div className="es-row">
-          <label htmlFor="es-solver-token">Bearer token (only if ES_TOKEN enabled)</label>
-          <input
-            id="es-solver-token"
-            data-testid="es-solver-token"
-            type="password"
-            value={s.solverToken}
-            onChange={(e) => s.setSolverToken(e.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          data-testid="es-check-solver"
-          disabled={s.solverStatus === 'checking'}
-          onClick={() => void checkElectrostaticsSolver()}
-        >
-          {s.solverStatus === 'checking' ? 'Checking solver…' : 'Check solver'}
-        </button>
-        {s.solverStatusMessage && (
-          <p className="es-status" data-testid="es-solver-status" data-status={s.solverStatus}>
-            {s.solverStatusMessage}
-          </p>
-        )}
-      </section>
-
-      {/* AC6 prerequisite state */}
-      {solverProblem && (
-        <div className="es-banner" data-testid="es-prerequisite" role="status">
-          <strong>
-            {s.solverStatus === 'unreachable'
-              ? 'Electrostatics solver is unreachable'
-              : 'Electrostatic potential prerequisites missing'}
-          </strong>
-          <div>
-            Electrostatic potential requires a running PDB2PQR + APBS service. Install and start it per{' '}
-            <code>services/electrostatics/README.md</code> (for example:{' '}
-            <code>python -m uvicorn server:app --app-dir services/electrostatics --host 127.0.0.1 --port 8795</code>
-            ), then click <strong>Check solver</strong>.
-          </div>
-          {s.capabilities && s.capabilities.missing.length > 0 && (
-            <div>Missing: <span className="es-mono">{s.capabilities.missing.join(', ')}</span></div>
-          )}
-          {(s.capabilities?.reasons?.length ?? 0) > 0 && (
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {s.capabilities!.reasons.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ul>
-          )}
-          {s.solverStatus === 'unreachable' && s.solverStatusMessage && (
-            <div className="es-muted">{s.solverStatusMessage}</div>
-          )}
-          <div>
-            Surface colors are unchanged. MolStudio never substitutes atom-charge or Coulomb approximations for electrostatic potential.
-            You can still import a real <code>.dx</code> grid below.
-          </div>
-        </div>
-      )}
-
-      {/* External .dx import (works with or without solver) */}
-      <section className="es-section" aria-label="Import OpenDX grid">
-        <h3 className="es-heading">External OpenDX grid</h3>
-        <div className="es-row">
-          <label htmlFor="es-dx-file">Import .dx</label>
-          <input
-            id="es-dx-file"
-            data-testid="es-dx-input"
-            type="file"
-            accept=".dx,text/plain"
-            onChange={(e) => void handleDxChange(e)}
-          />
-          <span className="es-muted">
-            Imports an OpenDX potential grid in kT/e (Angstrom lengths) without running APBS. Labeled as user-imported, not solver output.
-          </span>
-        </div>
-        {s.pendingExternal && (
-          <div className="es-banner" data-testid="es-dx-banner">
-            <strong>Review external grid before applying</strong>
-            <div>
-              File <code>{s.pendingExternal.fileName}</code> · origin [{s.pendingExternal.origin.map((n) => Number(n.toFixed(3))).join(', ')}] Å · dimensions [{s.pendingExternal.dimensions.join(', ')}]
-            </div>
-            <div className="es-muted es-mono" data-testid="es-dx-fingerprint">
-              Target structure fingerprint: {s.pendingExternal.grid.structureFingerprint}
-            </div>
-            {pendingBox && (
-              <div className="es-muted">
-                Box max [{pendingBox.max.map((n) => Number(n.toFixed(3))).join(', ')}] Å · covers {(s.pendingExternal.boxFraction * 100).toFixed(1)}% of structure bounding box.
-              </div>
-            )}
-            <div>{s.pendingExternal.warning}</div>
-            {s.pendingExternal.boxFraction < 0.95 && (
-              <div><strong>Warning:</strong> Grid box does not fully cover the structure bounding box; out-of-box vertices are clamped to grid edges.</div>
-            )}
-            <div className="es-check-row">
-              <input
-                id="es-dx-confirm"
-                data-testid="es-dx-confirm"
-                type="checkbox"
-                checked={dxConfirmed}
-                onChange={(e) => setDxConfirmed(e.target.checked)}
-              />
-              <label htmlFor="es-dx-confirm">Grid matches loaded structure</label>
-            </div>
-            <div className="es-btn-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
-              <button type="button" data-testid="es-dx-apply" disabled={!dxConfirmed} onClick={() => void handleApplyDx()}>
-                Apply grid
-              </button>
-              <button
-                type="button"
-                data-testid="es-dx-discard"
-                onClick={() => {
-                  s.setPendingExternal(null);
-                  setDxConfirmed(false);
-                }}
-              >
-                Discard
-              </button>
-            </div>
-          </div>
-        )}
-        {dxFileError && (
-          <div className="es-error" data-testid="es-dx-error">
-            <strong>INVALID_GRID</strong>: {dxFileError}
-          </div>
-        )}
-      </section>
-
-      {/* Target structure */}
-      <section className="es-section" aria-label="Target structure">
-        <h3 className="es-heading">Target structure</h3>
-        {objects.length === 0 ? (
-          <p className="es-muted" data-testid="es-no-structure">Load a protein PDB structure first (e.g. 1CRN).</p>
-        ) : (
-          <>
-            <div className="es-row">
-              <label htmlFor="es-target-object">Structure object</label>
-              <select
-                id="es-target-object"
-                data-testid="es-target-object"
-                value={targetObjectId ?? ''}
-                onChange={(e) => s.setTargetObjectId(e.target.value || null)}
-              >
-                {objects.map((o) => (
-                  <option key={o.objectId} value={o.objectId}>
-                    {o.name} ({o.atomCount} atoms)
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="es-muted" data-testid="es-structure-info">
-              {targetObj?.name} · {targetObj?.atomCount} atoms · frame: PDB Angstrom (Mol* source coordinates)
-            </div>
-            {targetFingerprint && (
-              <div className="es-muted es-mono" data-testid="es-structure-fingerprint" title={targetFingerprint} data-fingerprint={targetFingerprint}>
-                {targetFingerprint.slice(0, 24)}…
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      {/* Preparation & solver parameters */}
-      <section className="es-section" aria-label="Preparation parameters">
-        <h3 className="es-heading">PDB2PQR preparation</h3>
-        <div className="es-grid-2">
-          <div className="es-row">
-            <label htmlFor="es-forcefield">Forcefield</label>
-            <select
-              id="es-forcefield"
-              data-testid="es-forcefield"
-              value={s.forcefield}
-              onChange={(e) => s.setForcefield(e.target.value as 'AMBER' | 'CHARMM' | 'PARSE')}
-            >
-              <option value="AMBER">AMBER</option>
-              <option value="CHARMM">CHARMM</option>
-              <option value="PARSE">PARSE</option>
-            </select>
-          </div>
-          <div className="es-row">
-            <label htmlFor="es-ph">pH</label>
-            <input
-              id="es-ph"
-              data-testid="es-ph"
-              type="number"
-              step="0.1"
-              min="0"
-              max="14"
-              value={numInput(s.ph)}
-              onChange={onNum(s.setPh)}
-            />
-          </div>
-        </div>
-        <div className="es-check-row">
-          <input
-            id="es-drop-water"
-            data-testid="es-drop-water"
-            type="checkbox"
-            checked={s.dropWater}
-            onChange={(e) => s.setDropWater(e.target.checked)}
-          />
-          <label htmlFor="es-drop-water">Drop water (PDB2PQR --drop-water)</label>
-        </div>
-      </section>
-
-      <section className="es-section" aria-label="APBS solver parameters">
-        <h3 className="es-heading">APBS parameters</h3>
-        <div className="es-grid-2">
-          <div className="es-row">
-            <label htmlFor="es-pdie">pdie (protein dielectric)</label>
-            <input
-              id="es-pdie"
-              data-testid="es-pdie"
-              type="number"
-              step="0.5"
-              min="0.1"
-              value={numInput(s.pdie)}
-              onChange={onNum((v) => s.setSolverNumber('pdie', v))}
-            />
-          </div>
-          <div className="es-row">
-            <label htmlFor="es-sdie">sdie (solvent dielectric)</label>
-            <input
-              id="es-sdie"
-              data-testid="es-sdie"
-              type="number"
-              step="0.01"
-              min="0.1"
-              value={numInput(s.sdie)}
-              onChange={onNum((v) => s.setSolverNumber('sdie', v))}
-            />
-          </div>
-          <div className="es-row">
-            <label htmlFor="es-ionic-strength">Ionic strength (M)</label>
-            <input
-              id="es-ionic-strength"
-              data-testid="es-ionic-strength"
-              type="number"
-              step="0.01"
-              min="0"
-              max="10"
-              value={numInput(s.ionicStrength)}
-              onChange={onNum((v) => s.setSolverNumber('ionicStrength', v))}
-            />
-          </div>
-          <div className="es-row">
-            <label htmlFor="es-temperature">Temperature (K)</label>
-            <input
-              id="es-temperature"
-              data-testid="es-temperature"
-              type="number"
-              step="1"
-              min="1"
-              value={numInput(s.temperature)}
-              onChange={onNum((v) => s.setSolverNumber('temperature', v))}
-            />
-          </div>
-        </div>
-        <div className="es-row">
-          <label htmlFor="es-dime">Grid points (dime nx, ny, nz)</label>
-          <input
-            id="es-dime"
-            data-testid="es-dime"
-            type="text"
-            value={s.dimeText}
-            onChange={(e) => s.setDimeText(e.target.value)}
-          />
-        </div>
-        <details className="es-advanced" data-testid="es-advanced-box">
-          <summary>Fine / coarse grid box lengths (optional, Å)</summary>
-          <div className="es-advanced-body">
-            <div className="es-row">
-              <label htmlFor="es-fglen">fglen (x, y, z)</label>
-              <input
-                id="es-fglen"
-                data-testid="es-fglen"
-                type="text"
-                placeholder="auto"
-                value={s.fglenText}
-                onChange={(e) => s.setFglenText(e.target.value)}
-              />
-            </div>
-            <div className="es-row">
-              <label htmlFor="es-cglen">cglen (x, y, z)</label>
-              <input
-                id="es-cglen"
-                data-testid="es-cglen"
-                type="text"
-                placeholder="auto"
-                value={s.cglenText}
-                onChange={(e) => s.setCglenText(e.target.value)}
-              />
-            </div>
-          </div>
-        </details>
-      </section>
-
-      {/* Display settings */}
-      <section className="es-section" aria-label="Surface display settings">
-        <h3 className="es-heading">Surface display</h3>
-        <div className="es-row">
-          <label htmlFor="es-palette">Palette</label>
-          <select
-            id="es-palette"
-            data-testid="es-palette"
-            value={s.paletteId}
-            onChange={(e) => void recolorElectrostaticsDisplay({ paletteId: e.target.value as PaletteId }, runtime)}
-          >
-            <option value="red-white-blue">Red – White – Blue (negative red, positive blue)</option>
-            <option value="blue-white-red">Blue – White – Red (negative blue, positive red)</option>
-          </select>
-        </div>
-        <div className="es-grid-2">
-          <div className="es-row">
-            <label htmlFor="es-range-mode">Range mode</label>
-            <select
-              id="es-range-mode"
-              data-testid="es-range-mode"
-              value={s.rangeMode}
-              onChange={(e) => void recolorElectrostaticsDisplay({ rangeMode: e.target.value as 'auto' | 'manual' }, runtime)}
-            >
-              <option value="auto">Auto (symmetric max |V|)</option>
-              <option value="manual">Manual ±R</option>
-            </select>
-          </div>
-          <div className="es-row">
-            <label htmlFor="es-manual-r">Manual R ({formatRangeLabel(s.manualR)} kT/e)</label>
-            <input
-              id="es-manual-r"
-              data-testid="es-manual-r"
-              type="number"
-              step="0.5"
-              min="0.1"
-              value={numInput(s.manualR)}
-              disabled={s.rangeMode !== 'manual'}
-              onChange={(e) => {
-                const v = e.target.value === '' ? Number.NaN : Number(e.target.value);
-                void recolorElectrostaticsDisplay({ manualR: v }, runtime);
-              }}
-            />
-          </div>
-        </div>
-        <div className="es-check-row">
-          <input
-            id="es-show-legend"
-            data-testid="es-show-legend"
-            type="checkbox"
-            checked={s.showLegend}
-            onChange={(e) => s.setShowLegend(e.target.checked)}
-          />
-          <label htmlFor="es-show-legend">Show legend</label>
-        </div>
-      </section>
-
-      {/* Actions */}
-      <div className="es-btn-row">
-        <button
-          type="button"
-          className="es-btn-primary"
-          data-testid="es-calculate"
-          disabled={!solverAvailable || running || !targetObjectId}
-          onClick={handleCalculate}
-        >
-          {s.applied ? 'Recalculate' : 'Calculate'}
-        </button>
-        <button
-          type="button"
-          data-testid="es-cancel"
-          disabled={!running}
-          onClick={() => cancelElectrostaticsCalculation()}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          data-testid="es-clear"
-          disabled={!s.applied && !s.themeAttached}
-          onClick={() => void clearElectrostaticsSurface(runtime)}
-        >
-          Clear
-        </button>
-      </div>
-
-      {s.jobStatus !== 'idle' && (s.jobMessage || s.jobStage) && (
-        <p className="es-status" data-testid="es-job-status" data-status={s.jobStatus}>
-          {s.jobStatus === 'cancelled' ? 'Cancelled' : s.jobMessage}
-          {s.jobStage ? ` · stage: ${s.jobStage}` : ''}
-        </p>
-      )}
-
-      {s.jobError && (
-        <div className="es-error" data-testid="es-error" data-code={s.jobError.code} role="alert">
-          <strong>{s.jobError.code}</strong>: {s.jobError.message}
-        </div>
-      )}
-
-      {staleBanner && (
-        <div className="es-banner" data-testid="es-stale" role="status">
-          <strong>{staleBanner}</strong>
-          {!s.themeAttached && <span className="es-muted">Potential coloring was removed so stale values are not shown on changed coordinates.</span>}
-        </div>
-      )}
-
-      {s.showLegend && s.applied && (
-        <ElectrostaticsLegend applied={s.applied} themeAttached={s.themeAttached} />
-      )}
+  const closeBtn = (
+    <div className="es-solver-status-line">
+      <span className="es-solver-dot" data-status={s.solverStatus} aria-hidden="true" />
+      <span>{s.solverStatusMessage ?? `Solver status: ${s.solverStatus}`}</span>
     </div>
   );
+
+  return (
+    <ToolPanel
+      toolId={extension?.id ?? ELECTROSTATICS_EXTENSION_ID}
+      title="Electrostatics"
+      icon={Zap}
+      testId="electrostatics-panel"
+      onClose={onClose}
+    >
+      <div className="es-panel">
+        {/* Solver connection summary + modal trigger */}
+        <section className="es-section" aria-label="Solver connection">
+          {closeBtn}
+          <div className="es-btn-row">
+            <Button
+              data-testid="es-open-solver-settings"
+              label="Solver settings"
+              onClick={() => setSolverModalOpen(true)}
+            />
+          </div>
+        </section>
+
+        {solverProblem && (
+          <div className="es-banner" data-testid="es-prerequisite" role="status">
+            <strong>
+              {s.solverStatus === 'unreachable'
+                ? 'Electrostatics solver is unreachable'
+                : 'Electrostatic potential prerequisites missing'}
+            </strong>
+            <div>
+              Electrostatic potential requires a running PDB2PQR + APBS service. Install and start it per{' '}
+              <code>services/electrostatics/README.md</code> (default{' '}
+              <code>http://127.0.0.1:8795</code>), then open <strong>Solver settings</strong> and click{' '}
+              <strong>Check solver</strong>.
+            </div>
+            {s.capabilities && s.capabilities.missing.length > 0 && (
+              <div>Missing: <span className="es-mono">{s.capabilities.missing.join(', ')}</span></div>
+            )}
+            {(s.capabilities?.reasons?.length ?? 0) > 0 && (
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {s.capabilities!.reasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            )}
+            <div className="es-muted">
+              Surface colors are unchanged. MolStudio never substitutes atom-charge or Coulomb approximations for electrostatic potential.
+              You can still import a real <code>.dx</code> grid below.
+            </div>
+          </div>
+        )}
+
+        {/* External .dx import */}
+        <section className="es-section" aria-label="Import OpenDX grid">
+          <h3 className="es-heading">External OpenDX grid</h3>
+          <FileInput
+            label="Import .dx"
+            data-testid="es-dx-input"
+            accept=".dx"
+            value={null}
+            isLabelHidden={false}
+            onChange={(files) => void handleDxFile(files)}
+          />
+          <p className="es-muted">
+            Imports an OpenDX potential grid in kT/e (Angstrom lengths) without running APBS. Labeled as user-imported, not solver output.
+          </p>
+          {dxFileError && (
+            <div className="es-error" data-testid="es-dx-error" role="alert">
+              <strong>INVALID_GRID</strong>: {dxFileError}
+            </div>
+          )}
+        </section>
+
+        {/* Target structure */}
+        <section className="es-section" aria-label="Target structure">
+          <h3 className="es-heading">Target structure</h3>
+          {objects.length === 0 ? (
+            <p className="es-muted" data-testid="es-no-structure">Load a protein PDB structure first (e.g. 1CRN).</p>
+          ) : (
+            <>
+              <Selector
+                label="Structure object"
+                data-testid="es-target-object"
+                value={targetObjectId ?? undefined}
+                options={objects.map((o) => ({ value: o.objectId, label: `${o.name} (${o.atomCount} atoms)` }))}
+                onChange={(v) => s.setTargetObjectId(v || null)}
+              />
+              <div className="es-muted" data-testid="es-structure-info">
+                {targetObj?.name} · {targetObj?.atomCount} atoms · frame: PDB Angstrom (Mol* source coordinates)
+              </div>
+              {targetFingerprint && (
+                <div
+                  className="es-muted es-mono"
+                  data-testid="es-structure-fingerprint"
+                  title={targetFingerprint}
+                  data-fingerprint={targetFingerprint}
+                >
+                  {targetFingerprint.slice(0, 24)}…
+                </div>
+              )}
+            </>
+          )}
+        </section>
+
+        {/* Preparation & solver parameters */}
+        <section className="es-section" aria-label="Preparation parameters">
+          <h3 className="es-heading">PDB2PQR preparation</h3>
+          <Selector
+            label="Forcefield"
+            data-testid="es-forcefield"
+            value={s.forcefield}
+            options={['AMBER', 'CHARMM', 'PARSE']}
+            onChange={(v) => s.setForcefield(v as 'AMBER' | 'CHARMM' | 'PARSE')}
+          />
+          <NumberInput
+            label="pH"
+            data-testid="es-ph"
+            value={Number.isFinite(s.ph) ? s.ph : null}
+            min={0}
+            max={14}
+            step={0.1}
+            onChange={(v) => s.setPh(v)}
+          />
+          <Switch
+            label="Drop water (PDB2PQR --drop-water)"
+            data-testid="es-drop-water"
+            value={s.dropWater}
+            onChange={(v) => s.setDropWater(v)}
+          />
+        </section>
+
+        <section className="es-section" aria-label="APBS solver parameters">
+          <h3 className="es-heading">APBS parameters</h3>
+          <div className="es-grid-2">
+            <NumberInput
+              label="pdie (protein dielectric)"
+              data-testid="es-pdie"
+              value={Number.isFinite(s.pdie) ? s.pdie : null}
+              min={0.1}
+              step={0.5}
+              onChange={(v) => s.setSolverNumber('pdie', v)}
+            />
+            <NumberInput
+              label="sdie (solvent dielectric)"
+              data-testid="es-sdie"
+              value={Number.isFinite(s.sdie) ? s.sdie : null}
+              min={0.1}
+              step={0.01}
+              onChange={(v) => s.setSolverNumber('sdie', v)}
+            />
+            <NumberInput
+              label="Ionic strength (M)"
+              data-testid="es-ionic-strength"
+              value={Number.isFinite(s.ionicStrength) ? s.ionicStrength : null}
+              min={0}
+              max={10}
+              step={0.01}
+              onChange={(v) => s.setSolverNumber('ionicStrength', v)}
+            />
+            <NumberInput
+              label="Temperature (K)"
+              data-testid="es-temperature"
+              value={Number.isFinite(s.temperature) ? s.temperature : null}
+              min={1}
+              step={1}
+              onChange={(v) => s.setSolverNumber('temperature', v)}
+            />
+          </div>
+          <Field label="Grid points (dime nx, ny, nz)">
+            <div className="es-triple">
+              {([0, 1, 2] as const).map((idx) => (
+                <NumberInput
+                  key={idx}
+                  label={`dime ${['nx', 'ny', 'nz'][idx]}`}
+                  data-testid={`es-dime-${['x', 'y', 'z'][idx]}`}
+                  value={dime[idx]}
+                  min={9}
+                  max={513}
+                  step={1}
+                  isIntegerOnly
+                  onChange={(v) => {
+                    const next: [number, number, number] = [...dime];
+                    next[idx] = v;
+                    s.setDimeText(next.join(', '));
+                  }}
+                />
+              ))}
+            </div>
+          </Field>
+          <Collapsible
+            trigger="Fine / coarse grid box lengths (optional, Å)"
+            defaultIsOpen={false}
+            data-testid="es-advanced-box"
+          >
+            <div className="es-advanced-body">
+              <Field label="fglen (x, y, z)">
+                <div className="es-triple">
+                  {([0, 1, 2] as const).map((idx) => (
+                    <NumberInput
+                      key={idx}
+                      label={`fglen ${['x', 'y', 'z'][idx]}`}
+                      data-testid={`es-fglen-${['x', 'y', 'z'][idx]}`}
+                      value={fglen[idx]}
+                      min={1}
+                      step={1}
+                      hasClear
+                      isIntegerOnly
+                      placeholder="auto"
+                      onChange={(v) => s.setFglenText(formatOptionalTriple(fglen, idx, v))}
+                      onClear={() => s.setFglenText(formatOptionalTriple(fglen, idx, null))}
+                    />
+                  ))}
+                </div>
+              </Field>
+              <Field label="cglen (x, y, z)">
+                <div className="es-triple">
+                  {([0, 1, 2] as const).map((idx) => (
+                    <NumberInput
+                      key={idx}
+                      label={`cglen ${['x', 'y', 'z'][idx]}`}
+                      data-testid={`es-cglen-${['x', 'y', 'z'][idx]}`}
+                      value={cglen[idx]}
+                      min={1}
+                      step={1}
+                      hasClear
+                      isIntegerOnly
+                      placeholder="auto"
+                      onChange={(v) => s.setCglenText(formatOptionalTriple(cglen, idx, v))}
+                      onClear={() => s.setCglenText(formatOptionalTriple(cglen, idx, null))}
+                    />
+                  ))}
+                </div>
+              </Field>
+            </div>
+          </Collapsible>
+        </section>
+
+        {/* Display settings */}
+        <section className="es-section" aria-label="Surface display settings">
+          <h3 className="es-heading">Surface display</h3>
+          <Selector
+            label="Palette"
+            data-testid="es-palette"
+            value={s.paletteId}
+            options={[
+              { value: 'red-white-blue', label: 'Red – White – Blue (negative red, positive blue)' },
+              { value: 'blue-white-red', label: 'Blue – White – Red (negative blue, positive red)' },
+            ]}
+            onChange={(v) => void recolorElectrostaticsDisplay({ paletteId: v as PaletteId }, runtime)}
+          />
+          <Selector
+            label="Range mode"
+            data-testid="es-range-mode"
+            value={s.rangeMode}
+            options={[
+              { value: 'manual', label: 'Manual ±R (default ±5)' },
+              { value: 'auto', label: 'Auto (symmetric surface range)' },
+            ]}
+            onChange={(v) => void recolorElectrostaticsDisplay({ rangeMode: v as 'auto' | 'manual' }, runtime)}
+          />
+          <NumberInput
+            label={`Manual R (${s.manualR} kT/e)`}
+            data-testid="es-manual-r"
+            value={Number.isFinite(s.manualR) ? s.manualR : null}
+            min={0.1}
+            step={0.5}
+            isDisabled={s.rangeMode !== 'manual'}
+            onChange={(v) => void recolorElectrostaticsDisplay({ manualR: v }, runtime)}
+          />
+          <Switch
+            label="Show legend"
+            data-testid="es-show-legend"
+            value={s.showLegend}
+            onChange={(v) => s.setShowLegend(v)}
+          />
+          <p className="es-muted">{palettePolarityText(s.paletteId)}</p>
+          {domainSurface !== 'electrostatics' && s.applied && (
+            <p className="es-muted">An active hydrophobicity coloring is shown instead (surface coloring is mutually exclusive).</p>
+          )}
+        </section>
+
+        {/* Actions */}
+        <div className="es-btn-row">
+          <Button
+            variant="primary"
+            data-testid="es-calculate"
+            label={s.applied ? 'Recalculate' : 'Calculate'}
+            isDisabled={!solverAvailable || running || !targetObjectId}
+            onClick={() => void runElectrostaticsCalculation({ runtime })}
+          />
+          <Button
+            data-testid="es-cancel"
+            label="Cancel"
+            isDisabled={!running}
+            onClick={() => cancelElectrostaticsCalculation()}
+          />
+          <Button
+            data-testid="es-clear"
+            label="Clear"
+            isDisabled={!s.applied && !s.themeAttached && domainSurface !== 'electrostatics'}
+            onClick={() => void clearElectrostaticsSurface(runtime)}
+          />
+        </div>
+
+        {s.jobStatus !== 'idle' && (s.jobMessage || s.jobStage) && (
+          <p className="es-status" data-testid="es-job-status" data-status={s.jobStatus}>
+            {s.jobStatus === 'cancelled' ? 'Cancelled' : s.jobMessage}
+            {s.jobStage ? ` · stage: ${s.jobStage}` : ''}
+          </p>
+        )}
+
+        {s.jobError && (
+          <div className="es-error" data-testid="es-error" data-code={s.jobError.code} role="alert">
+            <strong>{s.jobError.code}</strong>: {s.jobError.message}
+          </div>
+        )}
+
+        {staleBanner && (
+          <div className="es-banner" data-testid="es-stale" data-reason={staleReason} role="status">
+            <strong>{staleBanner}</strong>
+            {!s.themeAttached && <span className="es-muted"> Potential coloring was removed so stale values are not shown on changed coordinates.</span>}
+          </div>
+        )}
+
+        {gridCacheState && gridCacheState !== 'persisted' && domainEsFieldKey && (
+          <div
+            className="es-banner"
+            data-testid="es-cache-status"
+            data-state={gridCacheState}
+            role="status"
+          >
+            {gridCacheMessage(gridCacheState)}
+          </div>
+        )}
+      </div>
+
+      {solverModalOpen && (
+        <Modal
+          title="APBS solver settings"
+          subtitle="Connection to the local PDB2PQR + APBS service"
+          onClose={() => setSolverModalOpen(false)}
+          width={460}
+        >
+          <div className="es-modal-body">
+            <TextInput
+              label="Solver URL"
+              data-testid="es-solver-url"
+              value={s.solverUrl}
+              placeholder={DEFAULT_SOLVER_URL}
+              isLabelHidden={false}
+              onChange={(v) => s.setSolverUrl(v)}
+            />
+            <TextInput
+              label="Bearer token (only if ES_TOKEN enabled)"
+              data-testid="es-solver-token"
+              type="password"
+              value={s.solverToken}
+              isLabelHidden={false}
+              onChange={(v) => s.setSolverToken(v)}
+            />
+            <div className="es-btn-row">
+              <Button
+                data-testid="es-check-solver"
+                label={s.solverStatus === 'checking' ? 'Checking solver…' : 'Check solver'}
+                isDisabled={s.solverStatus === 'checking'}
+                onClick={() => void checkElectrostaticsSolver()}
+              />
+            </div>
+            <div className="es-status" data-testid="es-solver-status" data-status={s.solverStatus} role="status">
+              {s.solverStatusMessage ?? `Status: ${s.solverStatus}`}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {s.pendingExternal && (
+        <Modal
+          title="Review external OpenDX grid"
+          onClose={closeDxModal}
+          width={480}
+        >
+          <div className="es-modal-body">
+            <div className="es-banner" data-testid="es-dx-banner">
+              <strong>Review external grid before applying</strong>
+              <div>
+                File <code>{s.pendingExternal.fileName}</code> · origin [{s.pendingExternal.origin.map((n) => Number(n.toFixed(3))).join(', ')}] Å · dimensions [{s.pendingExternal.dimensions.join(', ')}]
+              </div>
+              <div className="es-muted">Box coverage: {(s.pendingExternal.boxFraction * 100).toFixed(1)}% of structure bounding box.</div>
+              <div>{s.pendingExternal.warning}</div>
+              {s.pendingExternal.boxFraction < 0.95 && (
+                <div>
+                  <strong>Warning:</strong> Grid box covers only {(s.pendingExternal.boxFraction * 100).toFixed(1)}% of the structure bounding box; out-of-bounds surface points outside the grid are displayed in neutral grey (never clamped to grid edges).
+                </div>
+              )}
+            </div>
+            <div className="es-muted es-mono" data-testid="es-dx-fingerprint">
+              Target structure fingerprint: {s.pendingExternal.targetFingerprint ?? s.pendingExternal.grid.structureFingerprint}
+            </div>
+            <div className="es-muted">
+              Source structure unverified: external OpenDX grids carry no solver-bound structure fingerprint.
+            </div>
+            <CheckboxInput
+              label="Grid matches loaded structure"
+              data-testid="es-dx-confirm"
+              value={dxConfirmed}
+              onChange={(v) => setDxConfirmed(v)}
+            />
+            <div className="es-btn-row">
+              <Button
+                variant="primary"
+                data-testid="es-dx-apply"
+                label="Apply grid"
+                disabled={!dxConfirmed}
+                isDisabled={!dxConfirmed}
+                onClick={() => void handleApplyDx()}
+              />
+              <Button
+                data-testid="es-dx-discard"
+                label="Discard"
+                onClick={closeDxModal}
+              />
+            </div>
+          </div>
+        </Modal>
+      )}
+    </ToolPanel>
+  );
+}
+
+import { useStudio } from '@/stores/studioStore';
+
+function useDomainSurfaceKind(): string {
+  return useStudio((s) => s.surfaceColoring.kind);
+}
+
+function gridCacheMessage(state: SurfaceGridCacheState): string {
+  if (state === 'unpersisted') {
+    return 'Electrostatic grid is displayable from memory now, but was not persisted to browser storage (quota or storage unavailable). After reload, use Recalculate or Import .dx to recover.';
+  }
+  if (state === 'restoring') {
+    return 'Restoring cached electrostatic grid from browser storage or solver result…';
+  }
+  return 'Cached electrostatic grid could not be restored. Use Recalculate or Import .dx to recover.';
 }
 
 export default ElectrostaticsPanel;

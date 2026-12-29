@@ -294,20 +294,24 @@ test('palette, lighting, project save/new/reopen and PNG capture', async ({ page
   expect(state.results.find((r) => r.title.startsWith('Ligand interactions'))?.status).toBe('ready');
   expect(state.overlays.some((o) => o.kind === 'interactions' && o.visible)).toBe(true);
 
-  // Command palette (T01): Ctrl+K, search and jump to the Lighting panel.
+  // Command palette (T01): Ctrl+K, search and jump to the Graphics (lighting) panel.
   await page.keyboard.press('Control+k');
   const palette = page.getByTestId('command-palette');
   await expect(palette).toBeVisible();
-  await palette.getByRole('combobox', { name: 'Search MolStudio' }).fill('Lighting');
-  const lightingOption = palette.getByRole('option', { name: /Lighting/ }).first();
-  await expect(lightingOption).toBeVisible();
-  await lightingOption.click();
+  await palette.getByRole('combobox', { name: 'Search MolStudio' }).fill('Graphics');
+  const graphicsOption = palette.getByRole('option', { name: /^Graphics\b/ }).first();
+  await expect(graphicsOption).toBeVisible();
+  await graphicsOption.click();
   await expect(palette).toHaveCount(0);
   await expect.poll(async () => (await getState(page)).toolPanel).toBe('lighting');
+  await expect(page.getByRole('dialog', { name: 'Graphics panel' })).toBeVisible();
 
-  // Lighting preset switch + background roundtrip through the panel.
+  // ChimeraX + legacy preset switches + background roundtrip through the panel.
+  await page.locator('[data-chimerax-preset="chimerax-flat"]').click();
+  await expect.poll(async () => (await getState(page)).graphics?.preset?.id).toBe('chimerax-flat');
   await page.locator('[data-lighting-preset="flat"]').click();
   await expect.poll(async () => (await getState(page)).lighting.preset).toBe('flat');
+  await expect.poll(async () => (await getState(page)).graphics?.preset?.id).toBe('flat');
   await page.locator('[data-lighting-preset="classic"]').click();
   await expect.poll(async () => (await getState(page)).lighting.preset).toBe('classic');
 

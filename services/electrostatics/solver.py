@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 import signal
 import subprocess
 import tempfile
@@ -345,6 +346,262 @@ def render_apbs_input(
     return "\n".join(lines)
 
 
+_ATOM_NAME_RE = re.compile(r"\s*\S+\s*")
+_RESSEQ_INT_RE = re.compile(r"^-?\d+$")
+_RESSEQ_ICODE_RE = re.compile(r"^(-?\d+)([A-Za-z]?)$")
+_HEAVY_ALIAS = {
+    "OT1": "O",
+    "O1": "O",
+    "O": "O",
+    "OT2": "OXT",
+    "O2": "OXT",
+    "OXT": "OXT",
+}
+
+
+def _parse_finite_float(tok: str) -> float | None:
+    try:
+        val = float(tok)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _clean_atom_name(raw: str) -> str:
+    cleaned = raw.strip().strip("'\"").upper()
+    return re.sub(r"^\d+", "", cleaned)
+
+
+def _canonical_heavy_name(raw: str) -> str:
+    clean = _clean_atom_name(raw)
+    return _HEAVY_ALIAS.get(clean, clean)
+
+
+def _parse_atom_record_for_matching(line: str) -> tuple[tuple[str, int, str], str, bool] | None:
+    """Parse (residue_key, canonical_atom_name, is_hydrogen) or None for non-atom lines.
+
+    Residue identity is (chain, resSeq, icode) — deliberately excluding resname so
+    protonation renames like HIS->HID still match. Handles both fixed-column PDB
+    and whitespace-delimited PQR (with or without chain id, with charge/radius).
+    """
+    parts = line.split()
+    if not parts or parts[0] not in ("ATOM", "HETATM") or len(parts) < 6:
+        return None
+
+    elem_col = line[76:78].strip().upper() if len(line) >= 78 else ""
+    clean_name = _clean_atom_name(parts[2])
+    is_hydrogen = elem_col in ("H", "D") or clean_name.startswith("H") or clean_name.startswith("D")
+
+    # 1) Strict fixed-column PDB layout cross-checked against whitespace tokens.
+    if len(line) >= 54:
+        raw_name = line[12:16]
+        resn_f = line[17:20].strip()
+        chain_f = line[21].strip()
+        resseq_f = line[22:26].strip()
+        icode_f = line[26].strip()
+        x_s, y_s, z_s = line[30:38], line[38:46], line[46:54]
+        x_f = _parse_finite_float(x_s)
+        y_f = _parse_finite_float(y_s)
+        z_f = _parse_finite_float(z_s)
+        if (
+            _ATOM_NAME_RE.fullmatch(raw_name)
+            and resn_f
+            and _RESSEQ_INT_RE.fullmatch(resseq_f)
+            and x_f is not None
+            and y_f is not None
+            and z_f is not None
+        ):
+            fixed_xyz = (round(x_f, 3), round(y_f, 3), round(z_f, 3))
+            for start in (6, 5, 7):
+                if start + 3 <= len(parts):
+                    toks = parts[start : start + 3]
+                    vals = [_parse_finite_float(t) for t in toks]
+                    if all(v is not None for v in vals):
+                        if tuple(round(v, 3) for v in vals if v is not None) == fixed_xyz:
+                            name_f = _clean_atom_name(raw_name)
+                            is_h_f = elem_col in ("H", "D") or name_f.startswith("H") or name_f.startswith("D")
+                            return (
+                                (chain_f, int(resseq_f), icode_f.upper()),
+                                _canonical_heavy_name(name_f),
+                                is_h_f,
+                            )
+            # Also accept pure fixed-column lines with quoted/internal-space atom names.
+            if len(parts) in (12, 13, 14) and len(parts) >= 8 and parts[2].startswith(("'", '"')):
+                return (
+                    (chain_f, int(resseq_f), icode_f.upper()),
+                    _canonical_heavy_name(raw_name),
+                    is_hydrogen,
+                )
+
+    # 2) Token fallback for PQR (optional chain, optional trailing charge/radius).
+    if len(parts) >= 8 and _parse_finite_float(parts[3]) is None:
+        for i in (7, 6, 5):
+            if i + 2 >= len(parts):
+                continue
+            x_v = _parse_finite_float(parts[i])
+            y_v = _parse_finite_float(parts[i + 1])
+            z_v = _parse_finite_float(parts[i + 2])
+            if x_v is None or y_v is None or z_v is None:
+                continue
+            prev = parts[i - 1]
+            m = _RESSEQ_ICODE_RE.fullmatch(prev)
+            if m and i in (5, 6):
+                chain = "" if i == 5 else parts[4]
+                return (
+                    (chain, int(m.group(1)), m.group(2).upper()),
+                    _canonical_heavy_name(clean_name),
+                    is_hydrogen,
+                )
+            if i == 7 and _RESSEQ_INT_RE.fullmatch(parts[5]) and re.fullmatch(r"[A-Za-z]", parts[6]):
+                return (parts[4], int(parts[5]), parts[6].upper()), _canonical_heavy_name(clean_name), is_hydrogen
+    return None
+
+
+def _read_heavy_atom_residues(path: str) -> tuple[list[tuple[tuple[str, int, str], set[str]]], int] | None:
+    """Return (ordered [(res_key, set of canonical heavy atom names)], heavy_line_count) or None."""
+    if not os.path.isfile(path):
+        return None
+    ordered_keys: list[tuple[str, int, str]] = []
+    by_key: dict[tuple[str, int, str], set[str]] = {}
+    heavy_lines = 0
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                rec = _parse_atom_record_for_matching(line)
+                if rec is None or rec[2]:
+                    continue
+                heavy_lines += 1
+                rkey, aname = rec[0], rec[1]
+                if rkey not in by_key:
+                    by_key[rkey] = set()
+                    ordered_keys.append(rkey)
+                by_key[rkey].add(aname)
+    except OSError:
+        return None
+    return [(k, by_key[k]) for k in ordered_keys], heavy_lines
+
+
+def _assess_heavy_atom_retention(
+    in_data: tuple[list[tuple[tuple[str, int, str], set[str]]], int] | None,
+    pqr_data: tuple[list[tuple[tuple[str, int, str], set[str]]], int] | None,
+) -> dict[str, Any]:
+    input_heavy_lines = in_data[1] if in_data is not None else 0
+    pqr_heavy_lines = pqr_data[1] if pqr_data is not None else 0
+    base = {
+        "inputHeavyAtomCount": int(input_heavy_lines),
+        "pqrHeavyAtomCount": int(pqr_heavy_lines),
+    }
+    if in_data is None or pqr_data is None or input_heavy_lines == 0 or pqr_heavy_lines == 0:
+        return {**base, "atomRetentionVerified": False, "droppedAtomCount": None}
+
+    in_residues, _ = in_data
+    pqr_residues, _ = pqr_data
+    in_by_key: dict[tuple[str, int, str], list[int]] = {}
+    in_by_seq: dict[tuple[int, str], list[int]] = {}
+    for idx, (rkey, _) in enumerate(in_residues):
+        in_by_key.setdefault(rkey, []).append(idx)
+        in_by_seq.setdefault((rkey[1], rkey[2]), []).append(idx)
+
+    claimed: dict[int, int] = {}  # input residue idx -> PQR residue idx
+    ambiguous = False
+    for pi, (pkey, _) in enumerate(pqr_residues):
+        candidates = [ii for ii in in_by_key.get(pkey, []) if ii not in claimed]
+        if not candidates:
+            all_seq = in_by_seq.get((pkey[1], pkey[2]), [])
+            unclaimed_seq = [ii for ii in all_seq if ii not in claimed]
+            if len(unclaimed_seq) > 1:
+                ambiguous = True
+            candidates = unclaimed_seq[:1]
+        if candidates:
+            claimed[candidates[0]] = pi
+
+    matched_total = 0
+    both_sides_differ = 0
+    unmatched_input_heavy = 0
+    for ii, (_, in_set) in enumerate(in_residues):
+        pi = claimed.get(ii)
+        p_set = pqr_residues[pi][1] if pi is not None else set()
+        inter = in_set & p_set
+        in_left = in_set - p_set
+        p_left = p_set - in_set
+        matched_total += len(inter)
+        unmatched_input_heavy += len(in_left)
+        if in_left and p_left:
+            both_sides_differ += 1
+
+    input_unique_heavy = sum(len(s) for _, s in in_residues)
+    verified = (
+        not ambiguous
+        and both_sides_differ == 0
+        and input_unique_heavy > 0
+        and matched_total >= 0.5 * min(input_unique_heavy, pqr_heavy_lines)
+    )
+    return {
+        **base,
+        "atomRetentionVerified": verified,
+        "droppedAtomCount": unmatched_input_heavy if verified else None,
+    }
+
+
+def collect_prep_summary(workdir: str, input_atom_count: int) -> dict[str, Any]:
+    """Summarize PDB2PQR heavy-atom retention and warnings before the temp dir is cleaned.
+
+    Reads prep.stdout.log / prep.stderr.log produced by run_managed_subprocess,
+    keeps unique lines mentioning "warn" (case-insensitive, max 10 x 300 chars),
+    and counts ATOM/HETATM records in the emitted PQR. Heavy-atom loss is matched
+    by residue identity and canonical atom name (hydrogens excluded, OT1/OT2 and
+    HIS/HID renames tolerated); when retention cannot be reliably verified,
+    `atomRetentionVerified` is False and `droppedAtomCount` is None.
+    """
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for name in ("prep.stdout.log", "prep.stderr.log"):
+        path = os.path.join(workdir, name)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                raw_lines = fh.readlines()
+        except OSError:
+            continue
+        for raw in raw_lines:
+            line = raw.strip()
+            if not line or "warn" not in line.lower():
+                continue
+            item = line[:300]
+            if item in seen:
+                continue
+            seen.add(item)
+            warnings.append(item)
+            if len(warnings) >= 10:
+                break
+        if len(warnings) >= 10:
+            break
+
+    pqr_atom_count = 0
+    pqr_path = os.path.join(workdir, PQR_FILENAME)
+    try:
+        with open(pqr_path, "r", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                parts = raw.split(None, 1)
+                if parts and parts[0] in ("ATOM", "HETATM"):
+                    pqr_atom_count += 1
+    except OSError:
+        pass
+
+    in_data = _read_heavy_atom_residues(os.path.join(workdir, INPUT_FILENAME))
+    pqr_data = _read_heavy_atom_residues(pqr_path)
+    retention = _assess_heavy_atom_retention(in_data, pqr_data)
+
+    return {
+        "inputAtomCount": int(input_atom_count),
+        "pqrAtomCount": pqr_atom_count,
+        "droppedAtomCount": retention["droppedAtomCount"],
+        "atomRetentionVerified": retention["atomRetentionVerified"],
+        "inputHeavyAtomCount": retention["inputHeavyAtomCount"],
+        "pqrHeavyAtomCount": retention["pqrHeavyAtomCount"],
+        "warnings": warnings,
+    }
+
+
 def make_structure_fingerprint(structure_text: str) -> str:
     return "sha256:" + hashlib.sha256(structure_text.encode("utf-8")).hexdigest()
 
@@ -402,6 +659,8 @@ def run_electrostatics_pipeline(
             raise SolverError(
                 "prep_output_missing", "prep", "PDB2PQR succeeded without producing non-empty PQR"
             )
+
+        prep_summary = collect_prep_summary(workdir, atom_count)
 
         resolved_box = resolve_box_lengths(sp, bbox_min, bbox_max)
         apbs_in_text = render_apbs_input(PQR_FILENAME, sp, resolved_box)
@@ -470,6 +729,7 @@ def run_electrostatics_pipeline(
             "inputFormat": "pdb",
             "inputSha256": input_sha256,
             "structureAtomCount": atom_count,
+            "prepSummary": prep_summary,
             "dxSha256": hashlib.sha256(dx_bytes).hexdigest(),
             "dxLengthUnits": "angstrom",
             "dxUnitsHeader": parsed["unitsHeader"],

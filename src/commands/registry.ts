@@ -20,6 +20,7 @@ import {
   hAddHandler,
   hideHandler,
   labelHandler,
+  lightingHandler,
   resetHandler,
   selectHandler,
   setColorHandler,
@@ -354,10 +355,20 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'style',
     usage: 'style <lighting|background>, <value>',
-    summary: 'Set the lighting preset (classic, flat, outline, soft-shadows, publication) or background (white, palette or #rrggbb).',
+    summary:
+      'Set the lighting preset (ChimeraX default, simple, full, soft, gentle, flat or chimerax-* ids; legacy classic, outline, soft-shadows, publication) or background (white, palette or #rrggbb).',
     compatibility: 'extension',
     phase: 'extension',
     handler: styleHandler,
+  },
+  {
+    name: 'lighting',
+    usage: 'lighting [default|simple|full|soft|gentle|flat]',
+    summary:
+      'ChimeraX lighting preset command: apply one of the 6 ChimeraX lighting presets (default, simple, full, soft, gentle, flat; flat enables silhouettes) or print the current lighting summary when called without arguments.',
+    compatibility: 'extension',
+    phase: 'extension',
+    handler: lightingHandler,
   },
   {
     name: 'h_add',
@@ -389,8 +400,8 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'clip',
-    usage: 'clip off | clip near|far, <distance> | clip slab, <near>, <far>',
-    summary: 'Set clipping state (near/far/slab/off) mapped onto the Mol* camera clipping range; distances in Å.',
+    usage: 'clip off | clip near|far, <distance> | clip slab|planes, <near>, <far>',
+    summary: 'Set clipping planes (near/far independent activation, slab near<=far, planes allows near>far) in Å around the camera target.',
     compatibility: 'approximate',
     phase: 'p1',
     handler: clipHandler,
