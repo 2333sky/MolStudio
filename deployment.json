@@ -10,10 +10,10 @@
   "pr75": {
     "head": "82a2be0ed1355af23617250d9267316aa3f050be",
     "requested_head": "82a2be0ed1355af23617250d9267316aa3f050be",
-    "requested_sha": "bd84fc1eab07e28fde7136ca3ca16b866320dd5e",
+    "requested_sha": null,
     "run_id": 52518928260,
     "sha": "bd84fc1eab07e28fde7136ca3ca16b866320dd5e",
-    "status": "current"
+    "status": "last-good"
   },
   "pr77": {
     "head": null,
