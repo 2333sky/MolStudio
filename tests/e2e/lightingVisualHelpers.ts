@@ -463,11 +463,17 @@ export async function setupTransparentSurfaceScene(page: Page): Promise<CameraSn
           const session = mod.session as any;
           const objId = session.domain.objects[0].id;
           const plugin = session.viewer?.plugin;
-          const rep = plugin?.state?.data?.cells?.get(`ms/proj/${objId}/surface-coloring/rep`);
-          const params = plugin?.state?.data?.tree?.transforms?.get(`ms/proj/${objId}/surface-coloring/rep`)?.params ?? rep?.transform?.params;
+          const cells = plugin?.state?.data?.cells;
+          const prefix = `ms/proj/${objId}/surface-coloring/`;
+          const repRef = plugin ? [...plugin.state.data.cells.keys()].map(String).find(
+            (k) => k.startsWith(prefix) && k.endsWith('/rep'),
+          ) : undefined;
+          if (!repRef) return false;
+          const rep = cells?.get(repRef);
+          const params = plugin?.state?.data?.tree?.transforms?.get(repRef)?.params ?? rep?.transform?.params;
           return Boolean(
             rep &&
-              plugin?.state?.data?.cells?.get(`ms/proj/${objId}/surface-coloring/comp`) &&
+              cells?.get(`${repRef.slice(0, -'/rep'.length)}/comp`) &&
               String(params?.colorTheme?.name ?? '').startsWith('ms-hydrophobicity'),
           );
         }),
@@ -525,7 +531,11 @@ export async function setupElectrostaticsScene(page: Page): Promise<CameraSnapsh
         const session = mod.session as any;
         const objId = session.domain.objects[0].id;
         const plugin = session.viewer?.plugin;
-        const ref = `ms/proj/${objId}/surface-coloring/rep`;
+        const prefix = `ms/proj/${objId}/surface-coloring/`;
+        const ref = plugin ? [...plugin.state.data.cells.keys()].map(String).find(
+          (k) => k.startsWith(prefix) && k.endsWith('/rep'),
+        ) : undefined;
+        if (!ref) return null;
         const params = plugin?.state?.data?.tree?.transforms?.get(ref)?.params ?? plugin?.state?.data?.cells?.get(ref)?.transform?.params;
         return params?.colorTheme?.name ?? null;
       }),

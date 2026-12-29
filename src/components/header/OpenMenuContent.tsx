@@ -20,6 +20,7 @@ interface OpenMenuContentProps {
   onPickStructureFile: () => void;
   onPickProjectFile: () => void;
   onNewProject: () => void;
+  onExportProjectPackage?: () => void;
 }
 
 const EXAMPLE_IDS = ['1hsg', '1ubq', '4hhb'];
@@ -29,12 +30,46 @@ export function OpenMenuContent({
   onPickStructureFile,
   onPickProjectFile,
   onNewProject,
+  onExportProjectPackage,
 }: OpenMenuContentProps) {
   const [query, setQuery] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importingPackage, setImportingPackage] = useState(false);
   const pmlInputRef = useRef<HTMLInputElement>(null);
+  const packageInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImportPackage = async (file: File | undefined) => {
+    if (!file) return;
+    setImportingPackage(true);
+    try {
+      if (studioApi.openProjectPackageFile) await studioApi.openProjectPackageFile(file);
+      else await studioApi.openProjectFile(file);
+      useUiStore.getState().pushNotice('Opened project package.', 'info');
+      onClose();
+    } catch (err) {
+      useUiStore.getState().pushNotice(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setImportingPackage(false);
+    }
+  };
+
+  const handleExportPackageClick = () => {
+    if (onExportProjectPackage) {
+      onExportProjectPackage();
+      return;
+    }
+    void (async () => {
+      try {
+        if (!studioApi.exportProjectPackage) return;
+        await studioApi.exportProjectPackage({ allowIncomplete: false });
+        onClose();
+      } catch (err) {
+        useUiStore.getState().pushNotice(err instanceof Error ? err.message : String(err), 'error');
+      }
+    })();
+  };
 
   const handleExportPml = () => {
     downloadText('molstudio-session.pml', studioApi.exportPml(), 'text/x-pymol;charset=utf-8');
@@ -177,6 +212,32 @@ export function OpenMenuContent({
             JSON
           </span>
         </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          disabled={importingPackage}
+          onClick={() => packageInputRef.current?.click()}
+        >
+          <span className="ms-menu__icon" aria-hidden="true">
+            {importingPackage ? <LoaderCircle size={16} className="ms-spin-icon" /> : <FolderOpen size={16} />}
+          </span>
+          <span className="ms-menu__label">
+            {importingPackage ? 'Opening package…' : 'Open project package…'}
+          </span>
+          <span className="ms-menu__detail" aria-hidden="true">
+            .zip
+          </span>
+        </button>
+        <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportPackageClick}>
+          <span className="ms-menu__icon" aria-hidden="true">
+            <FileDown size={16} />
+          </span>
+          <span className="ms-menu__label">Export project package…</span>
+          <span className="ms-menu__detail" aria-hidden="true">
+            .zip
+          </span>
+        </button>
         <button type="button" role="menuitem" className="ms-menu__item" onClick={onNewProject}>
           <span className="ms-menu__icon" aria-hidden="true">
             <FilePlus2 size={16} />
@@ -225,6 +286,20 @@ export function OpenMenuContent({
         </button>
       </div>
 
+      <input
+        ref={packageInputRef}
+        type="file"
+        className="ms-sr-only"
+        accept=".zip,.molstudio-package.zip,application/zip"
+        aria-label="Open project package file"
+        data-testid="project-package-input"
+        tabIndex={-1}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          void handleImportPackage(file);
+        }}
+      />
       <input
         ref={pmlInputRef}
         type="file"
