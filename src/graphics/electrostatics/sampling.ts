@@ -14,6 +14,7 @@
 import type { ElectrostaticGridV1, Vec3 } from '@/domain/electrostatics';
 import { canonicalJson, sha256Bytes, sha256Hex, validateElectrostaticGrid } from '@/domain/electrostatics';
 import type { SurfaceColoringState } from '@/domain/surfaceColoring';
+import { LEGACY_ES_PIN_OWNER, fieldRepository } from '@/graphics/fields/fieldRepository';
 
 export interface PreparedGridSampler {
   readonly grid: ElectrostaticGridV1;
@@ -206,18 +207,45 @@ export function isEsGridValidForSurfaceColoring(
 
 export const MAX_ELECTROSTATIC_GRIDS = 4;
 
-/** Insertion-ordered Map LRU holding at most `maxSize` unpinned grids (plus any pinned grids). */
+/**
+ * Insertion-ordered Map LRU holding at most `maxSize` unpinned grids (plus any pinned grids).
+ * Standalone instances keep their own local Map; the exported singleton `electrostaticGridStore`
+ * delegates to `fieldRepository` so there is ONE in-memory grid cache and owner truth.
+ */
 export class ElectrostaticGridStore {
   private readonly entries = new Map<string, PreparedGridSampler>();
-  readonly pinned = new Set<string>();
+  readonly pinned: Set<string>;
   readonly maxSize: number;
+  private readonly sharedBackend: boolean;
 
-  constructor(maxSize: number = MAX_ELECTROSTATIC_GRIDS) {
+  constructor(maxSize: number = MAX_ELECTROSTATIC_GRIDS, sharedBackend = false) {
     this.maxSize = Math.max(1, Math.floor(maxSize));
+    this.sharedBackend = sharedBackend;
+    if (sharedBackend) {
+      // Read-only live view over active (non-history/non-scene) ES ownership in FieldRepository.
+      this.pinned = new Proxy(new Set<string>(), {
+        get: (_target, prop) => {
+          if (prop === 'has') return (key: string) => fieldRepository.isActivePinned(key);
+          if (prop === 'size') return fieldRepository.getActivePinnedKeys('es').length;
+          if (prop === 'values' || prop === 'keys' || prop === Symbol.iterator) {
+            return () => fieldRepository.getActivePinnedKeys('es')[Symbol.iterator]();
+          }
+          if (prop === 'entries') {
+            return () =>
+              fieldRepository
+                .getActivePinnedKeys('es')
+                .map((k) => [k, k] as [string, string])[Symbol.iterator]();
+          }
+          return undefined;
+        },
+      }) as Set<string>;
+    } else {
+      this.pinned = new Set<string>();
+    }
   }
 
   get size(): number {
-    return this.entries.size;
+    return this.sharedBackend ? fieldRepository.sizeForKind('es') : this.entries.size;
   }
 
   private evict(): void {
@@ -235,14 +263,25 @@ export class ElectrostaticGridStore {
   }
 
   pin(fieldKey: string): void {
+    if (this.sharedBackend) {
+      fieldRepository.acquire(fieldKey, LEGACY_ES_PIN_OWNER);
+      return;
+    }
     if (this.entries.has(fieldKey)) this.pinned.add(fieldKey);
   }
 
   unpin(fieldKey: string): void {
+    if (this.sharedBackend) {
+      fieldRepository.release(fieldKey, LEGACY_ES_PIN_OWNER);
+      return;
+    }
     this.pinned.delete(fieldKey);
   }
 
   put(grid: ElectrostaticGridV1): string {
+    if (this.sharedBackend) {
+      return fieldRepository.register({ kind: 'es', grid, persist: false }).fieldKey;
+    }
     const key = gridStorageKey(grid);
     if (this.entries.has(key)) this.entries.delete(key);
     this.entries.set(key, createPreparedGridSampler(grid));
@@ -253,12 +292,17 @@ export class ElectrostaticGridStore {
   /** Re-insert a grid under an already-known storage key (e.g. after IndexedDB restore). */
   putAs(fieldKey: string, grid: ElectrostaticGridV1): void {
     if (!fieldKey) return;
+    if (this.sharedBackend) {
+      fieldRepository.register({ kind: 'es', fieldKey, grid, persist: false });
+      return;
+    }
     if (this.entries.has(fieldKey)) this.entries.delete(fieldKey);
     this.entries.set(fieldKey, createPreparedGridSampler(grid));
     this.evict();
   }
 
   get(fieldKey: string): PreparedGridSampler | undefined {
+    if (this.sharedBackend) return fieldRepository.peekSampler(fieldKey, true);
     const entry = this.entries.get(fieldKey);
     if (!entry) return undefined;
     this.entries.delete(fieldKey);
@@ -268,14 +312,17 @@ export class ElectrostaticGridStore {
 
   /** Non-mutating lookup used by theme factories and re-color paths. */
   peek(fieldKey: string): PreparedGridSampler | undefined {
+    if (this.sharedBackend) return fieldRepository.peekSampler(fieldKey, false);
     return this.entries.get(fieldKey);
   }
 
   has(fieldKey: string): boolean {
+    if (this.sharedBackend) return fieldRepository.has(fieldKey, 'es');
     return this.entries.has(fieldKey);
   }
 
   findByGridCacheKey(cacheKey: string): { fieldKey: string; entry: PreparedGridSampler } | undefined {
+    if (this.sharedBackend) return fieldRepository.findEsByGridCacheKey(cacheKey);
     for (const [fieldKey, entry] of this.entries) {
       if (entry.grid.cacheKey === cacheKey) return { fieldKey, entry };
     }
@@ -283,22 +330,29 @@ export class ElectrostaticGridStore {
   }
 
   delete(fieldKey: string): boolean {
+    if (this.sharedBackend) return fieldRepository.removeFromMemory('es', fieldKey);
     this.pinned.delete(fieldKey);
     return this.entries.delete(fieldKey);
   }
 
+  /** Clears in-memory grids only (IndexedDB records are untouched). */
   clear(): void {
+    if (this.sharedBackend) {
+      fieldRepository.clearMemory({ kind: 'es' });
+      return;
+    }
     this.entries.clear();
     this.pinned.clear();
   }
 
   keys(): string[] {
+    if (this.sharedBackend) return fieldRepository.listFieldKeys('es');
     return [...this.entries.keys()];
   }
 }
 
-/** Shared bounded grid LRU (at most 4 potential grids in memory). */
-export const electrostaticGridStore = new ElectrostaticGridStore(MAX_ELECTROSTATIC_GRIDS);
+/** Shared ES grid view backed by `fieldRepository` (single registry/cache authority). */
+export const electrostaticGridStore = new ElectrostaticGridStore(MAX_ELECTROSTATIC_GRIDS, true);
 
 export interface ElectrostaticRequestCacheInput {
   structureFingerprint: string;

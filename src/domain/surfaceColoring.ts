@@ -41,6 +41,8 @@ export interface HydrophobicitySurfaceColoring {
   targetKeys: Record<string, string[]>;
   /** MLP grid registry key when scaleId === 'mlp'. */
   fieldKey?: string;
+  /** Fingerprint of target atoms this MLP field was computed from (cross-project guard). */
+  targetFingerprint?: string;
   surfaceType: SurfaceSurfaceType;
   probeRadius: number;
   opacity: number;
@@ -137,6 +139,9 @@ export function normalizeSurfaceColoring(raw: unknown): SurfaceColoringState {
     };
     if (typeof rec.showLegend === 'boolean') out.showLegend = rec.showLegend;
     if (typeof rec.fieldKey === 'string' && rec.fieldKey) out.fieldKey = rec.fieldKey;
+    if (typeof rec.targetFingerprint === 'string' && rec.targetFingerprint) {
+      out.targetFingerprint = rec.targetFingerprint;
+    }
     return out;
   }
   return { kind: 'none' };

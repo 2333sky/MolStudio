@@ -37,10 +37,12 @@ import {
   subscribeElectrostaticsSceneRecall,
   subscribeElectrostaticsSurfaceCleared,
 } from './lifecycle';
-import { loadEsGridFromCache } from '@/persistence/surfaceGrids';
+import {
+  ES_CONTROLLER_APPLIED_OWNER,
+  fieldRepository,
+} from '@/graphics/fields/fieldRepository';
 import {
   getSurfaceGridCacheStatus,
-  persistEsGridCache,
   resetSurfaceGridStatusForTests,
   setSurfaceGridCacheStatus,
 } from '@/persistence/surfaceGridStatus';
@@ -69,6 +71,7 @@ const defaultClientFactory: ClientFactory = (baseUrl, token) =>
 let capCheckSeq = 0;
 let activeRunId = 0;
 let sceneRecallGeneration = 0;
+let esCandidateOwnerSeq = 0;
 let activeAbort: AbortController | null = null;
 let activeJobId: string | null = null;
 let activeClient: ElectrostaticsClient | null = null;
@@ -279,15 +282,22 @@ async function attachGridToViewer(
   const isAlive = () => (isCurrent ? isCurrent() : true);
   if (!isAlive()) return null;
 
-  const prevFieldKey = getStore().applied?.fieldKey;
-  const fieldKey = electrostaticGridStore.put(grid);
-  const wasFieldPinned = electrostaticGridStore.pinned.has(fieldKey);
-  // Keep candidate pinned while applyTheme runs so LRU eviction cannot drop it,
-  // but defer ownership commit (unpinning prevFieldKey) until apply succeeds and
-  // this request is still current. On failure/supersede restore prior pin state.
-  electrostaticGridStore.pin(fieldKey);
-  const rollbackCandidatePin = () => {
-    if (!wasFieldPinned) electrostaticGridStore.unpin(fieldKey);
+  const candidateOwner = `es:controller:candidate:${++esCandidateOwnerSeq}`;
+  const registered = fieldRepository.register({
+    kind: 'es',
+    grid,
+    persist: false,
+    structureFingerprint: grid.structureFingerprint,
+    targetFingerprint: targetStructureFingerprint,
+  });
+  const fieldKey = registered.fieldKey;
+  // Keep candidate owned while applyTheme runs so LRU eviction cannot drop it,
+  // but defer controller applied-ownership commit until apply succeeds and this
+  // request is still current. Candidate owner is unique per apply so rollback
+  // never unpins pre-existing owners or session `view:surface` refs.
+  fieldRepository.acquire(fieldKey, candidateOwner);
+  const releaseCandidate = () => {
+    fieldRepository.release(fieldKey, candidateOwner);
   };
 
   const s = getStore();
@@ -308,20 +318,27 @@ async function attachGridToViewer(
       targetFingerprint: targetStructureFingerprint,
     });
   } catch (err) {
-    rollbackCandidatePin();
+    releaseCandidate();
     throw err;
   }
 
   if (!isAlive()) {
-    rollbackCandidatePin();
+    releaseCandidate();
     return null;
   }
 
-  if (prevFieldKey && prevFieldKey !== fieldKey) electrostaticGridStore.unpin(prevFieldKey);
-  void persistEsGridCache(fieldKey, grid, {
-    solverUrl: s.solverUrl,
-    ...(jobId ? { jobId } : {}),
-  }).catch(() => false);
+  releaseCandidate();
+  fieldRepository.acquire(fieldKey, ES_CONTROLLER_APPLIED_OWNER);
+  fieldRepository.releaseOwnerExcept(ES_CONTROLLER_APPLIED_OWNER, fieldKey);
+  // Single-flight/dedup persistence in FieldRepository coalesces with session persist.
+  void fieldRepository
+    .persist('es', fieldKey, {
+      meta: {
+        solverUrl: s.solverUrl,
+        ...(jobId ? { jobId } : {}),
+      },
+    })
+    .catch(() => false);
   const appliedIds = res.objectIds.length ? res.objectIds : [targetObjectId];
   const apbsVersion = sourceKind === 'solver' ? grid.solver.version || null : null;
   const pqrVersion =
@@ -467,7 +484,7 @@ export async function runElectrostaticsCalculation(options?: {
           }
           if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
             await runtime.clearTheme({ hideAutoShownSurface: false });
-            electrostaticGridStore.unpin(applied.fieldKey);
+            fieldRepository.release(applied.fieldKey, ES_CONTROLLER_APPLIED_OWNER);
             const message = 'Target structure changed while applying cached grid (stale result rejected)';
             useElectrostaticsStore.setState({
               applied: null,
@@ -574,10 +591,10 @@ export async function runElectrostaticsCalculation(options?: {
     const fpAfterAttach = runtime.getFingerprint(info.objectId);
     if (!stillCurrentRun || !applied || fpAfterAttach !== info.fingerprint) {
       if (!stillCurrentRun || !applied) {
-        if (applied) electrostaticGridStore.unpin(applied.fieldKey);
+        if (applied) fieldRepository.release(applied.fieldKey, ES_CONTROLLER_APPLIED_OWNER);
         return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled during apply' } };
       }
-      electrostaticGridStore.unpin(applied.fieldKey);
+      fieldRepository.release(applied.fieldKey, ES_CONTROLLER_APPLIED_OWNER);
       await runtime.clearTheme({ hideAutoShownSurface: false });
       const message = 'Target structure changed while applying surface grid (stale result rejected)';
       useElectrostaticsStore.setState({
@@ -731,9 +748,8 @@ export async function clearElectrostaticsSurface(
   // so a late solver or rehydration result can never recreate the surface.
   cancelElectrostaticsCalculation();
   sceneRecallGeneration++;
-  const prevFieldKey = getStore().applied?.fieldKey;
   await runtime.clearTheme({ hideAutoShownSurface: false });
-  if (prevFieldKey) electrostaticGridStore.unpin(prevFieldKey);
+  fieldRepository.releaseOwner(ES_CONTROLLER_APPLIED_OWNER);
   useElectrostaticsStore.setState({
     applied: null,
     themeAttached: false,
@@ -823,31 +839,37 @@ async function rehydrateGridForDomain(
   runtime: ElectrostaticsRuntime,
   isCurrent: () => boolean,
 ): Promise<RehydratedElectrostaticGrid | null> {
-  const inMem = electrostaticGridStore.peek(domainEs.fieldKey);
+  const claimOwner = (fieldKey: string): void => {
+    fieldRepository.acquire(fieldKey, ES_CONTROLLER_APPLIED_OWNER);
+    fieldRepository.releaseOwnerExcept(ES_CONTROLLER_APPLIED_OWNER, fieldKey);
+  };
+
+  const inMem = fieldRepository.peekSampler(domainEs.fieldKey);
   if (inMem) {
     if (!isCurrent()) return null;
     if (isDomainGridCurrent(inMem.grid, domainEs, runtime)) {
-      electrostaticGridStore.pin(domainEs.fieldKey);
+      claimOwner(domainEs.fieldKey);
       return { grid: inMem.grid, storageKey: domainEs.fieldKey };
     }
   }
 
-  const stored = await loadEsGridFromCache(domainEs.fieldKey).catch(() => null);
+  // Repository single-flight load validates before memory insert and drops stale async results.
+  const loaded = await fieldRepository.loadFromCache('es', domainEs.fieldKey, {
+    isCurrent,
+    validate: (grid) => isDomainGridCurrent(grid, domainEs, runtime),
+  });
   if (!isCurrent()) return null;
-  if (stored?.grid) {
-    if (isDomainGridCurrent(stored.grid, domainEs, runtime) && isCurrent()) {
-      electrostaticGridStore.putAs(domainEs.fieldKey, stored.grid);
-      electrostaticGridStore.pin(domainEs.fieldKey);
-      return { grid: stored.grid, storageKey: domainEs.fieldKey };
-    }
+  if (loaded) {
+    claimOwner(loaded.fieldKey);
+    return { grid: loaded.grid, storageKey: domainEs.fieldKey };
   }
 
   // Adapter IDB reload may have populated memory while IDB read above awaited.
-  const memNow = electrostaticGridStore.peek(domainEs.fieldKey);
+  const memNow = fieldRepository.peekSampler(domainEs.fieldKey);
   if (memNow) {
     if (!isCurrent()) return null;
     if (isDomainGridCurrent(memNow.grid, domainEs, runtime)) {
-      electrostaticGridStore.pin(domainEs.fieldKey);
+      claimOwner(domainEs.fieldKey);
       return { grid: memNow.grid, storageKey: domainEs.fieldKey };
     }
   }
@@ -867,8 +889,13 @@ async function rehydrateGridForDomain(
           values: values instanceof Float32Array ? values : new Float32Array(values as ArrayLike<number>),
         } as ElectrostaticGridV1;
         if (isDomainGridCurrent(candidate, domainEs, runtime) && isCurrent()) {
-          electrostaticGridStore.putAs(domainEs.fieldKey, candidate);
-          electrostaticGridStore.pin(domainEs.fieldKey);
+          fieldRepository.register({
+            kind: 'es',
+            fieldKey: domainEs.fieldKey,
+            grid: candidate,
+            persist: false,
+          });
+          claimOwner(domainEs.fieldKey);
           return { grid: candidate, storageKey: domainEs.fieldKey };
         }
       }
@@ -938,7 +965,8 @@ export async function handleElectrostaticsSceneRecall(
 
   const grid = rehydrated.grid;
   const effectiveFieldKey = latestDomain.fieldKey;
-  electrostaticGridStore.pin(effectiveFieldKey);
+  fieldRepository.acquire(effectiveFieldKey, ES_CONTROLLER_APPLIED_OWNER);
+  fieldRepository.releaseOwnerExcept(ES_CONTROLLER_APPLIED_OWNER, effectiveFieldKey);
   const fpNow = runtime.getFingerprint(latestDomain.targetObjectId);
   const prev = getStore().applied;
   const rangeR = prev && prev.paletteId === latestDomain.paletteId
@@ -1025,6 +1053,7 @@ subscribeElectrostaticsSceneRecall(() => {
 subscribeElectrostaticsSurfaceCleared(() => {
   activeRunId++;
   sceneRecallGeneration++;
+  fieldRepository.releaseOwner(ES_CONTROLLER_APPLIED_OWNER);
   activeAbort?.abort();
   activeAbort = null;
   activeClient = null;
@@ -1141,7 +1170,7 @@ export async function applyExternalDxImport(
       return { ok: false, error: 'External .dx application superseded or cancelled' };
     }
     if (runtime.getFingerprint(info.objectId) !== fpNow) {
-      electrostaticGridStore.unpin(applied.fieldKey);
+      fieldRepository.release(applied.fieldKey, ES_CONTROLLER_APPLIED_OWNER);
       await runtime.clearTheme({ hideAutoShownSurface: false });
       const message = 'Target structure changed while applying external .dx (stale result rejected)';
       useElectrostaticsStore.setState({
@@ -1221,6 +1250,7 @@ export function resetElectrostaticsStateForTests(): void {
   activeClient = null;
   activeJobId = null;
   resetElectrostaticsWatcherForTests();
+  fieldRepository.releaseOwner(ES_CONTROLLER_APPLIED_OWNER);
   electrostaticGridStore.clear();
   electrostaticRequestCache.clear();
   resetSurfaceGridStatusForTests();
