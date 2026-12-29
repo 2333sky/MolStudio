@@ -177,7 +177,7 @@ if (process.env.ES_E2E_REAL_SOLVER === '1') {
       }
       return {
         coloringKind: firstEs?.kind ?? 'none',
-        offsetState: themeState.offset,
+        offsetState: firstEs?.offset,
         themeAttached: esState.themeAttached,
         themeNames,
         domainThemeNames,
