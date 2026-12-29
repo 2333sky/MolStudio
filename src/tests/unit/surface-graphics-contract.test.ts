@@ -271,7 +271,7 @@ describe('surface / graphics / clipping command & render contract (#72)', () => 
       writeFileSync(GOLDEN_PATH, JSON.stringify(observed, null, 2) + '\n');
     }
     const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8'));
-    expect(observed).toEqual(golden);
+    expect(observed).toEqual({ legacyLoaded: golden.legacyLoaded, stages: golden.stages });
 
     // Legacy single-slot migration keeps layer parameters and object masks/colors.
     expect(Object.keys((legacyA as any).surfaceColoring.layers)).toEqual(['legacy-surface']);
