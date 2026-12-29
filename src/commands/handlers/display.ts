@@ -1,3 +1,4 @@
+import { emptySurfaceColoring, hasSurfaceLayers } from '../../domain/surfaceColoring';
 import {
   cloneSelection,
   emptySelection,
@@ -828,7 +829,7 @@ function deleteEverything(ctx: CommandContext): CommandRunResult {
   const results = state.results.length;
   if (
     objects === 0 &&
-    state.surfaceColoring.kind === 'none' &&
+    !hasSurfaceLayers(state.surfaceColoring) &&
     selections === 0 &&
     measurements === 0 &&
     results === 0 &&
@@ -838,7 +839,7 @@ function deleteEverything(ctx: CommandContext): CommandRunResult {
     return { status: 'noop', message: 'Nothing to delete: the session is already empty.' };
   }
   state.objects = [];
-  state.surfaceColoring = { kind: 'none' };
+  state.surfaceColoring = emptySurfaceColoring();
   state.selections = [];
   state.currentSelection = emptySelection();
   state.masks.clear();

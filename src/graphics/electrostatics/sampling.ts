@@ -13,7 +13,7 @@
  */
 import type { ElectrostaticGridV1, Vec3 } from '@/domain/electrostatics';
 import { canonicalJson, sha256Bytes, sha256Hex, validateElectrostaticGrid } from '@/domain/electrostatics';
-import type { SurfaceColoringState } from '@/domain/surfaceColoring';
+import type { ElectrostaticsSurfaceLayer } from '@/domain/surfaceColoring';
 import { LEGACY_ES_PIN_OWNER, fieldRepository } from '@/graphics/fields/fieldRepository';
 
 export interface PreparedGridSampler {
@@ -163,7 +163,7 @@ export function gridStorageKey(grid: ElectrostaticGridV1): string {
  */
 export function isEsGridValidForSurfaceColoring(
   grid: ElectrostaticGridV1,
-  coloring: Extract<SurfaceColoringState, { kind: 'electrostatics' }>,
+  coloring: ElectrostaticsSurfaceLayer,
   currentTargetFingerprint?: string | null,
 ): boolean {
   try {

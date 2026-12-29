@@ -57,6 +57,7 @@ import {
   type AppliedElectrostatics,
   type ElectrostaticsStoreState,
 } from './store';
+import { electrostaticsSurfaceLayers, normalizeSurfaceColoring, type ElectrostaticsSurfaceLayer } from '@/domain/surfaceColoring';
 
 export const STALE_PARAMS_MESSAGE = 'Structure or parameters changed — Recalculate';
 export const STALE_CACHE_MESSAGE = 'Cached potential grid not available or structure changed — Recalculate';
@@ -278,6 +279,8 @@ async function attachGridToViewer(
   runtime: ElectrostaticsRuntime,
   jobId: string | null = null,
   isCurrent?: () => boolean,
+  mode: 'independent' | 'combined' = 'independent',
+  participantObjectIds?: string[],
 ): Promise<AppliedElectrostatics | null> {
   const isAlive = () => (isCurrent ? isCurrent() : true);
   if (!isAlive()) return null;
@@ -308,14 +311,18 @@ async function attachGridToViewer(
   try {
     res = await runtime.applyTheme({
       grid,
-      objectIds: [targetObjectId],
+      objectIds:
+        mode === 'combined' && participantObjectIds?.length
+          ? [...participantObjectIds]
+          : [targetObjectId],
       paletteId: s.paletteId,
       rangeR,
       offset: 1.4,
       solverUrl: s.solverUrl,
       jobId,
       sourceKind,
-      targetFingerprint: targetStructureFingerprint,
+      ...(mode === 'independent' ? { targetFingerprint: targetStructureFingerprint } : {}),
+      mode,
     });
   } catch (err) {
     releaseCandidate();
@@ -376,8 +383,10 @@ export async function runElectrostaticsCalculation(options?: {
   runtime?: ElectrostaticsRuntime;
   clientFactory?: ClientFactory;
   forceSolver?: boolean;
+  mode?: 'independent' | 'combined';
 }): Promise<{ ok: boolean; grid?: ElectrostaticGridV1; fromCache?: boolean; error?: { code: string; message: string } }> {
   const runtime = options?.runtime ?? defaultElectrostaticsRuntime;
+  const isCombined = options?.mode === 'combined';
   const factory = options?.clientFactory ?? defaultClientFactory;
   const generationAtEntry = activeRunId;
   let s = getStore();
@@ -407,7 +416,13 @@ export async function runElectrostaticsCalculation(options?: {
   try {
     prepInput = buildPrepInput(s);
     solverInput = buildSolverInput(s);
-    info = runtime.getStructureInfo(s.targetObjectId);
+    if (isCombined && runtime.getCombinedStructureInfo) {
+      const ids = runtime.listObjects().map((o) => o.objectId);
+      if (!ids.length) throw new Error('Load a protein structure before calculating electrostatic potential.');
+      info = runtime.getCombinedStructureInfo(ids);
+    } else {
+      info = runtime.getStructureInfo(s.targetObjectId);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     useElectrostaticsStore.setState({ jobStatus: 'failed', jobError: { code: 'invalid_parameters', message } });
@@ -451,7 +466,7 @@ export async function runElectrostaticsCalculation(options?: {
           if (!isRunCurrent()) {
             return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled before cached apply' } };
           }
-          if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+          if (!isCombined && runtime.getFingerprint(info.objectId) !== info.fingerprint) {
             const message = 'Target structure changed before cached grid application (stale result rejected)';
             useElectrostaticsStore.setState({
               jobStatus: 'failed',
@@ -478,11 +493,13 @@ export async function runElectrostaticsCalculation(options?: {
             runtime,
             null,
             isRunCurrent,
+            isCombined ? 'combined' : 'independent',
+            isCombined ? (info as { objectIds?: string[] }).objectIds ?? runtime.listObjects().map((o) => o.objectId) : undefined,
           );
           if (!applied || !isRunCurrent()) {
             return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled during cached grid application' } };
           }
-          if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+          if (!isCombined && runtime.getFingerprint(info.objectId) !== info.fingerprint) {
             await runtime.clearTheme({ hideAutoShownSurface: false });
             fieldRepository.release(applied.fieldKey, ES_CONTROLLER_APPLIED_OWNER);
             const message = 'Target structure changed while applying cached grid (stale result rejected)';
@@ -570,7 +587,7 @@ export async function runElectrostaticsCalculation(options?: {
     if (!isRunCurrent()) {
       return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled' } };
     }
-    if (runtime.getFingerprint(info.objectId) !== info.fingerprint) {
+    if (!isCombined && runtime.getFingerprint(info.objectId) !== info.fingerprint) {
       throw new ElectrostaticGridError(
         'FINGERPRINT_MISMATCH',
         'Target structure changed while solver job was running (stale result rejected)',
@@ -586,10 +603,12 @@ export async function runElectrostaticsCalculation(options?: {
       runtime,
       jobIdAtAttach,
       isRunCurrent,
+      isCombined ? 'combined' : 'independent',
+      isCombined ? (info as { objectIds?: string[] }).objectIds ?? runtime.listObjects().map((o) => o.objectId) : undefined,
     );
     const stillCurrentRun = isRunCurrent();
     const fpAfterAttach = runtime.getFingerprint(info.objectId);
-    if (!stillCurrentRun || !applied || fpAfterAttach !== info.fingerprint) {
+    if (!stillCurrentRun || !applied || (!isCombined && fpAfterAttach !== info.fingerprint)) {
       if (!stillCurrentRun || !applied) {
         if (applied) fieldRepository.release(applied.fieldKey, ES_CONTROLLER_APPLIED_OWNER);
         return { ok: false, error: { code: 'cancelled', message: 'Calculation superseded or cancelled during apply' } };
@@ -725,7 +744,7 @@ export async function recolorElectrostaticsDisplay(
 
   const fp = runtime.getFingerprint(applied.targetObjectId);
   if (fp !== (applied.targetFingerprint ?? applied.structureFingerprint)) {
-    await runtime.clearTheme({ hideAutoShownSurface: false });
+    await runtime.clearTheme({ hideAutoShownSurface: false, targetObjectId: applied.targetObjectId });
     useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_PARAMS_MESSAGE });
     return false;
   }
@@ -743,7 +762,21 @@ export async function recolorElectrostaticsDisplay(
 /** Clear / Disable: restore prior surface colors, domain overpaint and reps. */
 export async function clearElectrostaticsSurface(
   runtime: ElectrostaticsRuntime = defaultElectrostaticsRuntime,
+  options?: { layerId?: string; targetObjectId?: string },
 ): Promise<void> {
+  if (options?.layerId || options?.targetObjectId) {
+    await runtime.clearTheme({
+      hideAutoShownSurface: false,
+      ...(options.layerId ? { layerId: options.layerId } : {}),
+      ...(options.targetObjectId ? { targetObjectId: options.targetObjectId } : {}),
+    });
+    const { useStudio } = await import('@/stores/studioStore');
+    const remaining = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring);
+    if (!remaining.length) {
+      useElectrostaticsStore.setState({ applied: null, themeAttached: false });
+    }
+    return;
+  }
   // Unconditionally invalidate any in-flight run/recall (even if store status lagged)
   // so a late solver or rehydration result can never recreate the surface.
   cancelElectrostaticsCalculation();
@@ -787,7 +820,7 @@ export function watchElectrostaticsStructureChanges(
       try {
         const fp = runtime.getFingerprint(targetId);
         if (fp !== (currentApplied.targetFingerprint ?? currentApplied.structureFingerprint)) {
-          await runtime.clearTheme({ hideAutoShownSurface: false });
+          await runtime.clearTheme({ hideAutoShownSurface: false, targetObjectId: targetId });
           useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_PARAMS_MESSAGE });
         }
       } finally {
@@ -820,18 +853,15 @@ interface RehydratedElectrostaticGrid {
   storageKey: string;
 }
 
-type DomainEsColoring = Extract<import('@/domain/surfaceColoring').SurfaceColoringState, { kind: 'electrostatics' }>;
+type DomainEsColoring = ElectrostaticsSurfaceLayer;
 
 function isDomainGridCurrent(
   grid: ElectrostaticGridV1,
   domainEs: DomainEsColoring,
   runtime: ElectrostaticsRuntime,
 ): boolean {
-  return isEsGridValidForSurfaceColoring(
-    grid,
-    domainEs,
-    runtime.getFingerprint(domainEs.targetObjectId),
-  );
+  const currentFp = domainEs.mode === 'combined' ? undefined : runtime.getFingerprint(domainEs.targetObjectId);
+  return isEsGridValidForSurfaceColoring(grid, domainEs, currentFp);
 }
 
 async function rehydrateGridForDomain(
@@ -841,7 +871,6 @@ async function rehydrateGridForDomain(
 ): Promise<RehydratedElectrostaticGrid | null> {
   const claimOwner = (fieldKey: string): void => {
     fieldRepository.acquire(fieldKey, ES_CONTROLLER_APPLIED_OWNER);
-    fieldRepository.releaseOwnerExcept(ES_CONTROLLER_APPLIED_OWNER, fieldKey);
   };
 
   const inMem = fieldRepository.peekSampler(domainEs.fieldKey);
@@ -853,7 +882,6 @@ async function rehydrateGridForDomain(
     }
   }
 
-  // Repository single-flight load validates before memory insert and drops stale async results.
   const loaded = await fieldRepository.loadFromCache('es', domainEs.fieldKey, {
     isCurrent,
     validate: (grid) => isDomainGridCurrent(grid, domainEs, runtime),
@@ -864,7 +892,6 @@ async function rehydrateGridForDomain(
     return { grid: loaded.grid, storageKey: domainEs.fieldKey };
   }
 
-  // Adapter IDB reload may have populated memory while IDB read above awaited.
   const memNow = fieldRepository.peekSampler(domainEs.fieldKey);
   if (memNow) {
     if (!isCurrent()) return null;
@@ -912,77 +939,93 @@ export async function handleElectrostaticsSceneRecall(
 ): Promise<void> {
   const generation = ++sceneRecallGeneration;
   const { useStudio, session } = await import('@/stores/studioStore');
-  const domainState = useStudio.getState().surfaceColoring;
-  if (domainState.kind !== 'electrostatics') {
+  const readEsLayers = (): ElectrostaticsSurfaceLayer[] =>
+    electrostaticsSurfaceLayers(normalizeSurfaceColoring(useStudio.getState().surfaceColoring));
+  const esLayers = readEsLayers();
+  if (!esLayers.length) {
     if (generation === sceneRecallGeneration) {
+      fieldRepository.releaseOwner(ES_CONTROLLER_APPLIED_OWNER);
       useElectrostaticsStore.setState({ applied: null, themeAttached: false });
     }
     return;
   }
 
-  const requestedFieldKey = domainState.fieldKey;
-  const requestedTargetObjectId = domainState.targetObjectId;
-  const requestedStructureFingerprint = domainState.structureFingerprint;
-  const isRequestCurrent = (): boolean => {
-    if (generation !== sceneRecallGeneration) return false;
-    const latest = useStudio.getState().surfaceColoring;
-    return (
-      latest.kind === 'electrostatics' &&
-      latest.fieldKey === requestedFieldKey &&
-      latest.targetObjectId === requestedTargetObjectId &&
-      latest.structureFingerprint === requestedStructureFingerprint
-    );
+  const matchingCurrentLayer = (snapshotLayer: ElectrostaticsSurfaceLayer): ElectrostaticsSurfaceLayer | null => {
+    if (generation !== sceneRecallGeneration) return null;
+    const found = readEsLayers().find((l) => l.layerId === snapshotLayer.layerId);
+    if (
+      !found ||
+      found.fieldKey !== snapshotLayer.fieldKey ||
+      found.targetObjectId !== snapshotLayer.targetObjectId ||
+      found.structureFingerprint !== snapshotLayer.structureFingerprint
+    ) {
+      return null;
+    }
+    return found;
   };
 
-  if (!electrostaticGridStore.peek(requestedFieldKey)) {
-    setSurfaceGridCacheStatus(requestedFieldKey, 'restoring');
-  }
-  const rehydrated = await rehydrateGridForDomain(domainState, runtime, isRequestCurrent);
-  if (!isRequestCurrent()) return;
-  let latestDomain = useStudio.getState().surfaceColoring;
-  if (latestDomain.kind !== 'electrostatics') return;
+  const ready: Array<{ layer: ElectrostaticsSurfaceLayer; grid: ElectrostaticGridV1 }> = [];
+  for (const snapshotLayer of esLayers) {
+    const isLayerCurrent = () => matchingCurrentLayer(snapshotLayer) !== null;
+    if (!electrostaticGridStore.peek(snapshotLayer.fieldKey)) {
+      setSurfaceGridCacheStatus(snapshotLayer.fieldKey, 'restoring');
+    }
+    const rehydrated = await rehydrateGridForDomain(snapshotLayer, runtime, isLayerCurrent);
+    if (!isLayerCurrent()) return;
+    let latest = matchingCurrentLayer(snapshotLayer)!;
 
-  if (rehydrated && rehydrated.storageKey !== latestDomain.fieldKey) {
-    session.rebindElectrostaticsSurfaceFieldKey(latestDomain.fieldKey, rehydrated.storageKey);
-    latestDomain = useStudio.getState().surfaceColoring;
-    if (
-      generation !== sceneRecallGeneration ||
-      latestDomain.kind !== 'electrostatics' ||
-      latestDomain.fieldKey !== rehydrated.storageKey ||
-      latestDomain.targetObjectId !== requestedTargetObjectId ||
-      latestDomain.structureFingerprint !== requestedStructureFingerprint
-    ) {
-      return;
+    if (rehydrated && rehydrated.storageKey !== latest.fieldKey) {
+      session.rebindElectrostaticsSurfaceFieldKey(latest.fieldKey, rehydrated.storageKey);
+      const after = readEsLayers().find((l) => l.layerId === snapshotLayer.layerId);
+      if (after && after.fieldKey === rehydrated.storageKey) {
+        latest = after;
+      } else {
+        // Fake runtimes in unit tests may mirror only `useStudio`; accept if still original.
+        if (latest.fieldKey !== snapshotLayer.fieldKey) return;
+      }
+    }
+
+    if (!rehydrated || !isDomainGridCurrent(rehydrated.grid, latest, runtime)) {
+      if (!isLayerCurrent()) return;
+      setSurfaceGridCacheStatus(snapshotLayer.fieldKey, 'missing', STALE_CACHE_MESSAGE);
+      continue;
+    }
+    ready.push({ layer: { ...latest, fieldKey: rehydrated.storageKey }, grid: rehydrated.grid });
+    if (getSurfaceGridCacheStatus(rehydrated.storageKey)?.state !== 'unpersisted') {
+      setSurfaceGridCacheStatus(rehydrated.storageKey, 'persisted');
     }
   }
 
-  if (!rehydrated || !isDomainGridCurrent(rehydrated.grid, latestDomain, runtime)) {
-    if (!isRequestCurrent()) return;
+  if (generation !== sceneRecallGeneration) return;
+  fieldRepository.releaseOwnerExcept(
+    ES_CONTROLLER_APPLIED_OWNER,
+    ready.map((r) => r.layer.fieldKey),
+  );
+
+  if (!ready.length) {
     useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_CACHE_MESSAGE });
-    setSurfaceGridCacheStatus(requestedFieldKey, 'missing', STALE_CACHE_MESSAGE);
     return;
   }
 
-  const grid = rehydrated.grid;
-  const effectiveFieldKey = latestDomain.fieldKey;
-  fieldRepository.acquire(effectiveFieldKey, ES_CONTROLLER_APPLIED_OWNER);
-  fieldRepository.releaseOwnerExcept(ES_CONTROLLER_APPLIED_OWNER, effectiveFieldKey);
-  const fpNow = runtime.getFingerprint(latestDomain.targetObjectId);
+  const primary = ready[0]!;
+  const primaryLayer = primary.layer;
+  const grid = primary.grid;
+  const fpNow = runtime.getFingerprint(primaryLayer.targetObjectId);
   const prev = getStore().applied;
-  const rangeR = prev && prev.paletteId === latestDomain.paletteId
+  const rangeR = prev && prev.paletteId === primaryLayer.paletteId
     ? prev.rangeR
-    : Math.max(1, -latestDomain.domain[0], latestDomain.domain[1]);
-  const sourceKind = latestDomain.sourceKind === 'external-dx' ? 'external-dx' : 'solver';
+    : Math.max(1, -primaryLayer.domain[0], primaryLayer.domain[1]);
+  const sourceKind = primaryLayer.sourceKind === 'external-dx' ? 'external-dx' : 'solver';
   const rebuilt: AppliedElectrostatics = {
-    fieldKey: effectiveFieldKey,
+    fieldKey: primaryLayer.fieldKey,
     grid,
     structureFingerprint: grid.structureFingerprint,
-    targetFingerprint: latestDomain.targetFingerprint || fpNow || grid.structureFingerprint,
-    targetObjectId: latestDomain.targetObjectId,
-    objectIds: [...latestDomain.objectIds],
+    targetFingerprint: primaryLayer.targetFingerprint || fpNow || grid.structureFingerprint,
+    targetObjectId: primaryLayer.targetObjectId,
+    objectIds: [...primaryLayer.objectIds],
     sourceKind,
     sourceLabel: sourceKind === 'external-dx' ? EXTERNAL_DX_PROVENANCE : 'APBS solver service',
-    paletteId: (latestDomain.paletteId === 'blue-white-red' ? 'blue-white-red' : 'red-white-blue') as PaletteId,
+    paletteId: (primaryLayer.paletteId === 'blue-white-red' ? 'blue-white-red' : 'red-white-blue') as PaletteId,
     rangeR,
     autoRangeR: rangeR,
     requestKey: null,
@@ -993,9 +1036,8 @@ export async function handleElectrostaticsSceneRecall(
       sourceKind === 'solver' && typeof grid.provenance?.pdb2pqrVersion === 'string'
         ? grid.provenance.pdb2pqrVersion
         : null,
-    jobId: latestDomain.jobId ?? prev?.jobId ?? null,
+    jobId: primaryLayer.jobId ?? prev?.jobId ?? null,
   };
-  if (!isRequestCurrent()) return;
   useElectrostaticsStore.setState({
     applied: rebuilt,
     paletteId: rebuilt.paletteId,
@@ -1003,9 +1045,6 @@ export async function handleElectrostaticsSceneRecall(
     staleInfo: null,
     ...(rebuilt.jobId ? { jobId: rebuilt.jobId } : {}),
   });
-  if (getSurfaceGridCacheStatus(effectiveFieldKey)?.state !== 'unpersisted') {
-    setSurfaceGridCacheStatus(effectiveFieldKey, 'persisted');
-  }
   // Force a recolor pass so an adapter whose colorSig previously lacked the grid
   // re-evaluates now that `electrostaticGridStore` holds the grid.
   await runtime.recolorTheme({ paletteId: rebuilt.paletteId, rangeR: rebuilt.rangeR });

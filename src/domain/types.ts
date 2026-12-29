@@ -444,14 +444,32 @@ export interface StudioApi {
   setHydrophobicitySurface?(
     request?: import('./hydrophobicityScales').HydrophobicitySurfaceRequest,
   ): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
-  clearHydrophobicitySurface?(): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
+  clearHydrophobicitySurface?(options?: {
+    layerId?: string;
+  }): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
   getHydrophobicitySurface?(): import('./hydrophobicityScales').HydrophobicitySurfaceStatus;
   /** Non-destructive palette/range/legend update of active hydrophobicity surfaceColoring. */
   recolorHydrophobicitySurface?(patch: {
     paletteId?: import('./hydrophobicityScales').HydrophobicityPaletteId;
     range?: readonly number[];
     showLegend?: boolean;
+    layerId?: string;
+    opacity?: number;
   }): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
+  updateSurfaceLayer?(
+    layerId: string,
+    patch: {
+      paletteId?: string;
+      domain?: readonly number[];
+      opacity?: number;
+      visible?: boolean;
+      showLegend?: boolean;
+    },
+  ): Promise<void>;
+  setSurfaceLayerVisible?(layerId: string, visible: boolean): Promise<void>;
+  setSurfaceLayerActive?(layerId: string): Promise<void>;
+  removeSurfaceLayer?(layerId: string): Promise<void>;
+  clearSurfaceLayers?(kind?: 'electrostatics' | 'hydrophobicity'): Promise<void>;
   /** PyMOL object-level color (`set_object_color`): uncolored atoms inherit it. */
   setObjectColor(objectId: ObjectId, color: string): Promise<void>;
   /** Drop the object-level color so uncolored atoms follow the representation default. */

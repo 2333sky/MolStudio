@@ -30,6 +30,7 @@ export interface ElectrostaticStructureInfo {
 export interface ElectrostaticsRuntime {
   listObjects(): ElectrostaticObjectSummary[];
   getStructureInfo(objectId?: string | null): ElectrostaticStructureInfo;
+  getCombinedStructureInfo?(objectIds: string[]): ElectrostaticStructureInfo & { objectIds: string[] };
   getFingerprint(objectId: string): string | null;
   applyTheme(options: {
     grid: ElectrostaticGridV1;
@@ -41,9 +42,15 @@ export interface ElectrostaticsRuntime {
     jobId?: string | null;
     sourceKind?: 'solver' | 'external-dx';
     targetFingerprint?: string;
+    mode?: 'independent' | 'combined';
+    layerId?: string;
   }): Promise<{ objectIds: string[] }>;
-  recolorTheme(options: { paletteId: PaletteId; rangeR: number }): Promise<boolean>;
-  clearTheme(options?: { hideAutoShownSurface?: boolean }): Promise<void>;
+  recolorTheme(options: { paletteId: PaletteId; rangeR: number; layerId?: string }): Promise<boolean>;
+  clearTheme(options?: {
+    hideAutoShownSurface?: boolean;
+    layerId?: string;
+    targetObjectId?: string;
+  }): Promise<void>;
   getSurfaceSamplePoints?(objectId: string): Array<[number, number, number]>;
   subscribeObjects?(callback: () => void): () => void;
 }
@@ -51,6 +58,7 @@ export interface ElectrostaticsRuntime {
 export const defaultElectrostaticsRuntime: ElectrostaticsRuntime = {
   listObjects: () => session.listElectrostaticsObjects(),
   getStructureInfo: (objectId) => session.getElectrostaticsStructureForObject(objectId),
+  getCombinedStructureInfo: (objectIds) => session.getCombinedElectrostaticsStructureForObjects(objectIds),
   getFingerprint: (objectId) => session.getElectrostaticsFingerprintForObject(objectId),
   applyTheme: (options) => session.applyElectrostaticsSurfaceTheme(options),
   getSurfaceSamplePoints: (objectId) => session.getSurfaceSamplePoints(objectId),

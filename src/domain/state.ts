@@ -17,7 +17,7 @@ import type {
 import type { SceneRecord } from './scenes';
 import { cloneScene } from './scenes';
 import { DEFAULT_CLIPPING } from './clipping';
-import { cloneSurfaceColoring } from './surfaceColoring';
+import { cloneSurfaceColoring, emptySurfaceColoring, removeObjectFromSurfaceColoring } from './surfaceColoring';
 import { normalizeStoredSuperpose, type SuperposeMetadata } from './superpose';
 import {
   cloneGraphicsSettings,
@@ -471,7 +471,7 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     lighting: { preset: 'classic', background: DEFAULT_BACKGROUND },
     graphics: legacyLightingToGraphicsSettings({ preset: 'classic', background: DEFAULT_BACKGROUND }),
     clipping: { ...DEFAULT_CLIPPING },
-    surfaceColoring: { kind: 'none' },
+    surfaceColoring: emptySurfaceColoring(),
     cameraMode: 'perspective',
     stickRadius: 0.2,
     scenes: [],
@@ -672,15 +672,7 @@ export function removeObject(state: DomainState, objectId: string): void {
   state.labels.delete(objectId);
   state.objectVisible.delete(objectId);
   state.currentSelection.delete(objectId);
-  const sc = state.surfaceColoring;
-  if (sc.kind === 'electrostatics' && (sc.targetObjectId === objectId || sc.objectIds.includes(objectId))) {
-    state.surfaceColoring = { kind: 'none' };
-  } else if (sc.kind === 'hydrophobicity' && sc.objectIds.includes(objectId)) {
-    const objectIds = sc.objectIds.filter((id) => id !== objectId);
-    const targetKeys = { ...sc.targetKeys };
-    delete targetKeys[objectId];
-    state.surfaceColoring = objectIds.length ? { ...sc, objectIds, targetKeys } : { kind: 'none' };
-  }
+  state.surfaceColoring = removeObjectFromSurfaceColoring(state.surfaceColoring, objectId);
   // Named selections stay in the outliner even when they become empty.
   for (const sel of state.selections) sel.members.delete(objectId);
   const deadMeasurements = state.measurements.filter((m) => m.atoms.some((a) => a.objectId === objectId));
