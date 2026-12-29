@@ -1,3 +1,4 @@
+import { hydrophobicitySurfaceLayers } from '@/domain/surfaceColoring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const idbMock = vi.hoisted(() => {
@@ -209,8 +210,8 @@ describe('P0-1 MLP storage key hashes full content + geometry and isolates legac
     // First MLP on residues 1-2 only.
     await s.executeCommand('select resi 1+2');
     await s.setHydrophobicitySurface({ scaleId: 'mlp', target: 'selection' });
-    const c1 = domainOf(s).surfaceColoring;
-    if (c1.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity');
+    const c1 = hydrophobicitySurfaceLayers(domainOf(s).surfaceColoring)[0];
+    if (!c1) throw new Error('expected hydrophobicity');
     const key1 = c1.fieldKey!;
     const field1 = getMlpGrid(key1)!;
     expect(key1).toMatch(/^mlp:v2:/);
@@ -226,8 +227,8 @@ describe('P0-1 MLP storage key hashes full content + geometry and isolates legac
     // Second MLP on residues 3-4 (different target keys -> different field and storage key).
     await s.executeCommand('select resi 3+4');
     await s.setHydrophobicitySurface({ scaleId: 'mlp', target: 'selection' });
-    const c2 = domainOf(s).surfaceColoring;
-    if (c2.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity');
+    const c2 = hydrophobicitySurfaceLayers(domainOf(s).surfaceColoring)[0];
+    if (!c2) throw new Error('expected hydrophobicity');
     const key2 = c2.fieldKey!;
     expect(key2).not.toBe(key1);
     const field2 = getMlpGrid(key2)!;
@@ -241,8 +242,8 @@ describe('P0-1 MLP storage key hashes full content + geometry and isolates legac
     expect(getMlpGrid(key2)).toBeUndefined();
 
     await s.undo();
-    const afterUndo = domainOf(s).surfaceColoring;
-    if (afterUndo.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity after undo');
+    const afterUndo = hydrophobicitySurfaceLayers(domainOf(s).surfaceColoring)[0];
+    if (!afterUndo) throw new Error('expected hydrophobicity after undo');
     expect(afterUndo.fieldKey).toBe(key1);
     const restored1 = getMlpGrid(key1);
     expect(restored1).toBeDefined();
@@ -255,8 +256,8 @@ describe('P0-1 MLP storage key hashes full content + geometry and isolates legac
 
     clearMlpGrids();
     await s.redo();
-    const afterRedo = domainOf(s).surfaceColoring;
-    if (afterRedo.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity after redo');
+    const afterRedo = hydrophobicitySurfaceLayers(domainOf(s).surfaceColoring)[0];
+    if (!afterRedo) throw new Error('expected hydrophobicity after redo');
     expect(afterRedo.fieldKey).toBe(key2);
     const restored2 = getMlpGrid(key2);
     expect(restored2).toBeDefined();
@@ -305,13 +306,18 @@ describe('P0-1 MLP storage key hashes full content + geometry and isolates legac
       measurements: [],
     });
     // Must NOT mount an MLP rep over a field that does not match the content key.
-    expect(f.plugin.state.data.cells.get('ms/proj/mlp-obj/surface-coloring/rep')).toBeUndefined();
-    expect((f.adapter as any).coloringNodes.has('mlp-obj')).toBe(false);
+    const repKeys = [...f.plugin.state.data.cells.keys()].filter(
+      (k: string) => k.startsWith('ms/proj/mlp-obj/surface-coloring/') && k.endsWith('/rep'),
+    );
+    expect(repKeys).toEqual([]);
+    expect(
+      [...(f.adapter as any).coloringNodes.values()].some((n: any) => n.objectId === 'mlp-obj'),
+    ).toBe(false);
   });
 });
 
-describe('P0-2 multi-object MLP rejects before computing and preserves existing display', () => {
-  it('computes single-object field identically to direct point-by-point compute, then rejects multi-object pre-compute', async () => {
+describe('MLP budget guards preserve existing display on failed compute', () => {
+  it('computes single-object field identically to direct point-by-point compute, and leaves existing display intact when budget exceeded', async () => {
     const s = new StudioSession();
     const pdb = makeMlpPdb();
     await s.openPdbText(pdb, 'overlapA');
@@ -336,8 +342,8 @@ describe('P0-2 multi-object MLP rejects before computing and preserves existing 
     selMap.set(objA!.id, new Set(objAKeys));
     selMap.delete(objB!.id);
     await s.setHydrophobicitySurface({ scaleId: 'mlp', target: 'selection' });
-    const singleColoring = domainOf(s).surfaceColoring;
-    if (singleColoring.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity');
+    const singleColoring = hydrophobicitySurfaceLayers(domainOf(s).surfaceColoring)[0];
+    if (!singleColoring) throw new Error('expected hydrophobicity');
     expect(singleColoring.objectIds).toEqual([objA!.id]);
     const singleField = getMlpGrid(singleColoring.fieldKey!)!;
     expect(singleField.dimensions).toEqual(referenceField.dimensions);
@@ -358,9 +364,7 @@ describe('P0-2 multi-object MLP rejects before computing and preserves existing 
       caught = err;
     }
     expect(caught).toBeInstanceOf(Error);
-    expect((caught as Error).message).toContain('single object per surface');
-    expect((caught as Error).message).toContain('Existing display was left unchanged');
-    expect((caught as Error).message).not.toContain('byte budget');
+    expect((caught as Error).message).toContain('byte budget');
 
     // Existing display (domain surfaceColoring), stored grid and sampling values are untouched.
     expect(domainOf(s).surfaceColoring).toEqual(beforeColoring);
@@ -442,8 +446,8 @@ describe('P1-6 MLP grid allocation guards check finite bounds, dimensions, safe 
     const s = new StudioSession();
     await s.openPdbText(makeMlpPdb(), 'budgetprot');
     await s.setHydrophobicitySurface({ scaleId: 'mlp' });
-    const before = domainOf(s).surfaceColoring;
-    if (before.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity');
+    const before = hydrophobicitySurfaceLayers(domainOf(s).surfaceColoring)[0];
+    if (!before) throw new Error('expected hydrophobicity');
     const beforeKey = before.fieldKey!;
     const beforeField = getMlpGrid(beforeKey)!;
     const probes = internalProbes(beforeField, 6);
@@ -451,7 +455,7 @@ describe('P1-6 MLP grid allocation guards check finite bounds, dimensions, safe 
     await expect(s.setHydrophobicitySurface({ scaleId: 'mlp', maxGridBytes: 64 })).rejects.toThrow(
       /MLP grid allocation rejected/,
     );
-    expect(domainOf(s).surfaceColoring).toEqual(before);
+    expect(hydrophobicitySurfaceLayers(domainOf(s).surfaceColoring)[0]).toEqual(before);
     expect(getMlpGrid(beforeKey)).toBe(beforeField);
     for (const p of probes) {
       expect(Number.isFinite(sampleMlpField(getMlpGrid(beforeKey)!, ...p))).toBe(true);

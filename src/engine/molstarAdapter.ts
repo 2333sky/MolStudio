@@ -4530,7 +4530,7 @@ export class MolstarAdapter implements ViewerPort {
           }
           keep.add(nodeKey);
           if (layer.kind === 'hydrophobicity' && layer.scaleId !== 'mlp') {
-            kdActiveKeys.add(nodeKey);
+            kdActiveKeys.add(objectId);
           }
           continue;
         }
@@ -4591,7 +4591,7 @@ export class MolstarAdapter implements ViewerPort {
         );
         keep.add(nodeKey);
         if (layer.kind === 'hydrophobicity' && layer.scaleId !== 'mlp') {
-          kdActiveKeys.add(nodeKey);
+          kdActiveKeys.add(objectId);
         }
       }
     }
@@ -4688,15 +4688,14 @@ export class MolstarAdapter implements ViewerPort {
       const kdAtoms = selSet
         ? record.atoms.filter((a) => selSet.has(stripDuplicateSuffix(a.key)))
         : record.atoms;
-      const nodeKey = `${layer.layerId}::${objectId}`;
-      const kd = ensureHydrophobicityKdAtoms(nodeKey, kdAtoms, layer.scaleId, {
+      const kd = ensureHydrophobicityKdAtoms(objectId, kdAtoms, layer.scaleId, {
         selectionKey: selectionMode ? selectionIdentityFor(rawTarget) : 'all',
         revision: (record as { revision?: string | number }).revision ?? '',
       });
       extraSig = kd.version;
       themeName = HYDROPHOBICITY_KD_THEME_NAME;
       colorParams = {
-        objectId: nodeKey,
+        objectId,
         scaleId: layer.scaleId,
         paletteId: layer.paletteId,
         domain: [layer.domain[0], layer.domain[1]],

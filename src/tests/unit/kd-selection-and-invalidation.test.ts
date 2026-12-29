@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { KYTE_DOOLITTLE_SCALE_ID, hydrophobicityValueForResidue } from '@/domain/hydrophobicityScales';
-import { normalizeSurfaceColoring } from '@/domain/surfaceColoring';
+import { hydroLayerIdForObject, hydrophobicitySurfaceLayers, normalizeSurfaceColoring } from '@/domain/surfaceColoring';
 import type { AtomRecord } from '@/domain/atoms';
 import {
   clearHydrophobicityKdAtoms,
@@ -18,7 +18,7 @@ function domainOf(session: StudioSession): DomainState {
   return (session as unknown as { domain: DomainState }).domain;
 }
 
-const REP_REF = 'ms/proj/1hsg/surface-coloring/rep';
+const REP_REF = 'ms/proj/1hsg/surface-coloring/legacy-surface/rep';
 const DOMAIN_REP_REF = 'ms/proj/1hsg/rep/surface';
 
 function makeAtom(
@@ -205,9 +205,10 @@ describe('P0-4 KD selection filters atoms before building spatial index', () => 
 
     await s.setHydrophobicitySurface({ scaleId: KYTE_DOOLITTLE_SCALE_ID, target: 'selection' });
     const coloring = domainOf(s).surfaceColoring;
-    expect(coloring.kind).toBe('hydrophobicity');
-    if (coloring.kind !== 'hydrophobicity') throw new Error('expected hydrophobicity');
-    expect(coloring.objectIds).toEqual([id]);
+    expect(coloring.kind).toBe('layers');
+    const layer = hydrophobicitySurfaceLayers(coloring)[0];
+    if (!layer) throw new Error('expected hydrophobicity');
+    expect(layer.objectIds).toEqual([id]);
 
     const f = makeAdapterFixture();
     const recAtoms = (domainOf(s).objects[0]!.atoms as AtomRecord[]).map((a) => ({ ...a }));
@@ -311,14 +312,14 @@ describe('P1-5 KD spatial index signature covers residue identity, selection and
 
     const info1 = getHydrophobicityKdIndexInfo(id);
     expect(info1.count).toBe(3);
-    const rep1 = f.plugin.state.data.cells.get(`ms/proj/${id}/surface-coloring/rep`).transform.params;
+    const rep1 = f.plugin.state.data.cells.get(`ms/proj/${id}/surface-coloring/${encodeURIComponent(hydroLayerIdForObject(KYTE_DOOLITTLE_SCALE_ID, id))}/rep`)!.transform.params;
     expect(rep1.colorTheme.params.paletteId).toBe('blue-red');
 
     await s.recolorHydrophobicitySurface({ paletteId: 'gold-teal', range: [-2.5, 2.5] });
     (f.adapter as any).surfaceColoring = domainOf(s).surfaceColoring;
     await (f.adapter as any).syncSurfaceColoring(projFor(id));
 
-    const rep2 = f.plugin.state.data.cells.get(`ms/proj/${id}/surface-coloring/rep`).transform.params;
+    const rep2 = f.plugin.state.data.cells.get(`ms/proj/${id}/surface-coloring/${encodeURIComponent(hydroLayerIdForObject(KYTE_DOOLITTLE_SCALE_ID, id))}/rep`)!.transform.params;
     expect(rep2.colorTheme.params.paletteId).toBe('gold-teal');
     expect(rep2.colorTheme.params.domain).toEqual([-2.5, 2.5]);
     expect(getHydrophobicityKdIndexInfo(id)).toEqual(info1); // version AND count unchanged

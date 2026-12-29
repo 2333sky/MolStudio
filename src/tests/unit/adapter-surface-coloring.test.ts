@@ -1,3 +1,4 @@
+import { hydrophobicitySurfaceLayers } from '@/domain/surfaceColoring';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KYTE_DOOLITTLE_SCALE_ID } from '@/domain/hydrophobicityScales';
 import { clearMlpGrids, putMlpGrid } from '@/domain/mlpField';
@@ -9,8 +10,8 @@ import { HYDROPHOBICITY_KD_THEME_NAME, HYDROPHOBICITY_MLP_THEME_NAME, clearHydro
 import { ELECTROSTATICS_THEME_NAME } from '@/graphics/electrostatics/theme';
 import { addRecord, atom, makeAdapterFixture, type AdapterFixture } from './adapter-harness';
 
-const COMP_REF = 'ms/proj/1hsg/surface-coloring/comp';
-const REP_REF = 'ms/proj/1hsg/surface-coloring/rep';
+const COMP_REF = 'ms/proj/1hsg/surface-coloring/legacy-surface/comp';
+const REP_REF = 'ms/proj/1hsg/surface-coloring/legacy-surface/rep';
 const DOMAIN_REP_REF = 'ms/proj/1hsg/rep/surface';
 const DOMAIN_OVERPAINT_REF = 'ms/proj/1hsg/overpaint/surface';
 
@@ -285,7 +286,7 @@ describe('MolstarAdapter surface coloring & camera clip planes', () => {
       expect(f.deleted).toContain(COMP_REF);
       expect(f.plugin.state.data.cells.get(REP_REF)).toBeUndefined();
       expect(f.plugin.state.data.cells.get(COMP_REF)).toBeUndefined();
-      expect((f.adapter as any).coloringNodes.has('1hsg')).toBe(false);
+      expect([...(f.adapter as any).coloringNodes.values()].some((n: any) => n.objectId === '1hsg')).toBe(false);
 
       // Domain surface, domain overpaint and domain masks are never touched.
       expect(f.deleted).not.toContain(DOMAIN_REP_REF);
@@ -311,7 +312,7 @@ describe('MolstarAdapter surface coloring & camera clip planes', () => {
       expect(mlpRep).toBeDefined();
       expect(mlpRep.transform.params.colorTheme.name).toBe(HYDROPHOBICITY_MLP_THEME_NAME);
       expect(mlpRep.transform.params.colorTheme.params.fieldKey).toBe('mlp-field-pending');
-      expect((f.adapter as any).coloringNodes.get('1hsg')?.repRef).toBe(REP_REF);
+      expect([...(f.adapter as any).coloringNodes.values()].find((n: any) => n.objectId === '1hsg')?.repRef).toBe(REP_REF);
     } finally {
       mlpReload.mockRestore();
     }
@@ -365,14 +366,14 @@ describe('MolstarAdapter surface coloring & camera clip planes', () => {
         probeRadius: 1.4,
         opacity: 1,
       });
-      expect(noKeyMlp.kind).toBe('hydrophobicity');
+      expect(hydrophobicitySurfaceLayers(noKeyMlp)).toHaveLength(1);
       (f.adapter as any).surfaceColoring = noKeyMlp;
       await (f.adapter as any).syncSurfaceColoring(projFor());
 
       expect(mlpReload).not.toHaveBeenCalled();
       expect(f.plugin.state.data.cells.get(REP_REF)).toBeUndefined();
       expect(f.plugin.state.data.cells.get(COMP_REF)).toBeUndefined();
-      expect((f.adapter as any).coloringNodes.has('1hsg')).toBe(false);
+      expect([...(f.adapter as any).coloringNodes.values()].some((n: any) => n.objectId === '1hsg')).toBe(false);
       expect(getHydrophobicityKdIndexInfo('1hsg').count).toBe(0);
 
       // Re-attach KD, then switch to an ES scene whose grid is not in memory yet:
@@ -386,7 +387,7 @@ describe('MolstarAdapter surface coloring & camera clip planes', () => {
       expect(esReload).toHaveBeenCalledWith('es-grid-not-loaded');
       expect(f.plugin.state.data.cells.get(REP_REF)).toBeUndefined();
       expect(f.plugin.state.data.cells.get(COMP_REF)).toBeUndefined();
-      expect((f.adapter as any).coloringNodes.has('1hsg')).toBe(false);
+      expect([...(f.adapter as any).coloringNodes.values()].some((n: any) => n.objectId === '1hsg')).toBe(false);
       expect(f.deleted).not.toContain(DOMAIN_REP_REF);
       expect(f.deleted).not.toContain(DOMAIN_OVERPAINT_REF);
       expect(f.plugin.state.data.cells.get(DOMAIN_REP_REF)).toBeDefined();

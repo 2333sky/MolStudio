@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import { electrostaticsSurfaceLayers, hydrophobicitySurfaceLayers } from '@/domain/surfaceColoring';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -199,17 +200,19 @@ function binRes(buf: ArrayBuffer): Response {
 }
 
 function domainEs() {
-  const sc = useStudio.getState().surfaceColoring;
-  if (sc.kind !== 'electrostatics') throw new Error(`Expected ES surfaceColoring, got ${sc.kind}`);
-  return sc;
+  const layer = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)[0];
+  if (!layer) throw new Error('Expected ES surfaceColoring layer');
+  return layer;
 }
 
 function domainMlp() {
-  const sc = useStudio.getState().surfaceColoring;
-  if (sc.kind !== 'hydrophobicity' || sc.scaleId !== 'mlp' || !sc.fieldKey) {
-    throw new Error(`Expected MLP hydrophobicity surfaceColoring, got ${JSON.stringify(sc)}`);
+  const layer = hydrophobicitySurfaceLayers(useStudio.getState().surfaceColoring).find(
+    (l) => l.scaleId === 'mlp' && l.fieldKey,
+  );
+  if (!layer || !layer.fieldKey) {
+    throw new Error('Expected MLP hydrophobicity surfaceColoring layer');
   }
-  return sc as typeof sc & { fieldKey: string };
+  return layer as typeof layer & { fieldKey: string };
 }
 
 beforeEach(async () => {
