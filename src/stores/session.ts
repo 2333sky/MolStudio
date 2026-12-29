@@ -190,7 +190,19 @@ import {
   fieldRepository,
   historyFieldOwner,
   sceneFieldOwner,
+  type FieldKind,
 } from '../graphics/fields/fieldRepository';
+import {
+  assembleProjectPackage,
+  collectFieldUsages,
+  inspectProjectPackage,
+  PROJECT_PACKAGE_EXTENSION,
+  PROJECT_PACKAGE_MIME,
+  ProjectPackageError,
+  type MissingResourceRecord,
+  type ProjectPackageInspection,
+  type ResolvedExportField,
+} from '../persistence/projectPackage';
 import {
   emitElectrostaticsSceneRecalled,
   emitElectrostaticsSurfaceCleared,
@@ -438,6 +450,8 @@ async function defaultViewerAdapterFactory(): Promise<ViewerPort> {
   const { MolstarAdapter } = await import('../engine/molstarAdapter');
   return new MolstarAdapter();
 }
+
+let packageImportOwnerSeq = 0;
 
 export class StudioSession implements StudioApi {
   private readonly createViewer: ViewerAdapterFactory;
@@ -2732,6 +2746,16 @@ export class StudioSession implements StudioApi {
   // ---------------------------------------------------------------------------
 
   async openProjectFile(file: File): Promise<void> {
+    let isZip = /\.zip$/i.test(file.name);
+    if (!isZip && typeof file.slice === 'function') {
+      try {
+        const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+        isZip = head.length === 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 3 && head[3] === 4;
+      } catch {
+        isZip = false;
+      }
+    }
+    if (isZip) return this.openProjectPackageFile(file);
     let text: string;
     try {
       text = await readFileText(file);
@@ -2854,6 +2878,7 @@ export class StudioSession implements StudioApi {
         }
       }
       if (this.viewer) this.scheduleViewerSync();
+      this.scheduleLegacyMissingFieldCheck(project, fieldRepository.getProjectEpoch());
     } catch (error) {
       const message = errorMessage(error);
       this.log('error', message);
@@ -2916,6 +2941,297 @@ export class StudioSession implements StudioApi {
     this.dirty = false;
     void clearAutosaveDraft();
     this.showToast('success', 'Project saved.');
+  }
+
+  /**
+   * For JSON-only projects (no bundled field binaries): try IndexedDB cache for
+   * referenced grids not already in memory and mark genuinely missing fields so
+   * existing recovery banners (`es-cache-status` / `hydrophob-cache-status`) show.
+   */
+  private scheduleLegacyMissingFieldCheck(project: ProjectFile, epoch: number): void {
+    const usages = collectFieldUsages({ surfaceColoring: project.surfaceColoring, scenes: project.scenes });
+    if (!usages.length) return;
+    void (async () => {
+      for (const usage of usages) {
+        if (fieldRepository.getProjectEpoch() !== epoch) return;
+        if (fieldRepository.has(usage.fieldKey)) continue;
+        try {
+          const kind: FieldKind = usage.kind === 'unknown' ? (usage.fieldKey.startsWith('mlp:') ? 'mlp' : 'es') : usage.kind;
+          if (kind === 'es') {
+            await fieldRepository.loadFromCache('es', usage.fieldKey, {
+              isCurrent: () => fieldRepository.getProjectEpoch() === epoch,
+            });
+          } else {
+            await fieldRepository.loadFromCache('mlp', usage.fieldKey, {
+              isCurrent: () => fieldRepository.getProjectEpoch() === epoch,
+            });
+          }
+        } catch {
+          // Cache read failure falls through to missing status below.
+        }
+        if (fieldRepository.getProjectEpoch() !== epoch) return;
+        if (!fieldRepository.has(usage.fieldKey)) {
+          setSurfaceGridCacheStatus(
+            usage.fieldKey,
+            'missing',
+            `Field resource '${usage.fieldKey}' is missing from browser cache. Use Recalculate or Import .dx to recover.`,
+          );
+          this.publish();
+        }
+      }
+    })();
+  }
+
+  private async resolveFieldForPackageExport(
+    fieldKey: string,
+    kindHint: FieldKind | 'unknown',
+  ): Promise<ResolvedExportField | null> {
+    const kind: FieldKind =
+      kindHint !== 'unknown'
+        ? kindHint
+        : (fieldRepository.getMeta(fieldKey)?.kind ?? (fieldKey.startsWith('mlp:') ? 'mlp' : 'es'));
+    try {
+      if (kind === 'es') {
+        let sampler = fieldRepository.peekSampler(fieldKey, true);
+        if (!sampler) {
+          await fieldRepository.loadFromCache('es', fieldKey, { preferMemory: true }).catch(() => null);
+          sampler = fieldRepository.peekSampler(fieldKey, true);
+        }
+        return sampler ? { fieldKey, kind: 'es', grid: sampler.grid } : null;
+      }
+      let field = fieldRepository.peekMlpField(fieldKey, true);
+      if (!field || !isMlpFieldConsistentWithKey(field, fieldKey)) {
+        await fieldRepository
+          .loadFromCache('mlp', fieldKey, {
+            preferMemory: true,
+            validate: (candidate) => isMlpFieldConsistentWithKey(candidate, fieldKey),
+          })
+          .catch(() => null);
+        field = fieldRepository.peekMlpField(fieldKey, true);
+      }
+      return field ? { fieldKey, kind: 'mlp', field } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async planProjectPackageExport(): Promise<MissingResourceRecord[]> {
+    const { json } = this.serializeCurrentProjectJson();
+    const usages = collectFieldUsages(JSON.parse(json) as unknown);
+    const missing: MissingResourceRecord[] = [];
+    for (const usage of usages) {
+      const resolved = await this.resolveFieldForPackageExport(usage.fieldKey, usage.kind);
+      if (!resolved) missing.push({ fieldKey: usage.fieldKey, kind: usage.kind, usedBy: usage.usedBy });
+    }
+    return missing;
+  }
+
+  async exportProjectPackage(
+    options: { allowIncomplete?: boolean; recomputeMissing?: boolean } = {},
+  ): Promise<{
+    filename: string;
+    incomplete: boolean;
+    missingResources: MissingResourceRecord[];
+    bytes: Uint8Array;
+  }> {
+    this.commitPendingPyMolClick();
+    let { projectName, json } = this.serializeCurrentProjectJson();
+    const computeMissing = async (projectJson: string): Promise<MissingResourceRecord[]> => {
+      const usages = collectFieldUsages(JSON.parse(projectJson) as unknown);
+      const missing: MissingResourceRecord[] = [];
+      for (const usage of usages) {
+        if (!(await this.resolveFieldForPackageExport(usage.fieldKey, usage.kind))) {
+          missing.push({ fieldKey: usage.fieldKey, kind: usage.kind, usedBy: usage.usedBy });
+        }
+      }
+      return missing;
+    };
+
+    let missing = await computeMissing(json);
+    if (missing.length > 0 && options.recomputeMissing) {
+      const sc = this.domain.surfaceColoring;
+      if (
+        sc.kind === 'hydrophobicity' &&
+        isMlpScaleId(sc.scaleId) &&
+        sc.fieldKey &&
+        missing.some((m) => m.fieldKey === sc.fieldKey)
+      ) {
+        try {
+          await this.setHydrophobicitySurface({
+            scaleId: sc.scaleId,
+            paletteId: sc.paletteId as HydrophobicityPaletteId,
+            range: [sc.domain[0], sc.domain[1]],
+            target: sc.target,
+            showLegend: sc.showLegend,
+          });
+        } catch {
+          // Recompute failed (cancelled or unavailable); remaining fields stay missing.
+        }
+      }
+      ({ projectName, json } = this.serializeCurrentProjectJson());
+      missing = await computeMissing(json);
+    }
+
+    if (missing.length > 0 && !options.allowIncomplete) {
+      const keys = missing.map((m) => m.fieldKey).join(', ');
+      throw new ProjectPackageError(
+        'INCOMPLETE_PACKAGE',
+        `Export incomplete: missing ${missing.length} field resource(s) (${keys}). Recompute them or explicitly choose to export an incomplete package.`,
+        { missingResources: missing },
+      );
+    }
+
+    const usages = collectFieldUsages(JSON.parse(json) as unknown);
+    const resolvedFields: ResolvedExportField[] = [];
+    for (const usage of usages) {
+      const resolved = await this.resolveFieldForPackageExport(usage.fieldKey, usage.kind);
+      if (resolved) resolvedFields.push(resolved);
+    }
+
+    const { bytes, manifest } = assembleProjectPackage({ projectJson: json, resolvedFields, missingResources: missing });
+    const filename = `${slugifyName(projectName)}${PROJECT_PACKAGE_EXTENSION}`;
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    downloadBlob(filename, new Blob([buffer], { type: PROJECT_PACKAGE_MIME }));
+    if (manifest.incomplete) {
+      this.showToast(
+        'warning',
+        `Exported incomplete project package with ${manifest.missingResources.length} missing field resource(s): ${manifest.missingResources.map((m) => m.fieldKey).join(', ')}.`,
+      );
+    } else {
+      this.showToast('success', 'Project package exported.');
+    }
+    return { filename, incomplete: manifest.incomplete, missingResources: manifest.missingResources, bytes };
+  }
+
+  async openProjectPackageFile(file: File): Promise<void> {
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch (error) {
+      const message = `Failed to read project package file '${file.name}': ${errorMessage(error)}`;
+      this.showToast('error', message);
+      throw new Error(message);
+    }
+    return this.openProjectPackageBytes(bytes);
+  }
+
+  /**
+   * Atomic package import:
+   * 1. Verify ZIP bounds, CRC32, SHA-256, manifest schema/version, structure source
+   *    files, field dimensions, byte lengths, grid validity and content keys in
+   *    memory (`inspectProjectPackage`) — zero session/repository side effects.
+   * 2. Register verified fields into #65 FieldRepository with explicit fieldKeys
+   *    and persist to IndexedDB. If registration fails, invalidate only newly
+   *    added keys and leave current project/domain/undo untouched.
+   * 3. Swap domain + scenes atomically via `openProjectText` (which builds all
+   *    structures before `commitDomain`, and rolls back viewer state on failure).
+   * 4. Re-pin imported grids after epoch bump, re-insert any evicted entries and
+   *    surface `missing` recovery state for fields declared incomplete.
+   */
+  async openProjectPackageBytes(bytes: Uint8Array): Promise<void> {
+    let inspection: ProjectPackageInspection;
+    try {
+      inspection = await inspectProjectPackage(bytes);
+    } catch (error) {
+      const message = `Project package rejected (current project unchanged): ${errorMessage(error)}`;
+      this.showToast('error', message);
+      throw error instanceof Error ? error : new Error(message);
+    }
+
+    const tempOwner = `package-import:${++packageImportOwnerSeq}`;
+    const newlyAdded: string[] = [];
+    const persistPromises: Promise<boolean>[] = [];
+    try {
+      for (const item of inspection.fields) {
+        if (!fieldRepository.has(item.fieldKey)) newlyAdded.push(item.fieldKey);
+        const res = fieldRepository.register({
+          kind: item.kind,
+          ...(item.grid ? { grid: item.grid } : {}),
+          ...(item.field ? { field: item.field } : {}),
+          fieldKey: item.fieldKey,
+          persist: true,
+          ownerId: tempOwner,
+          ...(item.structureFingerprint ? { structureFingerprint: item.structureFingerprint } : {}),
+          ...(item.targetFingerprint ? { targetFingerprint: item.targetFingerprint } : {}),
+        });
+        if (res.persisted) persistPromises.push(res.persisted);
+      }
+    } catch (error) {
+      fieldRepository.releaseOwner(tempOwner);
+      for (const key of newlyAdded) fieldRepository.invalidate(key);
+      const message = `Project package field registration failed (current project unchanged): ${errorMessage(error)}`;
+      this.showToast('error', message);
+      throw error instanceof Error ? error : new Error(message);
+    }
+
+    await Promise.allSettled(persistPromises);
+
+    try {
+      await this.openProjectText(inspection.projectText);
+    } catch (error) {
+      fieldRepository.releaseOwner(tempOwner);
+      for (const key of newlyAdded) {
+        if (!fieldRepository.getOwners(key).includes(VIEW_SURFACE_OWNER)) fieldRepository.invalidate(key);
+      }
+      throw error;
+    }
+
+    // `openProjectText` bumped the repository epoch and cleared temporary owners.
+    for (const item of inspection.fields) {
+      if (!fieldRepository.has(item.fieldKey)) {
+        fieldRepository.register({
+          kind: item.kind,
+          ...(item.grid ? { grid: item.grid } : {}),
+          ...(item.field ? { field: item.field } : {}),
+          fieldKey: item.fieldKey,
+          persist: false,
+          ...(item.structureFingerprint ? { structureFingerprint: item.structureFingerprint } : {}),
+          ...(item.targetFingerprint ? { targetFingerprint: item.targetFingerprint } : {}),
+        });
+      }
+    }
+    this.syncFieldOwnership();
+    fieldRepository.releaseOwner(tempOwner);
+
+    const epochAtImport = fieldRepository.getProjectEpoch();
+    for (const missing of inspection.missingResources) {
+      if (fieldRepository.has(missing.fieldKey)) continue;
+      setSurfaceGridCacheStatus(
+        missing.fieldKey,
+        'missing',
+        `Field resource '${missing.fieldKey}' is missing from this package. Use Recalculate or Import .dx to recover.`,
+      );
+      // Also try IndexedDB in case this browser already has the exact grid cached.
+      void (async () => {
+        try {
+          const kind: FieldKind = missing.kind === 'unknown' ? (missing.fieldKey.startsWith('mlp:') ? 'mlp' : 'es') : missing.kind;
+          if (kind === 'es') {
+            await fieldRepository.loadFromCache('es', missing.fieldKey, {
+              isCurrent: () => fieldRepository.getProjectEpoch() === epochAtImport && !fieldRepository.has(missing.fieldKey),
+            });
+          } else {
+            await fieldRepository.loadFromCache('mlp', missing.fieldKey, {
+              isCurrent: () => fieldRepository.getProjectEpoch() === epochAtImport && !fieldRepository.has(missing.fieldKey),
+            });
+          }
+        } catch {
+          // Keep missing status.
+        }
+        if (fieldRepository.getProjectEpoch() !== epochAtImport || fieldRepository.has(missing.fieldKey)) return;
+        setSurfaceGridCacheStatus(missing.fieldKey, 'missing');
+        this.publish();
+      })();
+    }
+
+    if (inspection.manifest.incomplete || inspection.missingResources.length > 0) {
+      this.showToast(
+        'warning',
+        `Opened incomplete project package: ${inspection.missingResources.length} field resource(s) missing (${inspection.missingResources.map((m) => m.fieldKey).join(', ') || 'see manifest'}).`,
+      );
+    } else {
+      this.showToast('success', 'Project package opened.');
+    }
+    this.publish();
   }
 
   async newProject(): Promise<void> {

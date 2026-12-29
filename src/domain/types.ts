@@ -485,6 +485,18 @@ export interface StudioApi {
   newProject(): Promise<void>;
   saveProject(): Promise<void>;
   openProjectFile(file: File): Promise<void>;
+  /** Portable project package (issue #67): ZIP archive with fields + manifest + project JSON. */
+  planProjectPackageExport?(): Promise<import('../persistence/projectPackage').MissingResourceRecord[]>;
+  exportProjectPackage?(options?: {
+    allowIncomplete?: boolean;
+    recomputeMissing?: boolean;
+  }): Promise<{
+    filename: string;
+    incomplete: boolean;
+    missingResources: import('../persistence/projectPackage').MissingResourceRecord[];
+  }>;
+  openProjectPackageFile?(file: File): Promise<void>;
+  openProjectPackageBytes?(bytes: Uint8Array): Promise<void>;
   capturePng(options?: { scale?: number; background?: string; filename?: string }): Promise<void>;
 
   // Tools & layout
