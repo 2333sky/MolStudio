@@ -16,11 +16,11 @@
     "status": "last-good"
   },
   "pr77": {
-    "head": null,
+    "head": "ebb9f69890220c61f2b7f5fea7a34dec7de76a04",
     "requested_head": "ebb9f69890220c61f2b7f5fea7a34dec7de76a04",
     "requested_sha": "1c88941ef91cb3894d31f0671d8c3b54dca22b96",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52522089581,
+    "sha": "1c88941ef91cb3894d31f0671d8c3b54dca22b96",
+    "status": "current"
   }
 }
