@@ -360,6 +360,7 @@ export function SurfaceColorKey() {
 
   const cards: Array<React.ReactNode> = [];
   for (const layer of layers) {
+    if (layer.visible === false) continue;
     const gridCacheState = layer.fieldKey ? byKey[layer.fieldKey]?.state : undefined;
     const stale = !isSurfaceLayerRevisionCurrent(objects, layer);
     if (layer.kind === 'electrostatics') {

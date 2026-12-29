@@ -4602,7 +4602,7 @@ export class MolstarAdapter implements ViewerPort {
       this.coloringNodes.delete(nodeKey);
     }
 
-    // Only KD coloring uses spatial indexes (keyed `<layerId>::<objectId>`); clear all others.
+    // Only KD coloring uses spatial indexes (keyed by objectId); clear all others.
     for (const kdKey of [...this.kdIndexedObjects]) {
       if (!kdActiveKeys.has(kdKey)) {
         clearHydrophobicityKdAtoms(kdKey);
@@ -4610,6 +4610,7 @@ export class MolstarAdapter implements ViewerPort {
       }
     }
     for (const kdKey of kdActiveKeys) this.kdIndexedObjects.add(kdKey);
+    this.syncAdapterFieldOwnership();
   }
 
   private polymerKeysForRecord(record: AdapterRecord): string[] {
