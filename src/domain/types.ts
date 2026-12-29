@@ -446,6 +446,10 @@ export interface StudioApi {
   ): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
   clearHydrophobicitySurface?(): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
   getHydrophobicitySurface?(): import('./hydrophobicityScales').HydrophobicitySurfaceStatus;
+  /** Cancel any in-flight MLP worker computation without writing a new grid. */
+  cancelMlpCompute?(): void;
+  /** Ephemeral (non-undoable) MLP worker progress state (0..1 monotonic progress). */
+  getMlpComputeStatus?(): import('../stores/mlpComputeStatus').MlpComputeStatus;
   /** Non-destructive palette/range/legend update of active hydrophobicity surfaceColoring. */
   recolorHydrophobicitySurface?(patch: {
     paletteId?: import('./hydrophobicityScales').HydrophobicityPaletteId;
