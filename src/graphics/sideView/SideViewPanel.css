@@ -105,7 +105,8 @@
 }
 
 @media (max-width: 520px) {
-  .ms-sv-readouts {
+  .ms-sv-readouts,
+  .ms-sv-grid2 {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -287,3 +287,19 @@ input.ms-ui-slider-input:disabled {
   background: transparent;
   cursor: pointer;
 }
+
+/* Narrow-viewport and zoom safety: keep flyout panels beside the left rail
+ * (never underneath it) and fully inside the containing stage horizontally. */
+body .ms-app .ms-tool-panel-host {
+  left: calc(var(--ms-rail-w) + var(--ms-space-2));
+  right: var(--ms-space-2);
+  max-width: none;
+}
+body .ms-tool-panel-host .ms-tool-panel-host__ext {
+  min-width: 0;
+  max-width: 100%;
+}
+body .ms-tool-panel-host .ms-tool-panel {
+  width: min(var(--ms-panel-w), 100%);
+  max-width: 100%;
+}
