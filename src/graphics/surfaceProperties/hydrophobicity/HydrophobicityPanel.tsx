@@ -20,6 +20,7 @@ import {
   isSurfaceLayerRevisionCurrent,
 } from '@/domain/surfaceColoring';
 import { useSurfaceGridStatusStore } from '@/persistence/surfaceGridStatus';
+import { useMlpComputeStatusStore } from '@/stores/mlpComputeStatus';
 import './hydrophobicity.css';
 
 type HydrophobTarget = 'all' | 'selection';
@@ -40,6 +41,8 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
   const gridCacheState = useSurfaceGridStatusStore((st) =>
     mlpFieldKey ? st.byKey[mlpFieldKey]?.state : undefined,
   );
+  const mlpCompute = useMlpComputeStatusStore((st) => st.status);
+  const mlpComputing = mlpCompute.phase === 'running';
 
   const [draftScaleId, setDraftScaleId] = useState<string>(DEFAULT_HYDROPHOBICITY_SCALE_ID);
   const [draftTarget, setDraftTarget] = useState<HydrophobTarget>('all');
@@ -94,7 +97,12 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
     try {
       await fn();
     } catch (err) {
-      if (seq === requestSeq.current) setError(err instanceof Error ? err.message : String(err));
+      const isCancel = Boolean(
+        err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError',
+      );
+      if (seq === requestSeq.current && !isCancel) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       if (seq === requestSeq.current) setBusy(false);
     }
@@ -285,6 +293,40 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
             onClick={toggle}
           />
         </div>
+
+        {mlpComputing ? (
+          <div
+            className="ms-hydrophob-mlp-progress"
+            data-testid="mlp-progress"
+            data-job-id={mlpCompute.jobId ?? ''}
+          >
+            <div className="ms-hydrophob-mlp-progress-row">
+              <span data-testid="mlp-progress-label">
+                Computing MLP field… {Math.round(mlpCompute.progress * 100)}%
+              </span>
+            </div>
+            <div
+              className="ms-hydrophob-mlp-progress-track"
+              role="progressbar"
+              aria-label="MLP field computation progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(mlpCompute.progress * 100)}
+              data-testid="mlp-progress-bar"
+            >
+              <div
+                className="ms-hydrophob-mlp-progress-fill"
+                style={{ width: `${Math.round(mlpCompute.progress * 100)}%` }}
+              />
+            </div>
+            <Button
+              label="Cancel MLP calculation"
+              data-testid="mlp-cancel"
+              variant="secondary"
+              onClick={() => studioApi.cancelMlpCompute?.()}
+            />
+          </div>
+        ) : null}
 
         {error ? (
           <div className="ms-hydrophob-error" role="alert" data-testid="hydrophob-error">

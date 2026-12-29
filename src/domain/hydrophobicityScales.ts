@@ -588,6 +588,12 @@ export interface HydrophobicitySurfaceRequest {
   showLegend?: boolean;
   /** Optional byte budget override for MLP grid allocation (mainly for tests/guardrails). */
   maxGridBytes?: number;
+  /** Optional MLP grid spacing override (Å; default 1 Å, never silently coarsened). */
+  spacing?: number;
+  /** Optional MLP kernel cutoff radius (Å; default 5 Å). */
+  maxDistance?: number;
+  /** Optional MLP grid bounding-box margin (Å; default 10 Å). */
+  gridMargin?: number;
 }
 
 /** Normalized viewer-port options after the session resolves target object ids. */

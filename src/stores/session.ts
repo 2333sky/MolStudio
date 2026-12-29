@@ -41,10 +41,19 @@ import {
   type HydrophobicitySurfaceRequest,
   type HydrophobicitySurfaceStatus,
 } from '../domain/hydrophobicityScales';
+import { isMlpFieldConsistentWithKey, type MlpField } from '../domain/mlpField';
+import { isMlpCancelledError, mlpCancelledError, planMlpField } from '../domain/mlpFieldJob';
 import {
-  computeMlpField,
-  isMlpFieldConsistentWithKey,
-} from '../domain/mlpField';
+  createMlpComputeRunner,
+  type MlpComputeRunner,
+  type MlpComputeRun,
+} from '../engine/mlpFieldClient';
+import {
+  getMlpComputeStatus,
+  IDLE_MLP_COMPUTE_STATUS,
+  setMlpComputeStatus,
+  type MlpComputeStatus,
+} from './mlpComputeStatus';
 import {
   getSurfaceGridCacheStatus,
   setSurfaceGridCacheStatus,
@@ -404,6 +413,46 @@ function atomRefExpression(ref: MeasurePickRef): string {
   return `(${terms.join(' and ')})`;
 }
 
+interface MlpCommitParams {
+  jobId: string;
+  scaleId: string;
+  paletteId: HydrophobicityPaletteId;
+  range: [number, number];
+  objectIds: string[];
+  target: 'all' | 'selection';
+  targetKeys: Record<string, string[]>;
+  targetFingerprint: string;
+  surfaceType: 'molecular-surface' | 'gaussian-surface';
+  probeRadius: number;
+  opacity: number;
+  showLegend: boolean;
+  layerId?: string;
+  mode?: SurfaceComputeMode;
+  participants?: HydrophobicitySurfaceLayer['participants'];
+  replaceLayerIds?: string[];
+}
+
+interface MlpJobToken {
+  jobId: string;
+  objectId: string;
+  objectRevision: number;
+  selectionSignature: string;
+  projectEpoch: number;
+  lastProgress: number;
+  commit: MlpCommitParams;
+}
+
+let mlpJobSeqCounter = 0;
+
+function mlpSelectionSignature(selection: AtomSelection): string {
+  const parts: string[] = [];
+  for (const [objectId, keys] of selection.entries()) {
+    if (keys.size > 0) parts.push(`${objectId}:${Array.from(keys).sort().join(',')}`);
+  }
+  parts.sort();
+  return parts.join('|');
+}
+
 export type ViewerAdapterFactory = () => Promise<ViewerPort>;
 
 async function defaultViewerAdapterFactory(): Promise<ViewerPort> {
@@ -460,6 +509,10 @@ export class StudioSession implements StudioApi {
 
   private viewer: ViewerPort | null = null;
   private hydrophobMapCache = new HydrophobicityMapCache();
+  private mlpComputeRunner: MlpComputeRunner;
+  private projectEpoch = 0;
+  private mlpActiveJob: { token: MlpJobToken; run: MlpComputeRun } | null = null;
+  private readonly mlpJobStats = { started: 0, committed: 0, cancelled: 0, droppedStale: 0 };
   private mounting = false;
   private mountToken = 0;
   private loadedViewerIds = new Set<string>();
@@ -476,9 +529,16 @@ export class StudioSession implements StudioApi {
   private toastSeq = 0;
   private readonly listeners = new Set<() => void>();
 
-  constructor(options: { createViewer?: ViewerAdapterFactory } = {}) {
+  constructor(options: { createViewer?: ViewerAdapterFactory; mlpComputeRunner?: MlpComputeRunner } = {}) {
     this.createViewer = options.createViewer ?? defaultViewerAdapterFactory;
+    this.mlpComputeRunner = options.mlpComputeRunner ?? createMlpComputeRunner();
     this.log('info', 'MolStudio core ready. Load a structure to begin.');
+  }
+
+  /** Test seam: swap the MLP compute runner (cancels any in-flight job first). */
+  setMlpComputeRunnerForTests(runner: MlpComputeRunner | null): void {
+    this.cancelActiveMlpJob();
+    this.mlpComputeRunner = runner ?? createMlpComputeRunner();
   }
 
   // ---------------------------------------------------------------------------
@@ -813,6 +873,9 @@ export class StudioSession implements StudioApi {
     }
     this.domain = next;
     this.commitEpoch += 1;
+    if (this.mlpActiveJob && !this.isMlpJobTokenCurrent(this.mlpActiveJob.token, next)) {
+      this.cancelActiveMlpJob();
+    }
     this.syncFieldOwnership();
   }
 
@@ -1682,6 +1745,7 @@ export class StudioSession implements StudioApi {
   async undo(): Promise<void> {
     this.commitPendingPyMolClick();
     if (!this.performUndo()) return;
+    if (this.viewer?.cancelClippingPreview) void this.viewer.cancelClippingPreview().catch(() => {});
     await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
@@ -1691,6 +1755,7 @@ export class StudioSession implements StudioApi {
   async redo(): Promise<void> {
     this.commitPendingPyMolClick();
     if (!this.performRedo()) return;
+    if (this.viewer?.cancelClippingPreview) void this.viewer.cancelClippingPreview().catch(() => {});
     await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
@@ -2771,6 +2836,8 @@ export class StudioSession implements StudioApi {
         const rewriteError = superposeRewriteError(obj, obj.superpose.transform);
         if (rewriteError) throw new Error(rewriteError);
       }
+      this.projectEpoch += 1;
+      this.cancelActiveMlpJob();
       fieldRepository.beginProjectEpoch();
       this.commitDomain(built.state);
       this.activeResultId =
@@ -2889,6 +2956,8 @@ export class StudioSession implements StudioApi {
 
   async newProject(): Promise<void> {
     this.commitPendingPyMolClick();
+    this.projectEpoch += 1;
+    this.cancelActiveMlpJob();
     fieldRepository.beginProjectEpoch();
     this.commitDomain(emptyDomain());
     this.undoStack = [];
@@ -3141,122 +3210,293 @@ export class StudioSession implements StudioApi {
     };
 
     interface HydroDraft {
-      layer: HydrophobicitySurfaceLayer;
-      field?: ReturnType<typeof computeMlpField>;
-      targetFingerprint?: string;
+      layerId: string;
+      ids: string[];
+      keys: Record<string, string[]>;
+      atoms: AtomRecord[];
+      participants: HydrophobicitySurfaceLayer['participants'];
     }
     const drafts: HydroDraft[] = [];
-    const mlpOpts = request.maxGridBytes !== undefined ? { maxGridBytes: request.maxGridBytes } : {};
+    const mlpOpts = {
+      ...(request.maxGridBytes !== undefined ? { maxGridBytes: request.maxGridBytes } : {}),
+      ...(request.spacing !== undefined ? { spacing: request.spacing } : {}),
+      ...(request.maxDistance !== undefined ? { maxDistance: request.maxDistance } : {}),
+      ...(request.gridMargin !== undefined ? { gridMargin: request.gridMargin } : {}),
+    };
 
     if (mode === 'combined') {
       const combinedAtoms = atomsForKeys(targetKeys);
-      const layerId = combinedHydroLayerId(scale.id, objectIds);
-      let field: ReturnType<typeof computeMlpField> | undefined;
-      let targetFingerprint: string | undefined;
-      if (isMlpScaleId(scale.id)) {
-        field = computeMlpField(combinedAtoms, mlpOpts);
-        targetFingerprint = hydrophobicityStructureFingerprint(combinedAtoms);
-      }
-      const participants = objectIds.map((id) => {
-        const obj = findObject(state, id)!;
-        return {
-          objectId: id,
-          revision: obj.revision,
-          fingerprint: hydrophobicityStructureFingerprint(atomsForKeys({ [id]: targetKeys[id]! })),
-        };
-      });
       drafts.push({
-        layer: {
-          kind: 'hydrophobicity',
-          layerId,
-          scaleId: scale.id,
-          paletteId,
-          domain: [range[0], range[1]],
-          objectIds: [...objectIds],
-          target,
-          targetKeys,
-          ...(targetFingerprint ? { targetFingerprint } : {}),
-          surfaceType,
-          probeRadius,
-          opacity,
-          visible: true,
-          mode: 'combined',
-          participants,
-          showLegend,
-        },
-        ...(field ? { field } : {}),
-        ...(targetFingerprint ? { targetFingerprint } : {}),
+        layerId: combinedHydroLayerId(scale.id, objectIds),
+        ids: [...objectIds],
+        keys: targetKeys,
+        atoms: combinedAtoms,
+        participants: objectIds.map((id) => ({
+          objectId: id,
+          revision: findObject(state, id)!.revision,
+          fingerprint: hydrophobicityStructureFingerprint(atomsForKeys({ [id]: targetKeys[id]! })),
+        })),
       });
     } else {
       for (const objId of objectIds) {
         const obj = findObject(state, objId)!;
-        const keys = targetKeys[objId]!;
-        const subKeys = { [objId]: keys };
-        const objTargetAtoms = atomsForKeys(subKeys);
-        const layerId = hydroLayerIdForObject(scale.id, objId);
-        let field: ReturnType<typeof computeMlpField> | undefined;
-        let targetFingerprint: string | undefined;
-        if (isMlpScaleId(scale.id)) {
-          field = computeMlpField(objTargetAtoms, mlpOpts);
-          targetFingerprint = hydrophobicityStructureFingerprint(objTargetAtoms);
-        }
+        const subKeys = { [objId]: targetKeys[objId]! };
         drafts.push({
-          layer: {
-            kind: 'hydrophobicity',
-            layerId,
-            scaleId: scale.id,
-            paletteId,
-            domain: [range[0], range[1]],
-            objectIds: [objId],
-            target,
-            targetKeys: subKeys,
-            ...(targetFingerprint ? { targetFingerprint } : {}),
-            surfaceType,
-            probeRadius,
-            opacity,
-            visible: true,
-            mode: 'independent',
-            participants: [{ objectId: objId, revision: obj.revision }],
-            showLegend,
-          },
-          ...(field ? { field } : {}),
-          ...(targetFingerprint ? { targetFingerprint } : {}),
+          layerId: hydroLayerIdForObject(scale.id, objId),
+          ids: [objId],
+          keys: subKeys,
+          atoms: atomsForKeys(subKeys),
+          participants: [{ objectId: objId, revision: obj.revision }],
         });
       }
     }
 
-    const layerIds: string[] = [];
-    const fieldKeys = new Map<string, string>();
-    for (const d of drafts) {
-      const layer = d.layer;
-      if (d.field) {
-        const fieldKey = fieldRepository.register({
-          kind: 'mlp',
-          field: d.field,
-          persist: true,
-          targetFingerprint: d.targetFingerprint!,
-          structureFingerprint: d.targetFingerprint!,
-          ownerId: surfaceLayerFieldOwner(layer.layerId),
-        }).fieldKey;
-        layer.fieldKey = fieldKey;
-        fieldKeys.set(layer.layerId, fieldKey);
+    const draftIds = drafts.map((d) => d.layerId);
+    const replaceIdsBase = (request.replaceLayerIds ?? []).filter((id) => !draftIds.includes(id));
+
+    if (isMlpScaleId(scale.id)) {
+      // Validate budget/geometry synchronously for every draft before starting any worker job.
+      for (const d of drafts) planMlpField(d.atoms, mlpOpts);
+      // Sequential jobs share the single worker slot without superseding each other.
+      for (let i = 0; i < drafts.length; i++) {
+        const d = drafts[i]!;
+        await this.startMlpSurfaceJob(
+          {
+            scaleId: scale.id,
+            paletteId,
+            range: [range[0], range[1]],
+            objectIds: d.ids,
+            target,
+            targetKeys: d.keys,
+            surfaceType,
+            probeRadius,
+            opacity,
+            showLegend,
+            layerId: d.layerId,
+            mode,
+            participants: d.participants,
+            replaceLayerIds: i === 0 ? replaceIdsBase : [],
+          },
+          d.atoms,
+          mlpOpts,
+        );
       }
-      layerIds.push(layer.layerId);
+      return this.getHydrophobicitySurface();
     }
 
-    const replaceIds = (request.replaceLayerIds ?? []).filter((id) => !layerIds.includes(id));
+    this.cancelActiveMlpJob();
+
     this.runDomainMutation((work) => {
       const sc = cloneSurfaceColoring(work.surfaceColoring);
-      for (const id of replaceIds) delete sc.layers[id];
-      for (const d of drafts) sc.layers[d.layer.layerId] = d.layer;
-      sc.activeLayerId = layerIds[layerIds.length - 1] ?? sc.activeLayerId ?? null;
+      for (const id of replaceIdsBase) delete sc.layers[id];
+      for (const d of drafts) {
+        sc.layers[d.layerId] = {
+          kind: 'hydrophobicity',
+          layerId: d.layerId,
+          scaleId: scale.id,
+          paletteId,
+          domain: [range[0], range[1]],
+          objectIds: [...d.ids],
+          target,
+          targetKeys: { ...d.keys },
+          surfaceType,
+          probeRadius,
+          opacity,
+          visible: true,
+          mode,
+          participants: d.participants,
+          showLegend,
+        };
+      }
+      sc.activeLayerId = draftIds[draftIds.length - 1] ?? sc.activeLayerId ?? null;
       work.surfaceColoring = sc;
       return true;
     }, true);
     fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
-    // Inactive superseded hydro layers keep ownership via syncFieldOwnership.
-    void fieldKeys;
     return this.getHydrophobicitySurface();
+  }
+
+  /**
+   * Validate budget/geometry synchronously (before any grid allocation or job
+   * post), supersede any previous in-flight MLP job, then compute in a Worker.
+   * Rejects with an `AbortError` when cancelled or superseded without touching
+   * the existing surfaceColoring or grid store.
+   */
+  private async startMlpSurfaceJob(
+    params: Omit<MlpCommitParams, 'jobId' | 'targetFingerprint'>,
+    targetAtoms: readonly AtomRecord[],
+    planOptions: Parameters<typeof planMlpField>[1],
+  ): Promise<HydrophobicitySurfaceStatus> {
+    const plan = planMlpField(targetAtoms, planOptions);
+    this.cancelActiveMlpJob();
+
+    const jobId = `mlp-job-${++mlpJobSeqCounter}`;
+    const targetObject = findObject(this.domain, params.objectIds[0]!);
+    const token: MlpJobToken = {
+      jobId,
+      objectId: params.objectIds[0]!,
+      objectRevision: targetObject?.revision ?? -1,
+      selectionSignature: mlpSelectionSignature(this.domain.currentSelection),
+      projectEpoch: this.projectEpoch,
+      lastProgress: 0,
+      commit: { ...params, jobId, targetFingerprint: hydrophobicityStructureFingerprint(targetAtoms) },
+    };
+
+    const run = this.mlpComputeRunner(
+      { jobId, plan },
+      {
+        onProgress: (fraction) => {
+          if (this.mlpActiveJob?.token.jobId !== jobId) return;
+          if (!Number.isFinite(fraction)) return;
+          const clamped = Math.min(1, Math.max(0, fraction));
+          const next = Math.max(token.lastProgress, clamped);
+          if (next === token.lastProgress) return;
+          token.lastProgress = next;
+          setMlpComputeStatus({
+            phase: 'running',
+            jobId,
+            progress: next,
+            objectId: token.objectId,
+          });
+        },
+      },
+    );
+
+    this.mlpActiveJob = { token, run };
+    this.mlpJobStats.started += 1;
+    setMlpComputeStatus({ phase: 'running', jobId, progress: 0, objectId: token.objectId });
+
+    let field: MlpField;
+    try {
+      field = await run.promise;
+    } catch (err) {
+      const wasCurrent = this.mlpActiveJob?.token.jobId === jobId;
+      if (wasCurrent) {
+        this.mlpActiveJob = null;
+        if (isMlpCancelledError(err)) this.mlpJobStats.cancelled += 1;
+        setMlpComputeStatus(IDLE_MLP_COMPUTE_STATUS);
+      }
+      if (!wasCurrent && !isMlpCancelledError(err)) throw mlpCancelledError();
+      if (isMlpCancelledError(err)) throw err;
+      throw err;
+    }
+
+    if (
+      this.mlpActiveJob?.token.jobId !== jobId ||
+      !this.isMlpJobTokenCurrent(token, this.domain)
+    ) {
+      if (this.mlpActiveJob?.token.jobId === jobId) {
+        this.mlpActiveJob = null;
+        setMlpComputeStatus(IDLE_MLP_COMPUTE_STATUS);
+      }
+      this.mlpJobStats.droppedStale += 1;
+      throw mlpCancelledError();
+    }
+
+    // Valid result: clear active token first so commitDomain's guard does not
+    // self-cancel, then atomically store/pin/persist and apply surfaceColoring.
+    this.mlpActiveJob = null;
+    return this.commitMlpFieldResult(field, token.commit);
+  }
+
+  /**
+   * Single handoff point for a completed, staleness-verified MLP field into
+   * #65 `fieldRepository` (registration, cache persistence and ownership) plus
+   * domain `surfaceColoring`. `syncFieldOwnership` in `commitDomain` diffs and
+   * releases the superseded field for view/history owners.
+   */
+  commitMlpFieldResult(field: MlpField, params: MlpCommitParams): HydrophobicitySurfaceStatus {
+    const mode: SurfaceComputeMode = params.mode === 'combined' ? 'combined' : 'independent';
+    const layerId =
+      params.layerId ??
+      (mode === 'combined'
+        ? combinedHydroLayerId(params.scaleId, params.objectIds)
+        : hydroLayerIdForObject(params.scaleId, params.objectIds[0]!));
+    const fieldKey = fieldRepository.register({
+      kind: 'mlp',
+      field,
+      persist: true,
+      targetFingerprint: params.targetFingerprint,
+      structureFingerprint: params.targetFingerprint,
+      ownerId: surfaceLayerFieldOwner(layerId),
+    }).fieldKey;
+
+    this.runDomainMutation((work) => {
+      const sc = cloneSurfaceColoring(work.surfaceColoring);
+      for (const id of params.replaceLayerIds ?? []) {
+        if (id !== layerId) delete sc.layers[id];
+      }
+      const layer: HydrophobicitySurfaceLayer = {
+        kind: 'hydrophobicity',
+        layerId,
+        scaleId: params.scaleId,
+        paletteId: params.paletteId,
+        domain: [params.range[0], params.range[1]],
+        objectIds: [...params.objectIds],
+        target: params.target,
+        targetKeys: { ...params.targetKeys },
+        fieldKey,
+        ...(mode !== 'combined' ? { targetFingerprint: params.targetFingerprint } : {}),
+        surfaceType: params.surfaceType,
+        probeRadius: params.probeRadius,
+        opacity: params.opacity,
+        visible: true,
+        mode,
+        ...(params.participants ? { participants: params.participants } : {}),
+        showLegend: params.showLegend,
+      };
+      sc.layers[layerId] = layer;
+      sc.activeLayerId = layerId;
+      work.surfaceColoring = sc;
+      return true;
+    }, true);
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
+    this.mlpJobStats.committed += 1;
+    setMlpComputeStatus({
+      phase: 'done',
+      jobId: params.jobId,
+      progress: 1,
+      objectId: params.objectIds[0],
+    });
+    return this.getHydrophobicitySurface();
+  }
+
+  /** Cancel the active MLP job (if any) and terminate its worker immediately. */
+  cancelMlpCompute(): void {
+    this.cancelActiveMlpJob();
+  }
+
+  getMlpComputeStatus(): MlpComputeStatus {
+    return getMlpComputeStatus();
+  }
+
+  /** Diagnostic counters used by unit tests and browser E2E to verify no stale writes. */
+  getMlpComputeDebugStats(): { started: number; committed: number; cancelled: number; droppedStale: number; activeJobId: string | null } {
+    return {
+      ...this.mlpJobStats,
+      activeJobId: this.mlpActiveJob?.token.jobId ?? null,
+    };
+  }
+
+  private cancelActiveMlpJob(): void {
+    const active = this.mlpActiveJob;
+    if (!active) return;
+    this.mlpActiveJob = null;
+    try {
+      active.run.cancel();
+    } catch {
+      // ignore runner teardown errors
+    }
+    this.mlpJobStats.cancelled += 1;
+    setMlpComputeStatus(IDLE_MLP_COMPUTE_STATUS);
+  }
+
+  private isMlpJobTokenCurrent(token: MlpJobToken, state: DomainState): boolean {
+    if (token.projectEpoch !== this.projectEpoch) return false;
+    const obj = findObject(state, token.objectId);
+    if (!obj || obj.revision !== token.objectRevision) return false;
+    if (mlpSelectionSignature(state.currentSelection) !== token.selectionSignature) return false;
+    return true;
   }
 
   async recolorHydrophobicitySurface(patch: {
@@ -3307,6 +3547,7 @@ export class StudioSession implements StudioApi {
   async clearHydrophobicitySurface(options?: {
     layerId?: string;
   }): Promise<HydrophobicitySurfaceStatus> {
+    this.cancelActiveMlpJob();
     const removeIds = new Set(
       hydrophobicitySurfaceLayers(this.domain.surfaceColoring)
         .filter((l) => !options?.layerId || l.layerId === options.layerId)
@@ -3978,6 +4219,33 @@ export class StudioSession implements StudioApi {
     if (changed) {
       this.recordGuiOperation(clipCommandLine(next), `Clipping set: ${clipCommandLine(next)}`);
       this.publish();
+    }
+    // Flush the exact final position to the viewer right away (canceling any
+    // pending rAF preview frame) so drag end never loses the last input. The
+    // scheduled viewer sync that follows is then a no-op for clip params.
+    if (this.viewer?.commitClippingNow) {
+      try {
+        await this.viewer.commitClippingNow(next);
+      } catch {
+        // viewer sync loop will retry the domain clip on next projection
+      }
+    }
+  }
+
+  /** Live non-history clip preview coalesced by the viewer (Side View drag). */
+  async previewClipping(settings: ClippingSettings): Promise<unknown> {
+    if (!this.viewer?.previewClipping) return { ok: false };
+    return this.viewer.previewClipping(normalizeClipping(settings));
+  }
+
+  /** Drop an uncommitted live preview without touching domain or undo history. */
+  async cancelClippingPreview(): Promise<void> {
+    if (this.viewer?.cancelClippingPreview) {
+      try {
+        await this.viewer.cancelClippingPreview();
+      } catch {
+        // ignore teardown-time cancellation failures
+      }
     }
   }
 

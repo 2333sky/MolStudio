@@ -41,7 +41,13 @@ export type CameraProjectionMode = 'perspective' | 'orthographic';
  * View clipping in angstrom along the camera view axis, measured around the
  * camera target: `near` is the distance in front of the target toward the
  * camera, `far` is the distance behind the target. `enabled=false` means off.
- * Clipping never changes atom sets; it is persisted per project/scene.
+ * Kept slab is `-near <= s < far` where `s = dot(fwd, p - target)`; hence
+ * `near > far` is a valid asymmetric slab of thickness `near + far` (the plane
+ * names are half-depths, not ordered eye distances), and `near == far` is a
+ * symmetric slab of thickness `2 * near`. Negative offsets are illegal in the
+ * domain (`near` clamped/rejected to `[0.1, 500]`, `far` to `[0, 1000]`).
+ * See `docs/graphics/side-view-clipping.md`. Clipping never changes atom sets;
+ * it is persisted per project/scene.
  */
 export interface ClippingSettings {
   enabled: boolean;
@@ -448,6 +454,10 @@ export interface StudioApi {
     layerId?: string;
   }): Promise<import('./hydrophobicityScales').HydrophobicitySurfaceStatus>;
   getHydrophobicitySurface?(): import('./hydrophobicityScales').HydrophobicitySurfaceStatus;
+  /** Cancel any in-flight MLP worker computation without writing a new grid. */
+  cancelMlpCompute?(): void;
+  /** Ephemeral (non-undoable) MLP worker progress state (0..1 monotonic progress). */
+  getMlpComputeStatus?(): import('../stores/mlpComputeStatus').MlpComputeStatus;
   /** Non-destructive palette/range/legend update of active hydrophobicity surfaceColoring. */
   recolorHydrophobicitySurface?(patch: {
     paletteId?: import('./hydrophobicityScales').HydrophobicityPaletteId;
@@ -522,6 +532,10 @@ export interface StudioApi {
   applySuperpose(params: SuperposeParams): Promise<SuperposeOutcome>;
   restoreCoordinates(objectId: ObjectId): Promise<void>;
   setClipping(settings: ClippingSettings): Promise<void>;
+  /** Non-history live preview of clipping, batched with requestAnimationFrame. */
+  previewClipping?(settings: ClippingSettings): Promise<unknown>;
+  /** Cancel an uncommitted clipping preview and restore the domain clip. */
+  cancelClippingPreview?(): Promise<void>;
   fitClippingToSelection(): Promise<void>;
   /** Live Mol* camera state including near/far distances, for Side View sync. */
   getLiveCameraState(): Record<string, unknown> | null;
