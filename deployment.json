@@ -9,10 +9,10 @@
   },
   "pr64": {
     "head": "a5232140347e83ef66d5a379de1e8e534d897eaa",
-    "requested_head": "a5232140347e83ef66d5a379de1e8e534d897eaa",
-    "requested_sha": "616efcf759617fa8e588b8a6925149a1bfd089d7",
+    "requested_head": "a5ccad7bfaeff95f70a48ad602dfed9ebd64d736",
+    "requested_sha": "a0d753672dc5046d84066cbf3b1e903679310097",
     "run_id": 52481750276,
     "sha": "616efcf759617fa8e588b8a6925149a1bfd089d7",
-    "status": "current"
+    "status": "last-good"
   }
 }
