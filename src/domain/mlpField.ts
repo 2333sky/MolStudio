@@ -148,7 +148,7 @@ export interface ComputeMlpOptions {
   maxGridBytes?: number;
 }
 
-const MLP_SHRINK_HINT =
+export const MLP_SHRINK_HINT =
   'Shrink the MLP target range or increase grid spacing; grid resolution is never reduced silently.';
 
 function budgetError(detail: string): Error {

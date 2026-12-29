@@ -41,10 +41,19 @@ import {
   type HydrophobicitySurfaceRequest,
   type HydrophobicitySurfaceStatus,
 } from '../domain/hydrophobicityScales';
+import { isMlpFieldConsistentWithKey, type MlpField } from '../domain/mlpField';
+import { isMlpCancelledError, mlpCancelledError, planMlpField } from '../domain/mlpFieldJob';
 import {
-  computeMlpField,
-  isMlpFieldConsistentWithKey,
-} from '../domain/mlpField';
+  createMlpComputeRunner,
+  type MlpComputeRunner,
+  type MlpComputeRun,
+} from '../engine/mlpFieldClient';
+import {
+  getMlpComputeStatus,
+  IDLE_MLP_COMPUTE_STATUS,
+  setMlpComputeStatus,
+  type MlpComputeStatus,
+} from './mlpComputeStatus';
 import {
   getSurfaceGridCacheStatus,
   setSurfaceGridCacheStatus,
@@ -384,6 +393,42 @@ function atomRefExpression(ref: MeasurePickRef): string {
   return `(${terms.join(' and ')})`;
 }
 
+interface MlpCommitParams {
+  jobId: string;
+  scaleId: string;
+  paletteId: HydrophobicityPaletteId;
+  range: [number, number];
+  objectIds: string[];
+  target: 'all' | 'selection';
+  targetKeys: Record<string, string[]>;
+  targetFingerprint: string;
+  surfaceType: 'molecular-surface' | 'gaussian-surface';
+  probeRadius: number;
+  opacity: number;
+  showLegend: boolean;
+}
+
+interface MlpJobToken {
+  jobId: string;
+  objectId: string;
+  objectRevision: number;
+  selectionSignature: string;
+  projectEpoch: number;
+  lastProgress: number;
+  commit: MlpCommitParams;
+}
+
+let mlpJobSeqCounter = 0;
+
+function mlpSelectionSignature(selection: AtomSelection): string {
+  const parts: string[] = [];
+  for (const [objectId, keys] of selection.entries()) {
+    if (keys.size > 0) parts.push(`${objectId}:${Array.from(keys).sort().join(',')}`);
+  }
+  parts.sort();
+  return parts.join('|');
+}
+
 export type ViewerAdapterFactory = () => Promise<ViewerPort>;
 
 async function defaultViewerAdapterFactory(): Promise<ViewerPort> {
@@ -440,6 +485,10 @@ export class StudioSession implements StudioApi {
 
   private viewer: ViewerPort | null = null;
   private hydrophobMapCache = new HydrophobicityMapCache();
+  private mlpComputeRunner: MlpComputeRunner;
+  private projectEpoch = 0;
+  private mlpActiveJob: { token: MlpJobToken; run: MlpComputeRun } | null = null;
+  private readonly mlpJobStats = { started: 0, committed: 0, cancelled: 0, droppedStale: 0 };
   private mounting = false;
   private mountToken = 0;
   private loadedViewerIds = new Set<string>();
@@ -456,9 +505,16 @@ export class StudioSession implements StudioApi {
   private toastSeq = 0;
   private readonly listeners = new Set<() => void>();
 
-  constructor(options: { createViewer?: ViewerAdapterFactory } = {}) {
+  constructor(options: { createViewer?: ViewerAdapterFactory; mlpComputeRunner?: MlpComputeRunner } = {}) {
     this.createViewer = options.createViewer ?? defaultViewerAdapterFactory;
+    this.mlpComputeRunner = options.mlpComputeRunner ?? createMlpComputeRunner();
     this.log('info', 'MolStudio core ready. Load a structure to begin.');
+  }
+
+  /** Test seam: swap the MLP compute runner (cancels any in-flight job first). */
+  setMlpComputeRunnerForTests(runner: MlpComputeRunner | null): void {
+    this.cancelActiveMlpJob();
+    this.mlpComputeRunner = runner ?? createMlpComputeRunner();
   }
 
   // ---------------------------------------------------------------------------
@@ -790,6 +846,9 @@ export class StudioSession implements StudioApi {
     }
     this.domain = next;
     this.commitEpoch += 1;
+    if (this.mlpActiveJob && !this.isMlpJobTokenCurrent(this.mlpActiveJob.token, next)) {
+      this.cancelActiveMlpJob();
+    }
     this.syncFieldOwnership();
   }
 
@@ -2738,6 +2797,8 @@ export class StudioSession implements StudioApi {
         const rewriteError = superposeRewriteError(obj, obj.superpose.transform);
         if (rewriteError) throw new Error(rewriteError);
       }
+      this.projectEpoch += 1;
+      this.cancelActiveMlpJob();
       fieldRepository.beginProjectEpoch();
       this.commitDomain(built.state);
       this.activeResultId =
@@ -2856,6 +2917,8 @@ export class StudioSession implements StudioApi {
 
   async newProject(): Promise<void> {
     this.commitPendingPyMolClick();
+    this.projectEpoch += 1;
+    this.cancelActiveMlpJob();
     fieldRepository.beginProjectEpoch();
     this.commitDomain(emptyDomain());
     this.undoStack = [];
@@ -3100,20 +3163,35 @@ export class StudioSession implements StudioApi {
     let fieldKey: string | undefined;
     let targetFingerprint: string | undefined;
     if (isMlpScaleId(scale.id)) {
-      const field = computeMlpField(
+      const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevColoring);
+      const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevColoring);
+      const opacity = request.opacity ?? prevOpacityOf(prevColoring);
+      const prevShowLegend =
+        prevColoring.kind === 'hydrophobicity' ? prevColoring.showLegend ?? true : true;
+      return this.startMlpSurfaceJob(
+        {
+          scaleId: scale.id,
+          paletteId,
+          range: [range[0], range[1]],
+          objectIds,
+          target,
+          targetKeys,
+          surfaceType,
+          probeRadius,
+          opacity,
+          showLegend: request.showLegend ?? prevShowLegend,
+        },
         targetAtoms,
-        request.maxGridBytes !== undefined ? { maxGridBytes: request.maxGridBytes } : {},
+        {
+          ...(request.maxGridBytes !== undefined ? { maxGridBytes: request.maxGridBytes } : {}),
+          ...(request.spacing !== undefined ? { spacing: request.spacing } : {}),
+          ...(request.maxDistance !== undefined ? { maxDistance: request.maxDistance } : {}),
+          ...(request.gridMargin !== undefined ? { gridMargin: request.gridMargin } : {}),
+        },
       );
-      targetFingerprint = hydrophobicityStructureFingerprint(targetAtoms);
-      fieldKey = fieldRepository.register({
-        kind: 'mlp',
-        field,
-        persist: true,
-        targetFingerprint,
-        structureFingerprint: targetFingerprint,
-        ownerId: VIEW_SURFACE_OWNER,
-      }).fieldKey;
     }
+
+    this.cancelActiveMlpJob();
 
     const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevColoring);
     const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevColoring);
@@ -3142,6 +3220,171 @@ export class StudioSession implements StudioApi {
     }, true);
 
     return this.getHydrophobicitySurface();
+  }
+
+  /**
+   * Validate budget/geometry synchronously (before any grid allocation or job
+   * post), supersede any previous in-flight MLP job, then compute in a Worker.
+   * Rejects with an `AbortError` when cancelled or superseded without touching
+   * the existing surfaceColoring or grid store.
+   */
+  private async startMlpSurfaceJob(
+    params: Omit<MlpCommitParams, 'jobId' | 'targetFingerprint'>,
+    targetAtoms: readonly AtomRecord[],
+    planOptions: Parameters<typeof planMlpField>[1],
+  ): Promise<HydrophobicitySurfaceStatus> {
+    const plan = planMlpField(targetAtoms, planOptions);
+    this.cancelActiveMlpJob();
+
+    const jobId = `mlp-job-${++mlpJobSeqCounter}`;
+    const targetObject = findObject(this.domain, params.objectIds[0]!);
+    const token: MlpJobToken = {
+      jobId,
+      objectId: params.objectIds[0]!,
+      objectRevision: targetObject?.revision ?? -1,
+      selectionSignature: mlpSelectionSignature(this.domain.currentSelection),
+      projectEpoch: this.projectEpoch,
+      lastProgress: 0,
+      commit: { ...params, jobId, targetFingerprint: hydrophobicityStructureFingerprint(targetAtoms) },
+    };
+
+    const run = this.mlpComputeRunner(
+      { jobId, plan },
+      {
+        onProgress: (fraction) => {
+          if (this.mlpActiveJob?.token.jobId !== jobId) return;
+          if (!Number.isFinite(fraction)) return;
+          const clamped = Math.min(1, Math.max(0, fraction));
+          const next = Math.max(token.lastProgress, clamped);
+          if (next === token.lastProgress) return;
+          token.lastProgress = next;
+          setMlpComputeStatus({
+            phase: 'running',
+            jobId,
+            progress: next,
+            objectId: token.objectId,
+          });
+        },
+      },
+    );
+
+    this.mlpActiveJob = { token, run };
+    this.mlpJobStats.started += 1;
+    setMlpComputeStatus({ phase: 'running', jobId, progress: 0, objectId: token.objectId });
+
+    let field: MlpField;
+    try {
+      field = await run.promise;
+    } catch (err) {
+      const wasCurrent = this.mlpActiveJob?.token.jobId === jobId;
+      if (wasCurrent) {
+        this.mlpActiveJob = null;
+        if (isMlpCancelledError(err)) this.mlpJobStats.cancelled += 1;
+        setMlpComputeStatus(IDLE_MLP_COMPUTE_STATUS);
+      }
+      if (!wasCurrent && !isMlpCancelledError(err)) throw mlpCancelledError();
+      if (isMlpCancelledError(err)) throw err;
+      throw err;
+    }
+
+    if (
+      this.mlpActiveJob?.token.jobId !== jobId ||
+      !this.isMlpJobTokenCurrent(token, this.domain)
+    ) {
+      if (this.mlpActiveJob?.token.jobId === jobId) {
+        this.mlpActiveJob = null;
+        setMlpComputeStatus(IDLE_MLP_COMPUTE_STATUS);
+      }
+      this.mlpJobStats.droppedStale += 1;
+      throw mlpCancelledError();
+    }
+
+    // Valid result: clear active token first so commitDomain's guard does not
+    // self-cancel, then atomically store/pin/persist and apply surfaceColoring.
+    this.mlpActiveJob = null;
+    return this.commitMlpFieldResult(field, token.commit);
+  }
+
+  /**
+   * Single handoff point for a completed, staleness-verified MLP field into
+   * #65 `fieldRepository` (registration, cache persistence and ownership) plus
+   * domain `surfaceColoring`. `syncFieldOwnership` in `commitDomain` diffs and
+   * releases the superseded field for view/history owners.
+   */
+  commitMlpFieldResult(field: MlpField, params: MlpCommitParams): HydrophobicitySurfaceStatus {
+    const fieldKey = fieldRepository.register({
+      kind: 'mlp',
+      field,
+      persist: true,
+      targetFingerprint: params.targetFingerprint,
+      structureFingerprint: params.targetFingerprint,
+      ownerId: VIEW_SURFACE_OWNER,
+    }).fieldKey;
+
+    this.runDomainMutation((work) => {
+      work.surfaceColoring = {
+        kind: 'hydrophobicity',
+        scaleId: params.scaleId,
+        paletteId: params.paletteId,
+        domain: [params.range[0], params.range[1]],
+        objectIds: [...params.objectIds],
+        target: params.target,
+        targetKeys: { ...params.targetKeys },
+        fieldKey,
+        targetFingerprint: params.targetFingerprint,
+        surfaceType: params.surfaceType,
+        probeRadius: params.probeRadius,
+        opacity: params.opacity,
+        showLegend: params.showLegend,
+      };
+      return true;
+    }, true);
+    this.mlpJobStats.committed += 1;
+    setMlpComputeStatus({
+      phase: 'done',
+      jobId: params.jobId,
+      progress: 1,
+      objectId: params.objectIds[0],
+    });
+    return this.getHydrophobicitySurface();
+  }
+
+  /** Cancel the active MLP job (if any) and terminate its worker immediately. */
+  cancelMlpCompute(): void {
+    this.cancelActiveMlpJob();
+  }
+
+  getMlpComputeStatus(): MlpComputeStatus {
+    return getMlpComputeStatus();
+  }
+
+  /** Diagnostic counters used by unit tests and browser E2E to verify no stale writes. */
+  getMlpComputeDebugStats(): { started: number; committed: number; cancelled: number; droppedStale: number; activeJobId: string | null } {
+    return {
+      ...this.mlpJobStats,
+      activeJobId: this.mlpActiveJob?.token.jobId ?? null,
+    };
+  }
+
+  private cancelActiveMlpJob(): void {
+    const active = this.mlpActiveJob;
+    if (!active) return;
+    this.mlpActiveJob = null;
+    try {
+      active.run.cancel();
+    } catch {
+      // ignore runner teardown errors
+    }
+    this.mlpJobStats.cancelled += 1;
+    setMlpComputeStatus(IDLE_MLP_COMPUTE_STATUS);
+  }
+
+  private isMlpJobTokenCurrent(token: MlpJobToken, state: DomainState): boolean {
+    if (token.projectEpoch !== this.projectEpoch) return false;
+    const obj = findObject(state, token.objectId);
+    if (!obj || obj.revision !== token.objectRevision) return false;
+    if (mlpSelectionSignature(state.currentSelection) !== token.selectionSignature) return false;
+    return true;
   }
 
   async recolorHydrophobicitySurface(patch: {
@@ -3180,6 +3423,7 @@ export class StudioSession implements StudioApi {
   }
 
   async clearHydrophobicitySurface(): Promise<HydrophobicitySurfaceStatus> {
+    this.cancelActiveMlpJob();
     const prev = this.domain.surfaceColoring;
     if (prev.kind === 'hydrophobicity') {
       this.runDomainMutation((work) => {
