@@ -1,3 +1,4 @@
+import { electrostaticsSurfaceLayers } from '@/domain/surfaceColoring';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { resolve } from 'node:path';
@@ -382,13 +383,13 @@ function makeFakeRuntime(pdbText: string, initialFingerprint = 'sha256:' + sha25
 describe('controller cache, scene recall and stale guards (no repeated submitJob)', () => {
   beforeEach(() => {
     resetElectrostaticsStateForTests();
-    useStudio.setState({ surfaceColoring: { kind: 'none' } });
+    useStudio.setState({ surfaceColoring: { kind: 'none' } as any });
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     resetElectrostaticsStateForTests();
-    useStudio.setState({ surfaceColoring: { kind: 'none' } });
+    useStudio.setState({ surfaceColoring: { kind: 'none' } as any });
   });
 
   it('reuses the bounded request cache for identical Calculate, recolors with zero network, and recalls scenes from LRU only', async () => {
@@ -406,6 +407,7 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
       useStudio.setState({
         surfaceColoring: {
           kind: 'electrostatics',
+          layerId: `es:${opts.objectIds[0] ?? 'obj-1'}`, 
           fieldKey,
           objectIds: [...opts.objectIds],
           targetObjectId: opts.objectIds[0] ?? 'obj-1',
@@ -420,19 +422,29 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
           sourceKind: opts.sourceKind ?? 'solver',
           ...(opts.solverUrl ? { solverUrl: opts.solverUrl } : {}),
           ...(opts.jobId ? { jobId: opts.jobId } : {}),
-        },
+          mode: 'independent',
+          visible: true,
+        } as any,
       });
       return fake.applyTheme(opts);
     };
     fake.runtime.recolorTheme = async (opts) => {
       const prev = useStudio.getState().surfaceColoring;
-      if (prev.kind === 'electrostatics') {
+      const layer = electrostaticsSurfaceLayers(prev)[0];
+      if (layer) {
         useStudio.setState({
-          surfaceColoring: {
-            ...prev,
-            paletteId: opts.paletteId,
-            domain: [-Math.abs(opts.rangeR), Math.abs(opts.rangeR)],
-          },
+          surfaceColoring: normalizeSurfaceColoring({
+            kind: 'layers',
+            activeLayerId: layer.layerId,
+            layers: {
+              ...normalizeSurfaceColoring(prev).layers,
+              [layer.layerId]: {
+                ...layer,
+                paletteId: opts.paletteId,
+                domain: [-Math.abs(opts.rangeR), Math.abs(opts.rangeR)],
+              },
+            },
+          }),
         });
       }
       return fake.recolorTheme(opts);
@@ -512,7 +524,7 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
     expect(fake.domainColors).toEqual({ palette: 'domain-red' });
 
     // Domain cleared -> recall resets applied state without calling clearTheme/applyTheme.
-    useStudio.setState({ surfaceColoring: { kind: 'none' } });
+    useStudio.setState({ surfaceColoring: { kind: 'none' } as any });
     await handleElectrostaticsSceneRecall(fake.runtime);
     expect(useElectrostaticsStore.getState().applied).toBeNull();
     expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
@@ -618,12 +630,10 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
     expect(useElectrostaticsStore.getState().paletteId).toBe('blue-white-red');
     expect(useElectrostaticsStore.getState().staleInfo).toBe('sentinel-before-recall');
     expect(fake.recolorTheme).not.toHaveBeenCalled();
-    const stillB = useStudio.getState().surfaceColoring;
-    expect(stillB.kind).toBe('electrostatics');
-    if (stillB.kind === 'electrostatics') {
-      expect(stillB.fieldKey).toBe(keyB);
-      expect(stillB.targetObjectId).toBe(objB);
-    }
+    const stillB = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)[0];
+    expect(stillB).toBeTruthy();
+    expect(stillB!.fieldKey).toBe(keyB);
+    expect(stillB!.targetObjectId).toBe(objB);
     expect(electrostaticGridStore.peek(keyA)).toBeUndefined();
     expect(electrostaticGridStore.pinned.has(keyA)).toBe(false);
     expect(

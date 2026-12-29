@@ -1,3 +1,4 @@
+import { electrostaticsSurfaceLayers } from '@/domain/surfaceColoring';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const saveEsMock = vi.hoisted(() => vi.fn(async (_key: string, _grid: unknown, _meta?: unknown) => true));
@@ -208,9 +209,9 @@ function installFetchRouter(gridsByPdie: Map<number, ElectrostaticGridV1>, postC
 }
 
 function domainEsColoring() {
-  const sc = useStudio.getState().surfaceColoring;
-  if (sc.kind !== 'electrostatics') throw new Error(`Expected electrostatics surfaceColoring, got ${sc.kind}`);
-  return sc;
+  const layer = electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)[0];
+  if (!layer) throw new Error(`Expected electrostatics surfaceColoring layer`);
+  return layer;
 }
 
 function domainObject(objectId: string) {
@@ -244,7 +245,7 @@ function setupAdapterForObject(objectId: string, atoms: Array<{ key: string; res
       surface: { refs: [domainRepRef], signature: 'sig', colorSignature: 'csig' },
     },
   });
-  return { f, domainRepRef, coloringRepRef: `ms/proj/${objectId}/surface-coloring/rep` };
+  return { f, domainRepRef, coloringRepRef: `ms/proj/${objectId}/surface-coloring/${encodeURIComponent('es:' + objectId)}/rep` };
 }
 
 async function syncAdapterColoring(f: ReturnType<typeof makeAdapterFixture>, objectId: string) {
@@ -296,13 +297,13 @@ async function expectAdapterMatchesGrid(
 }
 
 async function expectNoEsSurface(objectId: string) {
-  expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+  expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
   expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
   const obj = domainObject(objectId);
   const { f, domainRepRef, coloringRepRef } = setupAdapterForObject(objectId, obj.atoms);
   await syncAdapterColoring(f, objectId);
   expect(f.plugin.state.data.cells.get(coloringRepRef)).toBeUndefined();
-  expect((f.adapter as any).coloringNodes.has(objectId)).toBe(false);
+  expect([...(f.adapter as any).coloringNodes.values()].some((n: any) => n.objectId === objectId)).toBe(false);
   expect(f.plugin.state.data.cells.get(domainRepRef).transform.params.colorTheme).toEqual({
     name: 'uniform',
     params: { value: 0x336699 },
@@ -476,7 +477,7 @@ describe('generation-token ownership for memory cache-hit apply', () => {
     const savesAtClear = saveEsMock.mock.calls.length;
 
     await clearElectrostaticsSurface(defaultElectrostaticsRuntime);
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
     expect(useElectrostaticsStore.getState().applied).toBeNull();
 
     gate.resolve();
@@ -489,7 +490,7 @@ describe('generation-token ownership for memory cache-hit apply', () => {
     expect(st.applied).toBeNull();
     expect(st.themeAttached).toBe(false);
     expect(st.jobStatus).toBe('idle');
-    expect(useStudio.getState().surfaceColoring.kind).toBe('none');
+    expect(electrostaticsSurfaceLayers(useStudio.getState().surfaceColoring)).toHaveLength(0);
     expect(electrostaticGridStore.pinned.has(keyG1)).toBe(false);
     expect(postCounter.count).toBe(1); // cache hit never submitted a job
     expect(saveEsMock.mock.calls.length).toBe(savesAtClear); // superseded apply never persisted after Clear

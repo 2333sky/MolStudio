@@ -150,13 +150,18 @@ async function readMockedBlob(index = 0): Promise<{ name: string; mime: string; 
   return { name, mime: blob.type, json: JSON.parse(text) };
 }
 
+function firstEsFieldKey(): string {
+  const sc = useStudio.getState().surfaceColoring as { layers?: Record<string, { kind: string; layerId: string; fieldKey?: string }>; activeLayerId?: string | null };
+  const list = Object.values(sc?.layers ?? {}).filter((l) => l.kind === 'electrostatics');
+  return (list.find((l) => l.layerId === sc.activeLayerId) ?? list[0])?.fieldKey ?? '';
+}
+
 beforeEach(async () => {
   window.localStorage.clear();
   cleanup();
   vi.mocked(downloadBlob).mockReset();
   resetElectrostaticsStateForTests();
-  const kind = useStudio.getState().surfaceColoring.kind;
-  if (kind === 'electrostatics') await session.clearElectrostaticsSurfaceTheme();
+  if (firstEsFieldKey()) await session.clearElectrostaticsSurfaceTheme();
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected network fetch in DOM test'); }));
   useElectrostaticsStore.setState({ solverUrl: 'http://127.0.0.1:8795', solverToken: '' });
 });
@@ -165,8 +170,7 @@ afterEach(async () => {
   cleanup();
   vi.unstubAllGlobals();
   resetElectrostaticsStateForTests();
-  const kind = useStudio.getState().surfaceColoring.kind;
-  if (kind === 'electrostatics') await session.clearElectrostaticsSurfaceTheme();
+  if (firstEsFieldKey()) await session.clearElectrostaticsSurfaceTheme();
 });
 
 describe('ElectrostaticsReportSection DOM rendering and export', () => {
@@ -177,8 +181,7 @@ describe('ElectrostaticsReportSection DOM rendering and export', () => {
     await session.applyElectrostaticsSurfaceTheme({
       grid, objectIds: [objId], paletteId: 'red-white-blue', rangeR: 5, sourceKind: 'solver',
     });
-    const sc = useStudio.getState().surfaceColoring;
-    const fieldKey = sc.kind === 'electrostatics' ? sc.fieldKey : '';
+    const fieldKey = firstEsFieldKey();
     render(<ElectrostaticsReportSection fieldKey={fieldKey} />);
 
     expect(screen.getByTestId('es-report-section')).toBeTruthy();
@@ -285,9 +288,7 @@ describe('ElectrostaticsPanel integration: display-only edits vs compute drift',
     });
     useElectrostaticsStore.setState({
       applied: {
-        fieldKey: useStudio.getState().surfaceColoring.kind === 'electrostatics'
-          ? (useStudio.getState().surfaceColoring as { fieldKey: string }).fieldKey
-          : '',
+        fieldKey: firstEsFieldKey(),
         grid,
         targetObjectId: objId,
         objectIds: [objId],
@@ -319,7 +320,7 @@ describe('ElectrostaticsPanel integration: display-only edits vs compute drift',
     expect(wrapper).toBeTruthy();
     await waitFor(() => expect(within(wrapper).getByTestId('es-report-source').textContent).toContain('APBS solver'));
 
-    const reportKey = (useStudio.getState().surfaceColoring as { fieldKey: string }).fieldKey;
+    const reportKey = firstEsFieldKey();
     const paramsBefore = JSON.stringify(session.getFieldReport(reportKey)!.parameters);
     const paramsTextBefore = within(wrapper).getByTestId('es-report-params').textContent;
 

@@ -192,6 +192,26 @@ import {
   sceneFieldOwner,
 } from '../graphics/fields/fieldRepository';
 import {
+  cloneLayer,
+  cloneSurfaceColoring,
+  combinedEsLayerId,
+  combinedHydroLayerId,
+  electrostaticsSurfaceLayers,
+  emptySurfaceColoring,
+  esLayerIdForObject,
+  firstSurfaceLayer,
+  hydroLayerIdForObject,
+  hydrophobicitySurfaceLayers,
+  isSurfaceLayerRevisionCurrent,
+  normalizeSurfaceColoring,
+  surfaceLayerFieldKey,
+  surfaceLayerFieldOwner,
+  type ElectrostaticsSurfaceLayer,
+  type HydrophobicitySurfaceLayer,
+  type SurfaceComputeMode,
+  type SurfaceLayerState,
+} from '../domain/surfaceColoring';
+import {
   emitElectrostaticsSceneRecalled,
   emitElectrostaticsSurfaceCleared,
 } from '../graphics/electrostatics/lifecycle';
@@ -409,6 +429,10 @@ interface MlpCommitParams {
   probeRadius: number;
   opacity: number;
   showLegend: boolean;
+  layerId?: string;
+  mode?: SurfaceComputeMode;
+  participants?: HydrophobicitySurfaceLayer['participants'];
+  replaceLayerIds?: string[];
 }
 
 interface MlpJobToken {
@@ -844,7 +868,10 @@ export class StudioSession implements StudioApi {
    * that is still awaiting can see that it has been overtaken.
    */
   private commitDomain(next: DomainState): void {
-    if (this.domain.surfaceColoring.kind === 'electrostatics' && next.surfaceColoring.kind !== 'electrostatics') {
+    if (
+      electrostaticsSurfaceLayers(this.domain.surfaceColoring).length > 0 &&
+      electrostaticsSurfaceLayers(next.surfaceColoring).length === 0
+    ) {
       emitElectrostaticsSurfaceCleared();
     }
     this.domain = next;
@@ -865,9 +892,8 @@ export class StudioSession implements StudioApi {
   }
 
   /** Current domain target atoms matching a hydrophobicity coloring's targetKeys. */
-  private mlpTargetAtomsForColoring(coloring: DomainState['surfaceColoring']): import('../domain/atoms').AtomRecord[] {
-    if (coloring.kind !== 'hydrophobicity') return [];
-    const out: import('../domain/atoms').AtomRecord[] = [];
+  private mlpTargetAtomsForColoring(coloring: HydrophobicitySurfaceLayer): AtomRecord[] {
+    const out: AtomRecord[] = [];
     for (const obj of this.domain.objects) {
       const rawKeys = coloring.targetKeys[obj.id];
       if (!rawKeys || !rawKeys.length) continue;
@@ -877,25 +903,27 @@ export class StudioSession implements StudioApi {
     return out;
   }
 
-  /** Cross-project / cross-structure guard for MLP field reuse on a domain coloring. */
-  private isMlpColoringTargetCurrent(coloring: DomainState['surfaceColoring']): boolean {
-    if (coloring.kind !== 'hydrophobicity' || !coloring.targetFingerprint) return true;
+  /** Cross-project / cross-structure guard for MLP field reuse on a domain layer. */
+  private isMlpColoringTargetCurrent(coloring: HydrophobicitySurfaceLayer): boolean {
+    if (!coloring.targetFingerprint) return true;
     return hydrophobicityStructureFingerprint(this.mlpTargetAtomsForColoring(coloring)) === coloring.targetFingerprint;
   }
 
+  /** Currency guard for active ES layer field pinning (stale grids never pinned to active view). */
+  private isEsLayerTargetCurrent(layer: ElectrostaticsSurfaceLayer): boolean {
+    if (!layer.targetObjectId || !this.domain.objects.some((o) => o.id === layer.targetObjectId)) {
+      return false;
+    }
+    if (!layer.targetFingerprint) return true;
+    return this.getElectrostaticsFingerprintForObject(layer.targetObjectId) === layer.targetFingerprint;
+  }
+
   /**
-   * Single owner-sync point for field ownership across active view (`view:surface`),
-   * saved scenes (`scene:<id>`) and undo/redo entries (`history:<token>`).
-   * Diffs desired vs previously tracked (fieldKey, ownerId) pairs so acquire/release
-   * stay idempotent and never leak on slider moves or non-undoable commits.
+   * Single owner-sync point for field ownership across active view layers
+   * (`surface-layer:<layerId>`), saved scenes (`scene:<id>`) and undo/redo
+   * entries (`history:<token>`).
    */
   private syncFieldOwnership(): void {
-    const fieldKeyOf = (c: DomainState['surfaceColoring'] | undefined): string | null => {
-      if (!c || c.kind === 'none') return null;
-      if (c.kind === 'electrostatics') return c.fieldKey || null;
-      return c.fieldKey || null;
-    };
-
     const desiredByOwner = new Map<string, Set<string>>();
     const addDesired = (owner: string, fieldKey: string | null) => {
       if (!fieldKey) return;
@@ -907,20 +935,29 @@ export class StudioSession implements StudioApi {
       set.add(fieldKey);
     };
 
-    const activeSc = this.domain.surfaceColoring;
-    const activeViewOk =
-      activeSc.kind !== 'hydrophobicity' || this.isMlpColoringTargetCurrent(activeSc);
-    if (activeViewOk) addDesired(VIEW_SURFACE_OWNER, fieldKeyOf(activeSc));
+    for (const layer of Object.values(normalizeSurfaceColoring(this.domain.surfaceColoring).layers)) {
+      const owner = surfaceLayerFieldOwner(layer.layerId);
+      const ok =
+        layer.kind === 'electrostatics'
+          ? this.isEsLayerTargetCurrent(layer)
+          : this.isMlpColoringTargetCurrent(layer);
+      if (ok) addDesired(owner, surfaceLayerFieldKey(layer));
+    }
 
     for (const scene of this.domain.scenes) {
-      addDesired(sceneFieldOwner(scene.id), fieldKeyOf(scene.surfaceColoring));
+      const sc = normalizeSurfaceColoring(scene.surfaceColoring);
+      for (const layer of Object.values(sc.layers)) {
+        addDesired(sceneFieldOwner(scene.id), surfaceLayerFieldKey(layer));
+      }
     }
 
     const collectEntryKeys = (entry: UndoEntry): string[] => {
       const keys = new Set<string>();
       const addC = (c: DomainState['surfaceColoring'] | undefined) => {
-        const k = fieldKeyOf(c);
-        if (k) keys.add(k);
+        for (const layer of Object.values(normalizeSurfaceColoring(c).layers)) {
+          const k = surfaceLayerFieldKey(layer);
+          if (k) keys.add(k);
+        }
       };
       addC(entry.domain.surfaceColoring);
       for (const s of entry.domain.scenes) addC(s.surfaceColoring);
@@ -954,6 +991,8 @@ export class StudioSession implements StudioApi {
       }
     }
     this.fieldOwnershipRefs = nextTracked;
+    // Legacy single-slot active-view owner is superseded by per-layer owners.
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
   }
 
   private runDomainMutation(
@@ -1713,7 +1752,7 @@ export class StudioSession implements StudioApi {
     await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
-    if (this.domain.surfaceColoring.kind === 'electrostatics') emitElectrostaticsSceneRecalled();
+    if (electrostaticsSurfaceLayers(this.domain.surfaceColoring).length > 0) emitElectrostaticsSceneRecalled();
   }
 
   async redo(): Promise<void> {
@@ -1723,7 +1762,7 @@ export class StudioSession implements StudioApi {
     await this.restoreMlpSurfaceGridForCurrentDomain();
     this.publish();
     if (this.viewer) this.scheduleViewerSync();
-    if (this.domain.surfaceColoring.kind === 'electrostatics') emitElectrostaticsSceneRecalled();
+    if (electrostaticsSurfaceLayers(this.domain.surfaceColoring).length > 0) emitElectrostaticsSceneRecalled();
   }
 
   // ---------------------------------------------------------------------------
@@ -3125,12 +3164,13 @@ export class StudioSession implements StudioApi {
         : defaultPaletteForScale(scale.id);
     const range = normalizeHydrophobicityRange(request.range ?? defaultRangeForScale(scale.id));
     const target = request.target ?? 'all';
+    const mode: SurfaceComputeMode = request.mode === 'combined' ? 'combined' : 'independent';
     const state = this.domain;
+    const explicitIds = request.objectIds ? new Set(request.objectIds) : null;
 
     const targetKeys: Record<string, string[]> = {};
-    const targetAtoms: AtomRecord[] = [];
     for (const obj of state.objects) {
-      if (target === 'all' && state.objectVisible.get(obj.id) === false) continue;
+      if (explicitIds ? !explicitIds.has(obj.id) : target === 'all' && state.objectVisible.get(obj.id) === false) continue;
       const sel = target === 'selection' ? state.currentSelection.get(obj.id) : null;
       if (target === 'selection' && (!sel || sel.size === 0)) continue;
       const keys: string[] = [];
@@ -3139,11 +3179,7 @@ export class StudioSession implements StudioApi {
         if (sel && !sel.has(atom.key)) continue;
         keys.push(atom.key);
       }
-      if (keys.length) {
-        targetKeys[obj.id] = keys;
-        const keySet = new Set(keys);
-        for (const atom of obj.atoms) if (keySet.has(atom.key)) targetAtoms.push(atom);
-      }
+      if (keys.length) targetKeys[obj.id] = keys;
     }
 
     const objectIds = Object.keys(targetKeys);
@@ -3155,73 +3191,131 @@ export class StudioSession implements StudioApi {
       );
     }
 
-    if (isMlpScaleId(scale.id) && objectIds.length > 1) {
-      throw new Error(
-        `MLP lipophilicity currently supports a single object per surface (${objectIds.length} target objects selected). ` +
-          'Multi-object MLP layering is tracked in issue #68; narrow the target or hide other objects. Existing display was left unchanged.',
-      );
+    const prevColoring = state.surfaceColoring;
+    const prevLayer =
+      firstSurfaceLayer(prevColoring, 'hydrophobicity') ??
+      hydrophobicitySurfaceLayers(prevColoring)[0] ??
+      null;
+    const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevLayer);
+    const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevLayer);
+    const opacity = request.opacity ?? prevOpacityOf(prevLayer);
+    const showLegend = request.showLegend ?? prevLayer?.showLegend ?? true;
+
+    const atomsForKeys = (keysByObj: Record<string, string[]>): AtomRecord[] => {
+      const out: AtomRecord[] = [];
+      for (const obj of state.objects) {
+        const keys = keysByObj[obj.id];
+        if (!keys) continue;
+        const keySet = new Set(keys);
+        for (const atom of obj.atoms) if (keySet.has(atom.key)) out.push(atom);
+      }
+      return out;
+    };
+
+    interface HydroDraft {
+      layerId: string;
+      ids: string[];
+      keys: Record<string, string[]>;
+      atoms: AtomRecord[];
+      participants: HydrophobicitySurfaceLayer['participants'];
+    }
+    const drafts: HydroDraft[] = [];
+    const mlpOpts = {
+      ...(request.maxGridBytes !== undefined ? { maxGridBytes: request.maxGridBytes } : {}),
+      ...(request.spacing !== undefined ? { spacing: request.spacing } : {}),
+      ...(request.maxDistance !== undefined ? { maxDistance: request.maxDistance } : {}),
+      ...(request.gridMargin !== undefined ? { gridMargin: request.gridMargin } : {}),
+    };
+
+    if (mode === 'combined') {
+      const combinedAtoms = atomsForKeys(targetKeys);
+      drafts.push({
+        layerId: combinedHydroLayerId(scale.id, objectIds),
+        ids: [...objectIds],
+        keys: targetKeys,
+        atoms: combinedAtoms,
+        participants: objectIds.map((id) => ({
+          objectId: id,
+          revision: findObject(state, id)!.revision,
+          fingerprint: hydrophobicityStructureFingerprint(atomsForKeys({ [id]: targetKeys[id]! })),
+        })),
+      });
+    } else {
+      for (const objId of objectIds) {
+        const obj = findObject(state, objId)!;
+        const subKeys = { [objId]: targetKeys[objId]! };
+        drafts.push({
+          layerId: hydroLayerIdForObject(scale.id, objId),
+          ids: [objId],
+          keys: subKeys,
+          atoms: atomsForKeys(subKeys),
+          participants: [{ objectId: objId, revision: obj.revision }],
+        });
+      }
     }
 
-    const prevColoring = state.surfaceColoring;
-    let fieldKey: string | undefined;
-    let targetFingerprint: string | undefined;
+    const draftIds = drafts.map((d) => d.layerId);
+    const replaceIdsBase = (request.replaceLayerIds ?? []).filter((id) => !draftIds.includes(id));
+
     if (isMlpScaleId(scale.id)) {
-      const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevColoring);
-      const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevColoring);
-      const opacity = request.opacity ?? prevOpacityOf(prevColoring);
-      const prevShowLegend =
-        prevColoring.kind === 'hydrophobicity' ? prevColoring.showLegend ?? true : true;
-      return this.startMlpSurfaceJob(
-        {
-          scaleId: scale.id,
-          paletteId,
-          range: [range[0], range[1]],
-          objectIds,
-          target,
-          targetKeys,
-          surfaceType,
-          probeRadius,
-          opacity,
-          showLegend: request.showLegend ?? prevShowLegend,
-        },
-        targetAtoms,
-        {
-          ...(request.maxGridBytes !== undefined ? { maxGridBytes: request.maxGridBytes } : {}),
-          ...(request.spacing !== undefined ? { spacing: request.spacing } : {}),
-          ...(request.maxDistance !== undefined ? { maxDistance: request.maxDistance } : {}),
-          ...(request.gridMargin !== undefined ? { gridMargin: request.gridMargin } : {}),
-        },
-      );
+      // Validate budget/geometry synchronously for every draft before starting any worker job.
+      for (const d of drafts) planMlpField(d.atoms, mlpOpts);
+      // Sequential jobs share the single worker slot without superseding each other.
+      for (let i = 0; i < drafts.length; i++) {
+        const d = drafts[i]!;
+        await this.startMlpSurfaceJob(
+          {
+            scaleId: scale.id,
+            paletteId,
+            range: [range[0], range[1]],
+            objectIds: d.ids,
+            target,
+            targetKeys: d.keys,
+            surfaceType,
+            probeRadius,
+            opacity,
+            showLegend,
+            layerId: d.layerId,
+            mode,
+            participants: d.participants,
+            replaceLayerIds: i === 0 ? replaceIdsBase : [],
+          },
+          d.atoms,
+          mlpOpts,
+        );
+      }
+      return this.getHydrophobicitySurface();
     }
 
     this.cancelActiveMlpJob();
 
-    const surfaceType = request.surfaceType ?? prevSurfaceTypeOf(prevColoring);
-    const probeRadius = request.probeRadius ?? prevProbeRadiusOf(prevColoring);
-    const opacity = request.opacity ?? prevOpacityOf(prevColoring);
-    const showLegend =
-      request.showLegend ??
-      (prevColoring.kind === 'hydrophobicity' ? prevColoring.showLegend ?? true : true);
-
     this.runDomainMutation((work) => {
-      work.surfaceColoring = {
-        kind: 'hydrophobicity',
-        scaleId: scale.id,
-        paletteId,
-        domain: [range[0], range[1]],
-        objectIds,
-        target,
-        targetKeys,
-        ...(fieldKey ? { fieldKey } : {}),
-        ...(targetFingerprint ? { targetFingerprint } : {}),
-        surfaceType,
-        probeRadius,
-        opacity,
-        showLegend,
-      };
+      const sc = cloneSurfaceColoring(work.surfaceColoring);
+      for (const id of replaceIdsBase) delete sc.layers[id];
+      for (const d of drafts) {
+        sc.layers[d.layerId] = {
+          kind: 'hydrophobicity',
+          layerId: d.layerId,
+          scaleId: scale.id,
+          paletteId,
+          domain: [range[0], range[1]],
+          objectIds: [...d.ids],
+          target,
+          targetKeys: { ...d.keys },
+          surfaceType,
+          probeRadius,
+          opacity,
+          visible: true,
+          mode,
+          participants: d.participants,
+          showLegend,
+        };
+      }
+      sc.activeLayerId = draftIds[draftIds.length - 1] ?? sc.activeLayerId ?? null;
+      work.surfaceColoring = sc;
       return true;
     }, true);
-
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
     return this.getHydrophobicitySurface();
   }
 
@@ -3315,18 +3409,29 @@ export class StudioSession implements StudioApi {
    * releases the superseded field for view/history owners.
    */
   commitMlpFieldResult(field: MlpField, params: MlpCommitParams): HydrophobicitySurfaceStatus {
+    const mode: SurfaceComputeMode = params.mode === 'combined' ? 'combined' : 'independent';
+    const layerId =
+      params.layerId ??
+      (mode === 'combined'
+        ? combinedHydroLayerId(params.scaleId, params.objectIds)
+        : hydroLayerIdForObject(params.scaleId, params.objectIds[0]!));
     const fieldKey = fieldRepository.register({
       kind: 'mlp',
       field,
       persist: true,
       targetFingerprint: params.targetFingerprint,
       structureFingerprint: params.targetFingerprint,
-      ownerId: VIEW_SURFACE_OWNER,
+      ownerId: surfaceLayerFieldOwner(layerId),
     }).fieldKey;
 
     this.runDomainMutation((work) => {
-      work.surfaceColoring = {
+      const sc = cloneSurfaceColoring(work.surfaceColoring);
+      for (const id of params.replaceLayerIds ?? []) {
+        if (id !== layerId) delete sc.layers[id];
+      }
+      const layer: HydrophobicitySurfaceLayer = {
         kind: 'hydrophobicity',
+        layerId,
         scaleId: params.scaleId,
         paletteId: params.paletteId,
         domain: [params.range[0], params.range[1]],
@@ -3334,14 +3439,21 @@ export class StudioSession implements StudioApi {
         target: params.target,
         targetKeys: { ...params.targetKeys },
         fieldKey,
-        targetFingerprint: params.targetFingerprint,
+        ...(mode !== 'combined' ? { targetFingerprint: params.targetFingerprint } : {}),
         surfaceType: params.surfaceType,
         probeRadius: params.probeRadius,
         opacity: params.opacity,
+        visible: true,
+        mode,
+        ...(params.participants ? { participants: params.participants } : {}),
         showLegend: params.showLegend,
       };
+      sc.layers[layerId] = layer;
+      sc.activeLayerId = layerId;
+      work.surfaceColoring = sc;
       return true;
     }, true);
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
     this.mlpJobStats.committed += 1;
     setMlpComputeStatus({
       phase: 'done',
@@ -3394,58 +3506,87 @@ export class StudioSession implements StudioApi {
     paletteId?: HydrophobicityPaletteId;
     range?: readonly number[];
     showLegend?: boolean;
+    layerId?: string;
+    opacity?: number;
   }): Promise<HydrophobicitySurfaceStatus> {
-    const cur = this.domain.surfaceColoring;
-    if (cur.kind !== 'hydrophobicity') return idleHydrophobicityStatus();
+    const curLayer = patch.layerId
+      ? hydrophobicitySurfaceLayers(this.domain.surfaceColoring).find((l) => l.layerId === patch.layerId) ?? null
+      : firstSurfaceLayer(this.domain.surfaceColoring, 'hydrophobicity');
+    if (!curLayer) return idleHydrophobicityStatus();
+    const layerId = curLayer.layerId;
     const paletteId =
       patch.paletteId && HYDROPHOBICITY_PALETTE_IDS.has(patch.paletteId)
         ? patch.paletteId
-        : (cur.paletteId as HydrophobicityPaletteId);
-    const range = patch.range ? normalizeHydrophobicityRange(patch.range) : cur.domain;
-    const showLegend = patch.showLegend ?? cur.showLegend ?? true;
+        : (curLayer.paletteId as HydrophobicityPaletteId);
+    const range = patch.range ? normalizeHydrophobicityRange(patch.range) : curLayer.domain;
+    const showLegend = patch.showLegend ?? curLayer.showLegend ?? true;
+    const opacity = patch.opacity !== undefined ? Math.min(1, Math.max(0, patch.opacity)) : curLayer.opacity;
     this.runDomainMutation((work) => {
-      if (work.surfaceColoring.kind !== 'hydrophobicity') return false;
-      const c = work.surfaceColoring;
+      const c = normalizeSurfaceColoring(work.surfaceColoring);
+      const target = c.layers[layerId];
+      if (!target || target.kind !== 'hydrophobicity') return false;
       if (
-        c.paletteId === paletteId &&
-        c.domain[0] === range[0] &&
-        c.domain[1] === range[1] &&
-        (c.showLegend ?? true) === showLegend
+        target.paletteId === paletteId &&
+        target.domain[0] === range[0] &&
+        target.domain[1] === range[1] &&
+        (target.showLegend ?? true) === showLegend &&
+        target.opacity === opacity
       ) {
         return false;
       }
-      work.surfaceColoring = {
-        ...c,
+      c.layers[layerId] = {
+        ...target,
         paletteId,
         domain: [range[0], range[1]],
         showLegend,
+        opacity,
       };
+      work.surfaceColoring = c;
       return true;
     }, false);
     return this.getHydrophobicitySurface();
   }
 
-  async clearHydrophobicitySurface(): Promise<HydrophobicitySurfaceStatus> {
+  async clearHydrophobicitySurface(options?: {
+    layerId?: string;
+  }): Promise<HydrophobicitySurfaceStatus> {
     this.cancelActiveMlpJob();
-    const prev = this.domain.surfaceColoring;
-    if (prev.kind === 'hydrophobicity') {
+    const removeIds = new Set(
+      hydrophobicitySurfaceLayers(this.domain.surfaceColoring)
+        .filter((l) => !options?.layerId || l.layerId === options.layerId)
+        .map((l) => l.layerId),
+    );
+    if (removeIds.size > 0) {
       this.runDomainMutation((work) => {
-        if (work.surfaceColoring.kind !== 'hydrophobicity') return false;
-        work.surfaceColoring = { kind: 'none' };
+        const sc = cloneSurfaceColoring(work.surfaceColoring);
+        let changed = false;
+        for (const id of removeIds) {
+          const l = sc.layers[id];
+          if (l && l.kind === 'hydrophobicity') {
+            delete sc.layers[id];
+            changed = true;
+          }
+        }
+        if (!changed) return false;
+        if (sc.activeLayerId && !sc.layers[sc.activeLayerId]) {
+          sc.activeLayerId = Object.keys(sc.layers)[0] ?? null;
+        }
+        work.surfaceColoring = sc;
         return true;
       }, true);
     }
-    return idleHydrophobicityStatus();
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
+    return this.getHydrophobicitySurface();
   }
 
   getHydrophobicitySurface(): HydrophobicitySurfaceStatus {
-    const coloring = this.domain.surfaceColoring;
-    if (coloring.kind !== 'hydrophobicity') return idleHydrophobicityStatus();
-    return this.computeDomainHydrophobicityStatus(coloring);
+    const layer = firstSurfaceLayer(this.domain.surfaceColoring, 'hydrophobicity');
+    if (!layer) return idleHydrophobicityStatus();
+    return this.computeDomainHydrophobicityStatus(layer);
   }
 
   private computeDomainHydrophobicityStatus(
-    coloring: Extract<DomainState['surfaceColoring'], { kind: 'hydrophobicity' }>,
+    coloring: HydrophobicitySurfaceLayer,
   ): HydrophobicitySurfaceStatus {
     const scale = getHydrophobicityScale(coloring.scaleId);
     const paletteId = (HYDROPHOBICITY_PALETTE_IDS.has(coloring.paletteId as HydrophobicityPaletteId)
@@ -4693,6 +4834,48 @@ export class StudioSession implements StudioApi {
     }
   }
 
+  /** Combined structure (shared coordinate frame) for explicit combined ES compute. */
+  getCombinedElectrostaticsStructureForObjects(objectIds: string[]): {
+    objectId: string;
+    objectIds: string[];
+    name: string;
+    format: 'pdb';
+    revision: number;
+    atomCount: number;
+    fingerprint: string;
+    pdbText: string;
+    bounds: BoundingBox | null;
+  } {
+    const ids = new Set(objectIds);
+    const objects = this.domain.objects.filter((o) => ids.has(o.id));
+    if (!objects.length) {
+      throw new Error('Load a protein structure before calculating electrostatic potential.');
+    }
+    const chunks: string[] = [];
+    const allAtoms: AtomRecord[] = [];
+    for (const obj of objects) {
+      const text = toPdbText(obj.atoms)
+        .split('\n')
+        .filter((line) => line.trim() !== 'END')
+        .join('\n')
+        .trimEnd();
+      chunks.push(text);
+      allAtoms.push(...obj.atoms);
+    }
+    const pdbText = `${chunks.join('\n')}\nEND\n`;
+    return {
+      objectId: objects[0]!.id,
+      objectIds: objects.map((o) => o.id),
+      name: objects.map((o) => o.name).join('+'),
+      format: 'pdb',
+      revision: objects.reduce((m, o) => Math.max(m, o.revision), 0),
+      atomCount: allAtoms.length,
+      fingerprint: `sha256:${sha256Hex(pdbText)}`,
+      pdbText,
+      bounds: atomsBoundingBox(allAtoms),
+    };
+  }
+
   /** Sample points ~3 Å around non-hydrogen polymer atoms for surface-oriented auto range. */
   getSurfaceSamplePoints(objectId: string): Array<[number, number, number]> {
     const obj = findObject(this.domain, objectId);
@@ -4723,6 +4906,8 @@ export class StudioSession implements StudioApi {
     jobId?: string | null;
     sourceKind?: 'solver' | 'external-dx';
     targetFingerprint?: string;
+    mode?: SurfaceComputeMode;
+    layerId?: string;
   }): Promise<{ objectIds: string[] }> {
     const rangeR = options.rangeR;
     if (!Number.isFinite(rangeR) || rangeR <= 0) {
@@ -4731,7 +4916,13 @@ export class StudioSession implements StudioApi {
     const objectIds = [...new Set(options.objectIds)];
     if (!objectIds.length) throw new Error('No target object specified for electrostatics surface.');
     const targetObjectId = objectIds[0]!;
-    const prev = this.domain.surfaceColoring;
+    const mode: SurfaceComputeMode = options.mode === 'combined' ? 'combined' : 'independent';
+    const layerId =
+      options.layerId ??
+      (mode === 'combined' ? combinedEsLayerId(objectIds) : esLayerIdForObject(targetObjectId));
+    const prevSc = normalizeSurfaceColoring(this.domain.surfaceColoring);
+    const prevLayer =
+      prevSc.layers[layerId] ?? firstSurfaceLayer(prevSc, 'electrostatics');
 
     const validated = validateElectrostaticGrid(options.grid);
     const sourceKind =
@@ -4739,6 +4930,7 @@ export class StudioSession implements StudioApi {
       (validated.provenance?.generator === 'external-openDx-import' ? 'external-dx' : 'solver');
     const domainTargetFp = this.getElectrostaticsFingerprintForObject(targetObjectId);
     if (
+      mode !== 'combined' &&
       options.targetFingerprint &&
       domainTargetFp &&
       options.targetFingerprint !== domainTargetFp
@@ -4748,7 +4940,10 @@ export class StudioSession implements StudioApi {
         `Target structure fingerprint '${options.targetFingerprint}' does not match current target '${domainTargetFp}'.`,
       );
     }
-    const effectiveTargetFp = domainTargetFp ?? options.targetFingerprint ?? null;
+    const effectiveTargetFp =
+      mode === 'combined'
+        ? null
+        : domainTargetFp ?? options.targetFingerprint ?? null;
     if (sourceKind !== 'external-dx') {
       const gridFp = validated.structureFingerprint;
       if (!gridFp || gridFp === 'unassigned') {
@@ -4757,7 +4952,7 @@ export class StudioSession implements StudioApi {
           'Solver electrostatic grid is missing a source structure fingerprint.',
         );
       }
-      if (effectiveTargetFp && gridFp !== effectiveTargetFp) {
+      if (mode !== 'combined' && effectiveTargetFp && gridFp !== effectiveTargetFp) {
         throw new ElectrostaticGridError(
           'FINGERPRINT_MISMATCH',
           `Grid structureFingerprint '${gridFp}' does not match target structure '${effectiveTargetFp}'.`,
@@ -4776,29 +4971,44 @@ export class StudioSession implements StudioApi {
       },
       structureFingerprint,
       ...(effectiveTargetFp ? { targetFingerprint: effectiveTargetFp } : {}),
-      ownerId: VIEW_SURFACE_OWNER,
+      ownerId: surfaceLayerFieldOwner(layerId),
     }).fieldKey;
 
-    const showLegend = prev.kind === 'electrostatics' ? (prev.showLegend ?? true) : true;
+    const showLegend = prevLayer?.showLegend ?? true;
+    const layer: ElectrostaticsSurfaceLayer = {
+      kind: 'electrostatics',
+      layerId,
+      fieldKey,
+      objectIds: [...objectIds],
+      targetObjectId,
+      paletteId: options.paletteId,
+      domain: [-Math.abs(rangeR), Math.abs(rangeR)],
+      offset: options.offset ?? 1.4,
+      surfaceType: prevLayer ? prevLayer.surfaceType : 'molecular-surface',
+      probeRadius: prevLayer ? prevLayer.probeRadius : 1.4,
+      opacity: prevLayer ? prevLayer.opacity : 1,
+      visible: prevSc.layers[layerId]?.visible ?? true,
+      mode,
+      showLegend,
+      structureFingerprint,
+      ...(effectiveTargetFp ? { targetFingerprint: effectiveTargetFp } : {}),
+      participants: objectIds.map((id) => {
+        const obj = this.domain.objects.find((o) => o.id === id);
+        return {
+          objectId: id,
+          revision: obj?.revision ?? 0,
+          ...(id === targetObjectId && effectiveTargetFp ? { fingerprint: effectiveTargetFp } : {}),
+        };
+      }),
+      sourceKind,
+      ...(options.jobId ? { jobId: options.jobId } : {}),
+      ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
+    };
     this.runDomainMutation((work) => {
-      work.surfaceColoring = {
-        kind: 'electrostatics',
-        fieldKey,
-        objectIds: [...objectIds],
-        targetObjectId,
-        paletteId: options.paletteId,
-        domain: [-Math.abs(rangeR), Math.abs(rangeR)],
-        offset: options.offset ?? 1.4,
-        surfaceType: prev.kind !== 'none' ? prev.surfaceType : 'molecular-surface',
-        probeRadius: prev.kind !== 'none' ? prev.probeRadius : 1.4,
-        opacity: prev.kind !== 'none' ? prev.opacity : 1,
-        showLegend,
-        structureFingerprint,
-        ...(effectiveTargetFp ? { targetFingerprint: effectiveTargetFp } : {}),
-        sourceKind,
-        ...(options.jobId ? { jobId: options.jobId } : {}),
-        ...(options.solverUrl ? { solverUrl: options.solverUrl } : {}),
-      };
+      const sc = cloneSurfaceColoring(work.surfaceColoring);
+      sc.layers[layerId] = layer;
+      sc.activeLayerId = layerId;
+      work.surfaceColoring = sc;
       const report =
         sourceKind === 'external-dx'
           ? createExternalDxReport(validated)
@@ -4808,112 +5018,154 @@ export class StudioSession implements StudioApi {
       if (report) work.fieldReports = { ...(work.fieldReports ?? {}), [fieldKey]: report };
       return true;
     }, true);
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
     return { objectIds };
   }
 
   async recolorElectrostaticsSurfaceTheme(options: {
     paletteId: PaletteId;
     rangeR: number;
+    layerId?: string;
   }): Promise<boolean> {
     const r = Math.abs(options.rangeR);
     if (!Number.isFinite(r) || r <= 0) return false;
+    const cur = options.layerId
+      ? normalizeSurfaceColoring(this.domain.surfaceColoring).layers[options.layerId]
+      : firstSurfaceLayer(this.domain.surfaceColoring, 'electrostatics');
+    if (!cur || cur.kind !== 'electrostatics') return false;
+    const layerId = cur.layerId;
     return this.runDomainMutation((work) => {
-      if (work.surfaceColoring.kind !== 'electrostatics') return false;
-      if (work.surfaceColoring.paletteId === options.paletteId && work.surfaceColoring.domain[0] === -r && work.surfaceColoring.domain[1] === r) {
+      const sc = normalizeSurfaceColoring(work.surfaceColoring);
+      const layer = sc.layers[layerId];
+      if (!layer || layer.kind !== 'electrostatics') return false;
+      if (layer.paletteId === options.paletteId && layer.domain[0] === -r && layer.domain[1] === r) {
         return false;
       }
-      work.surfaceColoring = {
-        ...work.surfaceColoring,
+      sc.layers[layerId] = {
+        ...layer,
         paletteId: options.paletteId,
         domain: [-r, r],
       };
+      work.surfaceColoring = sc;
       return true;
     }, false);
   }
 
-  async clearElectrostaticsSurfaceTheme(_options?: {
+  async clearElectrostaticsSurfaceTheme(options?: {
     hideAutoShownSurface?: boolean;
+    layerId?: string;
+    targetObjectId?: string;
   }): Promise<void> {
-    // Always invalidate in-flight ES runs/recalls, even if domain coloring is not currently ES.
-    emitElectrostaticsSurfaceCleared();
-    const prev = this.domain.surfaceColoring;
-    if (prev.kind !== 'electrostatics') return;
+    const curEs = electrostaticsSurfaceLayers(this.domain.surfaceColoring).filter((l) => {
+      if (options?.layerId && l.layerId !== options.layerId) return false;
+      if (options?.targetObjectId && l.targetObjectId !== options.targetObjectId) return false;
+      return true;
+    });
+    // Explicit full Clear always invalidates in-flight ES runs/recalls and controller ownership.
+    if (!options?.layerId && !options?.targetObjectId) {
+      emitElectrostaticsSurfaceCleared();
+    }
+    if (!curEs.length) return;
+    const ids = new Set(curEs.map((l) => l.layerId));
     this.runDomainMutation((work) => {
-      if (work.surfaceColoring.kind !== 'electrostatics') return false;
-      work.surfaceColoring = { kind: 'none' };
+      const sc = cloneSurfaceColoring(work.surfaceColoring);
+      let changed = false;
+      for (const id of ids) {
+        const layer = sc.layers[id];
+        if (layer && layer.kind === 'electrostatics') {
+          delete sc.layers[id];
+          changed = true;
+        }
+      }
+      if (!changed) return false;
+      if (sc.activeLayerId && !sc.layers[sc.activeLayerId]) {
+        sc.activeLayerId = Object.keys(sc.layers)[0] ?? null;
+      }
+      work.surfaceColoring = sc;
       return true;
     }, false);
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
   }
 
   /**
-   * Ensure the MLP grid referenced by the current domain hydrophobicity coloring
-   * is available in memory (used before scene recall / undo / redo projection).
-   * Restores from IndexedDB when missing; marks `restoring` / `missing` status.
+   * Ensure every MLP grid referenced by active domain hydrophobicity layers is
+   * available in memory (scene recall / undo / redo / project open).
    */
   async restoreMlpSurfaceGridForCurrentDomain(): Promise<void> {
-    const coloring = this.domain.surfaceColoring;
-    if (coloring.kind !== 'hydrophobicity' || !isMlpScaleId(coloring.scaleId) || !coloring.fieldKey) {
-      return;
-    }
-    const fieldKey = coloring.fieldKey;
+    const mlpLayers = hydrophobicitySurfaceLayers(this.domain.surfaceColoring).filter(
+      (l) => isMlpScaleId(l.scaleId) && l.fieldKey,
+    );
+    if (!mlpLayers.length) return;
     const epochAtStart = fieldRepository.getProjectEpoch();
-    const isStillCurrent = (): boolean => {
-      if (fieldRepository.getProjectEpoch() !== epochAtStart) return false;
-      const cur = this.domain.surfaceColoring;
-      return (
-        cur.kind === 'hydrophobicity' &&
-        isMlpScaleId(cur.scaleId) &&
-        cur.fieldKey === fieldKey &&
-        this.isMlpColoringTargetCurrent(cur)
-      );
-    };
 
-    if (!this.isMlpColoringTargetCurrent(coloring)) {
-      // Cross-project / structure mismatch: never re-attach an old MLP field to new atoms.
-      setSurfaceGridCacheStatus(fieldKey, 'missing');
-      this.publish();
-      return;
-    }
+    for (const snapshotLayer of mlpLayers) {
+      const layerId = snapshotLayer.layerId;
+      const fieldKey = snapshotLayer.fieldKey!;
+      const isStillCurrent = (): boolean => {
+        if (fieldRepository.getProjectEpoch() !== epochAtStart) return false;
+        const cur = normalizeSurfaceColoring(this.domain.surfaceColoring).layers[layerId];
+        return Boolean(
+          cur &&
+            cur.kind === 'hydrophobicity' &&
+            isMlpScaleId(cur.scaleId) &&
+            cur.fieldKey === fieldKey &&
+            this.isMlpColoringTargetCurrent(cur),
+        );
+      };
 
-    const inMem = fieldRepository.peekMlpField(fieldKey);
-    if (inMem && isMlpFieldConsistentWithKey(inMem, fieldKey)) {
-      fieldRepository.acquire(fieldKey, VIEW_SURFACE_OWNER);
-      this.syncFieldOwnership();
-      const st = getSurfaceGridCacheStatus(fieldKey)?.state;
-      if (st === 'missing' || st === 'restoring') {
-        void fieldRepository.persist('mlp', fieldKey);
+      if (!this.isMlpColoringTargetCurrent(snapshotLayer)) {
+        setSurfaceGridCacheStatus(fieldKey, 'missing');
+        this.publish();
+        continue;
       }
-      return;
-    }
 
-    const seq = setSurfaceGridCacheStatus(fieldKey, 'restoring');
-    const loaded = await fieldRepository.loadFromCache('mlp', fieldKey, {
-      isCurrent: isStillCurrent,
-      validate: (candidate) => isMlpFieldConsistentWithKey(candidate, fieldKey),
-    });
-    if (!isStillCurrent()) return;
+      const inMem = fieldRepository.peekMlpField(fieldKey);
+      if (inMem && isMlpFieldConsistentWithKey(inMem, fieldKey)) {
+        fieldRepository.acquire(fieldKey, surfaceLayerFieldOwner(layerId));
+        this.syncFieldOwnership();
+        const st = getSurfaceGridCacheStatus(fieldKey)?.state;
+        if (st === 'missing' || st === 'restoring') {
+          void fieldRepository.persist('mlp', fieldKey);
+        }
+        continue;
+      }
 
-    if (loaded) {
-      fieldRepository.acquire(fieldKey, VIEW_SURFACE_OWNER);
-      this.syncFieldOwnership();
-      setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'persisted');
+      const seq = setSurfaceGridCacheStatus(fieldKey, 'restoring');
+      const loaded = await fieldRepository.loadFromCache('mlp', fieldKey, {
+        isCurrent: isStillCurrent,
+        validate: (candidate) => isMlpFieldConsistentWithKey(candidate, fieldKey),
+      });
+      if (!isStillCurrent()) continue;
+
+      if (loaded) {
+        fieldRepository.acquire(fieldKey, surfaceLayerFieldOwner(layerId));
+        this.syncFieldOwnership();
+        setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'persisted');
+        this.publish();
+        if (this.viewer) this.scheduleViewerSync();
+        continue;
+      }
+      if (!setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'missing')) {
+        setSurfaceGridCacheStatus(fieldKey, 'missing');
+      }
       this.publish();
-      if (this.viewer) this.scheduleViewerSync();
-      return;
     }
-    if (!setSurfaceGridCacheStatusIfCurrent(fieldKey, seq, 'missing')) {
-      setSurfaceGridCacheStatus(fieldKey, 'missing');
-    }
-    this.publish();
   }
 
   /** Non-undoable legend visibility sync used by the ES store toggle. */
-  setElectrostaticsSurfaceLegendVisible(show: boolean): void {
-    if (this.domain.surfaceColoring.kind !== 'electrostatics') return;
+  setElectrostaticsSurfaceLegendVisible(show: boolean, layerId?: string): void {
+    const target = layerId
+      ? normalizeSurfaceColoring(this.domain.surfaceColoring).layers[layerId]
+      : firstSurfaceLayer(this.domain.surfaceColoring, 'electrostatics');
+    if (!target || target.kind !== 'electrostatics') return;
+    const id = target.layerId;
     this.runDomainMutation((work) => {
-      if (work.surfaceColoring.kind !== 'electrostatics') return false;
-      if ((work.surfaceColoring.showLegend ?? true) === show) return false;
-      work.surfaceColoring = { ...work.surfaceColoring, showLegend: show };
+      const sc = normalizeSurfaceColoring(work.surfaceColoring);
+      const layer = sc.layers[id];
+      if (!layer || layer.kind !== 'electrostatics') return false;
+      if ((layer.showLegend ?? true) === show) return false;
+      sc.layers[id] = { ...layer, showLegend: show };
+      work.surfaceColoring = sc;
       return true;
     }, false);
   }
@@ -4921,10 +5173,23 @@ export class StudioSession implements StudioApi {
   /** Non-undoable rebind after rehydrating a grid whose storage key was recomputed. */
   rebindElectrostaticsSurfaceFieldKey(oldKey: string, newKey: string): void {
     if (!oldKey || !newKey || oldKey === newKey) return;
-    if (this.domain.surfaceColoring.kind !== 'electrostatics' || this.domain.surfaceColoring.fieldKey !== oldKey) return;
+    const matching = electrostaticsSurfaceLayers(this.domain.surfaceColoring).filter(
+      (l) => l.fieldKey === oldKey,
+    );
+    if (!matching.length) return;
+    const ids = new Set(matching.map((l) => l.layerId));
     this.runDomainMutation((work) => {
-      if (work.surfaceColoring.kind !== 'electrostatics' || work.surfaceColoring.fieldKey !== oldKey) return false;
-      work.surfaceColoring = { ...work.surfaceColoring, fieldKey: newKey };
+      const sc = normalizeSurfaceColoring(work.surfaceColoring);
+      let changed = false;
+      for (const id of ids) {
+        const layer = sc.layers[id];
+        if (layer && layer.kind === 'electrostatics' && layer.fieldKey === oldKey) {
+          sc.layers[id] = { ...layer, fieldKey: newKey };
+          changed = true;
+        }
+      }
+      if (!changed) return false;
+      work.surfaceColoring = sc;
       const rep = work.fieldReports?.[oldKey];
       if (rep) work.fieldReports = { ...(work.fieldReports ?? {}), [newKey]: rep };
       return true;
@@ -4944,6 +5209,129 @@ export class StudioSession implements StudioApi {
     }, false);
   }
 
+  // ---------------------------------------------------------------------------
+  // Generic surface layer management by layerId
+
+  async updateSurfaceLayer(
+    layerId: string,
+    patch: {
+      paletteId?: string;
+      domain?: readonly number[];
+      opacity?: number;
+      visible?: boolean;
+      showLegend?: boolean;
+    },
+  ): Promise<void> {
+    this.runDomainMutation((work) => {
+      const sc = normalizeSurfaceColoring(work.surfaceColoring);
+      const layer = sc.layers[layerId];
+      if (!layer) return false;
+      const next: SurfaceLayerState = { ...layer };
+      let changed = false;
+      if (patch.paletteId !== undefined && patch.paletteId !== layer.paletteId) {
+        next.paletteId = patch.paletteId;
+        changed = true;
+      }
+      if (
+        patch.domain &&
+        patch.domain.length === 2 &&
+        Number.isFinite(patch.domain[0]) &&
+        Number.isFinite(patch.domain[1]) &&
+        patch.domain[1] > patch.domain[0] &&
+        (layer.domain[0] !== patch.domain[0] || layer.domain[1] !== patch.domain[1])
+      ) {
+        next.domain = [patch.domain[0]!, patch.domain[1]!];
+        changed = true;
+      }
+      if (patch.opacity !== undefined) {
+        const clamped = Math.min(1, Math.max(0, patch.opacity));
+        if (clamped !== layer.opacity) {
+          next.opacity = clamped;
+          changed = true;
+        }
+      }
+      if (patch.visible !== undefined && patch.visible !== layer.visible) {
+        next.visible = patch.visible;
+        changed = true;
+      }
+      if (patch.showLegend !== undefined && patch.showLegend !== layer.showLegend) {
+        next.showLegend = patch.showLegend;
+        changed = true;
+      }
+      if (!changed) return false;
+      sc.layers[layerId] = next;
+      work.surfaceColoring = sc;
+      return true;
+    }, false);
+  }
+
+  async setSurfaceLayerVisible(layerId: string, visible: boolean): Promise<void> {
+    this.runDomainMutation((work) => {
+      const sc = normalizeSurfaceColoring(work.surfaceColoring);
+      const layer = sc.layers[layerId];
+      if (!layer || layer.visible === visible) return false;
+      sc.layers[layerId] = { ...layer, visible };
+      work.surfaceColoring = sc;
+      return true;
+    }, true);
+  }
+
+  async setSurfaceLayerActive(layerId: string): Promise<void> {
+    this.runDomainMutation((work) => {
+      const sc = normalizeSurfaceColoring(work.surfaceColoring);
+      if (!sc.layers[layerId] || sc.activeLayerId === layerId) return false;
+      sc.activeLayerId = layerId;
+      work.surfaceColoring = sc;
+      return true;
+    }, false);
+  }
+
+  async removeSurfaceLayer(layerId: string): Promise<void> {
+    this.runDomainMutation((work) => {
+      const sc = cloneSurfaceColoring(work.surfaceColoring);
+      if (!sc.layers[layerId]) return false;
+      delete sc.layers[layerId];
+      if (sc.activeLayerId === layerId || (sc.activeLayerId && !sc.layers[sc.activeLayerId])) {
+        sc.activeLayerId = Object.keys(sc.layers)[0] ?? null;
+      }
+      work.surfaceColoring = sc;
+      return true;
+    }, true);
+  }
+
+  async clearSurfaceLayers(kind?: 'electrostatics' | 'hydrophobicity'): Promise<void> {
+    if (kind === 'electrostatics' || !kind) {
+      if (!kind && !electrostaticsSurfaceLayers(this.domain.surfaceColoring).length) {
+        // fall through to generic removal below
+      } else {
+        emitElectrostaticsSurfaceCleared();
+      }
+    }
+    this.runDomainMutation((work) => {
+      const sc = cloneSurfaceColoring(work.surfaceColoring);
+      let changed = false;
+      for (const [id, layer] of Object.entries(sc.layers)) {
+        if (!kind || layer.kind === kind) {
+          delete sc.layers[id];
+          changed = true;
+        }
+      }
+      if (!changed) return false;
+      if (sc.activeLayerId && !sc.layers[sc.activeLayerId]) {
+        sc.activeLayerId = Object.keys(sc.layers)[0] ?? null;
+      }
+      work.surfaceColoring = sc;
+      return true;
+    }, true);
+    fieldRepository.releaseOwner(VIEW_SURFACE_OWNER);
+  }
+
+  isSurfaceLayerStale(layerId: string): boolean {
+    const layer = normalizeSurfaceColoring(this.domain.surfaceColoring).layers[layerId];
+    if (!layer) return false;
+    return !isSurfaceLayerRevisionCurrent(this.domain.objects, layer);
+  }
+
   /** Whether a grid is still present in the bounded in-memory cache. */
   hasCachedElectrostaticGrid(fieldKey: string): boolean {
     return fieldRepository.has(fieldKey, 'es');
@@ -4952,14 +5340,14 @@ export class StudioSession implements StudioApi {
 
 const HYDROPHOBICITY_PALETTE_IDS = new Set<string>(['lipophilicity', 'blue-red', 'gold-teal']);
 
-function prevSurfaceTypeOf(c: DomainState['surfaceColoring']): 'molecular-surface' | 'gaussian-surface' {
-  return c.kind !== 'none' ? c.surfaceType : 'molecular-surface';
+function prevSurfaceTypeOf(layer: SurfaceLayerState | null | undefined): 'molecular-surface' | 'gaussian-surface' {
+  return layer ? layer.surfaceType : 'molecular-surface';
 }
-function prevProbeRadiusOf(c: DomainState['surfaceColoring']): number {
-  return c.kind !== 'none' ? c.probeRadius : 1.4;
+function prevProbeRadiusOf(layer: SurfaceLayerState | null | undefined): number {
+  return layer ? layer.probeRadius : 1.4;
 }
-function prevOpacityOf(c: DomainState['surfaceColoring']): number {
-  return c.kind !== 'none' ? c.opacity : 1;
+function prevOpacityOf(layer: SurfaceLayerState | null | undefined): number {
+  return layer ? layer.opacity : 1;
 }
 
 const sourceCoordCache = new Map<string, Int32Array>();

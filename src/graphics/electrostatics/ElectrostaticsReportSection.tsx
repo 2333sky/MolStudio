@@ -165,9 +165,12 @@ export function ElectrostaticsReportSection({ fieldKey }: ElectrostaticsReportSe
     downloadBlob(`${slug}-provenance-report.json`, blob);
   };
 
-  const displayPalette = sc.kind === 'electrostatics' ? sc.paletteId : null;
-  const displayDomain = sc.kind === 'electrostatics' ? sc.domain : null;
-  const displayOpacity = sc.kind === 'electrostatics' ? sc.opacity : null;
+  const matchedLayer = Object.values(sc?.layers ?? {}).find(
+    (l) => l.kind === 'electrostatics' && l.fieldKey === fieldKey,
+  );
+  const displayPalette = matchedLayer?.paletteId ?? null;
+  const displayDomain = matchedLayer?.domain ?? null;
+  const displayOpacity = matchedLayer?.opacity ?? null;
 
   return (
     <section className="es-section es-report-section" data-testid="es-report-section" aria-label="Provenance and preparation report">

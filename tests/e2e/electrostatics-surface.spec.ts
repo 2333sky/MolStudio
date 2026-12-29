@@ -259,8 +259,20 @@ async function inspectSurface(page: Page, objectId: string) {
     const plugin = session.viewer?.plugin;
     const repRef = `ms/proj/${objId}/surface/rep`;
     const overRef = `ms/proj/${objId}/surface/overpaint`;
-    const colorRef = `ms/proj/${objId}/surface-coloring/rep`;
-    const colorCompRef = `ms/proj/${objId}/surface-coloring/comp`;
+    const scRaw = mod.useStudio.getState().surfaceColoring;
+    const allLayers = scRaw?.kind === 'layers' ? Object.values(scRaw.layers as Record<string, any>) : [];
+    const esLayer = (allLayers.find((l: any) => l.kind === 'electrostatics' && l.layerId === scRaw.activeLayerId) as any)
+      ?? (allLayers.find((l: any) => l.kind === 'electrostatics') as any)
+      ?? null;
+    const cellKeys = plugin ? [...plugin.state.data.cells.keys()].map(String) : [];
+    const prefix = `ms/proj/${objId}/surface-coloring/`;
+    const preferredRep = esLayer ? `${prefix}${encodeURIComponent(esLayer.layerId)}/rep` : '';
+    const colorRef = cellKeys.includes(preferredRep)
+      ? preferredRep
+      : (cellKeys.find((k: string) => k.startsWith(prefix) && k.endsWith('/rep')) ?? `${prefix}none/rep`);
+    const colorCompRef = preferredRep
+      ? colorRef.replace(/\/rep$/, '/comp')
+      : `${prefix}none/comp`;
     const repCell = plugin?.state?.data?.cells?.get(repRef);
     const overCell = plugin?.state?.data?.cells?.get(overRef);
     const colorCell = plugin?.state?.data?.cells?.get(colorRef);
@@ -278,7 +290,8 @@ async function inspectSurface(page: Page, objectId: string) {
       overpaintLayersCount: overCell?.transform?.params?.layers?.length ?? -1,
       overpaintCellExists: Boolean(overCell),
       domainColorsJson: JSON.stringify(colorEntries),
-      surfaceColoring: JSON.parse(JSON.stringify(mod.useStudio.getState().surfaceColoring)),
+      surfaceColoring: esLayer ? JSON.parse(JSON.stringify(esLayer)) : { kind: 'none' },
+      layerCount: allLayers.length,
       coloringRepExists: Boolean(colorCell),
       coloringCompExists: Boolean(colorCompCell),
       coloringThemeName: params?.colorTheme?.name ?? null,
@@ -346,7 +359,7 @@ test.describe('Electrostatic potential surface (Mode 1 stub solver on 8795)', ()
     expect(during.overpaintLayersCount).toBe(before.overpaintLayersCount);
     expect(during.domainColorsJson).toBe(domainColorsBefore);
 
-    // Domain surfaceColoring state matches the dedicated rep and stays mutually exclusive.
+    // Domain surfaceColoring layer matches the dedicated rep.
     expect(during.surfaceColoring.kind).toBe('electrostatics');
     expect(during.surfaceColoring.targetObjectId).toBe(objId);
     expect(during.surfaceColoring.paletteId).toBe('red-white-blue');

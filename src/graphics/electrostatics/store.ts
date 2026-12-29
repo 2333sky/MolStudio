@@ -25,6 +25,8 @@ export interface AppliedElectrostatics {
   targetFingerprint?: string;
   targetObjectId: string;
   objectIds: string[];
+  /** Compute scope of the attached layer (defaults to independent for legacy entries). */
+  mode?: 'independent' | 'combined';
   sourceKind: 'solver' | 'external-dx';
   sourceLabel: string;
   fileName?: string;

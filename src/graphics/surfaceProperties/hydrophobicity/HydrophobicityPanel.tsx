@@ -14,7 +14,11 @@ import {
   idleHydrophobicityStatus,
   type HydrophobicityPaletteId,
 } from '@/domain/hydrophobicityScales';
-import { studioApi, useStudio } from '@/stores/studioStore';
+import { session, studioApi, useStudio } from '@/stores/studioStore';
+import {
+  hydrophobicitySurfaceLayers,
+  isSurfaceLayerRevisionCurrent,
+} from '@/domain/surfaceColoring';
 import { useSurfaceGridStatusStore } from '@/persistence/surfaceGridStatus';
 import { useMlpComputeStatusStore } from '@/stores/mlpComputeStatus';
 import './hydrophobicity.css';
@@ -30,7 +34,8 @@ function formatTick(value: number): string {
 export default function HydrophobicityPanel({ extension, onClose }: Partial<RailPanelProps> = {}) {
   const surfaceColoring = useStudio((s) => s.surfaceColoring);
   const objects = useStudio((s) => s.objects);
-  const activeColoring = surfaceColoring.kind === 'hydrophobicity' ? surfaceColoring : null;
+  const hydroLayers = useMemo(() => hydrophobicitySurfaceLayers(surfaceColoring), [surfaceColoring]);
+  const activeColoring = hydroLayers[0] ?? null;
   const active = Boolean(activeColoring);
   const mlpFieldKey = activeColoring?.scaleId === 'mlp' ? (activeColoring.fieldKey ?? null) : null;
   const gridCacheState = useSurfaceGridStatusStore((st) =>
@@ -48,6 +53,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
     defaultRangeForScale(DEFAULT_HYDROPHOBICITY_SCALE_ID),
   );
   const [draftShowLegend, setDraftShowLegend] = useState<boolean>(true);
+  const [computeMode, setComputeMode] = useState<'independent' | 'combined'>('independent');
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const requestSeq = useRef(0);
@@ -112,7 +118,11 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
         paletteId: nextPalette,
         range: nextRange,
         target: nextTarget,
+        mode: computeMode,
         showLegend,
+        replaceLayerIds: hydroLayers
+          .filter((l) => l.mode === computeMode)
+          .map((l) => l.layerId),
       });
     });
 
@@ -182,6 +192,18 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
         />
 
         <Selector
+          label="Compute scope"
+          data-testid="hydro-compute-mode"
+          options={[
+            { value: 'independent', label: 'Independent (per object)' },
+            { value: 'combined', label: 'Combined (shared frame)' },
+          ]}
+          value={computeMode}
+          isDisabled={busy}
+          onChange={(value) => setComputeMode(value === 'combined' ? 'combined' : 'independent')}
+        />
+
+        <Selector
           label="Diverging palette"
           data-testid="hydrophob-palette"
           options={HYDROPHOBICITY_PALETTES.map((p) => ({ value: p.id, label: p.label }))}
@@ -193,7 +215,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
             if (active) {
               void run(async () => {
                 if (studioApi.recolorHydrophobicitySurface) {
-                  await studioApi.recolorHydrophobicitySurface({ paletteId: nextPalette });
+                  await studioApi.recolorHydrophobicitySurface({ paletteId: nextPalette, ...(activeColoring ? { layerId: activeColoring.layerId } : {}) });
                 }
               });
             }
@@ -216,7 +238,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
               setError(null);
               setDraftRange(next);
               if (active) {
-                void studioApi.recolorHydrophobicitySurface?.({ range: next }).catch((err: unknown) => {
+                void studioApi.recolorHydrophobicitySurface?.({ range: next, ...(activeColoring ? { layerId: activeColoring.layerId } : {}) }).catch((err: unknown) => {
                   setError(err instanceof Error ? err.message : String(err));
                 });
               }
@@ -256,7 +278,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
           onChange={(checked) => {
             setDraftShowLegend(checked);
             if (active && studioApi.recolorHydrophobicitySurface) {
-              void studioApi.recolorHydrophobicitySurface({ showLegend: checked }).catch(() => {});
+              void studioApi.recolorHydrophobicitySurface({ showLegend: checked, ...(activeColoring ? { layerId: activeColoring.layerId } : {}) }).catch(() => {});
             }
           }}
         />
@@ -325,6 +347,51 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
           <span>Unmapped residues / outside grid use neutral grey ({UNMAPPED_HYDROPHOBICITY_COLOR}).</span>
         </div>
 
+        {hydroLayers.length > 0 ? (
+          <div className="ms-hydrophob-status" data-testid="hydro-layer-list">
+            <strong>Hydrophobicity layers ({hydroLayers.length})</strong>
+            {hydroLayers.map((layer) => {
+              const stale = !isSurfaceLayerRevisionCurrent(objects, layer);
+              return (
+                <div
+                  key={layer.layerId}
+                  data-testid="surface-layer-row"
+                  data-layer-id={layer.layerId}
+                  data-kind="hydrophobicity"
+                  data-mode={layer.mode}
+                  data-visible={layer.visible !== false ? 'true' : 'false'}
+                  data-active={activeColoring?.layerId === layer.layerId ? 'true' : 'false'}
+                  style={{ borderTop: '1px solid rgba(15,23,42,0.12)', paddingTop: 6, marginBottom: 6 }}
+                >
+                  <div className="ms-hydrophob-mono">
+                    {layer.objectIds.join(', ')}{' '}
+                    {layer.mode === 'combined' ? (
+                      <span data-testid="surface-combined-badge">Combined</span>
+                    ) : null}
+                    {stale ? <span data-testid="surface-layer-stale"> (stale)</span> : null}
+                  </div>
+                  <div className="ms-hydrophob-actions" style={{ marginTop: 4 }}>
+                    <Button
+                      label={layer.visible === false ? 'Show' : 'Hide'}
+                      data-testid="surface-layer-toggle"
+                      onClick={() => {
+                        void session.setSurfaceLayerVisible(layer.layerId, layer.visible === false);
+                      }}
+                    />
+                    <Button
+                      label="Remove"
+                      data-testid="surface-layer-remove"
+                      onClick={() => {
+                        void session.removeSurfaceLayer(layer.layerId);
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+
         {mlpFieldKey && gridCacheState && gridCacheState !== 'persisted' ? (
           <div
             className="ms-hydrophob-status"
@@ -353,6 +420,7 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
                         paletteId: activeColoring.paletteId as HydrophobicityPaletteId,
                         range: [activeColoring.domain[0], activeColoring.domain[1]],
                         target: activeColoring.target,
+                        mode: computeMode,
                         showLegend: activeColoring.showLegend,
                       });
                     })
