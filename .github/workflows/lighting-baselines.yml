@@ -3,9 +3,6 @@ name: Lighting Visual Baselines
 # Manual-only by default: updating or verifying baselines requires an explicit
 # human dispatch so baseline refreshes are always reviewed deliberately.
 on:
-  # TEMPORARY_BOOTSTRAP_TRIGGER (removed before opening PR)
-  push:
-    branches: [test/graphics-lighting-visual-baselines]
   workflow_dispatch:
     inputs:
       mode:
@@ -56,7 +53,7 @@ jobs:
 
       - name: Verify committed Linux baselines and functional regressions
         id: verify
-        if: ${{ github.event_name != 'push' && inputs.mode != 'update' }}
+        if: ${{ inputs.mode != 'update' }}
         continue-on-error: true
         env:
           LIGHTING_NOISE_REPORT: '1'
@@ -65,38 +62,42 @@ jobs:
           npx playwright test \
             tests/e2e/graphics-lighting-visual.spec.ts \
             tests/e2e/graphics-lighting-regression.spec.ts \
-            --retries=0 --reporter=list 2>&1 | tee lighting-evidence/verify.log
+            --retries=0 --reporter=list --output=test-results-verify 2>&1 | tee lighting-evidence/verify.log
 
       - name: Generate baseline candidates for manual review (never auto-committed)
         id: update
-        if: ${{ github.event_name == 'push' || inputs.mode == 'update' }}
+        if: ${{ inputs.mode == 'update' }}
         run: |
           npx playwright test tests/e2e/graphics-lighting-visual.spec.ts -g "baselines" \
-            --update-snapshots --retries=0 --reporter=list 2>&1 | tee lighting-evidence/update.log
+            --update-snapshots --retries=0 --reporter=list --output=test-results-update 2>&1 | tee lighting-evidence/update.log
           mkdir -p lighting-evidence/snapshots
           cp tests/e2e/graphics-lighting-visual.spec.ts-snapshots/*-linux.png lighting-evidence/snapshots/
 
       - name: Re-verify freshly generated candidates and measure repeat noise
         id: reverify
-        if: ${{ github.event_name == 'push' || inputs.mode == 'update' }}
+        if: ${{ inputs.mode == 'update' }}
         continue-on-error: true
         env:
           LIGHTING_NOISE_REPORT: '1'
           LIGHTING_NOISE_REPORT_PATH: lighting-evidence/verify-noise.jsonl
         run: |
           npx playwright test tests/e2e/graphics-lighting-visual.spec.ts -g "baselines" \
-            --retries=0 --reporter=list 2>&1 | tee lighting-evidence/reverify.log
+            --retries=0 --reporter=list --output=test-results-reverify 2>&1 | tee lighting-evidence/reverify.log
 
       - name: Functional regression suite and automated perturbation proof
         id: regression
         continue-on-error: true
         run: |
           npx playwright test tests/e2e/graphics-lighting-regression.spec.ts \
-            --retries=0 --reporter=list 2>&1 | tee lighting-evidence/regression.log
+            --retries=0 --reporter=list --output=test-results-regression 2>&1 | tee lighting-evidence/regression.log
+          npx playwright test tests/e2e/graphics-lighting-visual.spec.ts -g "intentional lighting intensity perturbation" \
+            --retries=0 --reporter=list --output=test-results-proof 2>&1 | tee lighting-evidence/perturb-proof.log
+          mkdir -p lighting-evidence/perturb-proof
+          cp test-results-proof/*/perturb-*.png test-results-proof/*/perturb-stats.json lighting-evidence/perturb-proof/
 
       - name: Intentional preset perturbation must fail toHaveScreenshot (LIGHTING_BASELINE_PERTURB=1)
         id: perturb
-        if: ${{ github.event_name == 'push' || inputs.perturb != false }}
+        if: ${{ inputs.perturb != false }}
         continue-on-error: true
         env:
           LIGHTING_BASELINE_PERTURB: '1'
@@ -106,7 +107,7 @@ jobs:
           exit ${PIPESTATUS[0]}
 
       - name: Validate perturbation failure evidence
-        if: ${{ github.event_name == 'push' || inputs.perturb != false }}
+        if: ${{ inputs.perturb != false }}
         run: |
           if [ "${{ steps.perturb.outcome }}" != "failure" ]; then
             echo "Expected LIGHTING_BASELINE_PERTURB=1 to fail toHaveScreenshot, got '${{ steps.perturb.outcome }}'"
@@ -124,11 +125,11 @@ jobs:
 
       - name: Gate on baseline verification results
         run: |
-          if [ "${{ github.event_name != 'push' && inputs.mode != 'update' }}" = "true" ] && [ "${{ steps.verify.outcome }}" != "success" ]; then
+          if [ "${{ inputs.mode != 'update' }}" = "true" ] && [ "${{ steps.verify.outcome }}" != "success" ]; then
             echo "Baseline verification failed; inspect uploaded artifacts."
             exit 1
           fi
-          if [ "${{ github.event_name == 'push' || inputs.mode == 'update' }}" = "true" ] && [ "${{ steps.reverify.outcome }}" != "success" ]; then
+          if [ "${{ inputs.mode == 'update' }}" = "true" ] && [ "${{ steps.reverify.outcome }}" != "success" ]; then
             echo "Re-verification of generated Linux baselines failed."
             exit 1
           fi
@@ -144,6 +145,10 @@ jobs:
           name: lighting-baselines-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             lighting-evidence/
-            test-results/
+            test-results-verify/
+            test-results-reverify/
+            test-results-regression/
+            test-results-proof/
+            test-results-perturb/
           if-no-files-found: error
           retention-days: 30
