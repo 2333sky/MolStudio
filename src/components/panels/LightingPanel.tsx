@@ -233,7 +233,7 @@ export function LightingPanel({ onClose }: { onClose?: () => void } = {}) {
             formatValue={(v) => v.toFixed(2)}
             valueDisplay="text"
             data-testid="gfx-ambient-intensity"
-            onChange={(ambientIntensity) =>
+            onCommit={(ambientIntensity) =>
               patchGraphics({ lighting: { ambientIntensity } }, 'Set ambient intensity')
             }
           />
@@ -246,7 +246,7 @@ export function LightingPanel({ onClose }: { onClose?: () => void } = {}) {
             formatValue={(v) => v.toFixed(2)}
             valueDisplay="text"
             data-testid="gfx-key-intensity"
-            onChange={(intensity) =>
+            onCommit={(intensity) =>
               patchGraphics({ lighting: { keyLight: { intensity } } }, 'Set key intensity')
             }
           />
@@ -259,7 +259,7 @@ export function LightingPanel({ onClose }: { onClose?: () => void } = {}) {
             formatValue={(v) => `${Math.round(v)}°`}
             valueDisplay="text"
             data-testid="gfx-key-inclination"
-            onChange={(inclination) => {
+            onCommit={(inclination) => {
               const next = lightSettingFromAngles(
                 { inclination, azimuth: keyAngles.azimuth },
                 keyLight.intensity,
@@ -277,7 +277,7 @@ export function LightingPanel({ onClose }: { onClose?: () => void } = {}) {
             formatValue={(v) => `${Math.round(v)}°`}
             valueDisplay="text"
             data-testid="gfx-key-azimuth"
-            onChange={(azimuth) => {
+            onCommit={(azimuth) => {
               const next = lightSettingFromAngles(
                 { inclination: keyAngles.inclination, azimuth },
                 keyLight.intensity,
@@ -309,7 +309,7 @@ export function LightingPanel({ onClose }: { onClose?: () => void } = {}) {
             formatValue={(v) => v.toFixed(1)}
             valueDisplay="text"
             data-testid="gfx-ao-radius"
-            onChange={(radius) =>
+            onCommit={(radius) =>
               patchGraphics({ effects: { ambientOcclusion: { radius } } }, 'Set AO radius')
             }
           />
@@ -339,7 +339,7 @@ export function LightingPanel({ onClose }: { onClose?: () => void } = {}) {
             formatValue={(v) => String(v)}
             valueDisplay="text"
             data-testid="gfx-fog-strength"
-            onChange={(strength) =>
+            onCommit={(strength) =>
               patchGraphics({ effects: { fog: { strength } } }, 'Set fog strength')
             }
           />
