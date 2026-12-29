@@ -133,6 +133,14 @@ export function SideViewPanel({ onClose }: Partial<RailPanelProps> = {}) {
     };
   }, [refreshCamera]);
 
+  // Cancel uncommitted adapter-side clip preview if the panel unmounts mid-drag.
+  useEffect(() => {
+    return () => {
+      const drag = dragRef.current;
+      if (drag && drag.kind !== 'eye') void studioApi.cancelClippingPreview?.();
+    };
+  }, []);
+
   const clipping = dragPreviewClip ?? domainClipping;
   const nearOn = clippingNearActive(clipping);
   const farOn = clippingFarActive(clipping);
@@ -274,6 +282,8 @@ export function SideViewPanel({ onClose }: Partial<RailPanelProps> = {}) {
     const next = clippingFromPlaneDrag(drag.baseClipping, drag.kind, axialDelta);
     drag.latest = next;
     setDragPreviewClip(next);
+    // Non-history live preview batched by the viewer into one commit per rAF.
+    void studioApi.previewClipping?.(next);
   };
 
   const finishDrag = (e: ReactPointerEvent<SVGGElement>) => {
@@ -303,6 +313,7 @@ export function SideViewPanel({ onClose }: Partial<RailPanelProps> = {}) {
     if (!drag || drag.pointerId !== e.pointerId) return;
     dragRef.current = null;
     setDragPreviewClip(null);
+    if (drag.kind !== 'eye') void studioApi.cancelClippingPreview?.();
     acceptCamera(readLiveCamera(cameraMode));
   };
 

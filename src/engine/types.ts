@@ -296,5 +296,11 @@ export interface ViewerPort {
   setLiveCameraState?(patch: Record<string, unknown>): void;
   /** Subscribe to live Mol* camera changes (no polling); returns unsubscribe. */
   subscribeLiveCamera?(cb: () => void): () => void;
+  /** Non-history live clip preview batched via requestAnimationFrame (optional). */
+  previewClipping?(settings: import('../domain/types').ClippingSettings): Promise<unknown>;
+  /** Flush an exact clip position immediately, canceling pending preview frames. */
+  commitClippingNow?(settings?: import('../domain/types').ClippingSettings): Promise<unknown>;
+  /** Cancel queued clip preview and restore live representation clip params. */
+  cancelClippingPreview?(): Promise<unknown>;
 }
 
