@@ -57,6 +57,7 @@ const defaultClientFactory: ClientFactory = (baseUrl, token) =>
 
 let capCheckSeq = 0;
 let activeRunId = 0;
+let sceneRecallGeneration = 0;
 let activeAbort: AbortController | null = null;
 let activeJobId: string | null = null;
 let activeClient: ElectrostaticsClient | null = null;
@@ -629,24 +630,33 @@ function signatureForTarget(runtime: ElectrostaticsRuntime, targetObjectId: stri
  *   already-computed binary result (`GET` metadata + `GET values.f32`), then lets
  *   domain `surfaceColoring` drive the Mol* theme through normal projection sync.
  */
+interface RehydratedElectrostaticGrid {
+  grid: ElectrostaticGridV1;
+  storageKey: string;
+}
+
 async function rehydrateGridForDomain(
   domainEs: Extract<import('@/domain/surfaceColoring').SurfaceColoringState, { kind: 'electrostatics' }>,
   runtime: ElectrostaticsRuntime,
-): Promise<ElectrostaticGridV1 | null> {
+  isCurrent: () => boolean,
+): Promise<RehydratedElectrostaticGrid | null> {
   const inMem = electrostaticGridStore.peek(domainEs.fieldKey);
   if (inMem) {
+    if (!isCurrent()) return null;
     electrostaticGridStore.pin(domainEs.fieldKey);
-    return inMem.grid;
+    return { grid: inMem.grid, storageKey: domainEs.fieldKey };
   }
 
   const stored = await loadEsGridFromCache(domainEs.fieldKey).catch(() => null);
+  if (!isCurrent()) return null;
   if (stored) {
     try {
       const grid = validateElectrostaticGrid(stored.grid);
       if (!domainEs.structureFingerprint || grid.structureFingerprint === domainEs.structureFingerprint) {
+        if (!isCurrent()) return null;
         const key = electrostaticGridStore.put(grid);
         electrostaticGridStore.pin(key);
-        return grid;
+        return { grid, storageKey: key };
       }
     } catch {
       // Fall through to solver metadata + values.f32.
@@ -659,19 +669,20 @@ async function rehydrateGridForDomain(
     try {
       const client = defaultClientFactory(solverUrl, getStore().solverToken || undefined);
       const snap = await client.getJob(jobId);
+      if (!isCurrent()) return null;
       if (snap.status === 'succeeded' && snap.grid) {
         const values = await client.fetchJobValuesF32(jobId);
-        const grid = validateElectrostaticGrid({ ...snap.grid, values });
+        if (!isCurrent()) return null;
+        const grid = validateElectrostaticGrid(
+          { ...snap.grid, values },
+          domainEs.structureFingerprint || undefined,
+        );
         const key = electrostaticGridStore.put(grid);
         electrostaticGridStore.pin(key);
-        if (key !== domainEs.fieldKey) {
-          const { session } = await import('@/stores/studioStore');
-          session.rebindElectrostaticsSurfaceFieldKey(domainEs.fieldKey, key);
-        }
-        return grid;
+        return { grid, storageKey: key };
       }
     } catch {
-      // Fall through to stale state.
+      // Fall through to stale state (superseded callers already returned above).
     }
   }
   void runtime;
@@ -681,21 +692,55 @@ async function rehydrateGridForDomain(
 export async function handleElectrostaticsSceneRecall(
   runtime: ElectrostaticsRuntime = defaultElectrostaticsRuntime,
 ): Promise<void> {
-  const { useStudio } = await import('@/stores/studioStore');
+  const generation = ++sceneRecallGeneration;
+  const { useStudio, session } = await import('@/stores/studioStore');
   const domainState = useStudio.getState().surfaceColoring;
   if (domainState.kind !== 'electrostatics') {
-    useElectrostaticsStore.setState({ applied: null, themeAttached: false });
+    if (generation === sceneRecallGeneration) {
+      useElectrostaticsStore.setState({ applied: null, themeAttached: false });
+    }
     return;
   }
 
-  const grid = await rehydrateGridForDomain(domainState, runtime);
-  const latestDomain = useStudio.getState().surfaceColoring;
+  const requestedFieldKey = domainState.fieldKey;
+  const requestedTargetObjectId = domainState.targetObjectId;
+  const requestedStructureFingerprint = domainState.structureFingerprint;
+  const isRequestCurrent = (): boolean => {
+    if (generation !== sceneRecallGeneration) return false;
+    const latest = useStudio.getState().surfaceColoring;
+    return (
+      latest.kind === 'electrostatics' &&
+      latest.fieldKey === requestedFieldKey &&
+      latest.targetObjectId === requestedTargetObjectId &&
+      latest.structureFingerprint === requestedStructureFingerprint
+    );
+  };
+
+  const rehydrated = await rehydrateGridForDomain(domainState, runtime, isRequestCurrent);
+  if (!isRequestCurrent()) return;
+  let latestDomain = useStudio.getState().surfaceColoring;
   if (latestDomain.kind !== 'electrostatics') return;
-  if (!grid) {
+
+  if (rehydrated && rehydrated.storageKey !== latestDomain.fieldKey) {
+    session.rebindElectrostaticsSurfaceFieldKey(latestDomain.fieldKey, rehydrated.storageKey);
+    latestDomain = useStudio.getState().surfaceColoring;
+    if (
+      generation !== sceneRecallGeneration ||
+      latestDomain.kind !== 'electrostatics' ||
+      latestDomain.fieldKey !== rehydrated.storageKey ||
+      latestDomain.targetObjectId !== requestedTargetObjectId ||
+      latestDomain.structureFingerprint !== requestedStructureFingerprint
+    ) {
+      return;
+    }
+  }
+
+  if (!rehydrated) {
     useElectrostaticsStore.setState({ themeAttached: false, staleInfo: STALE_CACHE_MESSAGE });
     return;
   }
 
+  const grid = rehydrated.grid;
   const effectiveFieldKey = latestDomain.fieldKey;
   electrostaticGridStore.pin(effectiveFieldKey);
   const fp = runtime.getFingerprint(latestDomain.targetObjectId);
@@ -874,6 +919,7 @@ export const DEFAULT_PALETTE_ID = DEFAULT_ELECTROSTATICS_PALETTE;
 /** Test helper: cancel anything in flight and reset store + caches cleanly. */
 export function resetElectrostaticsStateForTests(): void {
   activeRunId++;
+  sceneRecallGeneration++;
   capCheckSeq++;
   activeAbort?.abort();
   activeAbort = null;

@@ -41,6 +41,7 @@ from solver import (
 )
 
 PROTOCOL = "molstudio.electrostatics/1"
+DEFAULT_MAX_CACHE_BYTES = 256 * 1024 * 1024  # 256 MiB retained grid payload budget
 
 
 def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -72,6 +73,7 @@ class ServiceSettings:
     max_grid_voxels: int = 4_000_000
     timeout_seconds: float = 180.0
     max_cached_jobs: int = 32
+    max_cache_bytes: int = DEFAULT_MAX_CACHE_BYTES
     pdb2pqr_bin: str = "pdb2pqr"
     apbs_bin: str = "apbs"
 
@@ -85,6 +87,12 @@ class ServiceSettings:
             ),
             timeout_seconds=_env_float("ES_TIMEOUT_SECONDS", 180.0, 1.0, 3600.0),
             max_cached_jobs=_env_int("ES_MAX_CACHED_JOBS", 32, 1, 512),
+            max_cache_bytes=_env_int(
+                "ES_MAX_CACHE_BYTES",
+                DEFAULT_MAX_CACHE_BYTES,
+                1_048_576,
+                64 * 1024 * 1024 * 1024,
+            ),
             pdb2pqr_bin=os.environ.get("ES_PDB2PQR_BIN", "pdb2pqr").strip() or "pdb2pqr",
             apbs_bin=os.environ.get("ES_APBS_BIN", "apbs").strip() or "apbs",
         )
@@ -96,9 +104,68 @@ class ServiceSettings:
             "maxGridVoxels": min(self.max_grid_voxels, HARD_MAX_GRID_VOXELS),
             "hardMaxGridVoxels": HARD_MAX_GRID_VOXELS,
             "timeoutSeconds": self.timeout_seconds,
+            "maxCachedJobs": self.max_cached_jobs,
+            "maxCacheBytes": self.max_cache_bytes,
             "minDimeComponent": 9,
             "maxDimeComponent": 513,
         }
+
+
+def _render_dx_from_f32(grid_meta: dict[str, Any], f32_bytes: bytes) -> str | None:
+    """Serialize cached grid metadata + little-endian float32 bytes to OpenDX text.
+
+    Values are formatted with '.9g' (exact IEEE-754 binary32 round-trip) and origin/spacing
+    with '.17g' (exact float64 round-trip). Built per request and never retained in cache.
+    """
+    dims = grid_meta.get("dimensions")
+    origin = grid_meta.get("origin")
+    spacing = grid_meta.get("spacing")
+    if not (isinstance(dims, (list, tuple)) and len(dims) == 3):
+        return None
+    if not (isinstance(origin, (list, tuple)) and len(origin) == 3):
+        return None
+    if not (isinstance(spacing, (list, tuple)) and len(spacing) == 3):
+        return None
+    try:
+        nx, ny, nz = int(dims[0]), int(dims[1]), int(dims[2])
+        ox, oy, oz = float(origin[0]), float(origin[1]), float(origin[2])
+        sx, sy, sz = float(spacing[0]), float(spacing[1]), float(spacing[2])
+    except (TypeError, ValueError, OverflowError):
+        return None
+    n = nx * ny * nz
+    if nx <= 0 or ny <= 0 or nz <= 0 or len(f32_bytes) != n * 4:
+        return None
+
+    arr = array("f")
+    arr.frombytes(f32_bytes)
+    if sys.byteorder != "little":
+        arr.byteswap()
+
+    unit_label = str(grid_meta.get("units") or "kT/e").replace('"', "").replace("\n", " ").strip() or "kT/e"
+    lines = [
+        "# OpenDX grid synthesized from cached float32 values",
+        f"object 1 class gridpositions counts {nx} {ny} {nz}",
+        f"origin {ox:.17g} {oy:.17g} {oz:.17g}",
+        f"delta {sx:.17g} 0 0",
+        f"delta 0 {sy:.17g} 0",
+        f"delta 0 0 {sz:.17g}",
+        f"object 2 class gridconnections counts {nx} {ny} {nz}",
+        f"object 3 class array type float rank 0 items {n} data follows",
+    ]
+    for start in range(0, n, 4):
+        end = min(start + 4, n)
+        lines.append(" ".join(f"{arr[j]:.9g}" for j in range(start, end)))
+    lines.extend(
+        [
+            'attribute "dep" string "positions"',
+            'object "regular positions regular connections" class field',
+            'component "positions" value 1',
+            'component "connections" value 2',
+            'component "data" value 3',
+            f'attribute "units" string "{unit_label}"',
+        ]
+    )
+    return "\n".join(lines) + "\n"
 
 
 class SubmissionRejected(Exception):
@@ -158,20 +225,39 @@ class JobManager:
             return self._capability_provider()
         return detect_capabilities(limits=self.settings.public_limits())
 
+    @staticmethod
+    def _job_payload_bytes(job: dict[str, Any]) -> int:
+        total = 0
+        f32 = job.get("_values_f32")
+        if isinstance(f32, (bytes, bytearray, memoryview)):
+            total += len(f32)
+        dx = job.get("_dx")
+        if isinstance(dx, str):
+            total += len(dx.encode("utf-8"))
+        return total
+
+    def _cached_payload_bytes_locked(self) -> int:
+        return sum(self._job_payload_bytes(j) for j in self._jobs.values())
+
     def _evict_locked(self) -> None:
         # Strict LRU over terminal jobs only; queued/running jobs are never evicted
-        # even when active concurrency temporarily exceeds max_cached_jobs.
+        # even when active concurrency temporarily exceeds max_cached_jobs or
+        # max_cache_bytes. Enforces both entry-count and payload-byte budgets.
         limit = max(1, self.settings.max_cached_jobs)
-        if len(self._jobs) <= limit:
+        byte_limit = max(0, int(self.settings.max_cache_bytes))
+        total_bytes = self._cached_payload_bytes_locked()
+        if len(self._jobs) <= limit and total_bytes <= byte_limit:
             return
         finished = [
             j for j in self._jobs.values() if j["status"] in self.TERMINAL
         ]
-        finished.sort(key=lambda j: j.get("finishedAt") or j["createdAt"])
+        finished.sort(key=lambda j: (j.get("finishedAt") or j["createdAt"], j["jobId"]))
         for j in finished:
-            if len(self._jobs) <= limit:
+            if len(self._jobs) <= limit and total_bytes <= byte_limit:
                 break
-            self._jobs.pop(j["jobId"], None)
+            removed = self._jobs.pop(j["jobId"], None)
+            if removed is not None:
+                total_bytes -= self._job_payload_bytes(removed)
 
     def submit(
         self,
@@ -350,7 +436,9 @@ class JobManager:
                 job["stage"] = None
                 job["grid"] = grid_meta
                 job["_values_f32"] = f32_bytes
-                job["_dx"] = dx_text
+                # Do not hold ASCII OpenDX text alongside f32 for normal grids:
+                # get_dx() regenerates OpenDX on demand from grid + _values_f32.
+                job["_dx"] = None if f32_bytes is not None else dx_text
                 job["finishedAt"] = datetime.now(timezone.utc).isoformat()
                 job["error"] = None
         except SolverCancelledError:
@@ -433,9 +521,20 @@ class JobManager:
             job = self._jobs.get(job_id)
             if job is None:
                 return None
-            if job["status"] != "succeeded" or job["_dx"] is None:
-                return ("", job["status"])
-            return ("ok", job["_dx"])
+            status = job["status"]
+            if status != "succeeded":
+                return ("", status)
+            f32_bytes = job.get("_values_f32")
+            grid_meta = job.get("grid")
+            raw_dx = job.get("_dx")
+        # Render outside the lock; local references stay valid even if job is evicted meanwhile.
+        if isinstance(f32_bytes, bytes) and isinstance(grid_meta, dict):
+            rendered = _render_dx_from_f32(grid_meta, f32_bytes)
+            if rendered is not None:
+                return ("ok", rendered)
+        if isinstance(raw_dx, str):
+            return ("ok", raw_dx)
+        return ("", status)
 
     def get_values_f32(self, job_id: str) -> tuple[str, Any] | None:
         with self._lock:

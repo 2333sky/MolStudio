@@ -58,7 +58,11 @@ Useful environment variables:
 - `ES_APBS_BIN`, `ES_PDB2PQR_BIN` — executable names/paths (default `apbs`, `pdb2pqr`).
 - `ES_MAX_ATOMS` (default `100000`, max `5000000`), `ES_MAX_STRUCTURE_BYTES` (default `5,000,000`),
   `ES_MAX_GRID_VOXELS` (default `4,000,000`, hard cap always `64,000,000`),
-  `ES_TIMEOUT_SECONDS` (default `180`, range `1..3600`), `ES_MAX_CACHED_JOBS` (default `32`).
+  `ES_TIMEOUT_SECONDS` (default `180`, range `1..3600`), `ES_MAX_CACHED_JOBS` (default `32`, range `1..512`).
+- `ES_MAX_CACHE_BYTES` (default `268435456` = 256 MiB, accepted range `1048576..68719476736` bytes = `1 MiB..64 GiB`)
+  — retained terminal-job payload byte budget, applied together with `ES_MAX_CACHED_JOBS` (see
+  "Cache retention and memory budget" below). Both `maxCachedJobs` and `maxCacheBytes` are reported in
+  `GET /capabilities` `limits`.
 - `ES_CORS_ORIGINS` — comma-separated allowed origins (default `localhost:5173/4173`, `127.0.0.1:5173/4173`,
   and the GitHub Pages origin `https://2333sky.github.io`).
 - `ES_TOKEN` — optional shared bearer token required as `Authorization: Bearer <token>` on all
@@ -167,7 +171,33 @@ Returns `JobSnapshot` (HTTP 200) or HTTP 404 `{ "error": "job_not_found", "messa
 (see §5) **without the heavy `values` array** (neither `values` nor internal `_values_f32`/`_dx` fields are
 ever serialized in snapshots). Fetch grid values via `GET .../values.f32` (preferred binary) or
 `GET .../dx` (OpenDX text fallback), or re-download from a cached job. Completed-job `cacheKey` dedup and
-active-job dedup are unchanged.
+active-job dedup are unchanged. For jobs whose solver produced a parseable `float32` payload, the cache
+retains **only** the `grid` metadata and `_values_f32` bytes (`_dx` is stored as `None`); raw OpenDX text is
+kept only as a fallback when no binary `values.f32` payload was produced.
+
+#### Cache retention and memory budget
+
+- **Dual bound**: completed/failed/cancelled jobs in `_jobs` are bounded by both `ES_MAX_CACHED_JOBS`
+  (entry count, default `32`) and `ES_MAX_CACHE_BYTES` (payload bytes, default `256 MiB`).
+  `_cached_payload_bytes_locked()` counts `len(_values_f32)` plus `len(_dx.encode("utf-8"))` when `_dx` is a
+  string (small per-job metadata dicts of a few KB are not included in this byte figure).
+- **Strict LRU over terminal jobs only**: eviction sorts `status in {succeeded, failed, cancelled}` jobs by
+  `(finishedAt or createdAt, jobId)` and pops oldest entries until `len(_jobs) <= max_cached_jobs` and
+  `total_payload_bytes <= max_cache_bytes`. **`queued` and `running` jobs are never evicted.**
+- **Admission-time enforcement**: `_evict_locked()` runs inside `submit()` after inserting the new `queued`
+  job (it is deliberately **not** run at worker completion, so concurrently finishing sibling jobs cannot
+  disappear with 404 before callers fetch them). Right after an eviction pass the retained payload fits
+  `min` budgets; between admissions, jobs completing since the last `submit()` may temporarily push retained
+  payload above `ES_MAX_CACHE_BYTES` (by at most the payloads completed since then — each up to
+  `ES_MAX_GRID_VOXELS * 4` bytes = `16 MiB` for the default `4,000,000`-voxel cap) plus any jobs kept active
+  by concurrent execution.
+- **Transient working memory (outside the retained budget)**: during `_execute`, a running job briefly holds
+  the parsed Python `values` list (4M Python floats ≈ 100+ MiB of list/boxed-float overhead) while packing
+  `f32_bytes`; this is released when `_execute` returns. APBS/PDB2PQR subprocess RSS is separate. Each
+  `queued`/`running` job runs on its own daemon thread — the service does **not** impose an extra semaphore
+  limit on concurrent job threads, so operators should bound concurrency/CPU/memory at the process or
+  container level. `/dx` requests build the ASCII text transiently per request (tens of MB for a 4M-voxel
+  grid) and do not store it back in the job cache.
 On failure `error` is `{ code, stage, message, stderrTail? }` (e.g. `solver_timeout`, `pdb2pqr_failed`, `apbs_failed`).
 On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" }`. E4b should poll every
 500–1000 ms until `status` is in `succeeded | failed | cancelled`.
@@ -181,12 +211,21 @@ On cancel `error` is `{ "code": "cancelled", "message": "job cancelled by user" 
 - `GET /v1/electrostatics/jobs/{jobId}/values.f32` → HTTP 200 `application/octet-stream` raw little-endian
   IEEE-754 `float32` bytes (`nx*ny*nz*4` bytes, z-fastest `(i*ny + j)*nz + k` order, no header).
   Browser `new Float32Array(await res.arrayBuffer())` reads it directly.
-- HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` when the job has not succeeded or its binary
-  payload was evicted/released; HTTP 404 `{ "error": "job_not_found" }` when unknown job.
+- HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` when `status != "succeeded"` **or** when a
+  succeeded job lacks `_values_f32` (raw-text-only fallback); HTTP 404 `{ "error": "job_not_found" }` when the
+  job is unknown **or was evicted from the LRU cache** (eviction removes the entire job entry).
 
 ### Raw OpenDX download
 
-- `GET /v1/electrostatics/jobs/{jobId}/dx` → HTTP 200 `text/plain` raw `.dx` text when succeeded; HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` otherwise; HTTP 404 when unknown job.
+- `GET /v1/electrostatics/jobs/{jobId}/dx` → HTTP 200 `text/plain` OpenDX ASCII text when succeeded;
+  HTTP 409 `{ "error": "job_not_succeeded", "status": ... }` when `status != "succeeded"` or when neither
+  on-demand rendering nor a retained raw `_dx` yields text; HTTP 404 `{ "error": "job_not_found" }` when
+  unknown or evicted.
+- For jobs with cached `_values_f32`, the text is **generated on demand** per request from `grid.dimensions`,
+  `origin`, `spacing` and the little-endian `float32` bytes (values formatted `%.9g` = exact IEEE-754 binary32
+  round-trip, origin/spacing `%.17g` = exact float64 round-trip, `type float rank 0`, `attribute "units"`
+  when `grid.units` is present). The generated text is not cached in `_jobs`. Only when `_values_f32` is
+  absent (or on-demand rendering fails) does it fall back to a retained raw `_dx` string.
 
 ## 4. Security, process isolation, and determinism
 

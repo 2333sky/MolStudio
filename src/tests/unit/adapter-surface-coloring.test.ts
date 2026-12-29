@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KYTE_DOOLITTLE_SCALE_ID } from '@/domain/hydrophobicityScales';
 import { clearMlpGrids, putMlpGrid } from '@/domain/mlpField';
 import { normalizeClipping } from '@/domain/clipping';
@@ -242,6 +242,158 @@ describe('MolstarAdapter surface coloring & camera clip planes', () => {
     expect(repParams.type.name).toBe('gaussian-surface');
     expect(repParams.type.params.radiusOffset).toBeCloseTo(0.2, 6);
     expect(getHydrophobicityKdIndexInfo('1hsg').count).toBe(0);
+  });
+
+  it('drops stale ES coloring rep while a target MLP grid is still loading and mounts MLP after rehydration', async () => {
+    const f = makeAdapterFixture();
+    const atoms = [
+      { ...atom('A:1:ILE:CA', '1', 0, 0, 0), resn: 'ILE', isPolymer: true, isSolvent: false },
+      { ...atom('A:2:ARG:CA', '2', 4, 0, 0), resn: 'ARG', isPolymer: true, isSolvent: false },
+    ];
+    addRecord(f.adapter, '1hsg', atoms);
+    seedDomainRep(f);
+    electrostaticGridStore.putAs('es-field-1', testGrid());
+    electrostaticGridStore.pin('es-field-1');
+
+    (f.adapter as any).surfaceColoring = esColoring();
+    await (f.adapter as any).syncSurfaceColoring(projFor());
+    expect(f.plugin.state.data.cells.get(REP_REF).transform.params.colorTheme.name).toBe(
+      ELECTROSTATICS_THEME_NAME,
+    );
+
+    const mlpReload = vi
+      .spyOn(f.adapter as any, 'requestMlpGridReload')
+      .mockImplementation(() => {});
+    try {
+      (f.adapter as any).surfaceColoring = normalizeSurfaceColoring({
+        kind: 'hydrophobicity',
+        scaleId: 'mlp',
+        fieldKey: 'mlp-field-pending',
+        paletteId: 'lipophilicity',
+        domain: [-20, 20],
+        objectIds: ['1hsg'],
+        target: 'all',
+        targetKeys: { '1hsg': atoms.map((a) => a.key) },
+        surfaceType: 'molecular-surface',
+        probeRadius: 1.4,
+        opacity: 0.9,
+      });
+      await (f.adapter as any).syncSurfaceColoring(projFor());
+
+      expect(mlpReload).toHaveBeenCalledWith('mlp-field-pending');
+      expect(f.deleted).toContain(REP_REF);
+      expect(f.deleted).toContain(COMP_REF);
+      expect(f.plugin.state.data.cells.get(REP_REF)).toBeUndefined();
+      expect(f.plugin.state.data.cells.get(COMP_REF)).toBeUndefined();
+      expect((f.adapter as any).coloringNodes.has('1hsg')).toBe(false);
+
+      // Domain surface, domain overpaint and domain masks are never touched.
+      expect(f.deleted).not.toContain(DOMAIN_REP_REF);
+      expect(f.deleted).not.toContain(DOMAIN_OVERPAINT_REF);
+      expect(f.plugin.state.data.cells.get(DOMAIN_REP_REF).transform.params.colorTheme).toEqual({
+        name: 'uniform',
+        params: { value: 0xff0000 },
+      });
+      expect(f.plugin.state.data.cells.get(DOMAIN_OVERPAINT_REF).transform.params.layers).toHaveLength(1);
+
+      // Once rehydration completes, normal projection sync attaches the MLP rep.
+      putMlpGrid(
+        {
+          origin: [-5, -5, -5],
+          spacing: 5,
+          dimensions: [2, 2, 2],
+          values: new Float32Array(8).fill(1.5),
+        },
+        'mlp-field-pending',
+      );
+      await (f.adapter as any).syncSurfaceColoring(projFor());
+      const mlpRep = f.plugin.state.data.cells.get(REP_REF);
+      expect(mlpRep).toBeDefined();
+      expect(mlpRep.transform.params.colorTheme.name).toBe(HYDROPHOBICITY_MLP_THEME_NAME);
+      expect(mlpRep.transform.params.colorTheme.params.fieldKey).toBe('mlp-field-pending');
+      expect((f.adapter as any).coloringNodes.get('1hsg')?.repRef).toBe(REP_REF);
+    } finally {
+      mlpReload.mockRestore();
+    }
+  });
+
+  it('removes previous KD coloring rep for invalid MLP (no fieldKey) and pending ES grid, clearing KD index', async () => {
+    const f = makeAdapterFixture();
+    const atoms = [
+      { ...atom('A:1:ILE:CA', '1', 0, 0, 0), resn: 'ILE', isPolymer: true, isSolvent: false },
+      { ...atom('A:2:ARG:CA', '2', 4, 0, 0), resn: 'ARG', isPolymer: true, isSolvent: false },
+    ];
+    addRecord(f.adapter, '1hsg', atoms);
+    seedDomainRep(f);
+    const keys = atoms.map((a) => a.key);
+    const kdColoring = () =>
+      normalizeSurfaceColoring({
+        kind: 'hydrophobicity',
+        scaleId: KYTE_DOOLITTLE_SCALE_ID,
+        paletteId: 'blue-red',
+        domain: [-4.5, 4.5],
+        objectIds: ['1hsg'],
+        target: 'all',
+        targetKeys: { '1hsg': keys },
+        surfaceType: 'molecular-surface',
+        probeRadius: 1.4,
+        opacity: 1,
+      });
+
+    (f.adapter as any).surfaceColoring = kdColoring();
+    await (f.adapter as any).syncSurfaceColoring(projFor());
+    expect(f.plugin.state.data.cells.get(REP_REF)).toBeDefined();
+    expect(getHydrophobicityKdIndexInfo('1hsg').count).toBe(2);
+
+    // Invalid MLP state (no fieldKey yet): no reload is possible, stale KD rep must go.
+    const mlpReload = vi
+      .spyOn(f.adapter as any, 'requestMlpGridReload')
+      .mockImplementation(() => {});
+    const esReload = vi
+      .spyOn(f.adapter as any, 'requestEsGridReload')
+      .mockImplementation(() => {});
+    try {
+      const noKeyMlp = normalizeSurfaceColoring({
+        kind: 'hydrophobicity',
+        scaleId: 'mlp',
+        paletteId: 'lipophilicity',
+        domain: [-20, 20],
+        objectIds: ['1hsg'],
+        target: 'all',
+        targetKeys: { '1hsg': keys },
+        surfaceType: 'molecular-surface',
+        probeRadius: 1.4,
+        opacity: 1,
+      });
+      expect(noKeyMlp.kind).toBe('hydrophobicity');
+      (f.adapter as any).surfaceColoring = noKeyMlp;
+      await (f.adapter as any).syncSurfaceColoring(projFor());
+
+      expect(mlpReload).not.toHaveBeenCalled();
+      expect(f.plugin.state.data.cells.get(REP_REF)).toBeUndefined();
+      expect(f.plugin.state.data.cells.get(COMP_REF)).toBeUndefined();
+      expect((f.adapter as any).coloringNodes.has('1hsg')).toBe(false);
+      expect(getHydrophobicityKdIndexInfo('1hsg').count).toBe(0);
+
+      // Re-attach KD, then switch to an ES scene whose grid is not in memory yet:
+      // old KD rep is removed while ES grid rehydration is pending.
+      (f.adapter as any).surfaceColoring = kdColoring();
+      await (f.adapter as any).syncSurfaceColoring(projFor());
+      expect(f.plugin.state.data.cells.get(REP_REF)).toBeDefined();
+
+      (f.adapter as any).surfaceColoring = esColoring({ fieldKey: 'es-grid-not-loaded' });
+      await (f.adapter as any).syncSurfaceColoring(projFor());
+      expect(esReload).toHaveBeenCalledWith('es-grid-not-loaded');
+      expect(f.plugin.state.data.cells.get(REP_REF)).toBeUndefined();
+      expect(f.plugin.state.data.cells.get(COMP_REF)).toBeUndefined();
+      expect((f.adapter as any).coloringNodes.has('1hsg')).toBe(false);
+      expect(f.deleted).not.toContain(DOMAIN_REP_REF);
+      expect(f.deleted).not.toContain(DOMAIN_OVERPAINT_REF);
+      expect(f.plugin.state.data.cells.get(DOMAIN_REP_REF)).toBeDefined();
+    } finally {
+      mlpReload.mockRestore();
+      esReload.mockRestore();
+    }
   });
 
   it('projects independent near/far clip planes onto rep type.params.clip without touching camera radius or overpaint', async () => {

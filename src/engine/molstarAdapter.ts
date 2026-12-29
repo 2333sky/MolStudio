@@ -4381,11 +4381,13 @@ export class MolstarAdapter implements ViewerPort {
     const coloring = this.surfaceColoring;
     const byId = new Map(projection.objects.map((o) => [o.objectId, o]));
     const keep = new Set<string>();
+    const seen = new Set<string>();
     const kdActiveIds = new Set<string>();
 
     if (coloring.kind !== 'none') {
       for (const objectId of coloring.objectIds) {
-        if (keep.has(objectId)) continue;
+        if (seen.has(objectId)) continue;
+        seen.add(objectId);
         const obj = byId.get(objectId);
         const record = this.records.get(objectId);
         if (!obj || obj.visible === false || !record) continue;
@@ -4401,9 +4403,13 @@ export class MolstarAdapter implements ViewerPort {
           }
         }
 
-        keep.add(objectId);
-        const plan = this.planSurfaceColoring(objectId, record, coloring);
-        if (!plan) continue;
+        const planned = this.planSurfaceColoring(objectId, record, coloring);
+        // Both 'waiting' (grid rehydrating) and 'invalid' (missing fieldKey, empty
+        // target or rep params failure) leave objectId out of `keep` so the cleanup
+        // pass below removes any previously attached coloring rep instead of
+        // displaying stale colors that no longer match domain.surfaceColoring.
+        if (planned.status !== 'ready') continue;
+        const plan = planned.plan;
 
         const existing = this.coloringNodes.get(objectId);
         if (existing && existing.geometrySig === plan.geometrySig) {
@@ -4415,6 +4421,7 @@ export class MolstarAdapter implements ViewerPort {
               JSON.stringify((plan.repParams as any).type?.params?.clip),
             );
           }
+          keep.add(objectId);
           if (coloring.kind === 'hydrophobicity' && coloring.scaleId !== 'mlp') {
             kdActiveIds.add(objectId);
           }
@@ -4445,6 +4452,7 @@ export class MolstarAdapter implements ViewerPort {
             geometrySig: plan.geometrySig,
             colorSig: plan.colorSig,
           });
+          keep.add(objectId);
           continue;
         }
         b.to(record.rootRef).apply(
@@ -4472,6 +4480,7 @@ export class MolstarAdapter implements ViewerPort {
           plan.repRef,
           JSON.stringify((plan.repParams as any).type?.params?.clip),
         );
+        keep.add(objectId);
         if (coloring.kind === 'hydrophobicity' && coloring.scaleId !== 'mlp') {
           kdActiveIds.add(objectId);
         }
@@ -4505,7 +4514,7 @@ export class MolstarAdapter implements ViewerPort {
     objectId: string,
     record: AdapterRecord,
     coloring: Exclude<SurfaceColoringState, { kind: 'none' }>,
-  ): SurfaceColoringPlan | null {
+  ): SurfaceColoringPlanResult {
     const { compRef, repRef } = this.coloringRefsFor(objectId);
     const surfaceType = coloring.surfaceType;
     const typeParams: Record<string, unknown> = {
@@ -4526,9 +4535,10 @@ export class MolstarAdapter implements ViewerPort {
     let extraSig: unknown = null;
 
     if (coloring.kind === 'electrostatics') {
+      if (!coloring.fieldKey) return { status: 'invalid' };
       if (!electrostaticGridStore.peek(coloring.fieldKey)) {
         this.requestEsGridReload(coloring.fieldKey);
-        return null;
+        return { status: 'waiting' };
       }
       themeName = ELECTROSTATICS_THEME_NAME;
       colorParams = {
@@ -4540,9 +4550,10 @@ export class MolstarAdapter implements ViewerPort {
       keys = this.polymerKeysForRecord(record);
     } else if (coloring.scaleId === 'mlp') {
       const fieldKey = coloring.fieldKey ?? '';
-      if (!fieldKey || !getMlpGrid(fieldKey)) {
-        if (fieldKey) this.requestMlpGridReload(fieldKey);
-        return null;
+      if (!fieldKey) return { status: 'invalid' };
+      if (!getMlpGrid(fieldKey)) {
+        this.requestMlpGridReload(fieldKey);
+        return { status: 'waiting' };
       }
       themeName = HYDROPHOBICITY_MLP_THEME_NAME;
       colorParams = {
@@ -4572,7 +4583,7 @@ export class MolstarAdapter implements ViewerPort {
           : this.polymerKeysForRecord(record);
     }
 
-    if (keys.length === 0) return null;
+    if (keys.length === 0) return { status: 'invalid' };
 
     let repParams: Record<string, any>;
     try {
@@ -4584,7 +4595,7 @@ export class MolstarAdapter implements ViewerPort {
       } as any) as Record<string, any>;
     } catch (err) {
       this.reportError(`Failed to prepare surface coloring for ${record.name}: ${errMessage(err)}`);
-      return null;
+      return { status: 'invalid' };
     }
 
     const geometrySig = JSON.stringify([
@@ -4603,15 +4614,18 @@ export class MolstarAdapter implements ViewerPort {
     ]);
 
     return {
-      compRef,
-      repRef,
-      keys,
-      geometrySig,
-      colorSig,
-      themeName,
-      colorParams,
-      opacity: coloring.opacity,
-      repParams,
+      status: 'ready',
+      plan: {
+        compRef,
+        repRef,
+        keys,
+        geometrySig,
+        colorSig,
+        themeName,
+        colorParams,
+        opacity: coloring.opacity,
+        repParams,
+      },
     };
   }
 
@@ -4688,6 +4702,10 @@ export class MolstarAdapter implements ViewerPort {
       });
   }
 }
+
+type SurfaceColoringPlanResult =
+  | { status: 'ready'; plan: SurfaceColoringPlan }
+  | { status: 'waiting' | 'invalid' };
 
 interface SurfaceColoringPlan {
   compRef: string;

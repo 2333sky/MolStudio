@@ -33,6 +33,7 @@ import {
   electrostaticRequestCacheKey,
   gridBoundingBox,
   gridCoversBoxFraction,
+  gridStorageKey,
 } from '../../graphics/electrostatics/sampling';
 import { electrostaticsColorThemeProvider } from '../../graphics/electrostatics/theme';
 import {
@@ -49,6 +50,7 @@ import {
 } from '../../graphics/electrostatics/controller';
 import { useElectrostaticsStore } from '../../graphics/electrostatics/store';
 import type { ElectrostaticsRuntime } from '../../graphics/electrostatics/runtime';
+import { normalizeSurfaceColoring } from '../../domain/surfaceColoring';
 import { useStudio } from '../../stores/studioStore';
 
 const FIXTURE_DIR = resolve(process.cwd(), 'services/electrostatics/fixtures');
@@ -514,6 +516,226 @@ describe('controller cache, scene recall and stale guards (no repeated submitJob
     expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
     expect(fake.clearTheme).not.toHaveBeenCalled();
     expect(fake.applyTheme).toHaveBeenCalledTimes(2);
+  });
+
+  it('discards a recall superseded mid-rehydrate by another ES scene (fieldKey/target mismatch) and only applies the current one', async () => {
+    const base = parseReferenceGrid();
+    const objA = 'obj-a';
+    const objB = 'obj-b';
+    const fpA = 'sha256:' + sha256Hex('pdb-scene-A');
+    const fpB = 'sha256:' + sha256Hex('pdb-scene-B');
+    const gridA = validateElectrostaticGrid({
+      ...base,
+      origin: [0, 0, 0],
+      spacing: [1, 1, 1],
+      dimensions: [2, 2, 2],
+      values: [1, 2, 3, 4, 5, 6, 7, 8],
+      structureFingerprint: fpA,
+      cacheKey: 'ck-scene-A',
+    });
+    const gridB = validateElectrostaticGrid({
+      ...gridA,
+      origin: [20, 0, 0],
+      values: [-1, -2, -3, -4, -5, -6, -7, -8],
+      structureFingerprint: fpB,
+      cacheKey: 'ck-scene-B',
+    });
+    const keyA = gridStorageKey(gridA);
+    const keyB = gridStorageKey(gridB);
+    const makeDomain = (fieldKey: string, targetObjectId: string, fingerprint: string, jobId: string) =>
+      normalizeSurfaceColoring({
+        kind: 'electrostatics',
+        fieldKey,
+        objectIds: [targetObjectId],
+        targetObjectId,
+        paletteId: 'red-white-blue',
+        domain: [-10, 10],
+        offset: 1.4,
+        surfaceType: 'molecular-surface',
+        probeRadius: 1.4,
+        opacity: 1,
+        structureFingerprint: fingerprint,
+        sourceKind: 'solver',
+        jobId,
+        solverUrl: 'http://stub.local:8795',
+      });
+
+    const fake = makeFakeRuntime('pdb-scene-A', fpA);
+    fake.runtime.getFingerprint = (id) => (id === objA ? fpA : id === objB ? fpB : null);
+
+    let releaseJobA!: () => void;
+    let notifyJobAStarted!: () => void;
+    const jobAStarted = new Promise<void>((resolve) => {
+      notifyJobAStarted = resolve;
+    });
+    const jobAGate = new Promise<void>((resolve) => {
+      releaseJobA = resolve;
+    });
+    const f32Buffer = (values: readonly number[]) => new Float32Array(values).buffer;
+    const binRes = (buf: ArrayBuffer) =>
+      ({ ok: true, status: 200, statusText: 'OK', arrayBuffer: async () => buf }) as unknown as Response;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/v1/electrostatics/jobs/job-A')) {
+        notifyJobAStarted();
+        await jobAGate;
+        return jsonRes(makeSnapshot('job-A', gridA));
+      }
+      if (url.endsWith('/v1/electrostatics/jobs/job-A/values.f32')) {
+        return binRes(f32Buffer(gridA.values as number[]));
+      }
+      if (url.endsWith('/v1/electrostatics/jobs/job-B')) {
+        return jsonRes(makeSnapshot('job-B', gridB));
+      }
+      if (url.endsWith('/v1/electrostatics/jobs/job-B/values.f32')) {
+        return binRes(f32Buffer(gridB.values as number[]));
+      }
+      throw new Error(`Unexpected network call: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    useElectrostaticsStore.setState({ solverUrl: 'http://stub.local:8795' });
+    useElectrostaticsStore.setState({
+      applied: null,
+      themeAttached: false,
+      paletteId: 'blue-white-red',
+      staleInfo: 'sentinel-before-recall',
+    });
+
+    useStudio.setState({ surfaceColoring: makeDomain(keyA, objA, fpA, 'job-A') });
+    const recallA = handleElectrostaticsSceneRecall(fake.runtime);
+    await jobAStarted;
+
+    // While scene A's solver metadata GET is in flight, user recalls scene B.
+    useStudio.setState({ surfaceColoring: makeDomain(keyB, objB, fpB, 'job-B') });
+    releaseJobA();
+    await recallA;
+
+    // Stale A result is discarded wholesale: no store writes, no recolor, no stale fieldKey pin.
+    expect(useElectrostaticsStore.getState().applied).toBeNull();
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
+    expect(useElectrostaticsStore.getState().paletteId).toBe('blue-white-red');
+    expect(useElectrostaticsStore.getState().staleInfo).toBe('sentinel-before-recall');
+    expect(fake.recolorTheme).not.toHaveBeenCalled();
+    const stillB = useStudio.getState().surfaceColoring;
+    expect(stillB.kind).toBe('electrostatics');
+    if (stillB.kind === 'electrostatics') {
+      expect(stillB.fieldKey).toBe(keyB);
+      expect(stillB.targetObjectId).toBe(objB);
+    }
+    expect(electrostaticGridStore.peek(keyA)).toBeUndefined();
+    expect(electrostaticGridStore.pinned.has(keyA)).toBe(false);
+    expect(
+      fetchMock.mock.calls.some((c) => String(c[0]).endsWith('/jobs/job-A/values.f32')),
+    ).toBe(false);
+
+    // Positive control: recalling the still-current scene B rehydrates and applies cleanly.
+    await handleElectrostaticsSceneRecall(fake.runtime);
+    const appliedB = useElectrostaticsStore.getState().applied;
+    expect(appliedB).not.toBeNull();
+    expect(appliedB?.fieldKey).toBe(keyB);
+    expect(appliedB?.targetObjectId).toBe(objB);
+    expect(appliedB?.grid.origin).toEqual([20, 0, 0]);
+    expect(Array.from(appliedB?.grid.values ?? [])).toEqual(gridB.values);
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(true);
+    expect(useElectrostaticsStore.getState().staleInfo).toBeNull();
+    expect(fake.recolorTheme).toHaveBeenCalledTimes(1);
+    expect(fake.recolorTheme).toHaveBeenCalledWith({ paletteId: 'red-white-blue', rangeR: 10 });
+    expect(fake.applyTheme).not.toHaveBeenCalled();
+  });
+
+  it('discards an in-flight recall when only targetObjectId changes mid-await or a newer recall supersedes it', async () => {
+    const base = parseReferenceGrid();
+    const fp = 'sha256:' + sha256Hex('pdb-same-grid');
+    const grid = validateElectrostaticGrid({
+      ...base,
+      origin: [0, 0, 0],
+      spacing: [1, 1, 1],
+      dimensions: [2, 2, 2],
+      values: [1, 2, 3, 4, 5, 6, 7, 8],
+      structureFingerprint: fp,
+      cacheKey: 'ck-target-switch',
+    });
+    const key = gridStorageKey(grid);
+    const mk = (targetObjectId: string) =>
+      normalizeSurfaceColoring({
+        kind: 'electrostatics',
+        fieldKey: key,
+        objectIds: [targetObjectId],
+        targetObjectId,
+        paletteId: 'red-white-blue',
+        domain: [-10, 10],
+        offset: 1.4,
+        surfaceType: 'molecular-surface',
+        probeRadius: 1.4,
+        opacity: 1,
+        structureFingerprint: fp,
+        sourceKind: 'solver',
+        jobId: 'job-shared',
+        solverUrl: 'http://stub.local:8795',
+      });
+
+    const fake = makeFakeRuntime('pdb-same-grid', fp);
+    fake.runtime.getFingerprint = () => fp;
+
+    const makeDeferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+    const gate1 = makeDeferred();
+    const started1 = makeDeferred();
+    const gate2 = makeDeferred();
+    const started2 = makeDeferred();
+    const buf = new Float32Array(grid.values as number[]).buffer;
+    let getCalls = 0;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/v1/electrostatics/jobs/job-shared')) {
+        getCalls += 1;
+        if (getCalls === 1) {
+          started1.resolve();
+          await gate1.promise;
+        } else if (getCalls === 2) {
+          started2.resolve();
+          await gate2.promise;
+        }
+        return jsonRes(makeSnapshot('job-shared', grid));
+      }
+      if (url.endsWith('/v1/electrostatics/jobs/job-shared/values.f32')) {
+        return { ok: true, status: 200, arrayBuffer: async () => buf } as unknown as Response;
+      }
+      throw new Error(`Unexpected network call: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    useElectrostaticsStore.setState({ solverUrl: 'http://stub.local:8795' });
+
+    // Part 1: same fieldKey, same structureFingerprint, different targetObjectId during await.
+    useStudio.setState({ surfaceColoring: mk('obj-1') });
+    const p1 = handleElectrostaticsSceneRecall(fake.runtime);
+    await started1.promise;
+    useStudio.setState({ surfaceColoring: mk('obj-2') });
+    gate1.resolve();
+    await p1;
+    expect(useElectrostaticsStore.getState().applied).toBeNull();
+    expect(useElectrostaticsStore.getState().themeAttached).toBe(false);
+    expect(fake.recolorTheme).not.toHaveBeenCalled();
+    expect(electrostaticGridStore.peek(key)).toBeUndefined();
+
+    // Part 2: two overlapping recalls for the same domain -> newer generation wins even
+    // when the older request finishes last.
+    const pOld = handleElectrostaticsSceneRecall(fake.runtime);
+    await started2.promise;
+    const pNew = handleElectrostaticsSceneRecall(fake.runtime);
+    await pNew;
+    expect(useElectrostaticsStore.getState().applied?.targetObjectId).toBe('obj-2');
+    expect(fake.recolorTheme).toHaveBeenCalledTimes(1);
+
+    gate2.resolve();
+    await pOld;
+    expect(fake.recolorTheme).toHaveBeenCalledTimes(1);
+    expect(useElectrostaticsStore.getState().applied?.targetObjectId).toBe('obj-2');
   });
 
   it('never submits a job when solver capabilities are unavailable (AC6)', async () => {
