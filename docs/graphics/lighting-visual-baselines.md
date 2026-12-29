@@ -4,7 +4,7 @@ Related: [`chimerax-mapping.md`](./chimerax-mapping.md) (per-parameter mapping a
 
 ## What is baselined — and what it is not
 
-`tests/e2e/graphics-lighting-visual.spec.ts` captures **MolStudio Mol\*** screenshots for all six upstream ChimeraX `lighting` keywords across three fixed scenes (**18 baselines total**). The committed canonical baselines are the `*-linux.png` files in `tests/e2e/graphics-lighting-visual.spec.ts-snapshots/` (`lighting-<scene>-<keyword>-linux.png`).
+`tests/e2e/graphics-lighting-visual.spec.ts` captures **MolStudio Mol\*** screenshots for all six upstream ChimeraX `lighting` keywords across three fixed scenes (**18 baselines total**). The committed canonical baselines are the files in `tests/e2e/graphics-lighting-visual.spec.ts-snapshots/` (base names `lighting-<scene>-<keyword>` plus Playwright's `-linux` platform suffix).
 
 **These are MolStudio render baselines, not pixel-parity references against UCSF ChimeraX.** No ChimeraX screenshots were produced or diffed. The JPEG contact sheets in `docs/graphics/*.jpg` are older PR-E1 Mol\* hardware-Metal renders of a superseded five-preset catalog (`Simple / Single Shadow / Soft / Full / Flat`); they are explicitly **not** used as baselines or as ChimeraX ground truth. Our 18 baselines compare MolStudio against itself on a pinned software-GL environment to catch unintended lighting, AO/shadow, outline, background, surface-theme, and legend regressions.
 
@@ -52,19 +52,19 @@ Constants in `tests/e2e/lightingVisualHelpers.ts`:
 Empirical calibration on Linux (`ubuntu-24.04`, Chromium `1259`, SwiftShader):
 
 - Initial bootstrap generation + immediate re-verify run (workflow run `52521586706`) measured **0 changed pixels (`maxChannelDelta = 0`) on all 18 baselines**.
-- Consecutive `mode: verify` runs comparing against the committed `*-linux.png` files also measured **0 changed pixels (`changedRatio = 0`, `maxChannelDelta = 0`) across all 18 snapshots** (see the 3-run evidence table in the PR for issue `#70`). Workflow runs append exact per-snapshot ratios to `lighting-evidence/verify-noise.jsonl` (`LIGHTING_NOISE_REPORT=1`, `LIGHTING_NOISE_REPORT_PATH` outside Playwright's wiped output dir).
+- Consecutive `mode: verify` runs comparing against the committed Linux baselines also measured **0 changed pixels (`changedRatio = 0`, `maxChannelDelta = 0`) across all 18 snapshots** (see the 3-run evidence table in the PR for issue `#70`). Workflow runs append exact per-snapshot ratios to `lighting-evidence/verify-noise.jsonl` (`LIGHTING_NOISE_REPORT=1`, `LIGHTING_NOISE_REPORT_PATH` outside Playwright's wiped output dir).
 - Because SwiftShader on a pinned Chromium revision is bit-exact here, `maxDiffPixelRatio` is deliberately small (`0.005`) while still non-zero to tolerate minor driver/compositor/font rasterization jitter on runner image refreshes. A real lighting change is orders of magnitude above it (see perturbation evidence below).
 - Chromium patch upgrades or host OS changes **must** go through the manual baseline review procedure below, never a blind auto-commit.
 
 ### Observed `Default` vs `Simple` equivalence
 
-In each scene loop, `default` runs first and `simple` second. `simple` preserves `lighting.keyLight.direction`, `lighting.keyLight.color` and `lighting.ambientColor` from the current state (and after `default` those already equal `Simple`'s defaults) and sets the same intensities (`1.0 / 0.5 / 0.4`) and effects off. Consequently `lighting-<scene>-default-linux.png` and `lighting-<scene>-simple-linux.png` are byte-identical (15 unique hashes across 18 files), while `full`, `soft`, `gentle` and `flat` each produce distinct images. That is expected upstream semantics, not a copy-paste error.
+In each scene loop, `default` runs first and `simple` second. `simple` preserves `lighting.keyLight.direction`, `lighting.keyLight.color` and `lighting.ambientColor` from the current state (and after `default` those already equal `Simple`'s defaults) and sets the same intensities (`1.0 / 0.5 / 0.4`) and effects off. Consequently the `-default-linux` and `-simple-linux` baseline images are byte-identical (15 unique hashes across 18 files), while `full`, `soft`, `gentle` and `flat` each produce distinct images. That is expected upstream semantics, not a copy-paste error.
 
 ## Perturbation proof (intentional failure + green automated proof)
 
 ### 1. Always-green automated proof (runs in normal CI)
 
-The fourth test in `graphics-lighting-visual.spec.ts` applies `Simple` on the pocket scene, records the baseline PNG, raises **only** `lighting.keyLight.intensity` to `2.5` via `session.updateGraphicsSettings`, re-settles at the same camera, and asserts that both `significantDiffRatio` (channel delta > 20) and `changedRatio` exceed `MAX_DIFF_PIXEL_RATIO`. It writes and attaches `perturb-expected.png`, `perturb-actual.png`, `perturb-diff.png` (red heatmap over dimmed grayscale base) and `perturb-stats.json` to the test output/attachments.
+The fourth test in `graphics-lighting-visual.spec.ts` applies `Simple` on the pocket scene, records the baseline PNG, raises **only** `lighting.keyLight.intensity` to `2.5` via `session.updateGraphicsSettings`, re-settles at the same camera, and asserts that both `significantDiffRatio` (channel delta > 20) and `changedRatio` exceed `MAX_DIFF_PIXEL_RATIO`. It writes and attaches `perturb-expected`, `perturb-actual`, `perturb-diff` PNG files (red heatmap over dimmed grayscale base) and `perturb-stats` JSON file to the test output/attachments.
 
 Measured on Linux: key `1.0 → 2.5` alone changes **124,898 px (22.84%)**, with **67,905 px (12.42%)** significant-diff pixels and max channel delta `167` — ~25× the `0.005` significant-diff gate.
 
@@ -74,10 +74,10 @@ Running the visual spec with `LIGHTING_BASELINE_PERTURB=1` perturbs the `pocket`
 
 - Expected result: the pocket test **fails at `lighting-pocket-simple`** with a real `toHaveScreenshot(expected) failed` assertion (measured ~25% of pixels different on Linux), while all other presets are not reached past the failure.
 - Normal Playwright output files emitted under the run's output directory (`test-results-perturb/` in the workflow):
-  - `lighting-pocket-simple-expected.png`
-  - `lighting-pocket-simple-actual.png`
-  - `lighting-pocket-simple-diff.png`
-  - `test-failed-1.png`, `error-context.md`, `trace.zip`
+  - `lighting-pocket-simple-expected` PNG
+  - `lighting-pocket-simple-actual` PNG
+  - `lighting-pocket-simple-diff` PNG
+  - `test-results/test-failed-1.png`, `error-context.md`, `trace.zip`
 - `Lighting Visual Baselines` workflow runs this step with `set +e` and records `rc` in `$GITHUB_OUTPUT`; the next step **requires** exit code `1`, `"1 failed"`, `"toHaveScreenshot(expected) failed"` and non-empty `expected`/`actual`/`diff` PNGs, copying them into `lighting-evidence/perturb-native/`. The job therefore passes **only when the intentional perturbation is genuinely caught**.
 
 Local reproduction (never commit the perturbation output):
@@ -96,8 +96,8 @@ LIGHTING_BASELINE_PERTURB=1 npx playwright test tests/e2e/graphics-lighting-visu
 
 ## Canonical Linux baselines and cross-platform policy
 
-- **Only `*-linux.png` baselines are committed** (18 files, 2,400,169 bytes total, ~2.29 MiB — lossless PNGs straight from Playwright, no recompression artifacts). Playwright appends `-<platform>` automatically via its snapshot name template (`snapshotFileName` returns `lighting-<scene>-<keyword>.png` without a platform suffix).
-- **macOS local runs**: macOS SwiftShader/ANGLE output is close to Linux but not guaranteed byte-identical (font antialiasing and driver differences). For local-only baseline generation on macOS run with `--update-snapshots` to create untracked `*-darwin.png` files — **do not commit `*-darwin.png`**. The authoritative gate is Linux (`Lighting Visual Baselines` workflow and PR CI `Browser E2E (Chromium)`).
+- **Only `tests/e2e/graphics-lighting-visual.spec.ts-snapshots/*-linux.png` baselines are committed** (18 files, 2,400,169 bytes total, ~2.29 MiB — lossless PNGs straight from Playwright, no recompression artifacts). Playwright appends `-<platform>` automatically via its snapshot name template (`snapshotFileName` returns `lighting-<scene>-<keyword>` base names without a platform suffix).
+- **macOS local runs**: macOS SwiftShader/ANGLE output is close to Linux but not guaranteed byte-identical (font antialiasing and driver differences). For local-only baseline generation on macOS run with `--update-snapshots` to create untracked darwin-suffixed baseline files — **do not commit darwin-suffixed baselines**. The authoritative gate is Linux (`Lighting Visual Baselines` workflow and PR CI `Browser E2E (Chromium)`).
 - **Normal CI coverage**: PR CI (`ci.yml` → `Browser E2E (Chromium)`) runs all `tests/e2e/*.spec.ts`, which includes all three 6-preset matrix tests against committed Linux baselines plus `graphics-lighting-regression.spec.ts`. `test-results` is uploaded by the existing `browser-test-results` artifact (`if: always()`). No `LIGHTING_BASELINE_PERTURB` is set in normal CI.
 
 ## Manual baseline update procedure (review-gated)
@@ -107,14 +107,14 @@ LIGHTING_BASELINE_PERTURB=1 npx playwright test tests/e2e/graphics-lighting-visu
 1. Open **Actions → Lighting Visual Baselines → Run workflow** (on the target branch) with:
    - `mode: update`
    - `perturb: true` (default)
-2. The job regenerates `*-linux.png` via `--update-snapshots` on `ubuntu-24.04`, immediately re-verifies them in a clean run (measuring repeat noise), runs functional regression + automated perturbation proof, and verifies the intentional `LIGHTING_BASELINE_PERTURB=1` failure.
+2. The job regenerates the Linux baseline PNGs via `--update-snapshots` on `ubuntu-24.04`, immediately re-verifies them in a clean run (measuring repeat noise), runs functional regression + automated perturbation proof, and verifies the intentional `LIGHTING_BASELINE_PERTURB=1` failure.
 3. Download the run artifact `lighting-baselines-<run_id>-<attempt>`. Inspect:
-   - `lighting-evidence/snapshots/*-linux.png` (18 candidate baselines)
-   - `lighting-evidence/perturb-native/lighting-pocket-simple-{expected,actual,diff}.png`
-   - `lighting-evidence/perturb-proof/perturb-*.png` and `perturb-stats.json`
+   - `lighting-evidence/snapshots/` (all 18 candidate Linux baseline PNGs)
+   - `lighting-evidence/perturb-native/` (`lighting-pocket-simple-expected`, `lighting-pocket-simple-actual`, `lighting-pocket-simple-diff` PNGs)
+   - `lighting-evidence/perturb-proof/` (`perturb-` prefixed PNGs) and `perturb-stats` JSON file
    - `lighting-evidence/verify-noise.jsonl` (re-verify diff ratios vs new candidates)
    - all `test-results-*/` folders for failure attachments if re-verification failed
-4. **Manual review**: a human with repo write access compares old vs candidate PNGs and confirms the visual change is intended. Only then copy `lighting-evidence/snapshots/*-linux.png` into `tests/e2e/graphics-lighting-visual.spec.ts-snapshots/`, commit them in a normal reviewed PR (or follow-up commit), and verify `mode: verify` runs green.
+4. **Manual review**: a human with repo write access compares old vs candidate PNGs and confirms the visual change is intended. Only then copy `lighting-evidence/snapshots/` (the Linux baseline PNGs) into `tests/e2e/graphics-lighting-visual.spec.ts-snapshots/`, commit them in a normal reviewed PR (or follow-up commit), and verify `mode: verify` runs green.
 5. To run a non-mutating check manually, dispatch with `mode: verify` (default). It compares against committed baselines with `LIGHTING_NOISE_REPORT=1` writing to `lighting-evidence/verify-noise.jsonl` and uploads every `test-results-*` folder (baseline, actual, diff images included on mismatch) via `upload-artifact` (`if: always()`, 30-day retention for `lighting-baselines-*`, 7-day for CI `browser-test-results`).
 
 ## Verified differences vs ChimeraX and unmappable parameters
