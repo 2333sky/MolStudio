@@ -98,21 +98,27 @@ jobs:
       - name: Intentional preset perturbation must fail toHaveScreenshot (LIGHTING_BASELINE_PERTURB=1)
         id: perturb
         if: ${{ inputs.perturb != false }}
-        continue-on-error: true
+        shell: bash
         env:
           LIGHTING_BASELINE_PERTURB: '1'
         run: |
+          set +e
           npx playwright test tests/e2e/graphics-lighting-visual.spec.ts -g "pocket scene baselines" \
             --retries=0 --reporter=list --output=test-results-perturb 2>&1 | tee lighting-evidence/perturb.log
-          exit ${PIPESTATUS[0]}
+          rc=${PIPESTATUS[0]}
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "Playwright exit code: $rc" | tee -a lighting-evidence/perturb.log
+          exit 0
 
       - name: Validate perturbation failure evidence
         if: ${{ inputs.perturb != false }}
         run: |
-          if [ "${{ steps.perturb.outcome }}" != "failure" ]; then
-            echo "Expected LIGHTING_BASELINE_PERTURB=1 to fail toHaveScreenshot, got '${{ steps.perturb.outcome }}'"
+          if [ "${{ steps.perturb.outputs.rc }}" != "1" ]; then
+            echo "Expected LIGHTING_BASELINE_PERTURB=1 Playwright exit code 1, got '${{ steps.perturb.outputs.rc }}'"
             exit 1
           fi
+          grep -q "1 failed" lighting-evidence/perturb.log
+          grep -q "toHaveScreenshot(expected) failed" lighting-evidence/perturb.log
           mkdir -p lighting-evidence/perturb-native
           for kind in expected actual diff; do
             f=$(find test-results-perturb -name "lighting-pocket-simple-${kind}.png" | head -1)
