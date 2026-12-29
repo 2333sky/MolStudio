@@ -163,7 +163,6 @@ export function Slider({
             draggingRef.current = false;
             if (dirtyRef.current && hasSplit) emitCommit(latestRef.current);
             dirtyRef.current = false;
-            setLocalValue(null);
           }}
           onPointerCancel={() => {
             if (!draggingRef.current) return;
@@ -177,7 +176,6 @@ export function Slider({
             }
             draggingRef.current = false;
             dirtyRef.current = false;
-            setLocalValue(null);
           }}
         />
       </div>
