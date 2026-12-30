@@ -6,5 +6,13 @@
     "run_id": 52771908094,
     "sha": "67c7d71caf222ba48292a8661db0769e248ca658",
     "status": "last-good"
+  },
+  "pr94": {
+    "head": null,
+    "requested_head": "1a23118764bd8e039bbbab1a247d4b88db7209af",
+    "requested_sha": "90b3f2b0772a91216e866ebfcfd8be09074ec53b",
+    "run_id": null,
+    "sha": null,
+    "status": "pending"
   }
 }
