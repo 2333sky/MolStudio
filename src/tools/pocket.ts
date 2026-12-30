@@ -1,6 +1,5 @@
-import { AtomSelection, addKeys, residueKeyOf } from '../domain/atoms';
-import { buildSpatialGrid, type SpatialGrid } from '../domain/spatialGrid';
-import type { DomainObject } from '../domain/state';
+import { type AtomSelection, addKeys, residueKeyOf } from '../domain/atoms';
+import { buildSpatialGridFromArrays, type SpatialGrid } from '../domain/spatialGrid';
 
 export interface PocketOptions {
   cutoff: number;
@@ -19,6 +18,25 @@ export interface PocketOptions {
 }
 
 export type PocketScope = 'reference-objects' | 'all-objects';
+
+export interface PocketAtomLike {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+  chain: string;
+  resi: string;
+  resn: string;
+  residueKey: string;
+  isHydrogen: boolean;
+  isPolymer: boolean;
+}
+
+export interface PocketObjectLike {
+  id: string;
+  name: string;
+  atoms: ReadonlyArray<PocketAtomLike>;
+}
 
 export interface PocketResidueRow {
   residueId: string;
@@ -48,39 +66,19 @@ export interface PocketAnalysis {
   searchedObjectIds: string[];
 }
 
-interface PointAtom {
-  objectId: string;
-  key: string;
-  x: number;
-  y: number;
-  z: number;
+export interface PocketComputeOptions {
+  signal?: AbortSignal;
+  isCancelled?: () => boolean;
+  /** Atoms processed between cooperative yields (`<= 0` disables yielding). */
+  yieldEvery?: number;
+  yieldControl?: () => Promise<void>;
 }
 
-/**
- * Nearest reference point within `cutoff` Å using Mol*'s `GridLookup3D`,
- * preserving deterministic first-in-array tie-breaking.
- */
-function nearestPointWithin(
-  atom: { x: number; y: number; z: number },
-  points: PointAtom[],
-  grid: SpatialGrid,
-  cutoff: number,
-): { d2: number; point: PointAtom | null } {
-  const limitSq = cutoff * cutoff + 1e-9;
-  const res = grid.find(atom.x, atom.y, atom.z, Math.sqrt(limitSq));
-  let best = Infinity;
-  let bestIdx = -1;
-  for (let k = 0; k < res.count; k++) {
-    const idx = res.indices[k]!;
-    const d2 = res.squaredDistances[k]!;
-    if (d2 > limitSq) continue;
-    if (d2 < best || (d2 === best && (bestIdx < 0 || idx < bestIdx))) {
-      best = d2;
-      bestIdx = idx;
-    }
-  }
-  return { d2: best, point: bestIdx >= 0 ? points[bestIdx]! : null };
-}
+const DEFAULT_POCKET_YIELD_EVERY = 512;
+const defaultPocketYieldControl = (): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 
 /**
  * Compute the ligand neighbourhood around a reference selection.
@@ -95,7 +93,13 @@ function nearestPointWithin(
  * This is a geometric neighbourhood, not a cavity: it says nothing about
  * pocket volume, druggability or binding strength.
  */
-export function analyzePocket(objects: DomainObject[], reference: AtomSelection, options: PocketOptions): PocketAnalysis {
+function* analyzePocketSteps(
+  objects: ReadonlyArray<PocketObjectLike>,
+  reference: ReadonlyMap<string, ReadonlySet<string>>,
+  options: PocketOptions,
+  yieldEvery: number,
+  isCancelled: (() => boolean) | undefined,
+): Generator<void, PocketAnalysis, void> {
   const cutoff = options.cutoff;
   if (!Number.isFinite(cutoff) || cutoff <= 0) {
     throw new Error(`Pocket cutoff must be a positive number in Å (got '${String(cutoff)}').`);
@@ -103,126 +107,281 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
   if (cutoff > 100) throw new Error(`Pocket cutoff must be at most 100 Å (got ${cutoff}).`);
   const scope: PocketScope = options.scope ?? 'reference-objects';
   const warnings: string[] = [];
-  const refAtoms = [] as { obj: DomainObject; atom: DomainObject['atoms'][number] }[];
-  for (const obj of objects) {
-    const keys = reference.get(obj.id);
-    if (!keys || keys.size === 0) continue;
-    for (const atom of obj.atoms) {
-      if (keys.has(atom.key)) refAtoms.push({ obj, atom });
-    }
-  }
-  if (refAtoms.length === 0) throw new Error('Pocket: reference selection is empty.');
-  const refAtomsByObject = new Map<string, { obj: DomainObject; atom: DomainObject['atoms'][number] }[]>();
-  for (const ref of refAtoms) {
-    const list = refAtomsByObject.get(ref.obj.id);
-    if (list) list.push(ref);
-    else refAtomsByObject.set(ref.obj.id, [ref]);
-  }
-  const toPoint = ({ obj, atom }: { obj: DomainObject; atom: DomainObject['atoms'][number] }): PointAtom => ({
-    objectId: obj.id,
-    key: atom.key,
-    x: atom.x,
-    y: atom.y,
-    z: atom.z,
+  const limitSq = cutoff * cutoff + 1e-9;
+  const queryRadius = Math.sqrt(limitSq);
+
+  let sinceYield = 0;
+  const cancelledResult = (): PocketAnalysis => ({
+    rows: [],
+    pocket: new Map(),
+    warnings: [],
+    referenceCount: 0,
+    searchedObjectIds: [],
   });
 
-  const candidateObjects = objects.filter((o) => o.atoms.length > 0);
-  const searchedObjects =
-    scope === 'all-objects'
-      ? candidateObjects
-      : candidateObjects.filter((o) => (reference.get(o.id)?.size ?? 0) > 0);
-
-  let allRefPoints: PointAtom[] = [];
-  let allRefGrid: SpatialGrid | null = null;
-  let globalHasPolymer = false;
-  if (scope === 'all-objects') {
-    let refPointAtoms = refAtoms;
-    if (options.heavyOnly) {
-      const heavy = refAtoms.filter((a) => !a.atom.isHydrogen);
-      if (heavy.length === 0) {
-        warnings.push('Reference selection contains no heavy atoms; using all reference atoms as reference.');
-      } else {
-        refPointAtoms = heavy;
+  // Reference atom indices inside each `objects[i].atoms` (aligned with `objects`).
+  const allRefIdxSets: Array<Set<number> | null> = new Array(objects.length).fill(null);
+  const heavyRefIdxSets: Array<Set<number> | null> = new Array(objects.length).fill(null);
+  let refCount = 0;
+  for (let objIdx = 0; objIdx < objects.length; objIdx++) {
+    if (isCancelled && isCancelled()) return cancelledResult();
+    const obj = objects[objIdx]!;
+    const keys = reference.get(obj.id);
+    if (!keys || keys.size === 0) continue;
+    const allSet = new Set<number>();
+    const heavySet = new Set<number>();
+    for (let atomIdx = 0; atomIdx < obj.atoms.length; atomIdx++) {
+      const atom = obj.atoms[atomIdx]!;
+      if (!keys.has(atom.key)) continue;
+      allSet.add(atomIdx);
+      if (!atom.isHydrogen) heavySet.add(atomIdx);
+      if (yieldEvery > 0 && ++sinceYield >= yieldEvery) {
+        sinceYield = 0;
+        yield;
       }
     }
-    allRefPoints = refPointAtoms.map(toPoint);
-    allRefGrid = buildSpatialGrid(allRefPoints, Math.max(cutoff, 1));
-    globalHasPolymer = searchedObjects.some((o) => o.atoms.some((a) => a.isPolymer));
+    allRefIdxSets[objIdx] = allSet;
+    heavyRefIdxSets[objIdx] = heavySet;
+    refCount += allSet.size;
+  }
+  if (refCount === 0) throw new Error('Pocket: reference selection is empty.');
+
+  const hasPolymerCache: Array<boolean | undefined> = new Array(objects.length).fill(undefined);
+  const hasPolymerOf = (objIdx: number): boolean => {
+    const cached = hasPolymerCache[objIdx];
+    if (cached !== undefined) return cached;
+    const value = objects[objIdx]!.atoms.some((a) => a.isPolymer);
+    hasPolymerCache[objIdx] = value;
+    return value;
+  };
+
+  const candidateIndices: number[] = [];
+  for (let i = 0; i < objects.length; i++) {
+    if (objects[i]!.atoms.length > 0) candidateIndices.push(i);
+  }
+  const searchedIndices =
+    scope === 'all-objects'
+      ? candidateIndices
+      : candidateIndices.filter((i) => (reference.get(objects[i]!.id)?.size ?? 0) > 0);
+
+  // Spatial index is built over the eligible reference coordinates ONLY (compact
+  // Float64Arrays, no PointAtom wrapper objects). Environment atoms query that tiny
+  // grid, and an exact expanded-AABB pre-filter rejects far-away atoms without a
+  // grid lookup. Because grid-local index `k` enumerates reference points in
+  // (object order, atomIdx) order, tie-breaking on `(d2, k)` is identical to
+  // `(d2, objectOrder, atomIdx)` — i.e. identical to the reference implementation.
+  interface RefGridIndex {
+    grid: SpatialGrid;
+    objOrderOfK: Int32Array;
+    atomIdxOfK: Int32Array;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  }
+  const buildRefGridIndex = (
+    picks: ReadonlyArray<{ objOrderIdx: number; set: Set<number> }>,
+  ): RefGridIndex | null => {
+    let total = 0;
+    for (const p of picks) total += p.set.size;
+    if (total === 0) return null;
+    const xs = new Float64Array(total);
+    const ys = new Float64Array(total);
+    const zs = new Float64Array(total);
+    const objOrderOfK = new Int32Array(total);
+    const atomIdxOfK = new Int32Array(total);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let k = 0;
+    for (const p of picks) {
+      const sortedIdx = [...p.set].sort((a, b) => a - b);
+      const obj = objects[p.objOrderIdx]!;
+      for (const atomIdx of sortedIdx) {
+        const a = obj.atoms[atomIdx]!;
+        xs[k] = a.x;
+        ys[k] = a.y;
+        zs[k] = a.z;
+        objOrderOfK[k] = p.objOrderIdx;
+        atomIdxOfK[k] = atomIdx;
+        if (a.x < minX) minX = a.x;
+        if (a.x > maxX) maxX = a.x;
+        if (a.y < minY) minY = a.y;
+        if (a.y > maxY) maxY = a.y;
+        if (a.z < minZ) minZ = a.z;
+        if (a.z > maxZ) maxZ = a.z;
+        k++;
+      }
+    }
+    return {
+      grid: buildSpatialGridFromArrays(xs, ys, zs, total, Math.max(cutoff, 1)),
+      objOrderOfK,
+      atomIdxOfK,
+      minX: minX - queryRadius,
+      maxX: maxX + queryRadius,
+      minY: minY - queryRadius,
+      maxY: maxY + queryRadius,
+      minZ: minZ - queryRadius,
+      maxZ: maxZ + queryRadius,
+    };
+  };
+  const nearestRefLocalK = (
+    rg: RefGridIndex,
+    x: number,
+    y: number,
+    z: number,
+  ): { k: number; d2: number } => {
+    if (x < rg.minX || x > rg.maxX || y < rg.minY || y > rg.maxY || z < rg.minZ || z > rg.maxZ) {
+      return { k: -1, d2: Infinity };
+    }
+    const res = rg.grid.find(x, y, z, queryRadius);
+    let bestD2 = Infinity;
+    let bestK = -1;
+    for (let j = 0; j < res.count; j++) {
+      const k = res.indices[j]!;
+      const d2 = res.squaredDistances[j]!;
+      if (d2 > limitSq) continue;
+      if (d2 < bestD2 || (d2 === bestD2 && k < bestK)) {
+        bestD2 = d2;
+        bestK = k;
+      }
+    }
+    return { k: bestK, d2: bestD2 };
+  };
+
+  let globalHasPolymer = false;
+  let globalRefGrid: RefGridIndex | null = null;
+  if (scope === 'all-objects') {
+    let globalHeavyCount = 0;
+    for (let i = 0; i < objects.length; i++) {
+      globalHeavyCount += heavyRefIdxSets[i]?.size ?? 0;
+    }
+    const useGlobalHeavy = options.heavyOnly && globalHeavyCount > 0;
+    if (options.heavyOnly && globalHeavyCount === 0) {
+      warnings.push('Reference selection contains no heavy atoms; using all reference atoms as reference.');
+    }
+    const picks: Array<{ objOrderIdx: number; set: Set<number> }> = [];
+    for (let i = 0; i < objects.length; i++) {
+      if (objects[i]!.atoms.length === 0) continue;
+      const set = (useGlobalHeavy ? heavyRefIdxSets[i] : allRefIdxSets[i]) ?? undefined;
+      if (!set || set.size === 0) continue;
+      picks.push({ objOrderIdx: i, set });
+    }
+    globalRefGrid = buildRefGridIndex(picks);
+    globalHasPolymer = searchedIndices.some((i) => hasPolymerOf(i));
   }
 
-  const matched: {
-    obj: DomainObject;
-    atom: DomainObject['atoms'][number];
+  interface MatchedAtom {
+    obj: PocketObjectLike;
+    atom: PocketAtomLike;
     distance: number;
     refObjectId: string;
     refKey: string;
-  }[] = [];
-  for (const obj of searchedObjects) {
+  }
+  const matched: MatchedAtom[] = [];
+  for (const objIdx of searchedIndices) {
+    if (isCancelled && isCancelled()) return cancelledResult();
+    const obj = objects[objIdx]!;
     // Reference atoms are only excluded inside their own object: a same-named
     // atom of another object is a different atom and stays eligible.
     const refKeysForObj = reference.get(obj.id);
-    let refPoints: PointAtom[];
-    let refGrid: SpatialGrid;
-    let objHasPolymer: boolean;
     if (scope === 'all-objects') {
-      refPoints = allRefPoints;
-      refGrid = allRefGrid!;
-      objHasPolymer = globalHasPolymer;
+      const rg = globalRefGrid!;
+      if (!rg) continue;
+      for (let atomIdx = 0; atomIdx < obj.atoms.length; atomIdx++) {
+        const atom = obj.atoms[atomIdx]!;
+        if (isCancelled && isCancelled()) return cancelledResult();
+        if (refKeysForObj?.has(atom.key)) continue;
+        if (globalHasPolymer && !atom.isPolymer) continue;
+        if (options.heavyOnly && atom.isHydrogen) continue;
+        if (yieldEvery > 0 && ++sinceYield >= yieldEvery) {
+          sinceYield = 0;
+          yield;
+        }
+        const near = nearestRefLocalK(rg, atom.x, atom.y, atom.z);
+        if (near.k >= 0) {
+          const k = near.k;
+          const refObj = objects[rg.objOrderOfK[k]!]!;
+          matched.push({
+            obj,
+            atom,
+            distance: Math.sqrt(near.d2),
+            refObjectId: refObj.id,
+            refKey: refObj.atoms[rg.atomIdxOfK[k]!]!.key,
+          });
+        }
+      }
     } else {
-      const objRefAtoms = refAtomsByObject.get(obj.id) ?? [];
-      if (objRefAtoms.length === 0) continue;
-      let objRefPointAtoms = objRefAtoms;
+      const allSet = allRefIdxSets[objIdx];
+      if (!allSet || allSet.size === 0) continue;
+      let eligibleRefSet = allSet;
       if (options.heavyOnly) {
-        const heavy = objRefAtoms.filter((a) => !a.atom.isHydrogen);
-        if (heavy.length === 0) {
+        const heavySet = heavyRefIdxSets[objIdx];
+        if (!heavySet || heavySet.size === 0) {
           warnings.push(
-            searchedObjects.length === 1
+            searchedIndices.length === 1
               ? 'Reference selection contains no heavy atoms; using all reference atoms as reference.'
               : `Reference selection in '${obj.name}' contains no heavy atoms; using all reference atoms in '${obj.name}' as reference.`,
           );
         } else {
-          objRefPointAtoms = heavy;
+          eligibleRefSet = heavySet;
         }
       }
-      refPoints = objRefPointAtoms.map(toPoint);
-      refGrid = buildSpatialGrid(refPoints, Math.max(cutoff, 1));
-      objHasPolymer = obj.atoms.some((a) => a.isPolymer);
+      const objHasPolymer = hasPolymerOf(objIdx);
       if (!objHasPolymer) {
         warnings.push(
-          searchedObjects.length === 1
+          searchedIndices.length === 1
             ? 'No polymer atoms found; using all non-reference atoms as the environment.'
             : `No polymer atoms found in '${obj.name}'; using all non-reference atoms in '${obj.name}' as the environment.`,
         );
       }
-    }
-    if (refPoints.length === 0) continue;
-    for (const atom of obj.atoms) {
-      if (refKeysForObj?.has(atom.key)) continue;
-      if (objHasPolymer && !atom.isPolymer) continue;
-      if (options.heavyOnly && atom.isHydrogen) continue;
-      const { d2, point } = nearestPointWithin(atom, refPoints, refGrid, cutoff);
-      if (point) {
-        matched.push({ obj, atom, distance: Math.sqrt(d2), refObjectId: point.objectId, refKey: point.key });
+      if (eligibleRefSet.size === 0) continue;
+      const rg = buildRefGridIndex([{ objOrderIdx: objIdx, set: eligibleRefSet }])!;
+      for (let atomIdx = 0; atomIdx < obj.atoms.length; atomIdx++) {
+        const atom = obj.atoms[atomIdx]!;
+        if (isCancelled && isCancelled()) return cancelledResult();
+        if (refKeysForObj?.has(atom.key)) continue;
+        if (objHasPolymer && !atom.isPolymer) continue;
+        if (options.heavyOnly && atom.isHydrogen) continue;
+        if (yieldEvery > 0 && ++sinceYield >= yieldEvery) {
+          sinceYield = 0;
+          yield;
+        }
+        const near = nearestRefLocalK(rg, atom.x, atom.y, atom.z);
+        if (near.k >= 0) {
+          matched.push({
+            obj,
+            atom,
+            distance: Math.sqrt(near.d2),
+            refObjectId: obj.id,
+            refKey: obj.atoms[rg.atomIdxOfK[near.k]!]!.key,
+          });
+        }
       }
     }
   }
   if (scope === 'all-objects' && !globalHasPolymer) {
     warnings.push('No polymer atoms found; using all non-reference atoms as the environment.');
   }
-  if (scope === 'all-objects' && searchedObjects.length > 1) {
+  if (scope === 'all-objects' && searchedIndices.length > 1) {
     warnings.push(
-      `Environment searched across ${searchedObjects.length} objects in a shared coordinate frame; this assumes the structures are superimposed.`,
+      `Environment searched across ${searchedIndices.length} objects in a shared coordinate frame; this assumes the structures are superimposed.`,
     );
   }
-  const searchedObjectIds = searchedObjects.map((o) => o.id);
+  const searchedObjectIds = searchedIndices.map((i) => objects[i]!.id);
   if (matched.length === 0) {
     warnings.push(`No environment atoms lie within ${cutoff} Å of the reference selection.`);
-    return { rows: [], pocket: new Map(), warnings, referenceCount: refAtoms.length, searchedObjectIds };
+    return { rows: [], pocket: new Map(), warnings, referenceCount: refCount, searchedObjectIds };
   }
 
   // Group matched atoms by residue, optionally expanding to whole residues.
   interface Group {
-    obj: DomainObject;
+    obj: PocketObjectLike;
     chain: string;
     resi: string;
     resn: string;
@@ -235,7 +394,9 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
   }
   const groups = new Map<string, Group>();
   const fullResidueCache = new Map<string, string[]>();
+  const residueKeysByObj = new Map<PocketObjectLike, Map<string, string[]>>();
   for (const { obj, atom, distance, refObjectId, refKey } of matched) {
+    if (isCancelled && isCancelled()) return cancelledResult();
     const residueKey = atom.residueKey || residueKeyOf(atom.chain, atom.resi);
     const groupKey = `${obj.id}|${residueKey}`;
     let group = groups.get(groupKey);
@@ -263,10 +424,18 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
     if (options.byres) {
       let keys = fullResidueCache.get(groupKey);
       if (!keys) {
-        keys = [];
-        for (const other of obj.atoms) {
-          if ((other.residueKey || residueKeyOf(other.chain, other.resi)) === residueKey) keys.push(other.key);
+        let byResidue = residueKeysByObj.get(obj);
+        if (!byResidue) {
+          byResidue = new Map();
+          for (const other of obj.atoms) {
+            const rk = other.residueKey || residueKeyOf(other.chain, other.resi);
+            const list = byResidue.get(rk);
+            if (list) list.push(other.key);
+            else byResidue.set(rk, [other.key]);
+          }
+          residueKeysByObj.set(obj, byResidue);
         }
+        keys = byResidue.get(residueKey) ?? [];
         fullResidueCache.set(groupKey, keys);
       }
       // Whole-residue expansion never adds the reference atoms back.
@@ -277,6 +446,10 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
       }
     } else {
       group.memberKeys.add(atom.key);
+    }
+    if (yieldEvery > 0 && ++sinceYield >= yieldEvery) {
+      sinceYield = 0;
+      yield;
     }
   }
 
@@ -305,5 +478,40 @@ export function analyzePocket(objects: DomainObject[], reference: AtomSelection,
       nearestReference: { objectId: group.nearestRefObjectId, key: group.nearestRefKey },
     });
   }
-  return { rows, pocket, warnings, referenceCount: refAtoms.length, searchedObjectIds };
+  return { rows, pocket, warnings, referenceCount: refCount, searchedObjectIds };
+}
+
+export function analyzePocket(
+  objects: ReadonlyArray<PocketObjectLike>,
+  reference: ReadonlyMap<string, ReadonlySet<string>>,
+  options: PocketOptions,
+): PocketAnalysis {
+  const gen = analyzePocketSteps(objects, reference, options, 0, undefined);
+  while (true) {
+    const step = gen.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * Cooperative-chunked `analyzePocket` for Worker execution. Returns identical
+ * results (rows, pocket members, warnings and their order) to `analyzePocket`;
+ * callers check `signal`/`isCancelled` to discard partial work on cancel.
+ */
+export async function analyzePocketAsync(
+  objects: ReadonlyArray<PocketObjectLike>,
+  reference: ReadonlyMap<string, ReadonlySet<string>>,
+  options: PocketOptions,
+  runOptions: PocketComputeOptions = {},
+): Promise<PocketAnalysis> {
+  const isCancelled = () => !!runOptions.signal?.aborted || !!runOptions.isCancelled?.();
+  const yieldEvery = runOptions.yieldEvery ?? DEFAULT_POCKET_YIELD_EVERY;
+  const yieldControl = runOptions.yieldControl ?? defaultPocketYieldControl;
+  const gen = analyzePocketSteps(objects, reference, options, yieldEvery, isCancelled);
+  let step = gen.next();
+  while (!step.done) {
+    await yieldControl();
+    step = gen.next();
+  }
+  return step.value;
 }

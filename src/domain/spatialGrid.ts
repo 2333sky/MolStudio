@@ -106,3 +106,129 @@ export function buildSpatialGridFromArrays(
     },
   };
 }
+
+export interface SpatialGridCacheOptions {
+  /** Byte budget for cached grids (default 256 MiB). */
+  maxBytes?: number;
+  /** Maximum number of cached grids (default 32). */
+  maxEntries?: number;
+}
+
+export interface SpatialGridCacheStats {
+  entries: number;
+  bytes: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+}
+
+export interface SpatialGridCache {
+  buildCached(points: ReadonlyArray<SpatialPoint>, cellSize?: number): SpatialGrid;
+  clear(): void;
+  stats(): SpatialGridCacheStats;
+}
+
+/**
+ * Bounded LRU cache of `SpatialGrid` instances keyed by point-array identity and
+ * normalized `cellSize`.
+ *
+ * Entries hold only a `WeakRef` to `points` (the grid itself owns its coordinate
+ * copy, never the caller's atom array), so caching never keeps an edited or
+ * unloaded `obj.atoms` array alive. Any query result is identical to a fresh
+ * `buildSpatialGrid` because `GridLookup3D` only depends on coordinates and
+ * `cellSize`. Pure cache: eviction never affects correctness.
+ */
+export function createSpatialGridCache(options: SpatialGridCacheOptions = {}): SpatialGridCache {
+  const maxBytes = Math.max(1, options.maxBytes ?? 256 * 1024 * 1024);
+  const maxEntries = Math.max(1, options.maxEntries ?? 32);
+  let ids = new WeakMap<object, number>();
+  let nextId = 1;
+  interface Entry {
+    grid: SpatialGrid;
+    ref: WeakRef<ReadonlyArray<SpatialPoint>>;
+    bytes: number;
+  }
+  let entries = new Map<string, Entry>();
+  let totalBytes = 0;
+  let hits = 0;
+  let misses = 0;
+  let evictions = 0;
+
+  const cellKey = (cellSize?: number): string =>
+    cellSize !== undefined && Number.isFinite(cellSize) && cellSize > 0 ? String(cellSize) : 'auto';
+
+  function buildCached(points: ReadonlyArray<SpatialPoint>, cellSize?: number): SpatialGrid {
+    if (points.length === 0) return buildSpatialGrid(points, cellSize);
+    let id = ids.get(points);
+    if (id === undefined) {
+      id = nextId++;
+      ids.set(points, id);
+    }
+    const key = `${id}:${cellKey(cellSize)}`;
+    const existing = entries.get(key);
+    if (existing) {
+      if (existing.ref.deref() === points) {
+        hits++;
+        entries.delete(key);
+        entries.set(key, existing);
+        return existing.grid;
+      }
+      // `points` was garbage-collected; drop its stale entry.
+      totalBytes -= existing.bytes;
+      entries.delete(key);
+    }
+
+    misses++;
+    const grid = buildSpatialGrid(points, cellSize);
+    const bytes = Math.max(65536, points.length * 128 + 65536);
+    if (bytes > maxBytes) return grid;
+
+    const entry: Entry = { grid, ref: new WeakRef(points), bytes };
+    entries.set(key, entry);
+    totalBytes += bytes;
+    while (entries.size > 1 && (entries.size > maxEntries || totalBytes > maxBytes)) {
+      const oldestKey = entries.keys().next().value as string | undefined;
+      if (oldestKey === undefined || oldestKey === key) break;
+      const oldest = entries.get(oldestKey)!;
+      totalBytes -= oldest.bytes;
+      entries.delete(oldestKey);
+      evictions++;
+    }
+    return grid;
+  }
+
+  return {
+    buildCached,
+    clear() {
+      entries = new Map();
+      ids = new WeakMap();
+      totalBytes = 0;
+      hits = 0;
+      misses = 0;
+      evictions = 0;
+    },
+    stats() {
+      return { entries: entries.size, bytes: totalBytes, hits, misses, evictions };
+    },
+  };
+}
+
+const defaultSpatialGridCache = createSpatialGridCache();
+
+/** Build (or reuse from the shared bounded LRU cache) a grid over `points`. */
+export function buildCachedSpatialGrid(
+  points: ReadonlyArray<SpatialPoint>,
+  cellSize?: number,
+): SpatialGrid {
+  return defaultSpatialGridCache.buildCached(points, cellSize);
+}
+
+/** Clear the shared spatial grid cache and reset its counters. */
+export function clearSpatialGridCache(): void {
+  defaultSpatialGridCache.clear();
+}
+
+/** Snapshot counters of the shared spatial grid cache. */
+export function spatialGridCacheStats(): SpatialGridCacheStats {
+  return defaultSpatialGridCache.stats();
+}

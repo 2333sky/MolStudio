@@ -506,6 +506,7 @@ export class StudioSession implements StudioApi {
   private loadedViewerIds = new Set<string>();
   private readonly headlessCompute = new SessionHeadlessCompute({
     viewerSourceFor: (obj) => this.viewerSourceFor(obj),
+    signatureFor: (obj) => this.viewerSignature(obj),
   });
   private viewerSyncQueued = false;
   private viewerSyncPromise: Promise<void> | null = null;
@@ -1537,6 +1538,10 @@ export class StudioSession implements StudioApi {
         }
         return this.headlessCompute.computeValenceHints(state, objectId);
       },
+      computeSasa: (selection, mode) =>
+        this.headlessCompute.computeSasa(state, selection, mode),
+      computePocket: (reference, options) =>
+        this.headlessCompute.computePocket(state, reference, options),
       getCameraSnapshot: () => {
         if (!this.viewer || !this.viewerReady) return null;
         try {

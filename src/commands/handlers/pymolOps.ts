@@ -889,7 +889,7 @@ export const saveHandler: CommandHandler = (ctx, args): CommandRunResult => {
 };
 
 /** `get_area [<selection>][, solvent|molecular]` — Shrake–Rupley SASA in Å². */
-export const getAreaHandler: CommandHandler = (ctx, args): CommandRunResult => {
+export const getAreaHandler: CommandHandler = async (ctx, args): Promise<CommandRunResult> => {
   if (args.length > 2) throw new Error('Usage: get_area [selection][, solvent|molecular]');
   const expr = args.length >= 1 && argText(args[0]).trim() ? argText(args[0]).trim() : 'all';
   let mode: 'solvent' | 'molecular' = 'solvent';
@@ -903,17 +903,27 @@ export const getAreaHandler: CommandHandler = (ctx, args): CommandRunResult => {
   const totalAtoms = selectionSize(selection);
   if (totalAtoms === 0) throw new Error(`get_area: selection '${expr}' matched 0 atoms.`);
   const probe = mode === 'solvent' ? 1.4 : 0;
+  let areasByObject: Map<string, Map<string, number>> | null =
+    ctx.computeSasa ? await ctx.computeSasa(selection, mode) : null;
+  if (!areasByObject) {
+    areasByObject = new Map();
+    for (const obj of ctx.state.objects) {
+      const keys = selection.get(obj.id);
+      if (!keys || keys.size === 0) continue;
+      // Compute occlusion against the full owning object so buried atoms report 0 Å².
+      areasByObject.set(obj.id, shrakeRupleyAreas(obj.atoms, probe, keys));
+    }
+  }
   let totalArea = 0;
   let polarArea = 0;
   let apolarArea = 0;
   for (const obj of ctx.state.objects) {
     const keys = selection.get(obj.id);
     if (!keys || keys.size === 0) continue;
-    // Compute occlusion against the full owning object so buried atoms report 0 Å².
-    const areas = shrakeRupleyAreas(obj.atoms, probe);
+    const areas = areasByObject.get(obj.id);
     for (const atom of obj.atoms) {
       if (!keys.has(atom.key)) continue;
-      const a = areas.get(atom.key) ?? 0;
+      const a = areas?.get(atom.key) ?? 0;
       totalArea += a;
       const e = atom.elem.toUpperCase();
       if (e === 'N' || e === 'O' || e === 'S' || e === 'P') polarArea += a;
