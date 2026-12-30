@@ -8,11 +8,11 @@
     "status": "last-good"
   },
   "pr94": {
-    "head": null,
+    "head": "1a23118764bd8e039bbbab1a247d4b88db7209af",
     "requested_head": "1a23118764bd8e039bbbab1a247d4b88db7209af",
     "requested_sha": "90b3f2b0772a91216e866ebfcfd8be09074ec53b",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "run_id": 52799024982,
+    "sha": "90b3f2b0772a91216e866ebfcfd8be09074ec53b",
+    "status": "current"
   }
 }
