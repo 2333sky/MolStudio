@@ -1,10 +1,10 @@
 {
   "main": {
-    "head": "8ade62d9a7163552d81d028eb0e462769bc81cd3",
+    "head": "2b1c6a043fada35bb7fde31c57db46468682f4af",
     "requested_head": "2b1c6a043fada35bb7fde31c57db46468682f4af",
     "requested_sha": "2b1c6a043fada35bb7fde31c57db46468682f4af",
-    "run_id": 52556486625,
-    "sha": "8ade62d9a7163552d81d028eb0e462769bc81cd3",
-    "status": "last-good"
+    "run_id": 52658293090,
+    "sha": "2b1c6a043fada35bb7fde31c57db46468682f4af",
+    "status": "current"
   }
 }

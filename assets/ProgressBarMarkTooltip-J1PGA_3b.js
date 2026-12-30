@@ -1,0 +1,1 @@
+import{Tooltip as t}from"./Tooltip-Bgv4TyHs.js";import{j as e}from"./react-vendor-DIAZeLCg.js";import"./index-CrsS8E8M.js";import"./icons-J2oCvl52.js";import"./molstar-CtWpZ1MR.js";function n({content:o,children:r}){return e.jsx(t,{content:o,placement:"above",focusTrigger:"always",children:r})}export{n as default};
