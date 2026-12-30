@@ -222,6 +222,9 @@ export const PYMOL_COLOR_SWATCHES: ColorSwatch[] = [
 
 export const STICK_RADIUS_LIMITS = { min: 0.02, max: 3 } as const;
 
+/** PyMOL `stick_radius` default in Å (`layer1/SettingInfo.h:105`, 0.25F). */
+export const DEFAULT_STICK_RADIUS = 0.25;
+
 /** Clamp a persisted/imported stick radius to the supported range (0.02..3 Å). */
 export function clampStickRadius(value: number): number {
   return Math.min(STICK_RADIUS_LIMITS.max, Math.max(STICK_RADIUS_LIMITS.min, value));

@@ -1,6 +1,6 @@
 import type { AtomSelection } from '../domain/atoms';
 import type { DomainObject, DomainState } from '../domain/state';
-import type { CommandSource, Compatibility, DrawerTab } from '../domain/types';
+import type { CommandSource, Compatibility, DrawerTab, PngCaptureOptions } from '../domain/types';
 import type { ProtonationDecision } from '../tools/protonation';
 import type { NTerminusDecision } from '../tools/hydrogens';
 
@@ -67,7 +67,7 @@ export interface CommandContext {
    * by the session to `ViewerPort.orientSelection`; optional for headless fakes.
    */
   orientSelection?(selection: AtomSelection): Promise<void> | void;
-  capturePng(options?: { filename?: string; scale?: number; background?: string }): Promise<void>;
+  capturePng(options?: PngCaptureOptions): Promise<void>;
   openFilePicker(): void;
   setActiveResult(resultId: string | null): void;
   setDrawer(open: boolean, tab?: DrawerTab): void;

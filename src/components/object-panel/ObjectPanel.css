@@ -544,6 +544,16 @@
   border-top: 1px solid var(--ms-border-1);
 }
 
+.ms-a-menu__section {
+  padding: 0 12px 2px;
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: 20px;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
 .ms-rename-form {
   display: flex;
   flex-direction: column;
@@ -585,4 +595,35 @@
     height: auto;
     box-shadow: var(--ms-shadow-float);
   }
+}
+
+/* Crisp open-menu affordance on the active letter, numeric alignment in
+ * Properties, and visible 2px keyboard focus rings across row controls and
+ * popover menu items (without touching desktop sizes or narrow 40px targets). */
+.ms-outliner__letter.is-active {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-accent) 45%, transparent);
+}
+
+.ms-properties__list dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-outliner__letter:focus-visible,
+.ms-outliner__eye:focus-visible,
+.ms-outliner__label:focus-visible,
+.ms-properties__toggle:focus-visible,
+.ms-rep-chip__remove:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 1px;
+}
+
+.ms-menu .ms-menu__item:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: -2px;
+  background: var(--ms-bg-hover);
+}
+
+.ms-menu__icon svg.lucide,
+.ms-outliner__row svg.lucide {
+  stroke-width: 1.5;
 }

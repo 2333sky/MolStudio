@@ -1,17 +1,42 @@
-import { CircleAlert, LoaderCircle, Network } from 'lucide-react';
+import { Info, LoaderCircle, Network } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { safeCall } from '@/app/actions';
+import { INTERACTION_TYPE_SHORT, interactionColor } from '@/app/interactionColors';
 import { studioApi, useStudio } from '@/stores/studioStore';
+import { NumberInput } from '@/components/ui';
+import { classNames } from '@/app/format';
 import { ToolPanel } from './ToolPanel';
 import { OpenStructureButton } from './OpenStructureButton';
 
 const MIN_CUTOFF = 1;
 const MAX_CUTOFF = 12;
+const CUTOFF_INPUT_ID = 'interactions-cutoff';
+const CUTOFF_PRESETS = [
+  { value: 3.5, label: '3.5 Å' },
+  { value: 4, label: '4 Å' },
+  { value: 5, label: '5 Å' },
+  { value: 6, label: '6 Å' },
+];
+const LEGEND_TYPES = [
+  'Hydrogen Bond',
+  'Hydrophobic Contact',
+  'Ionic Interaction',
+  'Pi Stacking',
+] as const;
+
+function readLiveCutoff(fallback: number): number {
+  const el = document.getElementById(CUTOFF_INPUT_ID) as HTMLInputElement | null;
+  const raw = el?.value ?? String(fallback);
+  const trimmed = raw.trim();
+  if (!trimmed) return Number.NaN;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
 
 export function InteractionsPanel() {
   const objects = useStudio((state) => state.objects);
   const selection = useStudio((state) => state.selection);
-  const [cutoff, setCutoff] = useState('4.0');
+  const [cutoff, setCutoff] = useState(4);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -26,17 +51,32 @@ export function InteractionsPanel() {
         ? 'Ligand (automatic)'
         : 'No scope';
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const parsed = Number.parseFloat(cutoff);
-    if (!Number.isFinite(parsed) || parsed < MIN_CUTOFF || parsed > MAX_CUTOFF) {
-      setError(`Enter a cutoff between ${MIN_CUTOFF} and ${MAX_CUTOFF} Å.`);
-      return;
-    }
+  const runCutoff = async (value: number) => {
+    if (running) return;
     setError(null);
     setRunning(true);
-    await safeCall(() => studioApi.runInteractions({ cutoff: parsed }), 'Analyze interactions');
+    await safeCall(() => studioApi.runInteractions({ cutoff: value }), 'Analyze interactions');
     setRunning(false);
+  };
+
+  const runFromInput = () => {
+    if (!canRun || running) return;
+    const parsed = readLiveCutoff(cutoff);
+    if (!Number.isFinite(parsed) || parsed < MIN_CUTOFF || parsed > MAX_CUTOFF) return;
+    setCutoff(parsed);
+    setError(null);
+    void runCutoff(parsed);
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = readLiveCutoff(cutoff);
+    if (!Number.isFinite(parsed) || parsed < MIN_CUTOFF || parsed > MAX_CUTOFF) {
+      setError(`Cutoff must be ${MIN_CUTOFF}–${MAX_CUTOFF} Å`);
+      return;
+    }
+    setCutoff(parsed);
+    await runCutoff(parsed);
   };
 
   if (!hasObjects) {
@@ -44,7 +84,7 @@ export function InteractionsPanel() {
       <ToolPanel toolId="interactions" title="Interactions" icon={Network}>
         <div className="ms-empty" data-testid="interactions-empty">
           <span className="ms-empty__icon" aria-hidden="true">
-            <Network size={18} />
+            <Network size={16} strokeWidth={1.5} aria-hidden="true" />
           </span>
           <div className="ms-empty__title">No structures to analyze</div>
           <div className="ms-empty__actions">
@@ -66,44 +106,74 @@ export function InteractionsPanel() {
         <span className="ms-tool-stat__value">{scopeLabel}</span>
       </div>
 
-      <form className="ms-panel-form" onSubmit={submit}>
-        <label className="ms-field" htmlFor="interactions-cutoff">
-          <span className="ms-field__label">Cutoff</span>
-          <span className="ms-unit-input">
-            <input
-              id="interactions-cutoff"
-              className="ms-input ms-input--mono"
-              value={cutoff}
-              onChange={(event) => {
-                setCutoff(event.target.value);
+      {!hasScope ? (
+        <div className="ms-inline-note" title="Select atoms, or load a structure with a ligand.">
+          <Info size={13} strokeWidth={1.5} aria-hidden="true" />
+          <span>Select atoms or use a ligand</span>
+        </div>
+      ) : null}
+
+      <form className="ms-panel-form ms-interactions-form" onSubmit={submit}>
+        <div className="ms-interactions-cutoff">
+          <NumberInput
+            id={CUTOFF_INPUT_ID}
+            label="Cutoff"
+            value={cutoff}
+            min={MIN_CUTOFF}
+            max={MAX_CUTOFF}
+            step={0.5}
+            units="Å"
+            isLabelHidden={false}
+            data-testid="interactions-cutoff"
+            error={error ?? undefined}
+            onChange={(value) => {
+              setCutoff(value);
+              setError(null);
+            }}
+            onEnter={runFromInput}
+          />
+        </div>
+
+        <div className="ms-chip-row" role="group" aria-label="Cutoff presets">
+          {CUTOFF_PRESETS.map((preset) => (
+            <button
+              key={preset.value}
+              type="button"
+              className={classNames('ms-chip-btn', cutoff === preset.value && 'is-active')}
+              aria-pressed={cutoff === preset.value}
+              title={`Set cutoff to ${preset.label}`}
+              onClick={() => {
+                setCutoff(preset.value);
                 setError(null);
               }}
-              inputMode="decimal"
-              spellCheck={false}
-              aria-invalid={Boolean(error)}
-            />
-            <span className="ms-unit-input__unit" aria-hidden="true">
-              Å
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="ms-legend-strip" role="group" aria-label="Interaction colors">
+          {LEGEND_TYPES.map((type) => (
+            <span key={type} className="ms-legend-strip__item" title={type}>
+              <span
+                className="ms-legend-strip__chip"
+                style={{ backgroundColor: interactionColor(type) }}
+                aria-hidden="true"
+              />
+              <span>{INTERACTION_TYPE_SHORT[type] ?? type}</span>
             </span>
-          </span>
-        </label>
-
-        {error ? (
-          <p className="ms-error-text" role="alert">
-            <CircleAlert size={16} /> {error}
-          </p>
-        ) : null}
-
-        {!hasScope ? <p className="ms-hint">Select atoms, or load a structure with a ligand.</p> : null}
+          ))}
+        </div>
 
         <button
           type="submit"
           className="ms-btn ms-btn--primary ms-btn--block"
           disabled={running || !canRun}
+          title={!canRun ? 'Select atoms, or load a structure with a ligand.' : `Analyze contacts within ${cutoff} Å`}
         >
           {running ? (
             <>
-              <LoaderCircle size={16} className="ms-spin-icon" /> Analyzing…
+              <LoaderCircle size={16} strokeWidth={1.5} className="ms-spin-icon" aria-hidden="true" /> Analyzing…
             </>
           ) : (
             'Analyze interactions'

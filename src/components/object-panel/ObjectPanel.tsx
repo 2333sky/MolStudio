@@ -673,8 +673,9 @@ function RowPopoverContent({
       <div className='ms-menu'>
         <div className='ms-menu__heading'>Show on {display}</div>
         <MenuButton
-          icon={<Layers size={16} />}
+          icon={<Layers size={16} strokeWidth={1.5} />}
           label='Everything'
+          title='Show every representation on this target'
           onClick={() => {
             onClose();
             const expr = expression ?? 'all';
@@ -714,8 +715,9 @@ function RowPopoverContent({
       <div className='ms-menu'>
         <div className='ms-menu__heading'>Hide on {display}</div>
         <MenuButton
-          icon={<EyeOff size={16} />}
+          icon={<EyeOff size={16} strokeWidth={1.5} />}
           label='Hide everything'
+          title='Hide all representations on this target'
           onClick={() => {
             onClose();
             void safeCall(() => studioApi.hideEverything(row.target));
@@ -771,8 +773,9 @@ function RowPopoverContent({
       <div className='ms-menu'>
         <div className='ms-menu__heading'>Label on {display}</div>
         <MenuButton
-          icon={<X size={16} />}
+          icon={<Eraser size={16} strokeWidth={1.5} />}
           label='Clear'
+          title={`label ${labelTarget}, ""`}
           onClick={() => {
             onClose();
             void runCommandFromUi(`label ${labelTarget}, ""`, 'gui');
@@ -784,8 +787,9 @@ function RowPopoverContent({
           return (
             <MenuButton
               key={`${option.label}-${index}`}
-              icon={<OptionIcon size={16} />}
+              icon={<OptionIcon size={16} strokeWidth={1.5} />}
               label={option.label}
+              title={`label ${labelTarget}, ${option.expr}`}
               onClick={() => {
                 onClose();
                 void runCommandFromUi(`label ${labelTarget}, ${option.expr}`, 'gui');
@@ -861,6 +865,7 @@ function RowPopoverContent({
           <MenuButton
             icon={row.visible ? <EyeOff size={16} /> : <Eye size={16} />}
             label={row.visible ? 'Disable object' : 'Enable object'}
+            title={expression ? `${row.visible ? 'disable' : 'enable'} ${expression}` : undefined}
             onClick={() => {
               onClose();
               void runCommandFromUi(`${row.visible ? 'disable' : 'enable'} ${expression}`, 'gui');
@@ -925,6 +930,13 @@ function RowPopoverContent({
             <MenuButton
               icon={<Trash2 size={16} />}
               label={row.kind === 'named-selection' ? 'Delete selection' : row.kind === 'selection' ? 'Clear selection' : 'Delete'}
+              title={
+                row.kind === 'object'
+                  ? 'Delete this object (asks for confirmation)'
+                  : row.kind === 'named-selection'
+                    ? 'Delete this named selection'
+                    : 'Clear the current selection'
+              }
               danger
               onClick={() => {
                 if (row.kind === 'named-selection' && namedSelectionId) {
@@ -951,6 +963,7 @@ function RowPopoverContent({
       </div>
       {findModifyNodes.length > 0 && (
         <div className='ms-a-menu__cascade'>
+          <div className='ms-a-menu__section' aria-hidden='true'>Find &amp; modify</div>
           <ColorCascadeMenu
             nodes={findModifyNodes}
             heading=''

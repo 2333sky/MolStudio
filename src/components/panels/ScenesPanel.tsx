@@ -1,9 +1,21 @@
-import { Check, Download, PanelsTopLeft, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  Download,
+  PanelsTopLeft,
+  Pencil,
+  Plus,
+  Scissors,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { safeCall } from '@/app/actions';
 import { downloadText, readFileText } from '@/app/fileIo';
 import { useUiStore } from '@/app/uiStore';
 import { studioApi, useStudio } from '@/stores/studioStore';
+import { classNames } from '@/app/format';
 import { ToolPanel } from './ToolPanel';
 import { OpenStructureButton } from './OpenStructureButton';
 
@@ -136,7 +148,7 @@ export function ScenesPanel() {
       <ToolPanel toolId="scenes" title="Scenes" icon={PanelsTopLeft}>
         <div className="ms-empty" data-testid="scenes-empty">
           <span className="ms-empty__icon" aria-hidden="true">
-            <PanelsTopLeft size={18} />
+            <PanelsTopLeft size={16} strokeWidth={1.5} aria-hidden="true" />
           </span>
           <div className="ms-empty__title">No structures yet</div>
           <div className="ms-empty__actions">
@@ -149,7 +161,7 @@ export function ScenesPanel() {
 
   return (
     <ToolPanel toolId="scenes" title="Scenes" icon={PanelsTopLeft}>
-      <form className="ms-panel-form" onSubmit={onCapture}>
+      <form className="ms-panel-form ms-scenes-capture" onSubmit={onCapture}>
         <label className="ms-field" htmlFor="scene-name">
           <span className="ms-field__label">Scene name</span>
           <input
@@ -165,7 +177,7 @@ export function ScenesPanel() {
           />
         </label>
         <button type="submit" className="ms-btn ms-btn--primary ms-btn--block" disabled={busy}>
-          <Plus size={14} /> Capture current view
+          <Plus size={14} strokeWidth={1.5} aria-hidden="true" /> Capture current view
         </button>
       </form>
 
@@ -178,12 +190,12 @@ export function ScenesPanel() {
       {scenes.length === 0 ? (
         <div className="ms-empty" data-testid="scenes-empty">
           <span className="ms-empty__icon" aria-hidden="true">
-            <PanelsTopLeft size={18} />
+            <PanelsTopLeft size={16} strokeWidth={1.5} aria-hidden="true" />
           </span>
           <div className="ms-empty__title">No saved scenes</div>
         </div>
       ) : (
-        <ul className="ms-p1-list" data-testid="scenes-list">
+        <ul className="ms-p1-list ms-scenes-list" data-testid="scenes-list">
           {scenes.map((scene) => {
             const editing = editingId === scene.id;
             return (
@@ -208,11 +220,23 @@ export function ScenesPanel() {
                       autoFocus
                     />
                   ) : (
-                    <span className="ms-p1-list__name">{scene.name}</span>
+                    <span className="ms-p1-list__name" title={scene.name}>{scene.name}</span>
                   )}
-                  <span className="ms-p1-list__meta">
-                    {scene.hasCamera ? 'camera' : 'no camera'}
-                    {scene.clipping.enabled ? ' · clip on' : ''}
+                  <span className="ms-scene-meta">
+                    <span
+                      className={classNames('ms-scene-flag', scene.hasCamera && 'is-on')}
+                      title={scene.hasCamera ? 'Camera pose saved' : 'No camera pose saved'}
+                    >
+                      <Camera size={13} strokeWidth={1.5} aria-hidden="true" />
+                      <span className="ms-sr-only">{scene.hasCamera ? 'camera' : 'no camera'}</span>
+                    </span>
+                    <span
+                      className={classNames('ms-scene-flag', scene.clipping.enabled && 'is-on')}
+                      title={scene.clipping.enabled ? 'Clipping settings saved' : 'Clipping off in scene'}
+                    >
+                      <Scissors size={13} strokeWidth={1.5} aria-hidden="true" />
+                      <span className="ms-sr-only">{scene.clipping.enabled ? 'clip on' : 'clip off'}</span>
+                    </span>
                   </span>
                 </div>
                 <div className="ms-p1-list__actions">
@@ -225,7 +249,7 @@ export function ScenesPanel() {
                         title="Save name"
                         onClick={() => void onConfirmRename(scene.id)}
                       >
-                        <Check size={15} />
+                        <Check size={15} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -234,7 +258,7 @@ export function ScenesPanel() {
                         title="Cancel"
                         onClick={() => stopRename(scene.id)}
                       >
-                        <X size={15} />
+                        <X size={15} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                     </>
                   ) : (
@@ -244,6 +268,7 @@ export function ScenesPanel() {
                         className="ms-btn ms-btn--sm"
                         onClick={() => void onRecall(scene.id, scene.name)}
                         disabled={busy}
+                        title={`Recall ${scene.name}`}
                       >
                         Recall
                       </button>
@@ -257,7 +282,7 @@ export function ScenesPanel() {
                         title="Rename"
                         onClick={() => onStartRename(scene.id, scene.name)}
                       >
-                        <Pencil size={14} />
+                        <Pencil size={14} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -266,7 +291,7 @@ export function ScenesPanel() {
                         title="Export scene file"
                         onClick={() => onExport(scene.id, scene.name)}
                       >
-                        <Download size={14} />
+                        <Download size={14} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -275,7 +300,7 @@ export function ScenesPanel() {
                         title="Delete"
                         onClick={() => void onDelete(scene.id, scene.name)}
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                     </>
                   )}
@@ -301,7 +326,7 @@ export function ScenesPanel() {
         disabled={busy}
         onClick={() => fileInputRef.current?.click()}
       >
-        <Upload size={14} /> Import scene…
+        <Upload size={14} strokeWidth={1.5} aria-hidden="true" /> Import scene…
       </button>
     </ToolPanel>
   );

@@ -1,5 +1,6 @@
 import { ensureMask, makeObjectId, type DomainObject, type DomainState } from '../../domain/state';
 import { hashText } from '../../domain/hash';
+import { parsePngCommandArgs } from '../../domain/pngOptions';
 import type { CommandContext, CommandHandler, CommandRunResult } from '../context';
 import { argText } from '../helpers';
 
@@ -225,13 +226,22 @@ export const loadHandler: CommandHandler = async (ctx, args) => {
 };
 
 export const pngHandler: CommandHandler = async (ctx, args) => {
-  if (args.length > 1) throw new Error('Usage: png [filename]');
-  const filename = args.length === 1 ? argText(args[0]) : undefined;
-  if (args.length === 1 && !filename) throw new Error('Usage: png [filename]');
-  await ctx.capturePng({ filename });
+  const parsed = parsePngCommandArgs(args);
+  await ctx.capturePng({
+    ...(parsed.filename !== undefined ? { filename: parsed.filename } : {}),
+    ...(parsed.width !== undefined ? { width: parsed.width } : {}),
+    ...(parsed.height !== undefined ? { height: parsed.height } : {}),
+    ...(parsed.dpi !== undefined ? { dpi: parsed.dpi } : {}),
+  });
+  const dims =
+    parsed.width !== undefined || parsed.height !== undefined
+      ? ` (${parsed.width ?? 'auto'}×${parsed.height ?? 'auto'} px${parsed.dpi !== undefined ? `, ${parsed.dpi} dpi` : ''})`
+      : parsed.dpi !== undefined
+        ? ` (${parsed.dpi} dpi)`
+        : '';
   return {
     status: 'ok',
-    message: `Captured PNG${filename ? ` → ${filename}` : ''}.`,
+    message: `Captured PNG${parsed.filename ? ` → ${parsed.filename}` : ''}${dims}.`,
   };
 };
 

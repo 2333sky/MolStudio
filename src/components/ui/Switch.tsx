@@ -1,5 +1,4 @@
-import { useCallback } from 'react';
-import { Switch as AstryxSwitch } from '@astryxdesign/core/Switch';
+import { useId } from 'react';
 
 export interface SwitchProps {
   label: string;
@@ -13,6 +12,12 @@ export interface SwitchProps {
   'data-testid'?: string;
 }
 
+/**
+ * Native `<input type="checkbox" role="switch">` in a fixed 40x40 hit box with a
+ * non-interactive sibling track. The input itself is 40x40 (`data-testid` on the
+ * input), so it never stretches across a row to overlap adjacent controls.
+ * Accessible name comes from `<label htmlFor>` (exact `label` text).
+ */
 export function Switch({
   label,
   value,
@@ -24,28 +29,47 @@ export function Switch({
   id,
   'data-testid': testId,
 }: SwitchProps) {
+  const autoId = useId();
+  const inputId = id ?? `ms-switch-${autoId}`;
+  const descId = `${inputId}-desc`;
   const off = Boolean(isDisabled || disabled);
-  const ref = useCallback(
-    (el: HTMLInputElement | null) => {
-      if (!el) return;
-      if (testId) el.setAttribute('data-testid', testId);
-      if (id) el.id = id;
-      el.disabled = off;
-    },
-    [id, testId, off],
+
+  const labelEl = (
+    <label htmlFor={inputId} className={isLabelHidden ? 'ms-sr-only' : 'ms-ui-switch-label'}>
+      {label}
+    </label>
   );
+
   return (
-    <div className="ms-ui-switch-wrap">
-      <AstryxSwitch
-        ref={ref}
-        id={id}
-        label={label}
-        isLabelHidden={isLabelHidden}
-        description={description}
-        value={value}
-        isDisabled={off}
-        onChange={off ? undefined : (checked) => onChange?.(checked)}
-      />
+    <div className={`ms-ui-switch-wrap${off ? ' is-disabled' : ''}`}>
+      <span className="ms-ui-switch-control">
+        <input
+          id={inputId}
+          type="checkbox"
+          role="switch"
+          className="ms-ui-switch-input"
+          data-testid={testId}
+          checked={value}
+          disabled={off}
+          aria-disabled={off ? 'true' : undefined}
+          aria-describedby={description ? descId : undefined}
+          onChange={(e) => {
+            if (off) return;
+            onChange?.(e.currentTarget.checked);
+          }}
+        />
+        <span className="ms-ui-switch-track" aria-hidden="true" />
+      </span>
+      {description ? (
+        <span className="ms-ui-switch-text">
+          {labelEl}
+          <span id={descId} className={isLabelHidden ? 'ms-sr-only' : 'ms-ui-switch-desc'}>
+            {description}
+          </span>
+        </span>
+      ) : (
+        labelEl
+      )}
     </div>
   );
 }

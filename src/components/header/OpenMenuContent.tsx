@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import {
   CircleAlert,
+  Database,
   FileDown,
   FilePlus2,
   FileText,
@@ -153,7 +154,9 @@ export function OpenMenuContent({
               setQuery(next);
               if (error) setError(null);
             }}
-            placeholder="PDB ID"
+            placeholder="4-character PDB ID"
+            startIcon={<Database size={14} strokeWidth={1.75} aria-hidden="true" />}
+            hasClear
             hasAutoFocus
             isDisabled={pending}
             hasSpellCheck={false}
@@ -169,7 +172,7 @@ export function OpenMenuContent({
           />
         </div>
         <div className="ms-open-menu__examples">
-          <span className="ms-open-menu__examples-label">Try</span>
+          <span className="ms-open-menu__examples-label">Examples</span>
           {EXAMPLE_IDS.map((id) => (
             <button
               key={id}
@@ -184,8 +187,9 @@ export function OpenMenuContent({
           ))}
         </div>
         {error ? (
-          <p className="ms-error-text" role="alert">
-            <CircleAlert size={16} /> {error}
+          <p className="ms-error-text ms-open-menu__error" role="alert">
+            <CircleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{error}</span>
           </p>
         ) : null}
       </form>
@@ -194,18 +198,30 @@ export function OpenMenuContent({
 
       <div className="ms-menu" role="group" aria-label="Files">
         <div className="ms-menu__heading">Files</div>
-        <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickStructureFile}>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          title="Open a local PDB or mmCIF structure file"
+          onClick={onPickStructureFile}
+        >
           <span className="ms-menu__icon" aria-hidden="true">
-            <FileUp size={16} />
+            <FileUp size={15} strokeWidth={1.75} />
           </span>
           <span className="ms-menu__label">Open structure…</span>
           <span className="ms-menu__detail" aria-hidden="true">
             PDB · mmCIF
           </span>
         </button>
-        <button type="button" role="menuitem" className="ms-menu__item" onClick={onPickProjectFile}>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          title="Open a saved project JSON file"
+          onClick={onPickProjectFile}
+        >
           <span className="ms-menu__icon" aria-hidden="true">
-            <FolderOpen size={16} />
+            <FolderOpen size={15} strokeWidth={1.75} />
           </span>
           <span className="ms-menu__label">Open project…</span>
           <span className="ms-menu__detail" aria-hidden="true">
@@ -217,10 +233,15 @@ export function OpenMenuContent({
           role="menuitem"
           className="ms-menu__item"
           disabled={importingPackage}
+          title="Open a portable .zip project package with field resources"
           onClick={() => packageInputRef.current?.click()}
         >
           <span className="ms-menu__icon" aria-hidden="true">
-            {importingPackage ? <LoaderCircle size={16} className="ms-spin-icon" /> : <FolderOpen size={16} />}
+            {importingPackage ? (
+              <LoaderCircle size={15} strokeWidth={1.75} className="ms-spin-icon" />
+            ) : (
+              <FolderOpen size={15} strokeWidth={1.75} />
+            )}
           </span>
           <span className="ms-menu__label">
             {importingPackage ? 'Opening package…' : 'Open project package…'}
@@ -229,18 +250,30 @@ export function OpenMenuContent({
             .zip
           </span>
         </button>
-        <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportPackageClick}>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          title="Export project settings and field resources as a .zip package"
+          onClick={handleExportPackageClick}
+        >
           <span className="ms-menu__icon" aria-hidden="true">
-            <FileDown size={16} />
+            <FileDown size={15} strokeWidth={1.75} />
           </span>
           <span className="ms-menu__label">Export project package…</span>
           <span className="ms-menu__detail" aria-hidden="true">
             .zip
           </span>
         </button>
-        <button type="button" role="menuitem" className="ms-menu__item" onClick={onNewProject}>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          title="Start a new project (asks before discarding unsaved changes)"
+          onClick={onNewProject}
+        >
           <span className="ms-menu__icon" aria-hidden="true">
-            <FilePlus2 size={16} />
+            <FilePlus2 size={15} strokeWidth={1.75} />
           </span>
           <span className="ms-menu__label">New project</span>
         </button>
@@ -248,20 +281,32 @@ export function OpenMenuContent({
 
       <hr className="ms-menu__divider" />
 
-      <div className="ms-menu" role="group" aria-label="Export and import">
-        <div className="ms-menu__heading">Session scripts</div>
-        <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportPml}>
+      <div className="ms-menu" role="group" aria-label="Session">
+        <div className="ms-menu__heading">Session</div>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          title="Download session commands as a PyMOL .pml script"
+          onClick={handleExportPml}
+        >
           <span className="ms-menu__icon" aria-hidden="true">
-            <FileDown size={16} />
+            <FileDown size={15} strokeWidth={1.75} />
           </span>
           <span className="ms-menu__label">Export PML</span>
           <span className="ms-menu__detail" aria-hidden="true">
             .pml
           </span>
         </button>
-        <button type="button" role="menuitem" className="ms-menu__item" onClick={handleExportLog}>
+        <button
+          type="button"
+          role="menuitem"
+          className="ms-menu__item"
+          title="Download the command event log as JSON"
+          onClick={handleExportLog}
+        >
           <span className="ms-menu__icon" aria-hidden="true">
-            <ScrollText size={16} />
+            <ScrollText size={15} strokeWidth={1.75} />
           </span>
           <span className="ms-menu__label">Export event log</span>
           <span className="ms-menu__detail" aria-hidden="true">
@@ -273,11 +318,15 @@ export function OpenMenuContent({
           role="menuitem"
           className="ms-menu__item"
           disabled={importing}
-          title="Runs safe PML commands only"
+          title="Import PML (runs safe PML commands only)"
           onClick={() => pmlInputRef.current?.click()}
         >
           <span className="ms-menu__icon" aria-hidden="true">
-            {importing ? <LoaderCircle size={16} className="ms-spin-icon" /> : <FileText size={16} />}
+            {importing ? (
+              <LoaderCircle size={15} strokeWidth={1.75} className="ms-spin-icon" />
+            ) : (
+              <FileText size={15} strokeWidth={1.75} />
+            )}
           </span>
           <span className="ms-menu__label">{importing ? 'Importing…' : 'Import PML…'}</span>
           <span className="ms-menu__detail" aria-hidden="true">

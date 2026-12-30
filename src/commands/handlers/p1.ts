@@ -2,7 +2,7 @@ import type { CommandContext, CommandHandler, CommandRunResult } from '../contex
 import { argText, parseFiniteNumber, requireNonEmptyTarget, resolveTarget } from '../helpers';
 import { clipCommandLine, clippingEquals, normalizeClipping } from '../../domain/clipping';
 import type { ClippingSettings, RepKind } from '../../domain/types';
-import { REP_COLOR_SETTINGS } from '../../domain/constants';
+import { DEFAULT_STICK_RADIUS, REP_COLOR_SETTINGS } from '../../domain/constants';
 import { ensureRepColors, findObject, findObjectByName, resolveColorHex } from '../../domain/state';
 import { applySuperposeToState } from '../../tools/superposeRun';
 import {
@@ -192,7 +192,7 @@ export const setHandler: CommandHandler = (ctx, args): CommandRunResult => {
 };
 
 const SETTING_DEFAULTS: Record<P1SettingKey, string> = {
-  stick_radius: '0.2',
+  stick_radius: String(DEFAULT_STICK_RADIUS),
   orthoscopic: 'off',
   bg_rgb: '[1, 1, 1]',
 };

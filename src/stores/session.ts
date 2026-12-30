@@ -117,6 +117,7 @@ import type {
   LightingPreset,
   MeasurementKind,
   PickGranularity,
+  PngCaptureOptions,
   RepKind,
   SelectMode,
   SnapInfo,
@@ -4457,18 +4458,14 @@ export class StudioSession implements StudioApi {
   // StudioApi: capture / context menu / toast / history
   // ---------------------------------------------------------------------------
 
-  private async capturePngInternal(options?: {
-    scale?: number;
-    background?: string;
-    filename?: string;
-  }): Promise<void> {
+  private async capturePngInternal(options?: PngCaptureOptions): Promise<void> {
     if (!this.viewer || !this.viewerReady) {
       throw new Error('PNG capture requires the 3D viewer to be mounted.');
     }
     await this.viewer.capturePng(options);
   }
 
-  async capturePng(options?: { scale?: number; background?: string; filename?: string }): Promise<void> {
+  async capturePng(options?: PngCaptureOptions): Promise<void> {
     try {
       await this.capturePngInternal(options);
     } catch (error) {

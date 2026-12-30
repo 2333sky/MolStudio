@@ -1,5 +1,5 @@
 /* Tool rail inside the 3D stage: one quiet floating card with hairline group
- * dividers. Active tools use an accent-soft fill, never a tick or a shadow. */
+ * dividers. Active tools pair an accent-soft fill with a 2px leading bar. */
 
 .ms-rail {
   position: absolute;
@@ -72,14 +72,37 @@
   color: var(--ms-accent-strong);
 }
 
+.ms-rail__btn.is-active::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ms-accent);
+}
+
 /* A persisted toggle (Sequence bar shown) reads as "on" without competing
- * with the active tool: tinted glyph, no tick, no fill. */
+ * with the active tool: soft tint fill plus tinted glyph, no leading bar. */
 .ms-rail__btn.is-toggled {
   color: var(--ms-accent-strong);
-  background: transparent;
+  background: var(--ms-bg-accent-softer);
+}
+
+.ms-rail__btn.is-toggled::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ms-accent);
 }
 
 .ms-rail__btn:focus-visible {
+  outline: 2px solid var(--ms-accent);
   outline-offset: 1px;
 }
 
@@ -118,47 +141,8 @@
   box-shadow: 0 0 0 1.5px var(--ms-surface-float);
 }
 
-.ms-tooltip {
-  position: fixed;
-  z-index: var(--ms-z-tooltip);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-width: 220px;
-  padding: var(--ms-space-2) var(--ms-space-3);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-bg-1);
-  box-shadow: var(--ms-shadow-float);
-  color: var(--ms-text-1);
-  font-size: var(--ms-fs-sm);
-  line-height: var(--ms-lh-snug);
-  pointer-events: none;
-  transform: translateY(-50%);
-  animation: ms-fade-in var(--ms-dur-fast) var(--ms-ease);
-}
-
-/* Tooltips chained along the rail appear at once — no fade, no delay. */
-.ms-tooltip[data-instant='true'] {
-  animation: none;
-}
-
-.ms-tooltip__title {
-  font-weight: var(--ms-fw-medium);
-}
-
-.ms-tooltip__detail {
-  color: var(--ms-text-3);
-  font-size: var(--ms-fs-xs);
-}
-
-.ms-tooltip__meta {
-  margin-top: 1px;
-  color: var(--ms-warning-strong);
-  font-size: var(--ms-fs-2xs);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .ms-tooltip {
-    animation: none;
+  .ms-rail__btn {
+    transition: none;
   }
 }

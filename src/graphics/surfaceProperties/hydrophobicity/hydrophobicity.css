@@ -1,33 +1,102 @@
-/* Hydrophobicity surface panel chrome (legend lives on the viewport SurfaceColorKey). */
+/* Hydrophobicity surface panel chrome: flat lab-notebook, hairline rules, >=40x40 controls. */
 
 .ms-hydrophob {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
-  font-size: 12px;
-  color: #1f2328;
+  font-size: var(--ms-fs-xs, 12px);
+  color: var(--ms-text-1, #0f172a);
 }
 
-.ms-hydrophob-intro {
-  margin: 0;
-  line-height: 1.5;
-  color: #4b5563;
-  overflow-wrap: anywhere;
+.ms-hydrophob-topline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-hydrophob-scale-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ms-fs-xs, 12px);
+  font-weight: 600;
+  color: var(--ms-text-1, #0f172a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-hydrophob-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ms-text-3, #526174);
+  cursor: help;
+}
+
+.ms-hydrophob-info:hover {
+  color: var(--ms-accent, #0369a1);
+}
+
+.ms-hydrophob-palette-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Scientific palette ramp (child preview bar, never panel/card chrome). */
+.ms-hydrophob-palette-ramp {
+  width: 100%;
+  height: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: 3px;
+  box-sizing: border-box;
 }
 
 .ms-hydrophob-range-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
 }
 
-.ms-hydrophob-range-hint {
+.ms-hydrophob .ms-ui-number-label {
   font-size: 11px;
-  color: #6b7280;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  color: var(--ms-text-3, #526174);
+}
+
+.ms-hydrophob-domain-track {
+  position: relative;
+  width: 100%;
+  height: 12px;
+  border: 1px solid var(--ms-border-2, rgba(15, 23, 42, 0.14));
+  border-radius: 3px;
+  background: #ffffff;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.ms-hydrophob-domain-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(15, 23, 42, 0.28);
+}
+
+.ms-hydrophob-domain-fill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: var(--ms-accent, #0369a1);
+  opacity: 0.55;
+  border-radius: 1px;
 }
 
 @media (max-width: 520px) {
@@ -36,67 +105,225 @@
   }
 }
 
+.ms-hydrophob-switch-row {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+  border-bottom: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+}
+
 .ms-hydrophob-actions {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-hydrophob-actions .ms-ui-btn {
+  width: 100%;
 }
 
 .ms-hydrophob-mlp-progress {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(3, 105, 161, 0.28);
+  border-left: 2px solid var(--ms-accent, #0369a1);
+  border-radius: var(--ms-radius-sm, 6px);
+  background: #ffffff;
 }
 
-.ms-hydrophob-mlp-progress-row {
+.ms-hydrophob-mlp-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.ms-hydrophob-mlp-label {
   font-size: 11.5px;
-  color: #374151;
+  font-weight: 600;
+  color: var(--ms-text-1, #0f172a);
   font-variant-numeric: tabular-nums;
 }
 
-.ms-hydrophob-mlp-progress-track {
+.ms-hydrophob-progressbar {
   width: 100%;
-  height: 8px;
-  background: #e5e7eb;
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.ms-hydrophob-mlp-progress-fill {
-  height: 100%;
-  background: #2563eb;
 }
 
 .ms-hydrophob-error {
-  padding: 8px 10px;
-  border: 1px solid #f3c2c2;
-  border-radius: 6px;
-  background: #fef2f2;
+  padding: 6px 9px;
+  border: 1px solid rgba(185, 28, 28, 0.3);
+  border-left: 2px solid var(--ms-danger, #b91c1c);
+  border-radius: var(--ms-radius-sm, 6px);
+  background: var(--ms-bg-danger-soft, rgba(185, 28, 28, 0.06));
   color: #991b1b;
+  font-size: 11.5px;
   line-height: 1.4;
+  word-break: break-word;
 }
 
 .ms-hydrophob-status {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
-  background: #f9fafb;
+  gap: 5px;
+  padding: 7px 0 0;
+  border: 0;
+  border-top: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+  background: transparent;
   font-size: 11px;
-  line-height: 1.45;
-  color: #374151;
+  line-height: 1.4;
+  color: var(--ms-text-2, #334155);
+}
+
+.ms-hydrophob-status-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ms-hydrophob-status strong {
   font-size: 11.5px;
-  color: #111827;
+  font-weight: 600;
+  color: var(--ms-text-1, #0f172a);
+}
+
+.ms-hydrophob-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.ms-hydrophob-dot.is-on {
+  background: var(--ms-accent, #0369a1);
+}
+
+.ms-hydrophob-counts {
+  margin-left: auto;
+  color: var(--ms-text-3, #526174);
+  font-size: 10.5px;
+}
+
+.ms-hydrophob-unmapped {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ms-text-3, #526174);
+  font-size: 10.5px;
+}
+
+.ms-hydrophob-unmapped-swatch {
+  flex: none;
+  width: 16px;
+  height: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.25);
+  border-radius: 2px;
 }
 
 .ms-hydrophob-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--ms-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   font-variant-numeric: tabular-nums;
+}
+
+.ms-hydrophob-layers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+}
+
+.ms-hydrophob-layers-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.ms-hydrophob-count-chip {
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+  background: #ffffff;
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--ms-text-3, #526174);
+}
+
+.ms-hydrophob-layer-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+}
+
+.ms-hydrophob-layer-row:first-of-type {
+  border-top: 0;
+}
+
+.ms-hydrophob-layer-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ms-text-2, #334155);
+}
+
+.ms-hydrophob-layer-objs {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ms-hydrophob-tag {
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(3, 105, 161, 0.3);
+  background: var(--ms-bg-accent-soft, rgba(3, 105, 161, 0.1));
+  color: var(--ms-accent-strong, #075985);
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.ms-hydrophob-tag.is-stale {
+  border-color: rgba(180, 83, 9, 0.35);
+  background: var(--ms-bg-warning-soft, rgba(245, 158, 11, 0.12));
+  color: #92400e;
+}
+
+.ms-hydrophob-layer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ms-hydrophob-cache {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid rgba(180, 83, 9, 0.28);
+  border-left: 2px solid #b45309;
+  border-radius: var(--ms-radius-sm, 6px);
+  background: #ffffff;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ms-text-2, #334155);
+}
+
+.ms-hydrophob-cache-actions {
+  display: flex;
+  flex-wrap: wrap;
 }

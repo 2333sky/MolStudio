@@ -8,6 +8,8 @@ export interface CollapsibleProps {
   isOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   isDisabled?: boolean;
+  disabled?: boolean;
+  chevronPosition?: 'start' | 'end';
   className?: string;
   'data-testid'?: string;
 }
@@ -19,9 +21,12 @@ export function Collapsible({
   isOpen,
   onOpenChange,
   isDisabled,
+  disabled,
+  chevronPosition,
   className,
   'data-testid': testId,
 }: CollapsibleProps) {
+  const off = Boolean(isDisabled || disabled);
   return (
     <div className={className ? `ms-ui-collapsible ${className}` : 'ms-ui-collapsible'} data-testid={testId}>
       <AstryxCollapsible
@@ -29,7 +34,8 @@ export function Collapsible({
         defaultIsOpen={defaultIsOpen}
         isOpen={isOpen}
         onOpenChange={onOpenChange}
-        isDisabled={isDisabled}
+        isDisabled={off}
+        chevronPosition={chevronPosition}
       >
         {children}
       </AstryxCollapsible>

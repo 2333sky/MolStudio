@@ -1,5 +1,4 @@
-import { useCallback } from 'react';
-import { CheckboxInput as AstryxCheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { useEffect, useId, useRef } from 'react';
 
 export interface CheckboxInputProps {
   label: string;
@@ -13,6 +12,11 @@ export interface CheckboxInputProps {
   'data-testid'?: string;
 }
 
+/**
+ * Native `<input type="checkbox">` (never role="switch", so `.check()` and native
+ * checkbox semantics keep working) inside a fixed 40x40 hit box with a sibling
+ * non-interactive visual box. `data-testid` is on the `<input>` itself.
+ */
 export function CheckboxInput({
   label,
   value,
@@ -24,28 +28,55 @@ export function CheckboxInput({
   id,
   'data-testid': testId,
 }: CheckboxInputProps) {
+  const autoId = useId();
+  const inputId = id ?? `ms-check-${autoId}`;
+  const descId = `${inputId}-desc`;
   const off = Boolean(isDisabled || disabled);
-  const ref = useCallback(
-    (el: HTMLInputElement | null) => {
-      if (!el) return;
-      if (testId) el.setAttribute('data-testid', testId);
-      if (id) el.id = id;
-      el.disabled = off;
-    },
-    [id, testId, off],
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (inputRef.current) {
+      inputRef.current.indeterminate = value === 'indeterminate';
+    }
+  }, [value]);
+
+  const labelEl = (
+    <label htmlFor={inputId} className={isLabelHidden ? 'ms-sr-only' : 'ms-ui-check-label'}>
+      {label}
+    </label>
   );
+
   return (
-    <div className="ms-ui-check-wrap">
-      <AstryxCheckboxInput
-        ref={ref}
-        id={id}
-        label={label}
-        isLabelHidden={isLabelHidden}
-        description={description}
-        value={value}
-        isDisabled={off}
-        onChange={off ? undefined : (checked) => onChange?.(checked)}
-      />
+    <div className={`ms-ui-check-wrap${off ? ' is-disabled' : ''}`}>
+      <span className="ms-ui-check-control">
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="checkbox"
+          className="ms-ui-check-input"
+          data-testid={testId}
+          checked={value === true}
+          disabled={off}
+          aria-disabled={off ? 'true' : undefined}
+          aria-checked={value === 'indeterminate' ? 'mixed' : undefined}
+          aria-describedby={description ? descId : undefined}
+          onChange={(e) => {
+            if (off) return;
+            onChange?.(e.currentTarget.checked);
+          }}
+        />
+        <span className="ms-ui-check-box" aria-hidden="true" />
+      </span>
+      {description ? (
+        <span className="ms-ui-check-text">
+          {labelEl}
+          <span id={descId} className={isLabelHidden ? 'ms-sr-only' : 'ms-ui-check-desc'}>
+            {description}
+          </span>
+        </span>
+      ) : (
+        labelEl
+      )}
     </div>
   );
 }

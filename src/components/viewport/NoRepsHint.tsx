@@ -34,6 +34,7 @@ export function NoRepsHint() {
           type="button"
           className="ms-btn ms-btn--primary ms-noreps__action"
           data-testid="no-reps-show"
+          title="Run show cartoon, polymer"
           onClick={() => {
             void reportOutcome(
               () => studioApi.executeCommand('show cartoon, polymer'),

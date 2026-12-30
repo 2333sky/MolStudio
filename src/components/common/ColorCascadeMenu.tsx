@@ -1,7 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import { Check, ChevronRight, CircleAlert } from 'lucide-react';
+import type { RepKind } from '@/domain/types';
+import { RepGlyph } from './RepGlyph';
 import type { ColorMenuNode } from './colorMenuTree';
+
+const REP_GLYPH_KINDS: ReadonlySet<string> = new Set<RepKind>([
+  'cartoon',
+  'sticks',
+  'spheres',
+  'surface',
+  'lines',
+  'ribbon',
+  'labels',
+  'dots',
+  'mesh',
+]);
+
+/** `rep:<kind>` rows in `by rep` get a matching representation glyph in the trailing slot. */
+function repGlyphKind(id: string): RepKind | null {
+  const match = /^rep:([a-z]+)$/.exec(id);
+  return match && REP_GLYPH_KINDS.has(match[1]) ? (match[1] as RepKind) : null;
+}
 
 type SubmenuNode = Extract<ColorMenuNode, { type: 'submenu' }>;
 type Side = 'left' | 'right';
@@ -523,7 +543,7 @@ export function ColorCascadeMenu({
         }
         if (node.icon) {
           const Icon = node.icon;
-          return <Icon size={15} className="ms-cmenu__icon" />;
+          return <Icon size={15} strokeWidth={1.75} className="ms-cmenu__icon" />;
         }
         return null;
       })();
@@ -534,6 +554,7 @@ export function ColorCascadeMenu({
       ) : null;
       if (node.type === 'submenu') {
         const open = path[depth]?.node.id === node.id;
+        const glyphKind = repGlyphKind(node.id);
         return (
           <button
             key={node.id}
@@ -550,7 +571,15 @@ export function ColorCascadeMenu({
           >
             {lead}
             <span className="ms-cmenu__label">{node.label}</span>
-            <ChevronRight size={14} className="ms-cmenu__chevron" aria-hidden="true" />
+            {glyphKind && node.swatches?.length ? (
+              <span className="ms-cmenu__override-dot" title="Color override active" aria-hidden="true" />
+            ) : null}
+            {glyphKind ? (
+              <span className="ms-cmenu__rep-glyph" aria-hidden="true">
+                <RepGlyph kind={glyphKind} size={14} />
+              </span>
+            ) : null}
+            <ChevronRight size={14} strokeWidth={1.75} className="ms-cmenu__chevron" aria-hidden="true" />
           </button>
         );
       }
@@ -584,7 +613,7 @@ export function ColorCascadeMenu({
           {cutoff ? <span className="ms-cmenu__cutoff" aria-hidden="true">{cutoff}</span> : null}
           {active ? (
             <span className="ms-cmenu__check" aria-hidden="true">
-              <Check size={14} strokeWidth={2} />
+              <Check size={14} strokeWidth={1.75} />
             </span>
           ) : null}
         </button>
@@ -626,7 +655,7 @@ export function ColorCascadeMenu({
       ))}
       {feedback ? (
         <p className="ms-error-text ms-cmenu__feedback" role="alert">
-          <CircleAlert size={16} /> {feedback}
+          <CircleAlert size={14} strokeWidth={1.75} /> {feedback}
         </p>
       ) : null}
     </div>

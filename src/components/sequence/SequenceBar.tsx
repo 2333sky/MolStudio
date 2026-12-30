@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type CSSProperties } from 'react';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
@@ -116,6 +116,19 @@ export function SequenceBar() {
                   const title = active
                     ? `Chain ${chain} · ${selectedAtomCount}/${atomCount} atoms`
                     : `Chain ${chain} · ${atomCount} atoms`;
+                  const seq = sequences.find(
+                    (entry) => entry.objectId === object.id && entry.chain === chain,
+                  );
+                  const residueSelected = seq
+                    ? seq.residues.filter((residue) => residue.selected).length
+                    : 0;
+                  const rawRatio =
+                    seq && seq.residues.length > 0
+                      ? residueSelected / seq.residues.length
+                      : atomCount > 0
+                        ? selectedAtomCount / atomCount
+                        : 0;
+                  const ratio = Math.min(1, Math.max(0, Math.round(rawRatio * 1000) / 1000));
                   return (
                     <button
                       key={chain}
@@ -123,6 +136,7 @@ export function SequenceBar() {
                       className={classNames('ms-seq__chain', active && 'is-active')}
                       aria-pressed={active}
                       title={title}
+                      style={{ '--ms-chain-sel': String(ratio) } as CSSProperties}
                       onClick={(event) => selectChain(object.id, chain, event.ctrlKey || event.metaKey)}
                     >
                       {chain}
@@ -156,13 +170,15 @@ export function SequenceBar() {
         <div className="ms-seq__rows" data-testid="sequence-rows" aria-label="Residue sequences">
           {sequences.map((seq) => {
             const object = objects.find((o) => o.id === seq.objectId);
+            const rowActive = seq.residues.some((residue) => residue.selected);
             return (
               <div className="ms-seq__row" key={`${seq.objectId}:${seq.chain}`}>
                 <span className="ms-seq__row-label" title={object?.name ?? seq.objectId}>
                   {objects.length > 1 ? `${object?.name ?? seq.objectId} · ` : ''}
                   <button
                     type="button"
-                    className="ms-seq__row-chain"
+                    className={classNames('ms-seq__row-chain', rowActive && 'is-active')}
+                    aria-pressed={rowActive}
                     title={`Chain ${seq.chain}`}
                     onClick={(event) => selectChain(seq.objectId, seq.chain, event.ctrlKey || event.metaKey)}
                   >
@@ -201,6 +217,9 @@ export function SequenceBar() {
                         >
                           {residue.code}
                         </button>
+                        {residue.selected ? (
+                          <span className="ms-seq__sel-bar" aria-hidden="true" />
+                        ) : null}
                       </span>
                     );
                   })}

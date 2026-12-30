@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { ScanLine } from 'lucide-react';
+import { Info, ScanLine } from 'lucide-react';
 import type { RailPanelProps } from '@/app/railExtensions';
 import { ToolPanel } from '@/components/panels/ToolPanel';
 import { NumberInput, Switch } from '@/components/ui';
@@ -344,13 +344,23 @@ export function SideViewPanel({ onClose }: Partial<RailPanelProps> = {}) {
       onClose={onClose}
     >
       <div className="ms-side-view">
-        <p className="ms-sv-intro">
-          Camera cross-section along the viewing axis. Toggle and drag near/far clipping planes
-          independently, or drag the eye along the view direction without rotating the scene.
-        </p>
+        <div className="ms-sv-bar">
+          <span className="ms-sv-mode-chip">
+            {projection.mode === 'orthographic' ? 'Ortho' : 'Persp'}
+          </span>
+          <span className="ms-sv-clip-tag">
+            {nearOn || farOn ? `${nearOn ? 'N' : ''}${nearOn && farOn ? '+' : ''}${farOn ? 'F' : ''} clip` : 'Clip off'}
+          </span>
+          <span
+            className="ms-sv-info"
+            title="Camera cross-section along the viewing axis. Drag the near/far handles to move clipping planes independently, or drag the eye to move along the view direction without rotating. Arrow keys step 1 Å (Shift+Arrow 5 Å)."
+          >
+            <Info size={13} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        </div>
 
         <div className="ms-sv-grid2">
-          <div className="ms-sv-plane-controls">
+          <div className="ms-sv-plane-controls" data-active={nearOn ? 'true' : 'false'}>
             <Switch
               label="Clip near"
               data-testid="side-view-near-active"
@@ -369,7 +379,7 @@ export function SideViewPanel({ onClose }: Partial<RailPanelProps> = {}) {
               onChange={(v) => commitPlanes(nearOn, farOn, v, domainClipping.far)}
             />
           </div>
-          <div className="ms-sv-plane-controls">
+          <div className="ms-sv-plane-controls" data-active={farOn ? 'true' : 'false'}>
             <Switch
               label="Clip far"
               data-testid="side-view-far-active"

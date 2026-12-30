@@ -1,5 +1,7 @@
 import type { StudioViewState } from '@/domain/types';
 import { PYMOL_COLOR_SWATCHES, REP_INFO } from '@/domain/constants';
+import { PALETTE_DICT, SPECTRUM_USAGE } from '@/domain/spectrumPalettes';
+import { PNG_USAGE } from '@/domain/pngOptions';
 import { COLOR_THEMES } from '@/tools/colorThemes';
 import { H_ADD_USAGE } from '@/commands/helpers';
 
@@ -26,7 +28,9 @@ type ArgKind =
   | 'number'
   | 'property'
   | 'command'
-  | 'choice';
+  | 'choice'
+  | 'spectrumExpr'
+  | 'spectrumPalette';
 
 interface ArgChoice {
   value: string;
@@ -49,6 +53,24 @@ interface CommandSpec {
 }
 
 const P1_PROPERTIES = ['stick_radius', 'orthoscopic', 'bg_rgb'];
+const SPECTRUM_EXPR_SUGGESTIONS = [
+  'count',
+  'b',
+  'q',
+  'resv',
+  'resi',
+  'id',
+  'index',
+  'chain',
+  'resn',
+  'name',
+  'elem',
+  'segi',
+  'alt',
+  'ss',
+  'model',
+];
+const SPECTRUM_PALETTE_SUGGESTIONS = Array.from(new Set(['rainbow', ...Object.keys(PALETTE_DICT)]));
 /** Atom-level `<rep>_color` settings accepted by `set` / `unset`. */
 const REP_COLOR_PROPERTIES = [
   'cartoon_color',
@@ -150,6 +172,18 @@ export const COMMAND_SPECS: CommandSpec[] = [
     syntax: 'color_deep <color|theme>[, <selection>]',
     example: 'color_deep chain',
     args: ['color', 'selection'],
+  },
+  {
+    name: 'spectrum',
+    stage: 'P0',
+    summary: 'Color atoms along a palette or color list by an atom property or count',
+    syntax: SPECTRUM_USAGE,
+    example: 'spectrum b, rainbow, chain A',
+    args: ['spectrumExpr', 'spectrumPalette', 'selection', 'number', 'number', 'choice'],
+    choices: [
+      { value: '0', detail: 'Color each selected atom by its value' },
+      { value: '1', detail: 'byres: first selected atom sets the whole residue color' },
+    ],
   },
   {
     name: 'set_color',
@@ -287,10 +321,10 @@ export const COMMAND_SPECS: CommandSpec[] = [
   {
     name: 'png',
     stage: 'P0',
-    summary: 'Render the current viewport to PNG',
-    syntax: 'png [filename]',
-    example: 'png figure1.png',
-    args: ['name'],
+    summary: 'Render the viewport to PNG with optional pixel dimensions and DPI metadata',
+    syntax: PNG_USAGE,
+    example: 'png figure1.png, 1200, 900',
+    args: ['name', 'number', 'number', 'number', 'number'],
   },
   {
     name: 'help',
@@ -828,6 +862,22 @@ function argItems(
           detail: choice.detail,
           kind: 'keyword' as const,
         }));
+    case 'spectrumExpr':
+      return SPECTRUM_EXPR_SUGGESTIONS.filter((item) => item.startsWith(query)).map((item) => ({
+        value: item,
+        label: item,
+        detail: 'Spectrum expression',
+        kind: 'keyword' as const,
+      }));
+    case 'spectrumPalette':
+      return SPECTRUM_PALETTE_SUGGESTIONS.filter((item) => item.toLowerCase().startsWith(query)).map(
+        (item) => ({
+          value: item,
+          label: item,
+          detail: 'Spectrum palette',
+          kind: 'keyword' as const,
+        }),
+      );
     case 'pdb':
       return EXAMPLE_PDBS.filter((id) => id.startsWith(query)).map((id) => ({
         value: id,
