@@ -47,7 +47,12 @@
 
 @media (hover: hover) and (pointer: fine) {
   .ms-tmol-wheel__wedge:hover:not(:disabled) {
-    background: var(--ms-bg-hover);
+    background: var(--ms-bg-accent-softer);
+    color: var(--ms-accent-strong);
+  }
+
+  .ms-tmol-wheel__wedge:hover:not(:disabled) .ms-tmol-wheel__icon {
+    color: var(--ms-accent);
   }
 }
 
@@ -98,6 +103,11 @@
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-tight);
   white-space: nowrap;
+}
+
+.ms-tmol-wheel__wedge:focus-visible:not(:disabled) .ms-tmol-wheel__label {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ---------- Dividers ---------- */
@@ -158,6 +168,11 @@
   background: var(--ms-bg-pressed);
 }
 
+.ms-tmol-wheel__core:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: -2px;
+}
+
 .ms-tmol-wheel__caption {
   max-width: 100%;
   overflow: hidden;
@@ -184,8 +199,10 @@
 .ms-tmol-wheel__preview {
   position: fixed;
   z-index: var(--ms-z-popover);
+  box-sizing: border-box;
   margin: 0;
   padding: var(--ms-space-1) var(--ms-space-2);
+  border-left: 2px solid var(--ms-accent);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-surface-float);
   box-shadow: var(--ms-shadow-float);
