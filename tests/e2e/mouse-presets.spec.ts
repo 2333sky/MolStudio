@@ -246,7 +246,10 @@ async function findAtomPointByHit(
         // legitimately focus both endpoint residues in Mol*; its adapter
         // mapping is covered by the separate bond regression.
         const picked = viewer.plugin.canvas3d.identify([point.x - rect.left, point.y - rect.top]);
-        if (viewer.plugin.canvas3d.getLoci(picked?.id)?.loci?.kind !== 'element-loci') continue;
+        const lociKind = viewer.plugin.canvas3d.getLoci(picked?.id)?.loci?.kind;
+        // PyMOL-aligned sticks draw bond cylinders only (stick_ball=false), so an
+        // atom resolved by the adapter's nearest-endpoint mapping arrives as bond-loci.
+        if (lociKind !== 'element-loci' && lociKind !== 'bond-loci') continue;
         if ([[-1, 0], [1, 0], [0, -1], [0, 1]].every(([dx, dy]) => {
           const neighbor = hitAt(dx!, dy!);
           return neighbor && neighbor.objectId === hit.objectId && residueOf(neighbor) === residueKey;

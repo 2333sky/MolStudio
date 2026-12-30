@@ -234,14 +234,16 @@
 /* Native radio group for camera projection. */
 .gfx-proj-group {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr));
   gap: 6px;
 }
 
 .gfx-proj-option {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
+  justify-content: safe center;
   gap: 6px;
   min-height: 40px;
   padding: 4px 8px;
