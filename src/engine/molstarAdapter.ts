@@ -66,6 +66,11 @@ import {
 import { ClipBatchScheduler } from './clipBatchScheduler';
 import { SurfaceRenderer } from './surfaceRenderer';
 import {
+  STICK_JUNCTION_REP_TYPE,
+  STICK_JUNCTION_SUB_VISUAL,
+  ensureStickJunctionRepresentation,
+} from './stickJunction';
+import {
   emptySurfaceColoring,
   normalizeSurfaceColoring,
   orderedSurfaceLayers,
@@ -181,7 +186,7 @@ const REP_KINDS: RepKind[] = [
 ];
 const REP_TRANSFORM: Record<Exclude<RepKind, 'labels'>, string> = {
   cartoon: 'cartoon',
-  sticks: 'ball-and-stick',
+  sticks: STICK_JUNCTION_REP_TYPE,
   spheres: 'spacefill',
   surface: 'molecular-surface',
   lines: 'line',
@@ -753,6 +758,7 @@ export class MolstarAdapter implements ViewerPort {
       try {
         registerElectrostaticsColorTheme(plugin);
         registerHydrophobicityColorThemes(plugin);
+        ensureStickJunctionRepresentation(plugin.representation.structure.registry);
       } catch (err) {
         this.reportError(`Failed to register surface color themes: ${errMessage(err)}`);
       }
@@ -2082,8 +2088,12 @@ export class MolstarAdapter implements ViewerPort {
     const repType = REP_TRANSFORM[kind];
     const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
     if (kind === 'sticks') {
-      // PyMOL sticks: bond cylinders only, uniform stick_radius Å (radius = sizeTheme.size * sizeFactor * sizeAspectRatio).
-      typeParams.visuals = ['intra-bond', 'inter-bond'];
+      // ChimeraX-style pure Stick (issue #88): Mol* half-bond cylinders joined by one
+      // max-nominal-bond-radius junction sphere per bonded atom, never element-sphere.
+      // Cylinder radius and junction radius both equal stickRadius (uniform sizeTheme
+      // * sizeFactor * sizeAspectRatio). Ball-and-stick / spacefill stay untouched.
+      ensureStickJunctionRepresentation(plugin.representation.structure.registry);
+      typeParams.visuals = ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL];
       typeParams.sizeFactor = 1;
       typeParams.sizeAspectRatio = 1;
     }
