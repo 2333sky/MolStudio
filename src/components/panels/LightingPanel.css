@@ -1,0 +1,465 @@
+/* Graphics (Lighting) panel: flat lab-notebook chrome, single accent, hairline rules. */
+
+.gfx-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ms-text-1, #0f172a);
+}
+
+.gfx-panel .gfx-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+  background: transparent;
+}
+
+.gfx-panel .gfx-legend {
+  float: left;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  font-size: var(--ms-fs-xs, 12px);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ms-text-1, #0f172a);
+}
+
+.gfx-panel .gfx-legend + * {
+  clear: both;
+}
+
+.gfx-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.gfx-section-tag {
+  font-size: var(--ms-fs-2xs, 11px);
+  color: var(--ms-text-3, #526174);
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+}
+
+/* ChimeraX preset radio cards (2-col compact grid). */
+.gfx-panel .gfx-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gfx-panel .gfx-preset-card.ms-ui-btn {
+  width: 100%;
+  min-width: 0 !important;
+  min-height: 52px !important;
+  height: auto;
+  padding: 5px 7px;
+  justify-content: flex-start;
+  align-items: center;
+  text-align: left;
+  white-space: normal;
+  border: 1px solid var(--ms-border-2, rgba(15, 23, 42, 0.14));
+  border-radius: var(--ms-radius-sm, 6px);
+  background: #ffffff;
+  color: var(--ms-text-2, #334155);
+  box-shadow: none;
+}
+
+.gfx-panel .gfx-preset-card.ms-ui-btn:hover {
+  border-color: var(--ms-border-3, rgba(15, 23, 42, 0.24));
+  background: var(--ms-bg-hover, #f8fafc);
+}
+
+.gfx-panel .gfx-preset-card.ms-ui-btn[aria-checked='true'] {
+  border-color: var(--ms-accent, #0369a1);
+  background: var(--ms-bg-accent-softer, rgba(3, 105, 161, 0.06));
+  box-shadow: inset 0 0 0 1px var(--ms-accent, #0369a1);
+  color: var(--ms-accent, #0369a1);
+}
+
+.gfx-preset-card__inner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+}
+
+.gfx-preset-art {
+  flex: none;
+  color: var(--ms-accent, #0369a1);
+}
+
+.gfx-art-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.gfx-art-fill-soft {
+  fill: rgba(3, 105, 161, 0.1);
+}
+
+.gfx-art-ray {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.gfx-art-tick {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  opacity: 0.75;
+}
+
+.gfx-art-shadow {
+  fill: rgba(15, 23, 42, 0.28);
+}
+
+.gfx-art-shadow-soft {
+  fill: rgba(15, 23, 42, 0.14);
+}
+
+.gfx-art-halo {
+  fill: rgba(3, 105, 161, 0.05);
+  stroke: rgba(3, 105, 161, 0.45);
+  stroke-width: 1;
+}
+
+.gfx-art-halo-dashed {
+  fill: none;
+  stroke: rgba(3, 105, 161, 0.5);
+  stroke-width: 1;
+  stroke-dasharray: 2.5 2.5;
+}
+
+.gfx-art-flat-ring {
+  fill: #ffffff;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.gfx-preset-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 60px;
+}
+
+.gfx-preset-card__name {
+  font-size: var(--ms-fs-xs, 12px);
+  font-weight: 600;
+  color: var(--ms-text-1, #0f172a);
+  line-height: 1.25;
+}
+
+.gfx-preset-card__sub {
+  font-size: 10px;
+  color: var(--ms-text-3, #526174);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.gfx-preset-modified {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--ms-radius-xs, 4px);
+  border: 1px solid var(--ms-accent, #0369a1);
+  background: var(--ms-bg-accent-soft, rgba(3, 105, 161, 0.1));
+  color: var(--ms-accent-strong, #075985);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+/* Active preset summary strip (short parameter chips + warning tooltip icon). */
+.gfx-active-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gfx-param-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 1px 6px;
+  border: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+  border-radius: var(--ms-radius-xs, 4px);
+  background: #ffffff;
+  color: var(--ms-text-3, #526174);
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gfx-param-chip.is-on {
+  border-color: rgba(3, 105, 161, 0.35);
+  background: var(--ms-bg-accent-soft, rgba(3, 105, 161, 0.1));
+  color: var(--ms-accent-strong, #075985);
+}
+
+.gfx-info-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  color: var(--ms-text-3, #526174);
+  cursor: help;
+}
+
+.gfx-info-hint:hover {
+  color: var(--ms-accent, #0369a1);
+}
+
+/* Native radio group for camera projection. */
+.gfx-proj-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gfx-proj-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid var(--ms-border-2, rgba(15, 23, 42, 0.14));
+  border-radius: var(--ms-radius-sm, 6px);
+  background: #ffffff;
+  color: var(--ms-text-2, #334155);
+  font-size: var(--ms-fs-xs, 12px);
+  cursor: pointer;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.gfx-proj-option.is-active {
+  border-color: var(--ms-accent, #0369a1);
+  background: var(--ms-bg-accent-softer, rgba(3, 105, 161, 0.06));
+  color: var(--ms-accent-strong, #075985);
+  font-weight: 600;
+}
+
+.gfx-proj-input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1.5px solid var(--ms-border-3, rgba(15, 23, 42, 0.3));
+  border-radius: 50%;
+  background: #ffffff;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.gfx-proj-input:checked {
+  border-color: var(--ms-accent, #0369a1);
+  box-shadow: inset 0 0 0 3px #ffffff, inset 0 0 0 10px var(--ms-accent, #0369a1);
+}
+
+.gfx-proj-input:focus-visible {
+  outline: 2px solid var(--ms-accent, #0369a1) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 3px rgba(3, 105, 161, 0.18) !important;
+}
+
+/* Sliders: compact mono value readout + ruler ticks on ambient. */
+.gfx-panel .ms-ui-slider-label {
+  color: var(--ms-text-2, #334155);
+  font-size: var(--ms-fs-xs, 12px);
+}
+
+.gfx-panel .ms-ui-slider-value {
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+  font-size: var(--ms-fs-xs, 12px);
+  color: var(--ms-text-1, #0f172a);
+}
+
+.gfx-slider-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.gfx-scale-marks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -8px;
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  color: var(--ms-text-3, #526174);
+  font-variant-numeric: tabular-nums;
+}
+
+.gfx-sub-control {
+  padding-left: 10px;
+  margin-left: 4px;
+  border-left: 2px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+}
+
+.gfx-sub-control.is-enabled {
+  border-left-color: var(--ms-accent, #0369a1);
+}
+
+/* Legacy preset grid. */
+.gfx-panel .gfx-legacy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gfx-panel .gfx-legacy-card.ms-ui-btn {
+  width: 100%;
+  min-width: 0 !important;
+  min-height: 40px !important;
+  height: auto;
+  padding: 4px 8px;
+  font-size: var(--ms-fs-xs, 12px);
+  white-space: normal;
+  border: 1px solid var(--ms-border-2, rgba(15, 23, 42, 0.14));
+  background: #ffffff;
+  color: var(--ms-text-2, #334155);
+}
+
+.gfx-panel .gfx-legacy-card.ms-ui-btn[aria-checked='true'] {
+  border-color: var(--ms-accent, #0369a1);
+  background: var(--ms-bg-accent-soft, rgba(3, 105, 161, 0.1));
+  color: var(--ms-accent-strong, #075985);
+  box-shadow: inset 0 0 0 1px var(--ms-accent, #0369a1);
+}
+
+.gfx-collapsible-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gfx-count-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+  background: var(--ms-bg-2, #f1f5f9);
+  color: var(--ms-text-3, #526174);
+  font-family: var(--ms-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+/* Background controls: wrap cleanly at 390px and 200% zoom. */
+.gfx-bg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gfx-panel .gfx-bg-white-btn.ms-ui-btn {
+  flex: 0 0 auto;
+  min-height: 40px !important;
+  border: 1px solid var(--ms-border-2, rgba(15, 23, 42, 0.14));
+  background: #ffffff;
+  color: var(--ms-text-2, #334155);
+}
+
+.gfx-panel .gfx-bg-white-btn.ms-ui-btn.is-active {
+  border-color: var(--ms-accent, #0369a1);
+  background: var(--ms-bg-accent-soft, rgba(3, 105, 161, 0.1));
+  color: var(--ms-accent-strong, #075985);
+  box-shadow: inset 0 0 0 1px var(--ms-accent, #0369a1);
+}
+
+.gfx-bg-picker {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--ms-border-2, rgba(15, 23, 42, 0.14));
+  border-radius: var(--ms-radius-sm, 6px);
+  background: #ffffff;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.gfx-panel .gfx-bg-picker:focus-visible {
+  outline: 2px solid var(--ms-accent, #0369a1) !important;
+  outline-offset: 2px !important;
+}
+
+.gfx-bg-hex-field {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.gfx-hex-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gfx-panel .gfx-hex-apply.ms-ui-btn {
+  min-height: 40px !important;
+  min-width: 64px !important;
+}
+
+.gfx-reset-row {
+  display: flex;
+  padding-top: 8px;
+  border-top: 1px solid var(--ms-border-1, rgba(15, 23, 42, 0.08));
+}
+
+.gfx-panel .gfx-reset-btn.ms-ui-btn {
+  width: 100%;
+  min-width: 0 !important;
+  min-height: 40px !important;
+  color: var(--ms-accent, #0369a1);
+  border: 1px solid transparent;
+  justify-content: center;
+}
+
+.gfx-panel .gfx-reset-btn.ms-ui-btn:hover {
+  border-color: rgba(3, 105, 161, 0.3);
+  background: var(--ms-bg-accent-softer, rgba(3, 105, 161, 0.06));
+}
+
+.gfx-panel .ms-error-text {
+  margin: 0;
+  font-size: var(--ms-fs-2xs, 11px);
+  color: var(--ms-danger, #b91c1c);
+}
+
+@media (max-width: 360px) {
+  .gfx-panel .gfx-preset-grid,
+  .gfx-panel .gfx-legacy-grid,
+  .gfx-proj-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
