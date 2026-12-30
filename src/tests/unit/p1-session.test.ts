@@ -111,7 +111,7 @@ describe('P1 set / unset whitelist', () => {
     expect((await session.executeCommand('set stick_radius, 0.35')).status).toBe('noop');
     const unset = await session.executeCommand('unset stick_radius');
     expect(unset.status).toBe('ok');
-    expect(session.getView().stickRadius).toBe(0.2);
+    expect(session.getView().stickRadius).toBe(0.25);
 
     expect((await session.executeCommand('set orthoscopic, on')).status).toBe('ok');
     expect(session.getView().cameraMode).toBe('orthographic');
@@ -581,7 +581,7 @@ describe('P1 scene camera through mounted viewer', () => {
     await session.executeCommand('set stick_radius, 0.5');
     fake.viewer.setCameraSnapshot({ ...camera, position: [9, 9, 9], radius: 30 });
     await session.executeCommand('scene recall, with camera');
-    expect(session.getView().stickRadius).toBe(0.2);
+    expect(session.getView().stickRadius).toBe(0.25);
     const last = fake.calls.set[fake.calls.set.length - 1] as { position: number[] };
     expect(last.position).toEqual([1, 2, 3]);
   });

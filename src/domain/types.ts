@@ -416,6 +416,18 @@ export interface SuperposeOutcome extends SuperposePreview {
   overlayId?: string;
 }
 
+export interface PngCaptureOptions {
+  filename?: string;
+  scale?: number;
+  background?: string;
+  /** Explicit pixel width (> 0); when only one of width/height is given, aspect ratio is preserved. */
+  width?: number;
+  /** Explicit pixel height (> 0). */
+  height?: number;
+  /** Positive dots-per-inch value embedded as a PNG `pHYs` chunk. */
+  dpi?: number;
+}
+
 export interface StudioApi {
   // Viewer lifecycle
   mountViewer(container: HTMLElement): Promise<void>;
@@ -515,7 +527,7 @@ export interface StudioApi {
   }>;
   openProjectPackageFile?(file: File): Promise<void>;
   openProjectPackageBytes?(bytes: Uint8Array): Promise<void>;
-  capturePng(options?: { scale?: number; background?: string; filename?: string }): Promise<void>;
+  capturePng(options?: PngCaptureOptions): Promise<void>;
 
   // Tools & layout
   setActiveTool(tool: ToolId | null): void;

@@ -57,6 +57,9 @@ import {
   saveHandler,
 } from './handlers/pymolOps';
 import { tmolCommandSpec } from './handlers/tmol';
+import { spectrumHandler } from './handlers/spectrum';
+import { PNG_USAGE } from '../domain/pngOptions';
+import { SPECTRUM_USAGE } from '../domain/spectrumPalettes';
 import { H_ADD_USAGE } from './helpers';
 
 function unsupportedHandler(name: string): CommandHandler {
@@ -166,6 +169,17 @@ export const COMMAND_SPECS: CommandSpec[] = [
     compatibility: 'exact',
     phase: 'p0',
     handler: colorDeepHandler,
+  },
+  {
+    name: 'spectrum',
+    usage: SPECTRUM_USAGE,
+    summary:
+      'Color a selection along a palette or a space-separated color list by an atom property or count. Supports byres and hls/hsv/rgb interpolation (continuous path); partial/formal charge (pc/fc) are unsupported.',
+    compatibility: 'approximate',
+    phase: 'p0',
+    details:
+      'Supported expressions: count, b, q, resv (alias resi), id, index, chain, resn, name, elem, segi, alt, ss, model (arbitrary Python arithmetic expressions are not supported). Like PyMOL, uses the discrete palette path when palette is a palette_dict shortcut and expression is alphabetic; otherwise uses spectrumany color-list interpolation (ignores byres). Colors atom layers only; pc/fc throw because atoms carry no charge fields.',
+    handler: spectrumHandler,
   },
   {
     name: 'set_color',
@@ -302,8 +316,9 @@ export const COMMAND_SPECS: CommandSpec[] = [
   },
   {
     name: 'png',
-    usage: 'png [filename]',
-    summary: 'Capture the current viewport as a PNG image (browser viewport capture; width/height/ray PNG options are not supported).',
+    usage: PNG_USAGE,
+    summary:
+      'Capture the viewport to a PNG file. Width/height accept px or in/mm/cm with dpi (one dimension keeps the viewport aspect ratio) and dpi embeds pHYs resolution metadata; ray tracing (ray=1) is not supported.',
     compatibility: 'approximate',
     phase: 'p0',
     handler: pngHandler,
@@ -393,7 +408,7 @@ export const COMMAND_SPECS: CommandSpec[] = [
     name: 'unset',
     usage: 'unset <stick_radius|orthoscopic|bg_rgb> | unset <cartoon_color|stick_color|sphere_color|surface_color|line_color|ribbon_color|label_color|dot_color|mesh_color>[, <selection>]',
     summary:
-      'Reset one whitelisted setting to its default (stick_radius 0.2, orthoscopic off, bg_rgb [1, 1, 1]) or drop a <rep>_color override so the representation follows atom colors again.',
+      'Reset one whitelisted setting to its default (stick_radius 0.25, orthoscopic off, bg_rgb [1, 1, 1]) or drop a <rep>_color override so the representation follows atom colors again.',
     compatibility: 'approximate',
     phase: 'p1',
     handler: unsetHandler,

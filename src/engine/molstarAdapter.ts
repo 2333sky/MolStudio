@@ -38,6 +38,7 @@ import 'molstar/build/viewer/molstar.css';
 
 import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
 import { normalizeBackgroundSetting } from '../domain/lighting';
+import { computePngPixelDimensions, embedPngDpiChunk } from '../domain/pngOptions';
 import {
   defaultGraphicsSettings,
   legacyLightingToGraphicsSettings,
@@ -76,6 +77,7 @@ import {
 import { getMlpGrid, isMlpFieldConsistentWithKey } from '../domain/mlpField';
 import {
   DEFAULT_FOCUS_INTERACTION_TYPES,
+  DEFAULT_STICK_RADIUS,
   normalizeFocusInteractionTypes,
 } from '../domain/constants';
 import type {
@@ -188,6 +190,29 @@ const REP_TRANSFORM: Record<Exclude<RepKind, 'labels'>, string> = {
   // PyMOL `mesh` is a wireframe surface: same provider as `surface`, wireframe visual.
   mesh: 'molecular-surface',
 };
+
+function embedDataUriDpi(uri: string, dpi: number | undefined): string {
+  if (dpi === undefined || !Number.isFinite(dpi) || dpi <= 0) return uri;
+  const prefix = 'data:image/png;base64,';
+  if (!uri.startsWith(prefix)) return uri;
+  try {
+    const binary = atob(uri.slice(prefix.length));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const updated = embedPngDpiChunk(bytes, dpi);
+    if (updated === bytes) return uri;
+    let outBinary = '';
+    for (let i = 0; i < updated.length; i += 0x8000) {
+      outBinary += String.fromCharCode(...updated.subarray(i, i + 0x8000));
+    }
+    return prefix + btoa(outBinary);
+  } catch {
+    return uri;
+  }
+}
+
+/** Interaction overlay ligand sticks use their own physical-scaled factor, independent of PyMOL `stick_radius`. */
+const INTERACTION_OVERLAY_STICK_SIZE_FACTOR = 0.2;
 
 /** Per-kind representation params layered over the provider defaults. */
 const REP_TYPE_PARAMS: Partial<Record<Exclude<RepKind, 'labels'>, Record<string, unknown>>> = {
@@ -528,7 +553,7 @@ export class MolstarAdapter implements ViewerPort {
   private appliedViewKey: string | null = null;
   private clipping: ClippingSettings = DEFAULT_CLIPPING;
   private cameraMode: CameraProjectionMode = 'perspective';
-  private stickRadius = 0.2;
+  private stickRadius = DEFAULT_STICK_RADIUS;
   private appliedCameraKey: string | null = null;
 
   private xrayRefs: string[] = [];
@@ -1807,7 +1832,7 @@ export class MolstarAdapter implements ViewerPort {
     this.graphicsSettings = syncGraphicsWithViewSettings(baseGraphics, this.background, this.cameraMode);
     this.stickRadius = Number.isFinite(projection.stickRadius)
       ? Math.min(3, Math.max(0.02, projection.stickRadius))
-      : 0.2;
+      : DEFAULT_STICK_RADIUS;
     this.objectVisible.clear();
     for (const obj of projection.objects) {
       this.objectVisible.set(obj.objectId, obj.visible);
@@ -1984,11 +2009,17 @@ export class MolstarAdapter implements ViewerPort {
     if (kind === 'labels') return refs;
     const repType = REP_TRANSFORM[kind];
     const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
-    if (kind === 'sticks') typeParams.sizeFactor = this.stickRadius;
+    if (kind === 'sticks') {
+      // PyMOL sticks: bond cylinders only, uniform stick_radius Å (radius = sizeTheme.size * sizeFactor * sizeAspectRatio).
+      typeParams.visuals = ['intra-bond', 'inter-bond'];
+      typeParams.sizeFactor = 1;
+      typeParams.sizeAspectRatio = 1;
+    }
     typeParams.clip = this.currentClipParam();
     const repParams = createStructureRepresentationParams(plugin, undefined, {
       type: repType as any,
       ...(Object.keys(typeParams).length > 0 ? { typeParams } : {}),
+      ...(kind === 'sticks' ? { size: 'uniform', sizeParams: { value: this.stickRadius } } : {}),
     } as any);
     if (isSurfaceLike(kind)) {
       const bundle = this.bundleForStructure(record.structure, maskKeys);
@@ -3226,20 +3257,38 @@ export class MolstarAdapter implements ViewerPort {
   ): Promise<string> {
     const scale = options?.scale;
     const useScale = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== 1;
+    const hasExplicitDim =
+      (typeof options?.width === 'number' && Number.isFinite(options.width) && options.width > 0) ||
+      (typeof options?.height === 'number' && Number.isFinite(options.height) && options.height > 0);
+    const pixelSize =
+      hasExplicitDim || useScale
+        ? (() => {
+            const base = helper.getSizeAndViewport();
+            return computePngPixelDimensions(
+              base.width,
+              base.height,
+              options?.width,
+              options?.height,
+              scale,
+            );
+          })()
+        : null;
+    const useCustomRes = pixelSize !== null;
     const background =
       options?.background === undefined ? undefined : normalizeBackgroundSetting(options.background);
-    if (!useScale && background === undefined) return helper.getImageDataUri();
+    if (!useCustomRes && background === undefined) {
+      return embedDataUriDpi(await helper.getImageDataUri(), options?.dpi);
+    }
 
     const previousValues = helper.behaviors.values.value;
-    if (useScale) {
-      const base = helper.getSizeAndViewport();
+    if (useCustomRes) {
       helper.behaviors.values.next({
         ...previousValues,
         resolution: {
           name: 'custom',
           params: {
-            width: Math.max(1, Math.round(base.width * scale)),
-            height: Math.max(1, Math.round(base.height * scale)),
+            width: pixelSize.width,
+            height: pixelSize.height,
           },
         },
       });
@@ -3251,14 +3300,15 @@ export class MolstarAdapter implements ViewerPort {
       this.applyViewSettings();
     }
     try {
-      return await helper.getImageDataUri();
+      const uri = await helper.getImageDataUri();
+      return embedDataUriDpi(uri, options?.dpi);
     } finally {
       if (background !== undefined) {
         this.background = previousBackground;
         this.appliedViewKey = null;
         this.applyViewSettings();
       }
-      if (useScale) helper.behaviors.values.next(previousValues);
+      if (useCustomRes) helper.behaviors.values.next(previousValues);
     }
   }
 
@@ -4386,7 +4436,7 @@ export class MolstarAdapter implements ViewerPort {
         }
         const sticksParams = createStructureRepresentationParams(plugin, undefined, {
           type: 'ball-and-stick' as any,
-          typeParams: { sizeFactor: this.stickRadius },
+          typeParams: { sizeFactor: INTERACTION_OVERLAY_STICK_SIZE_FACTOR },
         } as any);
         const b = plugin.state.data.build();
         b.to(spec.rootRef).apply(
