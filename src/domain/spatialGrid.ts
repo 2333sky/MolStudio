@@ -65,6 +65,22 @@ export function buildSpatialGrid(
     y[i] = p.y;
     z[i] = p.z;
   }
+  return buildSpatialGridFromArrays(x, y, z, n, cellSize);
+}
+
+/**
+ * Build a Mol* `GridLookup3D` directly over coordinate arrays (zero intermediate
+ * `{ x, y, z }` point objects). Same boundary/cell behavior as `buildSpatialGrid`.
+ */
+export function buildSpatialGridFromArrays(
+  x: ArrayLike<number>,
+  y: ArrayLike<number>,
+  z: ArrayLike<number>,
+  count: number,
+  cellSize?: number,
+): SpatialGrid {
+  const n = count;
+  if (n === 0) return EMPTY_GRID;
   const data: PositionData = {
     x,
     y,

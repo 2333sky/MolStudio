@@ -159,11 +159,11 @@ export function residueKeyOf(chain: string, resi: string): string {
 
 /** Turn raw atom rows into finalized AtomRecords with unique keys and residue flags. */
 function normalizeSecondaryStructure(value: unknown): SecondaryStructureCode {
+  if (value === 'H' || value === 'S' || value === 'L' || value === '') return value;
   const code = typeof value === 'string' ? value.trim().toUpperCase() : '';
   if (code === 'H') return 'H';
   if (code === 'S' || code === 'E' || code === 'B') return 'S';
   if (code === 'L' || code === 'C') return 'L';
-  if (code === '') return '';
   return '';
 }
 
@@ -172,39 +172,67 @@ export function finalizeAtoms(
   raw: RawAtom[],
   rawBonds: ReadonlyArray<RawBond> = [],
 ): AtomTable {
+  const n = raw.length;
   const residueHasCarbon = new Map<string, boolean>();
-  for (const a of raw) {
-    const rk = residueKeyOf(a.chain, normalizeResi(a.resSeq, a.insCode));
-    if (a.elem.toUpperCase() === 'C') residueHasCarbon.set(rk, true);
-    else if (!residueHasCarbon.has(rk)) residueHasCarbon.set(rk, false);
+  const resiByIndex = new Array<string>(n);
+  let lastRawChain: string | undefined;
+  let lastResSeq = NaN;
+  let lastRawIns: string | undefined;
+  let lastResi = '';
+  let lastRawRk = '';
+  for (let i = 0; i < n; i++) {
+    const a = raw[i]!;
+    const resi =
+      a.chain === lastRawChain && a.resSeq === lastResSeq && a.insCode === lastRawIns
+        ? lastResi
+        : normalizeResi(a.resSeq, a.insCode);
+    const rawRk =
+      a.chain === lastRawChain && resi === lastResi ? lastRawRk : residueKeyOf(a.chain, resi);
+    lastRawChain = a.chain;
+    lastResSeq = a.resSeq;
+    lastRawIns = a.insCode;
+    lastResi = resi;
+    lastRawRk = rawRk;
+    resiByIndex[i] = resi;
+    if (a.elem.toUpperCase() === 'C') residueHasCarbon.set(rawRk, true);
+    else if (!residueHasCarbon.has(rawRk)) residueHasCarbon.set(rawRk, false);
   }
   const seen = new Map<string, number>();
-  const atoms: AtomRecord[] = [];
+  const atoms: AtomRecord[] = new Array(n);
   const byKey = new Map<string, AtomRecord>();
-  const finalKeyByRawIndex: string[] = new Array(raw.length);
+  const finalKeyByRawIndex: string[] = new Array(n);
   const chains: string[] = [];
   const chainSet = new Set<string>();
   const residueSet = new Set<string>();
 
-  for (const a of raw) {
-    const resi = normalizeResi(a.resSeq, a.insCode);
-    const resn = a.resn.trim().toUpperCase();
+  let prevRawResn: string | undefined;
+  let prevResn = '';
+  let prevChain: string | undefined;
+  let prevResi = '';
+  let prevRk = '';
+  for (let i = 0; i < n; i++) {
+    const a = raw[i]!;
+    const resi = resiByIndex[i]!;
+    const rawResn = a.resn;
+    const resn = rawResn === prevRawResn ? prevResn : (prevRawResn = rawResn, prevResn = rawResn.trim().toUpperCase());
     const name = a.name.trim();
     const altloc = a.altloc && a.altloc !== '.' && a.altloc !== '?' ? a.altloc.trim() : '';
     const chain = a.chain.trim();
     const elem = a.elem.trim().toUpperCase();
     const isPolymer = a.isPolymer;
     const isSolvent = a.isSolvent || SOLVENT_RESN.has(resn);
-    const rk = residueKeyOf(chain, resi);
+    const rk = chain === prevChain && resi === prevResi ? prevRk : (prevChain = chain, prevResi = resi, prevRk = residueKeyOf(chain, resi));
     const isOrganic = !isPolymer && !isSolvent && !!residueHasCarbon.get(rk);
-    let key = makeAtomKey({ chain, resi, resn, name, altloc });
-    const count = seen.get(key) ?? 0;
-    if (count > 0) {
-      // Defensive: malformed file with duplicate atom identity. Keep identity stable.
-      key = `${key}#${count + 1}`;
+    const baseKey = `${chain}:${resi}:${resn}:${name}${altloc ? `:${altloc}` : ''}`;
+    const count = seen.get(baseKey) ?? 0;
+    let key = count > 0 ? `${baseKey}#${count + 1}` : baseKey;
+    if (byKey.has(key)) {
+      let suffix = count + 2;
+      while (byKey.has(`${baseKey}#${suffix}`)) suffix++;
+      key = `${baseKey}#${suffix}`;
     }
-    seen.set(key, count + 1);
-    finalKeyByRawIndex[atoms.length] = key;
+    seen.set(baseKey, count + 1);
+    finalKeyByRawIndex[i] = key;
     const atom: AtomRecord = {
       key,
       objectId,
@@ -234,7 +262,7 @@ export function finalizeAtoms(
     };
     if (a.labelAsymId) atom.labelAsymId = a.labelAsymId;
     if (a.labelSeqId !== undefined) atom.labelSeqId = a.labelSeqId;
-    atoms.push(atom);
+    atoms[i] = atom;
     byKey.set(key, atom);
     if (!chainSet.has(chain)) {
       chainSet.add(chain);
@@ -242,39 +270,69 @@ export function finalizeAtoms(
     }
     residueSet.add(rk);
   }
-  const bonds: AtomBond[] = [];
-  const bondSeen = new Map<string, number>();
-  // Runtime bond graph = Mol* connectivity (template/metal bonds) + a
-  // PyMOL-compatible distance pass for elongated deposited bonds.
-  for (const b of [...rawBonds, ...inferCovalentBondPairs(raw)]) {
-    const ka = finalKeyByRawIndex[b.a];
-    const kb = finalKeyByRawIndex[b.b];
-    if (!ka || !kb || ka === kb) continue;
-    const a = ka < kb ? ka : kb;
-    const z = ka < kb ? kb : ka;
-    const id = `${a}\u0000${z}`;
-    const rb = b as RawBond;
+
+  // Rank raw indices by finalized key string so bond dedup/sort avoids repeated
+  // string-pair comparisons. Keys are unique above, so raw-index pairs are 1:1
+  // with finalized key pairs.
+  const sortedIndices = new Array<number>(n);
+  for (let i = 0; i < n; i++) sortedIndices[i] = i;
+  sortedIndices.sort((ia, ib) => {
+    const ka = finalKeyByRawIndex[ia]!;
+    const kb = finalKeyByRawIndex[ib]!;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+  const rankByRaw = new Uint32Array(n);
+  for (let r = 0; r < n; r++) rankByRaw[sortedIndices[r]!] = r;
+
+  const bondSeen = new Map<number, number>();
+  const staged: AtomBond[] = [];
+  const minRanks: number[] = [];
+  const maxRanks: number[] = [];
+  const pushBond = (rb: RawBond): void => {
+    const ia = rb.a;
+    const ib = rb.b;
+    const ka = finalKeyByRawIndex[ia];
+    const kb = finalKeyByRawIndex[ib];
+    if (!ka || !kb || ia === ib) return;
+    const ra = rankByRaw[ia]!;
+    const rbRank = rankByRaw[ib]!;
+    const loRaw = ia < ib ? ia : ib;
+    const hiRaw = ia < ib ? ib : ia;
+    const id = loRaw * n + hiRaw;
     const existingIdx = bondSeen.get(id);
     if (existingIdx !== undefined) {
       // Keep first-wins order/aromatic behavior; never silently drop a coordination kind.
-      const prev = bonds[existingIdx]!;
+      const prev = staged[existingIdx]!;
       if (rb.kind === 'metal-coordination' && prev.kind !== 'metal-coordination') {
         prev.kind = 'metal-coordination';
       } else if (rb.kind && !prev.kind) {
         prev.kind = rb.kind;
       }
-      continue;
+      return;
     }
-    bondSeen.set(id, bonds.length);
-    bonds.push({
-      a,
-      b: z,
+    bondSeen.set(id, staged.length);
+    const aFirst = ra < rbRank;
+    staged.push({
+      a: aFirst ? ka : kb,
+      b: aFirst ? kb : ka,
       ...(typeof rb.order === 'number' && rb.order > 0 ? { order: rb.order } : {}),
       ...(rb.aromatic ? { aromatic: true } : {}),
       ...(rb.kind ? { kind: rb.kind } : {}),
     });
-  }
-  bonds.sort((x, y) => (x.a < y.a ? -1 : x.a > y.a ? 1 : x.b < y.b ? -1 : x.b > y.b ? 1 : 0));
+    minRanks.push(aFirst ? ra : rbRank);
+    maxRanks.push(aFirst ? rbRank : ra);
+  };
+  // Runtime bond graph = Mol* connectivity (template/metal bonds) + a
+  // PyMOL-compatible distance pass for elongated deposited bonds.
+  for (let i = 0; i < rawBonds.length; i++) pushBond(rawBonds[i]!);
+  const inferred = inferCovalentBondPairs(raw);
+  for (let i = 0; i < inferred.length; i++) pushBond(inferred[i]!);
+
+  const order = new Array<number>(staged.length);
+  for (let i = 0; i < order.length; i++) order[i] = i;
+  order.sort((i, j) => minRanks[i]! - minRanks[j]! || maxRanks[i]! - maxRanks[j]!);
+  const bonds = new Array<AtomBond>(staged.length);
+  for (let i = 0; i < order.length; i++) bonds[i] = staged[order[i]!]!;
   return { atoms, byKey, chains, residueCount: residueSet.size, bonds };
 }
 
