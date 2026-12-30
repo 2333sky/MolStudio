@@ -4,7 +4,7 @@
  * without WebGL or a browser.
  */
 import type { AtomRecord } from '../domain/atoms';
-import type { FocusInteractionType, MousePreset, RepKind } from '../domain/types';
+import type { FocusInteractionType, MousePreset, PngCaptureOptions, RepKind } from '../domain/types';
 
 export interface ViewerAtomRef {
   objectId: string;
@@ -159,11 +159,7 @@ export interface ViewerFocusOptions {
   centerOnly?: boolean;
 }
 
-export interface ViewerCaptureOptions {
-  filename?: string;
-  scale?: number;
-  background?: string;
-}
+export interface ViewerCaptureOptions extends PngCaptureOptions {}
 
 export interface ViewerFindAtomRequest {
   cssX: number;

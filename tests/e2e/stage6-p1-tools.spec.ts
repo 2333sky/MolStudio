@@ -193,7 +193,7 @@ test.describe('Stage 6 P1 tools', () => {
     await runCommand(page, 'unset stick_radius');
     await runCommand(page, 'unset orthoscopic');
     await runCommand(page, 'unset bg_rgb');
-    await expect.poll(async () => (await getState(page)).stickRadius).toBe(0.2);
+    await expect.poll(async () => (await getState(page)).stickRadius).toBe(0.25);
     await expect.poll(async () => (await getState(page)).cameraMode).toBe('perspective');
     await expect.poll(async () => (await getState(page)).lighting.background).toBe('#ffffff');
 

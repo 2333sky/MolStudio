@@ -1,4 +1,4 @@
-import { COLOR_MAP } from './constants';
+import { COLOR_MAP, DEFAULT_STICK_RADIUS } from './constants';
 import { DEFAULT_BACKGROUND } from './lighting';
 import type { AtomRecord, AtomTable } from './atoms';
 import { cloneSelection, emptySelection, type AtomSelection, type AtomBond } from './atoms';
@@ -475,7 +475,7 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
     surfaceColoring: emptySurfaceColoring(),
     fieldReports: {},
     cameraMode: 'perspective',
-    stickRadius: 0.2,
+    stickRadius: DEFAULT_STICK_RADIUS,
     scenes: [],
     projectName,
     counters: { measurement: 0, result: 0, overlay: 0, selection: 0, scene: 0 },

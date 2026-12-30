@@ -26,6 +26,7 @@
 | `as` | p0 | approximate | `as <rep>[, <selection>]` | `show_as` 的兼容别名 |
 | `color` | p0 | exact | `color <color>[, <selection>]` | 调色板、主题色、自定义颜色与命名颜色经 oracle 对照；包含扩展颜色名 |
 | `color_deep` | p0 | exact | `color_deep <color\|theme>[, <selection>]` | 与 PyMOL `color_deep` 同义：先 `unset_deep` 选区内原子级 `<rep>_color`，再按 `color` 上色 |
+| `spectrum` | p0 | approximate | `spectrum [expression [, palette [, selection [, minimum [, maximum [, byres ]]]]]]` | PyMOL 双路径对齐（`palette_dict` 离散路径与 `spectrumany` 连续插值）；支持 `count`/`b`/`q`/`resv`/`id`/`index`/`chain`/`resn`/`name`/`elem`/`segi`/`alt`/`ss`/`model`，不支持 `pc`/`fc` 电荷表达式 |
 | `set_object_color` | p0 | approximate | `set_object_color <object>, <color\|none\|-1>` | PyMOL 对象级颜色层（CObject::Color）：无原子颜色的原子继承它，原子颜色与 `<rep>_color` 覆盖优先；`none`/`-1`/`default` 清除；浏览器持久化与 PyMOL 不完全一致 |
 | `set_color` | p0 | approximate | `set_color <name>, <rgb\|hex\|copy>` | RGB 0..1 元组、`#rrggbb` 与复制已有颜色；浏览器命名/存储与 PyMOL 不完全一致 |
 | `zoom` | p0 | approximate | `zoom [selection[, buffer]]` | 相机包围盒由 Mol* 实现，buffer 单位 Å；相机数值未做 PyMOL 像素级对照 |
@@ -42,7 +43,7 @@
 | `distance` | p0 | exact | `distance [name,] <selection1>, <selection2>` | 独立坐标公式对照 + PyMOL oracle 数值（2 位小数）；无名字时自动命名格式为差异 |
 | `angle` | p0 | exact | `angle [name,] <sel1>, <sel2>, <sel3>` | 单原子三选择经 PyMOL oracle 数值对照；多原子选择报错 |
 | `dihedral` | p0 | exact | `dihedral [name,] <sel1>, <sel2>, <sel3>, <sel4>` | 单原子四选择经 PyMOL oracle 数值对照；多原子选择报错 |
-| `png` | p0 | approximate | `png [filename]` | 浏览器视口截图；不支持 PyMOL 的 width/height/dpi/ray 参数，输出分辨率由视口/scale 决定 |
+| `png` | p0 | approximate | `png filename [, width [, height [, dpi [, ray]]]]` | 浏览器 WebGL 视口截图；支持像素宽高（单边保持视口宽高比）与 `in`/`mm`/`cm`+`dpi` 换算，`dpi>0` 写入 PNG `pHYs` 分辨率块；不支持 `ray=1` 光线追踪 |
 | `help` | p0 | extension | `help [command]` | MolStudio 帮助文本与兼容等级展示，PyMOL 无同名内置行为 |
 | `undo` | p0 | extension | `undo` | MolStudio 命令历史撤销，不是 PyMOL 构象 undo |
 | `redo` | p0 | extension | `redo` | MolStudio 命令历史重做，不是 PyMOL 构象 redo |
@@ -54,7 +55,7 @@
 | `superpose` | extension | extension | `superpose <mobile>, <reference>[, fit=backbone 或 ca]` | MolStudio 刚体叠合扩展（Horn 四元数 + 序列配对）；不是 PyMOL `super`/`align` 等价物 |
 | `tmol` | extension | extension | — | MolStudio Rosetta TMol 扩展（score / gradients / repack / minimize / relax / mutate / batch / attach / inspect / capabilities / backend / cancel / undo / redo / show / revisions / color / jobs / compare，连接 MolStudio 原生 `services/tmol` 服务，协议 `molstudio.compute/1`）；无 PyMOL 对应命令，详见 `docs/tmol.md` |
 | `set` | p1 | approximate | `set <setting>, <value>[, <selection>]` | 全局白名单 `stick_radius` / `orthoscopic` / `bg_rgb`；原子级 `<rep>_color`（`cartoon_color` / `stick_color` / `sphere_color` / `surface_color` / `line_color` / `ribbon_color` / `label_color` / `dot_color` / `mesh_color`）可带选区，`-1` 表示跟随原子颜色 |
-| `unset` | p1 | approximate | `unset <setting>[, <selection>]` | 全局白名单恢复默认值（`stick_radius` 0.2、`orthoscopic` off、`bg_rgb` [1,1,1]）；`unset <rep>_color[, <selection>]` 撤销原子级覆盖，表示重新跟随原子颜色 |
+| `unset` | p1 | approximate | `unset <setting>[, <selection>]` | 全局白名单恢复默认值（`stick_radius` 0.25、`orthoscopic` off、`bg_rgb` [1,1,1]）；`unset <rep>_color[, <selection>]` 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | p1 | approximate | `clip off` / `clip near, d` / `clip far, d` / `clip slab, n, f` | 映射到 Mol* 相机裁剪范围；状态级单元/E2E 验证，未做 PyMOL 相机数值 oracle |
 | `orient` | p1 | approximate | `orient [selection]` | Mol* 主轴定向 + 取景（默认 all）；仅支持 selection 参数，PyMOL 的 state/animate 显式报错；未做 PyMOL 相机矩阵 oracle |
 | `turn` | p1 | approximate | `turn <axis>, <degrees>` | 绕屏幕轴旋转相机（x 右 / y 上 / z 朝向观察者），保持 target 与相机距离；0° 为 no-op；Mol* 相机实现，未做 oracle |
@@ -128,6 +129,7 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `count_atoms` | `count_atoms <selection>` | exact | command-oracle `count-atoms-selection` | 输出原子数与残基数 |
 | `show` | `show <rep>` | approximate | command-oracle `show-sticks-default` | 无可选表示 subset 细节；Surface 为局部投影 |
 | `show` | `show <rep>, <selection>` | approximate | command-oracle `show-sticks-chainA`、`show-cartoon-all` | 表示写入 mask，不改变其他表示 |
+| `show` | `show sticks[, selection]` 键几何与球体 | approximate | 单元测试（adapter `rebuildKind` Mol* 参数断言） | `ball-and-stick` 的 `visuals` 限定为 `intra-bond` / `inter-bond`（不画球，对齐 PyMOL `stick_ball=false`，`layer1/SettingInfo.h:365`），uniform sizeTheme 圆柱半径等于 `stick_radius` Å（默认 `0.25`）；多键子棒偏移与芳香键表现仍为 Mol* 近似 |
 | `hide` | `hide <rep>[, <selection>]` | exact | command-oracle `hide-sticks-chainA` | 从 mask 移除指定表示 |
 | `hide` | `hide everything[, <selection>]` | exact | command-oracle `hide-everything` | 场景级对照通过 |
 | `show_as` | `show_as <rep>[, <selection>]` | approximate | command-oracle `show-as-lines-chainA` | 替换所有其他表示 |
@@ -139,6 +141,10 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `color` | `color #rrggbb, <selection>` / 扩展颜色名 | extension | 单元测试 + 常量表 | PyMOL 的 hex 语法/扩展颜色名并非完全同名同义 |
 | `color` | `color area_molecular` / `color area_solvent[, <selection>]` | approximate | 单元测试 `src/tests/unit/pymol-spectrum-area.test.ts` | PyMOL 菜单 `spectrum → area (molecular)` / `area (solvent)`（`util.color_by_area`）的等价主题：按 Shrake–Rupley 可及面积在 `spectrum b, rainbow` 色带上着色，探针半径 0（molecular）/1.4 Å（solvent），遮挡原子取目标对象全部非溶剂原子；纯溶剂选区报错、含溶剂时跳过并告警。未做 PyMOL oracle 数值对照 |
 | `color_deep` | `color_deep <color 或 theme>, <selection>` | exact | 单元测试（覆盖保留 → `color_deep` 清除） | 先对选区做 PyMOL `unset_deep` 等价的原子级 `<rep>_color` 清除，再执行 `color`；未选中的原子保留覆盖 |
+| `spectrum` | 离散路径（expression 去 `_` 后为纯字母且 palette 命中 `palette_dict` 键或唯一缩写） | approximate | 单元测试（60 个调色板表、shortcut 解析、分桶 clamp、min/max 自动规则、枚举首见编号） | 对齐 `viewing.py:2065-2151`、`Executive.cpp:4795-4985` 与 `ObjectMolecule.cpp:9735-9780`（`OMOP_Spectrum`）：`count` 取 1..N，数值/字符串枚举映射，颜色 clamp 到 `[0, nColor-2]`，任一 min/max 省略或 `max<min` 自动取数据范围且 `range=0` 置 1；未跑真实 PyMOL 命令 oracle，float RGB 量化为 8 位 hex（最大误差 1/255），忽略 `interpolation` 与 PyMOL C 路径一致 |
+| `spectrum` | 连续路径 `spectrumany`（expression 非纯字母或 palette 未命中 `palette_dict`） | approximate | 单元测试（空格色表、rgb/hls/hsv 插值、`sorted(set)` 字符串枚举、`val_range=0` 第一色、min/max 独立默认） | 对齐 `viewing.py:1978-2063`：颜色列表至少 2 色且均须为已知色，支持 `rgb`/`hls`/`hsv` 插值与 Python `int(0xFF*v)` 截断；字符串属性按 `sorted(set(...))` 字典序映射索引（区别于离散路径首见顺序）；`minimum`/`maximum` 各自独立默认且不做 `max<min` 交换；`byres` 在此路径忽略与 PyMOL 一致；`expression` 仅支持列出的属性名与 `count`，不支持 PyMOL `iterate` 的任意 Python 算术表达式；未跑 PyMOL 命令 oracle |
+| `spectrum` | `byres` 与写色层行为 | approximate | 单元测试（同残基未选中原子扩展、跨对象 `idx` 连续与每对象 `ai0` 重置、不清 `<rep>_color`） | `byres` 仅离散路径生效，以种子原子向前后扩展染色同对象同残基所有原子（含未选中原子），每对象重置上一个残基引用、选中计数 `idx` 跨对象连续（对齐 `OMOP_Spectrum`）；残基同一性以 `chain + resi`（含插入码）近似 `AtomInfoSameResidue`；只写原子颜色层并后插入保证 overpaint 最新优先 |
+| `spectrum` | `pc` / `partial_charge` / `fc` / `formal_charge` 表达式，或未知表达式 / 少于 2 色 / 未知颜色 / 非法 `interpolation` | unsupported | 单元测试（显式报错，状态不变） | MolStudio `AtomRecord` 不携带 partial charge / formal charge 字段，`pc`/`fc` 显式抛错（绝不静默染 0）；未知表达式、未知颜色、色数 <2 与非法插值方式同样显式报错且不改动任何颜色 |
 | `set_color` | `set_color <name>, [r,g,b]` | exact | command-oracle `color-set-color` | RGB 分量 0..1，按 8-bit 取整；与随后 `color <name>` 的状态快照一起对照 |
 | `set_color` | `set_color <name>, #rrggbb` | extension | 单元测试 | PyMOL 不接受的简写扩展 |
 | `set_color` | `set_color <name>, <existing name>` | approximate | 单元测试 | 复制已有颜色 |
@@ -167,8 +173,9 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `angle` | `angle <name>, <sel1>, <sel2>, <sel3>` | exact | command-oracle `angle-single`；独立坐标公式单元测试 | 每选区必须恰好 1 个原子，否则报错 |
 | `dihedral` | `dihedral <sel1>, <sel2>, <sel3>, <sel4>` | approximate | 单元测试 | 自动命名格式差异 |
 | `dihedral` | `dihedral <name>, <sel1>, <sel2>, <sel3>, <sel4>` | exact | command-oracle `dihedral-single`；独立坐标公式单元测试 | 每选区必须恰好 1 个原子，否则报错 |
-| `png` | `png [filename]` | approximate | 单元测试/E2E 2× 实拍 | 浏览器视口 PNG；文件名可选，无宽高/dpi/ray 参数 |
-| `png` | `png <file>, <width>, <height>, ...` | unsupported | 参数校验 | 多于 1 个参数报 `Usage: png [filename]` |
+| `png` | `png [filename [, width [, height [, dpi [, ray]]]]]` | approximate | 单元测试（参数解析、宽高比推导、pHYs CRC32、adapter custom resolution 恢复）与 E2E 2× 实拍 | 浏览器 WebGL 视口 PNG（非 PyMOL 光线追踪）；像素宽高省略或为 0 表示当前视口尺寸，仅给单边按视口宽高比推导另一边；文件名非 `.png` 结尾自动追加 `.png`；像素上限 16384 |
+| `png` | `width` / `height` 带 in、mm、cm 单位并给 `dpi` | approximate | 单元测试（`_unit2px` 公式与报错边界） | 按 PyMOL `exporting.py` `_unit2px` 公式 `int(value*dpi/upi + 0.5)`（in=1、mm=25.4、cm=2.54）换算；有物理单位但 `dpi < 1` 显式报错；`dpi > 0` 时按 `round(dpi/0.0254)` 像素/米写入或替换 PNG `pHYs` chunk（含 CRC32） |
+| `png` | `ray` 非 0 / `prior` 非 0 / `format` 非 png / 非法单位或超上限尺寸 | unsupported | 单元测试（显式错误） | 显式报错说明 WebGL 渲染器不支持光线追踪、历史帧复用、非 PNG 格式或尺寸越界；绝不静默忽略参数 |
 | `help` | `help [command]` | extension | 单元测试/E2E | MolStudio 帮助，含兼容标签 |
 | `undo` / `redo` | `undo` / `redo` | extension | 单元测试 | MolStudio 命令历史，与 PyMOL 构象历史不同；Atomic 脚本内显式拒绝（整批回滚），单命令与非原子脚本可用 |
 | `pocket` | `pocket [selection[, cutoff]] [scope=reference-objects / all-objects]` | extension | 单元测试/E2E/验证记录 | 重原子邻域几何；默认参考对象内，`all_objects` 回到全部对象；每行记录距离两端原子；详见 `docs/verification.md` |
@@ -176,13 +183,13 @@ PyMOL oracle：`tests/oracle/selection_oracle.py` → `tests/oracle/selection-or
 | `style` | `style <property>, <value>` | extension | 单元测试 | MolStudio 外观，legacy `dark`→`white`；`style lighting, flat` 映射 ChimeraX Flat（`lighting default/simple/full/soft/gentle/flat`），legacy flat 仅经 Legacy UI `Flat (legacy)` |
 | `lighting` | `lighting [default/simple/full/soft/gentle/flat]` | extension | 单元测试/E2E/视觉基线（[lighting-visual-baselines.md](graphics/lighting-visual-baselines.md)） | ChimeraX `lighting` 命令子集：6 个官方关键字；其他参数报错 |
 | `h_add` | `h_add [selection][, protonation=<rules>][, n_terminus=<policy>]` | extension | 单元测试（模板计数/几何/命名、金属配位 HIS/CYS、HID/HIE/HIP 与 ASP/GLU/CYS/LYS 覆盖、N 端 auto/force-terminal/non-terminal 策略与截断片段 fixture、形式电荷写回、report、PDB/mmCIF 源追加、undo、noop、选区过滤） | 默认 20 种标准氨基酸 pH 7 启发式模板 + 金属配位感知（His 避开配位 N 选 HID/HIE，Cys 配位默认 thiolate 0 H）+ 水 2 H + 配体价键规则；`protonation=<selector>:<state>[;...]` 覆盖可滴定残基并重建这些残基的 H 与形式电荷；`n_terminus`（`<policy>` 为 `auto` / `force-terminal` / `non-terminal`）配置 N 端归属，`auto` 在非 1 编号首残基边界发歧义 warning，`nTerminusReport` 记录逐 N 决策；结果带 `protonationReport`；无覆盖的默认追加路径已饱和时 noop（warning 与 `nTerminusReport` 仍返回） |
-| `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（CSV 源 matrix 测试） | 设置 stick 表示半径（Å），写回默认视图参数；不是 PyMOL 全局 setting 栈 |
+| `set` | `set stick_radius, <0.02..3>` | approximate | 单元测试（默认值、set/unset、Mol* uniform sizeTheme 参数断言） | 全局 stick 键圆柱半径（Å），默认 `0.25 Å`（PyMOL `layer1/SettingInfo.h:105` `0.25F`）；`sticks` 表示用 `uniform` sizeTheme + `sizeFactor=1` + `sizeAspectRatio=1` 使圆柱半径精确等于该值，且 `visuals` 仅 `intra-bond`/`inter-bond` 无球体（对齐 PyMOL `stick_ball=false`，`layer1/SettingInfo.h:365`）；非 PyMOL 全局 setting 栈，多键/芳香键子棒偏移与 PyMOL 仍有细节差异 |
 | `set` | `set orthoscopic, on 或 off` | approximate | 单元测试 | 映射到 Mol* 透视/正交相机模式；不是 PyMOL `orthoscopic` 数值等价 |
 | `set` | `set bg_rgb, [r, g, b]` | approximate | 单元测试 | 每分量 0..1，转 hex 写入浅色主题背景；不改变主题明暗 |
 | `set` | `set <rep>_color, <color>, <selection>` | approximate | 单元测试（覆盖/清除/`-1`/未知颜色/空选区） | 原子级 PyMOL 表示颜色覆盖：该表示在这些原子上忽略原子颜色；cartoon 取残基 trace 原子的覆盖，与 PyMOL `cartoon_color` 语义一致 |
 | `set` | `set ribbon_color / label_color / dot_color / mesh_color, <color 或 -1>[, <selection>]` | approximate | 单元测试 `src/tests/unit/pymol-reps.test.ts` | PyMOL 存在的四种表示颜色设置（`label_color`/`mesh_color`/`dot_color`/`ribbon_color`）；`label_color` 作用于标签文本颜色，未覆盖时保持默认墨色 `#1f2937`；其余三种走同一原子级覆盖通道 |
 | `set` | 未知 setting / 全局 setting 带选区 | unsupported | 单元测试 | 显式报错，列出白名单；不静默忽略 |
-| `unset` | `unset <setting>`（stick_radius / orthoscopic / bg_rgb） | approximate | 单元测试 | 恢复默认值并记为一次可撤销变更 |
+| `unset` | `unset <setting>`（stick_radius / orthoscopic / bg_rgb） | approximate | 单元测试 | 恢复默认值（`stick_radius` 0.25 Å、`orthoscopic` off、`bg_rgb` [1,1,1]）并记为一次可撤销变更 |
 | `unset` | `unset <rep>_color[, <selection>]` | approximate | 单元测试 | 撤销原子级覆盖，表示重新跟随原子颜色 |
 | `clip` | `clip off`、`clip near, d`（0.1–500）、`clip far, d`（0–1000） | approximate | 单元测试 + E2E 相机状态 | `clip off` 恢复完整裁剪；距离越界显式报错 |
 | `clip` | `clip slab, near, far`（near ≥ 0.1，far ≥ near，far ≤ 1000） | approximate | 单元测试 + E2E 相机状态 | 近/远平面同时生效；与 PyMOL `clip slab` 参数顺序一致但相机实现不同；Side View 6 键平面语义、`near > far`/`near == far`/负值边界与 rAF 批量提交详见 [Side View two-plane clipping](graphics/side-view-clipping.md) |

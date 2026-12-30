@@ -1,6 +1,7 @@
 import {
   APP_VERSION,
   DEFAULT_FOCUS_INTERACTION_TYPES,
+  DEFAULT_STICK_RADIUS,
   clampStickRadius,
   normalizeFocusInteractionTypes,
 } from '../domain/constants';
@@ -535,7 +536,7 @@ function parseScenesValue(raw: unknown): SceneRecord[] {
     const stickRadius =
       typeof entry.stickRadius === 'number' && Number.isFinite(entry.stickRadius)
         ? clampStickRadius(entry.stickRadius)
-        : 0.2;
+        : DEFAULT_STICK_RADIUS;
     if (!isRecord(entry.lighting)) fail(`${where}.lighting must be an object`);
     const lighting: LightingSettings = {
       preset: (typeof entry.lighting.preset === 'string' ? entry.lighting.preset : 'classic') as LightingSettings['preset'],
@@ -876,7 +877,7 @@ export function parseProjectJson(text: string): ProjectFile {
     stickRadius:
       typeof raw.stickRadius === 'number' && Number.isFinite(raw.stickRadius)
         ? clampStickRadius(raw.stickRadius)
-        : 0.2,
+        : DEFAULT_STICK_RADIUS,
     scenes: parseScenesValue(raw.scenes),
     profile,
     camera: raw.camera,
@@ -998,7 +999,7 @@ export function buildDomainFromProject(
     surfaceColoring: normalizeSurfaceColoring(file.surfaceColoring),
     fieldReports: normalizeFieldReports(file.fieldReports),
     cameraMode: file.cameraMode === 'orthographic' ? 'orthographic' : 'perspective',
-    stickRadius: typeof file.stickRadius === 'number' ? file.stickRadius : 0.2,
+    stickRadius: typeof file.stickRadius === 'number' ? file.stickRadius : DEFAULT_STICK_RADIUS,
     scenes: [],
     projectName: file.projectName,
     counters: { ...file.counters },
