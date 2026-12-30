@@ -18,6 +18,7 @@ import { Bond, StructureElement, StructureProperties, Unit, type Structure } fro
 import { OrderedSet } from 'molstar/lib/mol-data/int.js';
 import { Loci } from 'molstar/lib/mol-model/loci.js';
 import { PluginBehaviors } from 'molstar/lib/mol-plugin/behavior.js';
+import { StructureFocusRepresentation } from 'molstar/lib/mol-plugin/behavior/dynamic/selection/structure-focus-representation.js';
 import { Binding } from 'molstar/lib/mol-util/binding.js';
 import { ButtonsType, ModifiersKeys } from 'molstar/lib/mol-util/input/input-observer.js';
 import { Vec2 } from 'molstar/lib/mol-math/linear-algebra.js';
@@ -220,6 +221,36 @@ function embedDataUriDpi(uri: string, dpi: number | undefined): string {
 
 /** Interaction overlay ligand sticks use their own physical-scaled factor, independent of PyMOL `stick_radius`. */
 const INTERACTION_OVERLAY_STICK_SIZE_FACTOR = 0.2;
+/** Matches `ball-and-stick`'s default `sizeAspectRatio` so overlay stick thickness is unchanged. */
+const INTERACTION_OVERLAY_STICK_SIZE_ASPECT_RATIO = 2 / 3;
+
+/**
+ * Shared pure Stick (`stick-junction`) params for every stick context (domain
+ * `sticks`, native focus target/surroundings, X-ray peek): single full-radius
+ * cylinders (`multipleBonds: 'off'`, `aromaticBonds: false`), junction spheres
+ * equal to the stick radius, uniform `sizeParams.value = radius` and never
+ * `element-sphere` / VdW balls. Callers keep their own color/overpaint layers.
+ */
+function createPureStickRepresentationParams(
+  plugin: PluginUIContext,
+  radius: number,
+  extraTypeParams: Record<string, unknown> = {},
+): any {
+  ensureStickJunctionRepresentation(plugin.representation.structure.registry);
+  return createStructureRepresentationParams(plugin, undefined, {
+    type: STICK_JUNCTION_REP_TYPE as any,
+    size: 'uniform',
+    sizeParams: { value: radius },
+    typeParams: {
+      visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL],
+      sizeFactor: 1,
+      sizeAspectRatio: 1,
+      multipleBonds: 'off',
+      aromaticBonds: false,
+      ...extraTypeParams,
+    },
+  } as any);
+}
 
 /** Per-kind representation params layered over the provider defaults. */
 const REP_TYPE_PARAMS: Partial<Record<Exclude<RepKind, 'labels'>, Record<string, unknown>>> = {
@@ -586,6 +617,7 @@ export class MolstarAdapter implements ViewerPort {
 
   private xrayRefs: string[] = [];
   private xraySignature = '';
+  private xraySelection: Map<string, Set<string>> | null = null;
   private xrayGeneration = 0;
   /**
    * Mol* state-tree commits must not overlap: deleting the previous preview
@@ -596,7 +628,7 @@ export class MolstarAdapter implements ViewerPort {
   private xrayQueue: Promise<void> = Promise.resolve();
 
   /**
-   * Mol*'s native focus representation draws ball-and-stick surroundings plus
+   * Mol*'s native focus representation draws stick surroundings/target plus
    * non-covalent interactions, but its contacts carry no distance labels. The
    * labels below are native annotation text shapes under the focused structure
    * cell, rebuilt whenever the focus entry changes and dropped when it clears.
@@ -706,7 +738,7 @@ export class MolstarAdapter implements ViewerPort {
     //   are emptied because the studio session owns selection semantics and
     //   pushes the domain (sele) through `setSelection`.
     // - Representation.FocusLoci + StructureFocusRepresentation give the
-    //   Modern preset its native click behaviour: ball-and-stick target,
+    //   Modern preset its native click behaviour: pure stick target,
     //   surroundings and non-covalent interaction visuals around the focus.
     // HighlightLoci stays disabled: its hover subscription re-marks on every
     // pointer move (very expensive under software GL).
@@ -861,6 +893,7 @@ export class MolstarAdapter implements ViewerPort {
     if (this.plugin.canvas3d) configureViewportNavigation(this.plugin.canvas3d);
     this.applyViewSettings();
     this.syncFocusBehavior();
+    this.syncFocusStickRepresentation();
   }
 
   /** Idempotent teardown of Mol* plugin, subscriptions, schedulers and surface nodes. */
@@ -908,6 +941,7 @@ export class MolstarAdapter implements ViewerPort {
     this.cameraCommitSub = undefined;
     this.xrayGeneration++;
     this.xraySignature = '';
+    this.xraySelection = null;
     try {
       await this.xrayQueue;
     } catch {
@@ -951,6 +985,7 @@ export class MolstarAdapter implements ViewerPort {
     clearHydrophobicityKdAtoms();
     this.xrayRefs = [];
     this.xraySignature = '';
+    this.xraySelection = null;
     this.latestProjection = null;
     this.objectVisible.clear();
     this.pendingProjection = null;
@@ -1310,7 +1345,7 @@ export class MolstarAdapter implements ViewerPort {
   /**
    * Bindings for the native Representation.FocusLoci behavior, which drives
    * `managers.structure.focus` and therefore the native focus representation
-   * (ball-and-stick target + surroundings + non-covalent interactions).
+   * (pure stick target + surroundings + non-covalent interactions).
    * Only the Modern navigate preset focuses on click, exactly like Mol*.
    */
   private representationFocusParams(preset: MousePreset, intent: ViewerPointerIntent): any {
@@ -1504,6 +1539,40 @@ export class MolstarAdapter implements ViewerPort {
       })
       .catch((err) => {
         this.reportError(`Failed to configure mouse preset: ${errMessage(err)}`);
+      });
+  }
+
+  /**
+   * Aligns Mol*'s native `StructureFocusRepresentation` behavior (Modern
+   * click-to-focus) with pure Stick: both target and surroundings use
+   * `stick-junction` at the current PyMOL `stickRadius` instead of Mol*'s
+   * hardcoded `ball-and-stick` defaults (vdW-scaled spheres with sizeFactor
+   * 0.22/0.16). Non-covalent contact cylinders (`nciParams`) and bindings are
+   * left to their dedicated behaviors. Runs on `behaviorQueue` so it never
+   * interleaves state-tree mutations with FocusLoci binding updates.
+   */
+  private syncFocusStickRepresentation(): void {
+    this.behaviorQueue = this.behaviorQueue
+      .then(async () => {
+        const plugin = this.plugin;
+        if (!plugin || this.plugin !== plugin) return;
+        if (typeof plugin.state?.updateBehavior !== 'function') return;
+        const targetParams = createPureStickRepresentationParams(plugin, this.stickRadius, {
+          excludeTypes: ['hydrogen-bond', 'metal-coordination'],
+        });
+        const surroundingsParams = createPureStickRepresentationParams(plugin, this.stickRadius, {
+          excludeTypes: ['hydrogen-bond', 'metal-coordination'],
+        });
+        // Pass a recipe (not a plain params object): updateBehavior's create branch
+        // forwards params to mutative's `produce`, where a plain object would be
+        // treated as patch-options and return `[state, patches]` instead of params.
+        await plugin.state.updateBehavior(StructureFocusRepresentation as any, (p: any) => {
+          p.targetParams = targetParams;
+          p.surroundingsParams = surroundingsParams;
+        });
+      })
+      .catch((err) => {
+        this.reportError(`Failed to configure focus stick representation: ${errMessage(err)}`);
       });
   }
 
@@ -1858,9 +1927,19 @@ export class MolstarAdapter implements ViewerPort {
       ? normalizeGraphicsSettings(projection.graphics)
       : legacyLightingToGraphicsSettings({ preset: this.lighting, background: this.background });
     this.graphicsSettings = syncGraphicsWithViewSettings(baseGraphics, this.background, this.cameraMode);
-    this.stickRadius = Number.isFinite(projection.stickRadius)
+    const nextStickRadius = Number.isFinite(projection.stickRadius)
       ? Math.min(3, Math.max(0.02, projection.stickRadius))
       : DEFAULT_STICK_RADIUS;
+    const stickRadiusChanged = nextStickRadius !== this.stickRadius;
+    this.stickRadius = nextStickRadius;
+    if (stickRadiusChanged) {
+      this.syncFocusStickRepresentation();
+      if (this.xraySelection) {
+        const activeXray = this.xraySelection;
+        this.xraySignature = '';
+        this.setXRay(activeXray);
+      }
+    }
     this.objectVisible.clear();
     for (const obj of projection.objects) {
       this.objectVisible.set(obj.objectId, obj.visible);
@@ -2089,13 +2168,16 @@ export class MolstarAdapter implements ViewerPort {
     const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
     if (kind === 'sticks') {
       // ChimeraX-style pure Stick (issue #88): Mol* half-bond cylinders joined by one
-      // max-nominal-bond-radius junction sphere per bonded atom, never element-sphere.
+      // junction sphere per bonded atom of matching radius, never element-sphere,
+      // and single full-radius cylinders for double/triple/aromatic bonds too.
       // Cylinder radius and junction radius both equal stickRadius (uniform sizeTheme
       // * sizeFactor * sizeAspectRatio). Ball-and-stick / spacefill stay untouched.
       ensureStickJunctionRepresentation(plugin.representation.structure.registry);
       typeParams.visuals = ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL];
       typeParams.sizeFactor = 1;
       typeParams.sizeAspectRatio = 1;
+      typeParams.multipleBonds = 'off';
+      typeParams.aromaticBonds = false;
     }
     typeParams.clip = this.currentClipParam();
     const repParams = createStructureRepresentationParams(plugin, undefined, {
@@ -3542,6 +3624,7 @@ export class MolstarAdapter implements ViewerPort {
   // Local X-ray (sidechain sticks around hovered measurement atom)
 
   setXRay(selection: Map<string, Set<string>> | null): void {
+    this.xraySelection = selection;
     const parts: string[] = [];
     if (selection) {
       for (const [objId, keys] of [...selection.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
@@ -3579,7 +3662,7 @@ export class MolstarAdapter implements ViewerPort {
           // with (and delete) the cells of a still-building previous request.
           const compRef = `ms/xray/${objId}/${generation}/comp`;
           const repRef = `ms/xray/${objId}/${generation}/rep`;
-          const repParams = createStructureRepresentationParams(plugin, undefined, { type: 'ball-and-stick' as any });
+          const repParams = createPureStickRepresentationParams(plugin, this.stickRadius);
           const b = plugin.state.data.build();
           b.to(record.rootRef).apply(
             StateTransforms.Model.StructureComponent as any,
@@ -3617,6 +3700,7 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   private async clearXRay(): Promise<void> {
+    this.xraySelection = null;
     this.xraySignature = '';
     this.xrayGeneration++;
     const refs = this.xrayRefs;
@@ -4568,9 +4652,17 @@ export class MolstarAdapter implements ViewerPort {
           // to be published there before the cells are committed.
           InteractionsProvider.set(spec.structure, { providers: spec.providers } as any);
         }
+        ensureStickJunctionRepresentation(plugin.representation.structure.registry);
         const sticksParams = createStructureRepresentationParams(plugin, undefined, {
-          type: 'ball-and-stick' as any,
-          typeParams: { sizeFactor: INTERACTION_OVERLAY_STICK_SIZE_FACTOR },
+          type: STICK_JUNCTION_REP_TYPE as any,
+          size: 'physical',
+          typeParams: {
+            visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL],
+            sizeFactor: INTERACTION_OVERLAY_STICK_SIZE_FACTOR,
+            sizeAspectRatio: INTERACTION_OVERLAY_STICK_SIZE_ASPECT_RATIO,
+            multipleBonds: 'off',
+            aromaticBonds: false,
+          },
         } as any);
         const b = plugin.state.data.build();
         b.to(spec.rootRef).apply(

@@ -114,7 +114,10 @@ describe('PyMOL stick_radius alignment (SettingInfo.h:105, :365)', () => {
     const defaultParams = await buildSticksParams();
     // Pure stick junction provider: Mol* bond cylinders + junction spheres, never element-sphere.
     expect(defaultParams.type.params.visuals).toEqual(['intra-bond', 'inter-bond', 'stick-junction']);
-    // Built-in Mol* ball-and-stick (used by native focus / interactions / spacefill users) is untouched.
+    expect(defaultParams.type.params.visuals).not.toContain('element-sphere');
+    expect(defaultParams.type.params.multipleBonds).toBe('off');
+    expect(defaultParams.type.params.aromaticBonds).toBe(false);
+    // Built-in Mol* ball-and-stick (explicit ball-and-stick users) is untouched.
     expect(BallAndStickRepresentationProvider.name).toBe('ball-and-stick');
     expect(BallAndStickRepresentationProvider.defaultValues.visuals).toEqual([
       'element-sphere',

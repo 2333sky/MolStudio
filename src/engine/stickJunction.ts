@@ -4,15 +4,23 @@
  * Mol* `ball-and-stick` without `element-sphere` leaves stick bonds unconnected
  * at shared atom junctions (each bond is drawn as two open half-cylinders meeting
  * at the midpoint). ChimeraX pure `stick` instead draws one junction sphere per
- * bonded atom with radius equal to the maximum nominal bond radius incident to
- * that atom (`maximum_bond_radii` rule), sharing the sticks' color and lifecycle.
+ * bonded atom joining the incident half-cylinders, sharing the sticks' color and
+ * lifecycle.
+ *
+ * By default `multipleBonds: 'off'` and `aromaticBonds: false` so every covalent
+ * bond is drawn as one full-radius cylinder (like ChimeraX/PyMOL pure `stick`),
+ * and each junction sphere has radius equal to the drawn incident cylinder
+ * radius (`r` for solid sticks). If callers explicitly enable multiple bonds,
+ * aromatic dashes or dashed metal coordination, each bond's contribution is
+ * scaled by its actual drawn cylinder radius (`dashScale` for `Dashed`, `linkScale`
+ * factors for symmetric double/triple bonds) so no junction ball is thicker than
+ * the sticks attached to it.
  *
  * This module adds a small dedicated `UnitsMeshVisual` + representation provider
  * (`stick-junction`) that draws ONLY those junction spheres (no VDW/covalent
  * spheres) and is combined in a multi-representation with Mol*'s own
- * `intra-bond` and `inter-bond` cylinder visuals. Bond topology, bond orders,
- * aromaticity and other representations (`ball-and-stick`, `spacefill`) are not
- * modified.
+ * `intra-bond` and `inter-bond` cylinder visuals. Bond topology, bond orders and
+ * other representations (`ball-and-stick`, `spacefill`) are not modified.
  */
 
 import { Bond, Structure, StructureElement, Unit } from 'molstar/lib/mol-model/structure.js';
@@ -51,9 +59,11 @@ import { InterUnitBondCylinderVisual } from 'molstar/lib/mol-repr/structure/visu
 import {
   hasStructureVisibleBonds,
   hasUnitVisibleBonds,
+  ignoreBondType,
   makeInterBondIgnoreTest,
   makeIntraBondIgnoreTest,
 } from 'molstar/lib/mol-repr/structure/visual/util/bond.js';
+import { arrayIntersectionSize } from 'molstar/lib/mol-util/array.js';
 import {
   includesUnitKind,
   type StructureGroup,
@@ -62,6 +72,9 @@ import { DEFAULT_STICK_RADIUS } from '../domain/constants';
 
 export const STICK_JUNCTION_REP_TYPE = 'stick-junction';
 export const STICK_JUNCTION_SUB_VISUAL = 'stick-junction';
+
+type MultipleBondsMode = 'off' | 'symmetric' | 'offset';
+type MetalCoordinationMode = 'dashed' | 'solid';
 
 // Fallback before first createOrUpdate (props always present once a renderObject
 // exists). includeTypes must be the full BondType.Names set — BondType.fromNames([])
@@ -74,6 +87,11 @@ const structureGroupPropsDefault = {
   excludeTypes: [] as string[],
   ignoreHydrogens: false,
   ignoreHydrogensVariant: 'all' as const,
+  multipleBonds: 'off' as MultipleBondsMode,
+  aromaticBonds: false,
+  metalCoordination: 'dashed' as MetalCoordinationMode,
+  linkScale: 0.45,
+  dashScale: 0.8,
 };
 
 export interface StickJunctionPropsLike {
@@ -84,6 +102,11 @@ export interface StickJunctionPropsLike {
   excludeTypes: ReadonlyArray<string>;
   ignoreHydrogens: boolean;
   ignoreHydrogensVariant: 'all' | 'non-polar' | 'polar';
+  multipleBonds?: MultipleBondsMode;
+  aromaticBonds?: boolean;
+  metalCoordination?: MetalCoordinationMode;
+  linkScale?: number;
+  dashScale?: number;
 }
 
 export interface StickJunctionTable {
@@ -107,6 +130,11 @@ interface InterRadiusCache {
   excludeTypesKey: string;
   ignoreHydrogens: boolean;
   ignoreHydrogensVariant: string;
+  multipleBonds: MultipleBondsMode;
+  aromaticBonds: boolean;
+  metalCoordination: MetalCoordinationMode;
+  linkScale: number;
+  dashScale: number;
   byUnitId: Map<number, Float64Array>;
 }
 
@@ -123,8 +151,118 @@ function bondFilterKeys(props: StickJunctionPropsLike): {
 }
 
 /**
+ * Numeric values of Mol*'s `LinkStyle` enum (declared `const enum` in `link.d.ts`,
+ * which TypeScript forbids referencing under `isolatedModules`). Kept in sync with
+ * `molstar/lib/mol-repr/structure/visual/util/link.js` (and asserted in unit tests).
+ */
+const LS = {
+  Solid: 0,
+  Dashed: 1,
+  Double: 2,
+  OffsetDouble: 3,
+  Triple: 4,
+  OffsetTriple: 5,
+  Disk: 6,
+  Aromatic: 7,
+  MirroredAromatic: 8,
+} as const;
+
+/**
+ * Maximum drawn cylinder radius relative to nominal `linkRadius` for Mol*'s
+ * `addLinkCylinderMesh`/`createLinkCylinderImpostors` styles:
+ * - `Solid` draws one cylinder of `linkRadius` (factor 1).
+ * - `Dashed` draws dashes of `linkRadius * dashScale`.
+ * - symmetric `Double`/`Triple` draw only offset rods of
+ *   `multiRadius = linkRadius * (linkScale / (0.5 * order))` (no full-radius core rod).
+ * - `OffsetDouble`/`OffsetTriple`/`Aromatic`/`MirroredAromatic` draw a primary
+ *   cylinder at full `linkRadius` plus thinner secondary rods/dashes.
+ */
+function linkStyleRadiusFactor(style: number, props: StickJunctionPropsLike): number {
+  const linkScale = props.linkScale ?? 0.45;
+  switch (style) {
+    case LS.Dashed:
+      return props.dashScale ?? 0.8;
+    case LS.Double:
+      return linkScale / (0.5 * 2);
+    case LS.Triple:
+      return linkScale / (0.5 * 3);
+    default:
+      return 1;
+  }
+}
+
+function multipleBondsFlags(props: StickJunctionPropsLike): { mbOff: boolean; mbSymmetric: boolean } {
+  const mode = props.multipleBonds ?? 'off';
+  return { mbOff: mode === 'off', mbSymmetric: mode === 'symmetric' };
+}
+
+/** Mirrors Mol* `getInterUnitBondCylinderBuilderProps.style` exactly. */
+function interLinkStyle(o: number, f: number, props: StickJunctionPropsLike): number {
+  const { mbOff, mbSymmetric } = multipleBondsFlags(props);
+  const metalDashed = (props.metalCoordination ?? 'dashed') === 'dashed';
+  if (BondType.is(f, BondType.Names['metal-coordination']!)) {
+    return metalDashed ? LS.Dashed : LS.Solid;
+  } else if (BondType.is(f, BondType.Names['hydrogen-bond']!)) {
+    return LS.Dashed;
+  } else if (o === 3) {
+    return mbOff ? LS.Solid : mbSymmetric ? LS.Triple : LS.OffsetTriple;
+  } else if ((props.aromaticBonds ?? false) && BondType.is(f, BondType.Names['aromatic']!)) {
+    return LS.Aromatic;
+  }
+  return o !== 2 || mbOff ? LS.Solid : mbSymmetric ? LS.Double : LS.OffsetDouble;
+}
+
+interface IntraStyleContext {
+  mbOff: boolean;
+  mbSymmetric: boolean;
+  metalDashed: boolean;
+  aromaticBonds: boolean;
+  ignoreComputedAromatic: boolean;
+  elementAromaticRingIndices: ReadonlyMap<number, number[]> | undefined;
+}
+
+function makeIntraStyleContext(unit: Unit.Atomic, props: StickJunctionPropsLike): IntraStyleContext {
+  const { mbOff, mbSymmetric } = multipleBondsFlags(props);
+  const aromaticBonds = props.aromaticBonds ?? false;
+  const include = BondType.fromNames(props.includeTypes as any);
+  const exclude = BondType.fromNames(props.excludeTypes as any);
+  return {
+    mbOff,
+    mbSymmetric,
+    metalDashed: (props.metalCoordination ?? 'dashed') === 'dashed',
+    aromaticBonds,
+    ignoreComputedAromatic: ignoreBondType(include, exclude, BondType.Names['computed']!),
+    elementAromaticRingIndices: aromaticBonds
+      ? (unit.rings.elementAromaticRingIndices as ReadonlyMap<number, number[]>)
+      : undefined,
+  };
+}
+
+/** Mirrors Mol* `getIntraUnitBondCylinderBuilderProps.style` exactly. */
+function intraLinkStyle(unit: Unit.Atomic, t: number, ctx: IntraStyleContext): number {
+  const { a, b, edgeProps } = unit.bonds;
+  const o = edgeProps.order[t]!;
+  const f = edgeProps.flags[t]!;
+  if (BondType.is(f, BondType.Names['metal-coordination']!)) {
+    return ctx.metalDashed ? LS.Dashed : LS.Solid;
+  } else if (BondType.is(f, BondType.Names['hydrogen-bond']!)) {
+    return LS.Dashed;
+  } else if (o === 3) {
+    return ctx.mbOff ? LS.Solid : ctx.mbSymmetric ? LS.Triple : LS.OffsetTriple;
+  } else if (ctx.aromaticBonds && ctx.elementAromaticRingIndices) {
+    const aR = ctx.elementAromaticRingIndices.get(a[t]!);
+    const bR = ctx.elementAromaticRingIndices.get(b[t]!);
+    const arCount = aR && bR ? arrayIntersectionSize(aR as number[], bR as number[]) : 0;
+    if (BondType.is(f, BondType.Names['aromatic']!) || (arCount && !ctx.ignoreComputedAromatic)) {
+      return arCount === 2 ? LS.MirroredAromatic : LS.Aromatic;
+    }
+  }
+  return o !== 2 || ctx.mbOff ? LS.Solid : ctx.mbSymmetric ? LS.Double : LS.OffsetDouble;
+}
+
+/**
  * One O(interEdges) pass per structure/size/filter combination computing the
- * maximum nominal bond radius of each atom's displayed outgoing inter-unit
+ * maximum drawn bond radius of each atom's displayed outgoing inter-unit
  * half-bond, indexed by local unit index. `interUnitBonds.edges` stores both
  * directed half-bond entries (`uA->uB` and `uB->uA`), matching how Mol* draws
  * inter-unit half-cylinders from `edge.indexA` to the bond midpoint.
@@ -139,6 +277,11 @@ function getInterMaxRadii(
     return new Map();
   }
   const { includeTypesKey, excludeTypesKey } = bondFilterKeys(props);
+  const multipleBonds = props.multipleBonds ?? 'off';
+  const aromaticBonds = props.aromaticBonds ?? false;
+  const metalCoordination = props.metalCoordination ?? 'dashed';
+  const linkScale = props.linkScale ?? 0.45;
+  const dashScale = props.dashScale ?? 0.8;
   const cached = interRadiusCaches.get(structure);
   if (
     cached &&
@@ -148,7 +291,12 @@ function getInterMaxRadii(
     cached.includeTypesKey === includeTypesKey &&
     cached.excludeTypesKey === excludeTypesKey &&
     cached.ignoreHydrogens === props.ignoreHydrogens &&
-    cached.ignoreHydrogensVariant === props.ignoreHydrogensVariant
+    cached.ignoreHydrogensVariant === props.ignoreHydrogensVariant &&
+    cached.multipleBonds === multipleBonds &&
+    cached.aromaticBonds === aromaticBonds &&
+    cached.metalCoordination === metalCoordination &&
+    cached.linkScale === linkScale &&
+    cached.dashScale === dashScale
   ) {
     return cached.byUnitId;
   }
@@ -171,7 +319,8 @@ function getInterMaxRadii(
     locB.aIndex = ai;
     locB.bUnit = structure.unitMap.get(edge.unitB);
     locB.bIndex = edge.indexB;
-    const r = themeSize.size(locB) * sizeFactor * sizeAspectRatio;
+    const style = interLinkStyle(edge.props.order, edge.props.flag, props);
+    const r = themeSize.size(locB) * sizeFactor * sizeAspectRatio * linkStyleRadiusFactor(style, props);
     if (!(r >= 0)) continue;
     let arr = byUnitId.get(edge.unitA);
     if (!arr) {
@@ -189,6 +338,11 @@ function getInterMaxRadii(
     excludeTypesKey,
     ignoreHydrogens: props.ignoreHydrogens,
     ignoreHydrogensVariant: props.ignoreHydrogensVariant,
+    multipleBonds,
+    aromaticBonds,
+    metalCoordination,
+    linkScale,
+    dashScale,
     byUnitId,
   });
   return byUnitId;
@@ -199,11 +353,11 @@ function getInterMaxRadii(
  *
  * A local atom gets exactly one junction iff at least one incident bond
  * half-cylinder (intra- or inter-unit) is drawn under the same ignore/visibility
- * rules as Mol*'s bond cylinder visuals. Its radius is the maximum nominal
- * incident bond radius (`theme.size.size(bondLoc) * sizeFactor * sizeAspectRatio`,
- * identical to `getIntraUnitBondCylinderBuilderProps.radius` and
- * `getInterUnitBondCylinderBuilderProps.radius`). Isolated atoms, atoms whose
- * bonds are all ignored/hidden, and atoms masked outside `child` get no sphere.
+ * rules as Mol*'s bond cylinder visuals. Its radius is the maximum drawn incident
+ * cylinder radius (`theme.size.size(bondLoc) * sizeFactor * sizeAspectRatio` times
+ * the style's cylinder radius factor — equal to the solid cylinder radius for all
+ * covalent bonds under the default `multipleBonds: 'off'`). Isolated atoms, atoms
+ * whose bonds are all ignored/hidden, and atoms masked outside `child` get no sphere.
  */
 export function computeUnitStickJunctions(
   unit: Unit,
@@ -237,6 +391,7 @@ export function computeUnitStickJunctions(
   const bonds = unit.bonds;
   if (bonds && bonds.edgeCount > 0 && hasUnitVisibleBonds(unit, props as any)) {
     const ignore = makeIntraBondIgnoreTest(structure, unit, props as any);
+    const styleCtx = makeIntraStyleContext(unit, props);
     const { a, b, edgeCount } = bonds;
     const linkCount = edgeCount * 2;
     const locB = Bond.Location(structure, unit, undefined, structure, unit, undefined);
@@ -246,7 +401,8 @@ export function computeUnitStickJunctions(
       if (ai < 0 || ai >= n) continue;
       locB.aIndex = ai;
       locB.bIndex = b[t]!;
-      const r = themeSize.size(locB) * sizeFactor * sizeAspectRatio;
+      const style = intraLinkStyle(unit, t, styleCtx);
+      const r = themeSize.size(locB) * sizeFactor * sizeAspectRatio * linkStyleRadiusFactor(style, props);
       if (r >= 0 && r > maxR[ai]!) maxR[ai] = r;
     }
   }
@@ -511,6 +667,11 @@ export function StickJunctionVisual(materialId: number, _structure: Structure, _
           newProps.sizeFactor !== currentProps.sizeFactor ||
           newProps.sizeAspectRatio !== currentProps.sizeAspectRatio ||
           newProps.detail !== currentProps.detail ||
+          newProps.multipleBonds !== currentProps.multipleBonds ||
+          newProps.aromaticBonds !== currentProps.aromaticBonds ||
+          newProps.metalCoordination !== currentProps.metalCoordination ||
+          newProps.linkScale !== currentProps.linkScale ||
+          newProps.dashScale !== currentProps.dashScale ||
           newProps.ignoreHydrogens !== currentProps.ignoreHydrogens ||
           newProps.ignoreHydrogensVariant !== currentProps.ignoreHydrogensVariant ||
           newProps.includeParent !== currentProps.includeParent ||
@@ -599,6 +760,11 @@ export const StickJunctionVisuals = {
 
 export const StickJunctionParams = {
   ...BallAndStickParams,
+  // Pure Stick draws single uniform cylinders for 1/2/3/aromatic covalent bonds by
+  // default (ChimeraX/PyMOL `stick`), never split thin double/triple rods whose
+  // endpoints would poke out of a nominal-radius junction ball.
+  multipleBonds: PD.Select('off', PD.arrayToOptions(['off', 'symmetric', 'offset'])),
+  aromaticBonds: PD.Boolean(false, { description: 'Display aromatic bonds with dashes' }),
   traceOnly: PD.Boolean(false, { isHidden: true }),
   unitKinds: getUnitKindsParam(['atomic']),
   sizeFactor: PD.Numeric(1, { min: 0, max: 10, step: 0.01 }),

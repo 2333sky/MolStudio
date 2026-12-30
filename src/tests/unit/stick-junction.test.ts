@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PluginContext } from 'molstar/lib/mol-plugin/context.js';
 import { DefaultPluginSpec } from 'molstar/lib/mol-plugin/spec.js';
 import { Bond, Structure, StructureElement, Unit } from 'molstar/lib/mol-model/structure.js';
+import { BondType } from 'molstar/lib/mol-model/structure/model/types.js';
+import * as LinkUtil from 'molstar/lib/mol-repr/structure/visual/util/link.js';
 import { isEmptyLoci, type Loci } from 'molstar/lib/mol-model/loci.js';
 import { Interval, OrderedSet } from 'molstar/lib/mol-data/int.js';
 import { Vec3 } from 'molstar/lib/mol-math/linear-algebra.js';
@@ -274,6 +276,18 @@ describe('stick-junction pure Stick representation (issue #88)', () => {
     expect(StickJunctionRepresentationProvider.defaultColorTheme).toEqual({ name: 'element-symbol' });
     expect(StickJunctionParams.sizeFactor.defaultValue).toBe(1);
     expect(StickJunctionParams.sizeAspectRatio.defaultValue).toBe(1);
+    expect(StickJunctionParams.multipleBonds.defaultValue).toBe('off');
+    expect(StickJunctionParams.aromaticBonds.defaultValue).toBe(false);
+    const RuntimeLinkStyle = (LinkUtil as any).LinkStyle as Record<string, number>;
+    expect(RuntimeLinkStyle.Solid).toBe(0);
+    expect(RuntimeLinkStyle.Dashed).toBe(1);
+    expect(RuntimeLinkStyle.Double).toBe(2);
+    expect(RuntimeLinkStyle.OffsetDouble).toBe(3);
+    expect(RuntimeLinkStyle.Triple).toBe(4);
+    expect(RuntimeLinkStyle.OffsetTriple).toBe(5);
+    expect(RuntimeLinkStyle.Disk).toBe(6);
+    expect(RuntimeLinkStyle.Aromatic).toBe(7);
+    expect(RuntimeLinkStyle.MirroredAromatic).toBe(8);
     // Never falls back to element-sphere (even for huge structures, getParams returns same object).
     expect(getStickJunctionParams()).toBe(StickJunctionParams);
     expect(StickJunctionParams.visuals.defaultValue).not.toContain('element-sphere');
@@ -427,6 +441,282 @@ describe('stick-junction pure Stick representation (issue #88)', () => {
     for (let g = 0; g < table.groupCount; g++) {
       expect(scaled.radii[g]).toBeCloseTo(table.radii[g]! * 3, 10);
     }
+  });
+
+  it('default pure Stick draws uniform solid sticks for carbonyl O, nitrile N, imine N, alkene =CH2 C, N=O O, alkyne C and rings with junction radius == actual mesh cylinder radius', async () => {
+    // Every "only-multiple-bond" atom that used to stand out as a big ball:
+    // carbonyl O1 (only C=O), nitrile N3 (only C#N), terminal alkene C5 (only C=C),
+    // imine N7 (only C=N), nitro-style N=O oxygen O9 (only N=O), alkyne C11 (only C#C).
+    const spec: MolSpec = {
+      atoms: [
+        { sym: 'C', x: 0, y: 0, z: 0 },
+        { sym: 'O', x: 1.23, y: 0, z: 0 },
+        { sym: 'C', x: 10, y: 0, z: 0 },
+        { sym: 'N', x: 11.16, y: 0, z: 0 },
+        { sym: 'C', x: 20, y: 0, z: 0 },
+        { sym: 'C', x: 21.34, y: 0, z: 0 },
+        { sym: 'C', x: 30, y: 0, z: 0 },
+        { sym: 'N', x: 31.28, y: 0, z: 0 },
+        { sym: 'N', x: 40, y: 0, z: 0 },
+        { sym: 'O', x: 41.2, y: 0, z: 0 },
+        { sym: 'C', x: 50, y: 0, z: 0 },
+        { sym: 'C', x: 51.2, y: 0, z: 0 },
+      ],
+      bonds: [
+        [0, 1, 2],
+        [2, 3, 3],
+        [4, 5, 2],
+        [6, 7, 2],
+        [8, 9, 2],
+        [10, 11, 3],
+      ],
+    };
+    const structure = await loadStructureText(makeMolfile(spec, 'only-multiple-bonds'), 'sdf', 'multi-only');
+    const unit = asAtomic(structure.units[0]!);
+    expect(unit.elements.length).toBe(12);
+
+    // No explicit typeParams: verify provider-level defaults drive pure sticks.
+    const repParams: any = createStructureRepresentationParams(plugin, structure, {
+      type: STICK_JUNCTION_REP_TYPE,
+      size: 'uniform',
+      sizeParams: { value: 0.25 },
+    } as any);
+    const props = repParams.type.params;
+    expect(props.multipleBonds).toBe('off');
+    expect(props.aromaticBonds).toBe(false);
+    const theme = Theme.create(plugin.representation.structure.themes, { structure }, repParams);
+    const table = computeUnitStickJunctions(unit, structure, theme, props);
+
+    expect(table.groupCount).toBe(12);
+    for (let g = 0; g < table.groupCount; g++) {
+      expect(table.radii[g]).toBeCloseTo(0.25, 10);
+    }
+
+    // Cross-check against the ACTUAL rendered intra-bond cylinder mesh: every
+    // cylinder ring vertex must sit at distance 0.25 from its bond axis, and each
+    // atom's junction sphere radius must equal that drawn cylinder radius.
+    const h = createStickRepr(structure, { stickRadius: 0.25 });
+    await applyRepr(h);
+    const { junction, bond } = partitionRenderObjects(h.repr);
+    const nonEmptyBondRos = bond.filter((ro) => (ro.values.uVertexCount?.ref?.value ?? 0) > 0);
+    expect(nonEmptyBondRos.length).toBe(1);
+    const bondRo = nonEmptyBondRos[0]!;
+    const pos = bondRo.values.aPosition.ref.value as Float32Array;
+    const groups = bondRo.values.aGroup.ref.value as ArrayLike<number>;
+    const vertexCount = bondRo.values.uVertexCount.ref.value as number;
+
+    const { a, b, edgeCount } = unit.bonds;
+    const linkCount = edgeCount * 2;
+    const maxPerpByGroup = new Map<number, number>();
+    for (let t = 0; t < linkCount; t++) {
+      const pA = unit.conformation.invariantPosition(unit.elements[a[t]!]!, Vec3());
+      const pB = unit.conformation.invariantPosition(unit.elements[b[t]!]!, Vec3());
+      const dir = Vec3.normalize(Vec3(), Vec3.sub(Vec3(), pB, pA));
+      let maxPerp = 0;
+      for (let v = 0; v < vertexCount; v++) {
+        if (groups[v] !== t) continue;
+        const rx = pos[v * 3]! - pA[0];
+        const ry = pos[v * 3 + 1]! - pA[1];
+        const rz = pos[v * 3 + 2]! - pA[2];
+        const along = rx * dir[0] + ry * dir[1] + rz * dir[2];
+        const perpSq = Math.max(0, rx * rx + ry * ry + rz * rz - along * along);
+        const perp = Math.sqrt(perpSq);
+        if (perp > maxPerp) maxPerp = perp;
+      }
+      expect(maxPerp).toBeGreaterThan(0);
+      expect(maxPerp).toBeCloseTo(0.25, 4);
+      maxPerpByGroup.set(t, maxPerp);
+    }
+
+    // Junction sphere centers/radii in the rendered junction mesh match too.
+    const jRo = junction[0]!;
+    for (let v = 0; v < 12; v++) {
+      const g = table.localToGroup[v]!;
+      expect(g).toBeGreaterThanOrEqual(0);
+      const center = unit.conformation.invariantPosition(unit.elements[v]!, Vec3());
+      expect(sphereMeanRadiusForGroup(jRo, g, center)).toBeCloseTo(0.25, 4);
+      // Radius agrees with the drawn cylinder attached to this atom.
+      let incidentMax = 0;
+      for (let t = 0; t < linkCount; t++) {
+        if (a[t] === v) incidentMax = Math.max(incidentMax, maxPerpByGroup.get(t)!);
+      }
+      expect(table.radii[g]).toBeCloseTo(incidentMax, 4);
+    }
+    h.repr.destroy();
+  });
+
+  it('scales junction radii by actual drawn rod/dash radius when multiple bonds, aromatic or dashed coordination bonds are explicitly enabled, and matches inter-unit cache invalidation', async () => {
+    const structure = await loadStructureText(makeMolfile(buildMotifSpec()), 'sdf', 'explicit-styles');
+    const unit = asAtomic(structure.units[0]!);
+    const theme = {
+      size: { size: () => 0.25 },
+    } as unknown as Theme;
+
+    // Explicit symmetric multiple bonds + explicit linkScale:
+    // C=O (atoms 10,11) factor = linkScale (0.6), C#C (21,22) factor = linkScale/1.5 (0.4),
+    // single-bond-only C17-C18 factor 1.
+    const symProps = {
+      ...PDDefaultJunctionProps(),
+      multipleBonds: 'symmetric' as const,
+      aromaticBonds: true,
+      metalCoordination: 'dashed' as const,
+      linkScale: 0.6,
+      dashScale: 0.8,
+    };
+    const symTable = computeUnitStickJunctions(unit, structure, theme, symProps);
+    expect(symTable.radii[symTable.localToGroup[11]!]!).toBeCloseTo(0.25 * 0.6, 10);
+    expect(symTable.radii[symTable.localToGroup[10]!]!).toBeCloseTo(0.25 * 0.6, 10);
+    expect(symTable.radii[symTable.localToGroup[21]!]!).toBeCloseTo(0.25 * (0.6 / 1.5), 10);
+    expect(symTable.radii[symTable.localToGroup[22]!]!).toBeCloseTo(0.25 * (0.6 / 1.5), 10);
+    expect(symTable.radii[symTable.localToGroup[19]!]!).toBeCloseTo(0.25 * 0.6, 10);
+    expect(symTable.radii[symTable.localToGroup[17]!]!).toBeCloseTo(0.25, 10);
+    expect(symTable.radii[symTable.localToGroup[18]!]!).toBeCloseTo(0.25, 10);
+
+    // Only-dashed-bond atom must get the dash radius (dashScale * r), not a full r ball.
+    const makeFlaggedUnit = (flagValue: number) => {
+      const bonds = unit.bonds;
+      const flags = new Uint32Array(bonds.edgeProps.flags.length);
+      flags.set(bonds.edgeProps.flags as ArrayLike<number>);
+      for (let t = 0; t < flags.length; t++) {
+        if ((bonds.a[t] === 17 && bonds.b[t] === 18) || (bonds.a[t] === 18 && bonds.b[t] === 17)) {
+          flags[t] = flagValue;
+        }
+      }
+      const wrappedBonds = Object.create(bonds, {
+        edgeProps: { value: { ...bonds.edgeProps, flags }, enumerable: true },
+      });
+      return new Proxy(unit, {
+        get: (target, prop, receiver) =>
+          prop === 'bonds' ? wrappedBonds : Reflect.get(target, prop, receiver),
+      }) as Unit.Atomic;
+    };
+
+    const hbUnit = makeFlaggedUnit(BondType.Names['hydrogen-bond']!);
+    const hbTable = computeUnitStickJunctions(hbUnit, structure, theme, symProps);
+    expect(hbTable.radii[hbTable.localToGroup[17]!]!).toBeCloseTo(0.25 * 0.8, 10);
+    expect(hbTable.radii[hbTable.localToGroup[18]!]!).toBeCloseTo(0.25 * 0.8, 10);
+
+    const metalUnit = makeFlaggedUnit(BondType.Names['metal-coordination']!);
+    const metalDash = computeUnitStickJunctions(metalUnit, structure, theme, {
+      ...symProps,
+      dashScale: 0.5,
+    });
+    expect(metalDash.radii[metalDash.localToGroup[17]!]!).toBeCloseTo(0.25 * 0.5, 10);
+    const metalSolid = computeUnitStickJunctions(metalUnit, structure, theme, {
+      ...symProps,
+      metalCoordination: 'solid' as const,
+    });
+    expect(metalSolid.radii[metalSolid.localToGroup[17]!]!).toBeCloseTo(0.25, 10);
+
+    // Inter-unit bond style factor + InterRadiusCache invalidation on style props.
+    // Nominal theme.size is 0.25: intra singles are 0.25, inter styles scale 0.25.
+    const interStructure = await loadStructureText(INTER_PDB, 'pdb', 'inter-style-cache');
+    const ib = interStructure.interUnitBonds;
+    const unit0 = interStructure.units[0]!;
+    let interLocalA = -1;
+    for (let e = 0; e < ib.edgeCount; e++) {
+      const edge = ib.edges[e]!;
+      if (edge.unitA === unit0.id) interLocalA = edge.indexA;
+    }
+    expect(interLocalA).toBeGreaterThanOrEqual(0);
+    const nonInterLocalA = unit0.elements.length - 1 === interLocalA ? 0 : unit0.elements.length - 1;
+
+    const makeInterProxy = (order: number, flag: number) => {
+      const edges = Array.from({ length: ib.edgeCount }, (_, e) => {
+        const edge = ib.edges[e]!;
+        return {
+          unitA: edge.unitA,
+          indexA: edge.indexA,
+          unitB: edge.unitB,
+          indexB: edge.indexB,
+          props: { ...edge.props, order, flag },
+        };
+      });
+      const wrappedInter = Object.create(ib, {
+        edgeCount: { value: edges.length, enumerable: true },
+        edges: { value: edges, enumerable: true },
+      });
+      return new Proxy(interStructure, {
+        get: (target, prop, receiver) =>
+          prop === 'interUnitBonds' ? wrappedInter : Reflect.get(target, prop, receiver),
+      });
+    };
+
+    const proxyStructure = makeInterProxy(2, BondType.Names['hydrogen-bond']!);
+    const baseInterProps = {
+      ...PDDefaultJunctionProps(),
+      sizeFactor: 1,
+      sizeAspectRatio: 1,
+      multipleBonds: 'off' as const,
+      dashScale: 2,
+    };
+    // dashScale=2 makes inter dashes radius 0.25*2=0.5 > intra 0.25 on the inter-linked atom only.
+    const tA = computeUnitStickJunctions(unit0, proxyStructure, theme, baseInterProps);
+    expect(tA.radii[tA.localToGroup[interLocalA]!]!).toBeCloseTo(0.5, 10);
+    expect(tA.radii[tA.localToGroup[nonInterLocalA]!]!).toBeCloseTo(0.25, 10);
+    // Changing dashScale (and linkScale/multipleBonds) must invalidate InterRadiusCache.
+    const tB = computeUnitStickJunctions(unit0, proxyStructure, theme, {
+      ...baseInterProps,
+      dashScale: 1.5,
+    });
+    expect(tB.radii[tB.localToGroup[interLocalA]!]!).toBeCloseTo(0.375, 10);
+    const tC = computeUnitStickJunctions(unit0, proxyStructure, theme, {
+      ...baseInterProps,
+      multipleBonds: 'symmetric' as const,
+      linkScale: 0.5,
+    });
+    // HydrogenBond style takes precedence over multipleBonds -> still dashScale factor 2.
+    expect(tC.radii[tC.localToGroup[interLocalA]!]!).toBeCloseTo(0.5, 10);
+
+    // Switch flag back to covalent so Double factor applies and verify linkScale invalidation.
+    const covStructure = makeInterProxy(2, BondType.Names['covalent']!);
+    const tD = computeUnitStickJunctions(unit0, covStructure, theme, {
+      ...baseInterProps,
+      multipleBonds: 'symmetric' as const,
+      linkScale: 2,
+      dashScale: 2,
+    });
+    expect(tD.radii[tD.localToGroup[interLocalA]!]!).toBeCloseTo(0.25 * (2 / (0.5 * 2)), 10);
+    expect(tD.radii[tD.localToGroup[nonInterLocalA]!]!).toBeCloseTo(0.25, 10);
+    const tE = computeUnitStickJunctions(unit0, covStructure, theme, {
+      ...baseInterProps,
+      multipleBonds: 'symmetric' as const,
+      linkScale: 3,
+      dashScale: 2,
+    });
+    expect(tE.radii[tE.localToGroup[interLocalA]!]!).toBeCloseTo(0.25 * (3 / (0.5 * 2)), 10);
+  });
+
+  it('rebuilds junction geometry when multipleBonds, aromaticBonds, metalCoordination, linkScale or dashScale change', async () => {
+    const structure = await loadStructureText(makeMolfile(buildMotifSpec()), 'sdf', 'style-invalidation');
+    const group = structure.unitSymmetryGroups[0]!;
+    const repParams: any = createStructureRepresentationParams(plugin, structure, {
+      type: STICK_JUNCTION_REP_TYPE,
+      size: 'uniform',
+      sizeParams: { value: 0.25 },
+      typeParams: { renderMerged: false },
+    } as any);
+    const theme = Theme.create(plugin.representation.structure.themes, { structure }, repParams);
+    const ctx = { webgl: undefined, ...plugin.representation.structure.themes };
+    const baseProps = { ...repParams.type.params };
+    const visual = StickJunctionVisual(12346, structure, baseProps, undefined);
+    await visual.createOrUpdate(ctx, theme, baseProps, { group, structure });
+    let prevVersion = visual.geometryVersion;
+    expect(typeof prevVersion).toBe('number');
+
+    const overrides: Record<string, unknown>[] = [
+      { multipleBonds: 'symmetric' },
+      { aromaticBonds: true },
+      { metalCoordination: 'solid' },
+      { linkScale: 0.7 },
+      { dashScale: 0.6 },
+    ];
+    for (const extra of overrides) {
+      await visual.createOrUpdate(ctx, theme, { ...baseProps, ...extra }, { group, structure });
+      expect(visual.geometryVersion).toBeGreaterThan(prevVersion);
+      prevVersion = visual.geometryVersion;
+    }
+    visual.destroy();
   });
 
   it('tracks stickRadius updates through Theme/Representation lifecycle while preserving selection markers and bond visuals', async () => {

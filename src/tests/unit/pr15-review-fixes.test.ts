@@ -341,7 +341,10 @@ describe('PR #15 review fixes — audit export & persistence (P2/P3)', () => {
     (adapter as any).bundleForStructure = () => ({ elements: [{ unit: {}, indices: {} }] });
 
     await (adapter as any).syncNativeInteractions(projection as ViewerProjection);
-    expect(applied.some((a) => a.params?.type?.name === 'ball-and-stick')).toBe(true);
+    expect(applied.some((a) => a.params?.type?.name === 'stick-junction')).toBe(true);
+    expect(
+      applied.find((a) => a.params?.type?.name === 'stick-junction')?.params?.type?.params?.visuals,
+    ).not.toContain('element-sphere');
     // Must NOT attach Mol* native NCI representation for a geometric-engine overlay.
     expect(applied.some((a) => a.params?.type?.name === 'interactions')).toBe(false);
   });
