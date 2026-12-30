@@ -9,6 +9,7 @@ import { safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
 import { useUiStore } from '@/app/uiStore';
 import { Modal } from '@/components/common/Modal';
+import { Kbd } from '@astryxdesign/core/Kbd';
 import { studioApi, useStudio } from '@/stores/studioStore';
 import './CommandPalette.css';
 
@@ -30,6 +31,8 @@ interface PaletteItem {
   summary?: string;
   /** Render `detail` as code (command input formats). */
   monoDetail?: boolean;
+  /** Small non-interactive stage tag (`EXT` / `P1`) shown before the hint. */
+  tag?: string;
   icon: ReactNode;
   disabled?: boolean;
   run: () => void;
@@ -110,8 +113,8 @@ function PaletteDialog() {
         key: `pdb-fetch-${pdbId}`,
         group: 'PDB structures',
         title: `Fetch ${pdbId} from RCSB`,
-        detail: 'Load through the command layer (network required)',
-        icon: <Database size={16} />,
+        detail: 'Fetch from RCSB · network',
+        icon: <Database size={15} strokeWidth={1.75} />,
         run: () => fetchPdb(pdbId),
       });
     }
@@ -123,7 +126,7 @@ function PaletteDialog() {
           group: 'PDB structures',
           title: id.toUpperCase(),
           detail: PDB_EXAMPLE_DETAIL[id],
-          icon: <Database size={16} />,
+          icon: <Database size={15} strokeWidth={1.75} />,
           run: () => fetchPdb(id.toUpperCase()),
         });
       }
@@ -138,7 +141,7 @@ function PaletteDialog() {
         title: obj.name,
         detail: `${obj.format.toUpperCase()} · ${obj.residueCount} res · ${obj.atomCount.toLocaleString()} atoms`,
         hint: 'focus',
-        icon: <Box size={16} />,
+        icon: <Box size={15} strokeWidth={1.75} />,
         run: () => {
           void safeCall(() => studioApi.focusTarget({ kind: 'object', objectId: obj.id }));
         },
@@ -164,7 +167,7 @@ function PaletteDialog() {
         // availabilityLabel already carries the phase for unavailable tools
         // ("P2 · not implemented"); available rows need no badge at all.
         hint: unavailable ? availabilityLabel(meta) : undefined,
-        icon: <Icon size={16} />,
+        icon: <Icon size={15} strokeWidth={1.75} />,
         disabled: unavailable,
         run: () => openToolFromPalette(meta),
       });
@@ -178,9 +181,9 @@ function PaletteDialog() {
         key: `sel-${selection.id}`,
         group: 'Selections',
         title: `(${selection.name})`,
-        detail: `${selection.residueCount} res · ${selection.atomCount} atoms · named selection`,
+        detail: `${selection.residueCount} res · ${selection.atomCount.toLocaleString()} atoms`,
         hint: 'select',
-        icon: <Bookmark size={16} />,
+        icon: <Bookmark size={15} strokeWidth={1.75} />,
         run: () => {
           void safeCall(() => studioApi.selectTarget(target));
         },
@@ -206,8 +209,9 @@ function PaletteDialog() {
           detail: spec.syntax,
           summary: `${spec.summary} · e.g. ${spec.example}`,
           monoDetail: true,
+          tag: spec.unsupported || spec.stage === 'P0' ? undefined : spec.stage,
           hint: spec.unsupported ? 'not available' : undefined,
-          icon: <SquareTerminal size={16} />,
+          icon: <SquareTerminal size={15} strokeWidth={1.75} />,
           run: () => {
             useUiStore.getState().loadCommand(`${spec.name}${spec.args.length > 0 ? ' ' : ''}`);
           },
@@ -301,9 +305,12 @@ function PaletteDialog() {
             {item.detail}
           </span>
         </span>
+        {item.tag ? (
+          <span className="ms-palette__opt-tag" aria-hidden="true">{item.tag}</span>
+        ) : null}
         {item.hint ? <span className="ms-palette__opt-hint">{item.hint}</span> : null}
         {isActive ? (
-          <CornerDownLeft size={16} className="ms-palette__opt-enter" aria-hidden="true" />
+          <CornerDownLeft size={14} strokeWidth={1.75} className="ms-palette__opt-enter" aria-hidden="true" />
         ) : null}
       </button>,
     );
@@ -319,7 +326,7 @@ function PaletteDialog() {
     >
       <div className="ms-palette" data-testid="command-palette">
         <div className="ms-palette__search">
-          <Search size={16} aria-hidden="true" />
+          <Search size={16} strokeWidth={1.75} aria-hidden="true" />
           <input
             className="ms-input ms-palette__input"
             data-autofocus
@@ -341,16 +348,16 @@ function PaletteDialog() {
             type="button"
             className="ms-icon-btn ms-icon-btn--sm ms-palette__close"
             aria-label="Close search"
+            title="Close search (Esc)"
             onClick={close}
           >
-            <X size={15} />
+            <X size={15} strokeWidth={1.75} />
           </button>
         </div>
 
         {items.length === 0 ? (
           <div className="ms-palette__empty">
-            No matches. Try a PDB ID such as <span className="ms-mono">1hsg</span>, a tool name, or a
-            command keyword.
+            No matches. Try a PDB ID like <span className="ms-mono">1hsg</span>, a tool, or a command.
           </div>
         ) : (
           <div
@@ -364,14 +371,18 @@ function PaletteDialog() {
         )}
 
         <div className="ms-palette__footer">
-          <span>
-            <kbd className="ms-kbd">↑</kbd> <kbd className="ms-kbd">↓</kbd> navigate
+          <span className="ms-palette__footer-hint">
+            <Kbd keys="up" className="ms-palette__kbd" />
+            <Kbd keys="down" className="ms-palette__kbd" />
+            <span>navigate</span>
           </span>
-          <span>
-            <kbd className="ms-kbd">↵</kbd> open
+          <span className="ms-palette__footer-hint">
+            <Kbd keys="enter" className="ms-palette__kbd" />
+            <span>open</span>
           </span>
-          <span>
-            <kbd className="ms-kbd">Esc</kbd> close
+          <span className="ms-palette__footer-hint">
+            <Kbd keys="esc" className="ms-palette__kbd" />
+            <span>close</span>
           </span>
         </div>
       </div>

@@ -109,14 +109,57 @@
 .ms-confirm-dialog {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-2);
+  gap: var(--ms-space-3);
+}
+
+.ms-confirm-dialog__main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ms-space-3);
+}
+
+.ms-confirm-dialog__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--ms-danger) 18%, transparent);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-danger-soft);
+  color: var(--ms-danger);
 }
 
 .ms-confirm-dialog__message {
+  flex: 1;
+  min-width: 0;
   margin: 0;
+  padding-top: 4px;
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   line-height: var(--ms-lh-normal, 1.5);
+}
+
+.ms-confirm-dialog:not(:has(.ms-confirm-dialog__icon)) .ms-confirm-dialog__message {
+  padding-top: 0;
+}
+
+.ms-confirm-dialog__error {
+  margin: 0;
+}
+
+.ms-confirm-dialog-modal button.ms-confirm-dialog__confirm--danger {
+  --_button-fill: var(--ms-danger);
+  --_button-on-fill: #ffffff;
+  background-color: var(--ms-danger);
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ms-confirm-dialog-modal button.ms-confirm-dialog__confirm--danger:hover:not(:disabled):not([aria-disabled='true']) {
+    --_button-fill: var(--ms-danger-strong);
+    background-color: var(--ms-danger-strong);
+  }
 }
 
 .ms-btn--sm {
@@ -456,9 +499,11 @@
   max-width: min(380px, calc(100vw - 16px));
   max-height: min(72vh, 560px);
   padding: 6px;
-  border-radius: var(--ms-radius-lg);
+  border-radius: var(--ms-radius-md);
   background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-pop);
+  box-shadow:
+    0 0 0 1px var(--ms-border-1),
+    0 6px 20px rgba(15, 23, 42, 0.09);
   color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
   animation: ms-pop-in var(--ms-dur-fast) var(--ms-ease);
@@ -510,11 +555,20 @@
 }
 
 .ms-menu__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-2);
   padding: 4px 8px;
   color: var(--ms-text-3);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-snug);
+}
+
+.ms-brand-mark,
+.ms-rep-glyph {
+  flex: none;
 }
 
 .ms-menu__item {
@@ -535,8 +589,15 @@
 }
 
 .ms-menu__item:focus-visible {
-  background: var(--ms-bg-hover);
+  background: var(--ms-bg-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ms-accent);
+  color: var(--ms-text-1);
   outline: none;
+}
+
+.ms-menu__item:focus-visible .ms-menu__icon,
+.ms-menu__item:focus-visible .ms-menu__icon svg {
+  color: var(--ms-accent);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -639,6 +700,10 @@
   color: var(--ms-accent);
 }
 
+.ms-menu__item:hover:not(:disabled) .ms-menu__detail {
+  color: var(--ms-text-2);
+}
+
 .ms-menu__item[aria-checked='true'] {
   color: var(--ms-accent-strong);
 }
@@ -665,15 +730,6 @@
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
   line-height: 1;
-}
-
-.ms-menu__check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 16px;
-  color: var(--ms-accent);
 }
 
 .ms-menu__divider {
@@ -768,9 +824,11 @@
   flex-direction: column;
   width: min(560px, 100%);
   max-height: 78vh;
-  border-radius: var(--ms-radius-lg);
+  border-radius: var(--ms-radius-md);
   background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-modal);
+  box-shadow:
+    0 0 0 1px var(--ms-border-1),
+    0 16px 40px rgba(15, 23, 42, 0.14);
   overflow: hidden;
   animation: ms-pop-in var(--ms-dur-modal) var(--ms-ease);
 }
@@ -814,6 +872,7 @@
 
 .ms-modal__footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--ms-space-2);
@@ -909,36 +968,90 @@
 }
 
 .ms-error-card {
-  width: min(560px, 100%);
+  width: min(520px, 100%);
   padding: var(--ms-space-6);
   border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-lg);
+  border-radius: var(--ms-radius-md);
   background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-sm);
+  box-shadow:
+    0 0 0 1px var(--ms-border-1),
+    0 12px 32px rgba(15, 23, 42, 0.1);
+}
+
+.ms-error-card__header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ms-space-3);
+  margin-bottom: var(--ms-space-4);
+}
+
+.ms-error-card__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid color-mix(in srgb, var(--ms-danger) 18%, transparent);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-danger-soft);
+  color: var(--ms-danger);
+}
+
+.ms-error-card__titles {
+  min-width: 0;
 }
 
 .ms-error-card h1 {
-  margin-bottom: var(--ms-space-2);
+  margin: 0 0 2px;
   color: var(--ms-text-1);
-  font-size: var(--ms-fs-xl);
+  font-size: var(--ms-fs-lg);
+  font-weight: var(--ms-fw-semibold);
+  line-height: var(--ms-lh-snug);
 }
 
-.ms-error-card p {
-  margin-bottom: var(--ms-space-3);
+.ms-error-card__titles p {
+  margin: 0;
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-xs);
+  line-height: var(--ms-lh-snug);
+}
+
+.ms-error-card__details {
+  margin-bottom: var(--ms-space-4);
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-1);
+}
+
+.ms-error-card__details summary {
+  padding: var(--ms-space-2) var(--ms-space-3);
   color: var(--ms-text-2);
-  font-size: var(--ms-fs-sm);
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ms-error-card__details summary:hover {
+  color: var(--ms-text-1);
+}
+
+.ms-error-card__details summary:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: -2px;
+  border-radius: var(--ms-radius-sm);
 }
 
 .ms-error-card pre {
-  max-height: 200px;
-  margin: 0 0 var(--ms-space-4);
+  max-height: 220px;
+  margin: 0;
   padding: var(--ms-space-3);
-  border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-sm);
+  border-top: 1px solid var(--ms-border-1);
   background: var(--ms-bg-input);
-  color: var(--ms-danger-strong);
+  color: var(--ms-text-1);
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-xs);
+  font-size: var(--ms-fs-2xs);
+  line-height: var(--ms-lh-normal);
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
@@ -948,6 +1061,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--ms-space-2);
+}
+
+.ms-error-card__actions .ms-btn svg {
+  flex: none;
 }
 
 @keyframes ms-spin {

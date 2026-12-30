@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { CircleHelp, History, Play, X } from 'lucide-react';
+import { CircleAlert, CircleHelp, History, Play, Search, X } from 'lucide-react';
 import {
   applyCompletion,
   COMMAND_SPECS,
@@ -42,17 +42,21 @@ function CommandReferencePanel({ onPick }: { onPick: (line: string) => void }) {
 
   return (
     <div className='ms-cmdref' data-testid='command-reference'>
-      <input
-        type='search'
-        className='ms-input ms-input--sm ms-cmdref__search'
-        placeholder='Filter commands'
-        aria-label='Filter commands'
-        value={query}
-        data-autofocus
-        onChange={(e) => setQuery(e.target.value)}
-      />
+      <div className='ms-cmdref__search-wrap'>
+        <Search size={13} strokeWidth={1.75} aria-hidden='true' />
+        <input
+          type='search'
+          className='ms-input ms-input--sm ms-cmdref__search'
+          placeholder='Filter commands'
+          aria-label='Filter commands'
+          value={query}
+          data-autofocus
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <span className='ms-cmdref__count' aria-hidden='true'>{specs.length}</span>
+      </div>
       {specs.length === 0 ? (
-        <p className='ms-cmdref__empty'>No command matches.</p>
+        <p className='ms-cmdref__empty'>No matching commands.</p>
       ) : (
         <ul className='ms-cmdref__list'>
           {specs.map((spec) => (
@@ -65,9 +69,9 @@ function CommandReferencePanel({ onPick }: { onPick: (line: string) => void }) {
               >
                 <span className='ms-cmdref__syntax'>{spec.syntax}</span>
                 {spec.unsupported ? (
-                  <span className='ms-cmdref__tag'>n/a</span>
+                  <span className='ms-cmdref__tag ms-cmdref__tag--muted'>unsupported</span>
                 ) : spec.stage !== 'P0' ? (
-                  <span className='ms-cmdref__tag'>{spec.stage === 'EXT' ? 'ext' : 'P1'}</span>
+                  <span className='ms-cmdref__tag'>{spec.stage === 'EXT' ? 'EXT' : 'P1'}</span>
                 ) : null}
               </button>
               <button
@@ -83,7 +87,7 @@ function CommandReferencePanel({ onPick }: { onPick: (line: string) => void }) {
           ))}
         </ul>
       )}
-      <p className='ms-cmdref__hint'>Click fills the input; Enter runs it.</p>
+      <p className='ms-cmdref__hint'>Click fills the input; Enter in PyMOL&gt; runs it.</p>
     </div>
   );
 }
@@ -104,15 +108,18 @@ function HistoryPanel({
 
   return (
     <div className='ms-history' data-testid='command-history'>
-      <input
-        type='search'
-        className='ms-input ms-input--sm ms-history__search'
-        placeholder='Search history'
-        aria-label='Search command history'
-        value={query}
-        data-autofocus
-        onChange={(e) => setQuery(e.target.value)}
-      />
+      <div className='ms-history__search-wrap'>
+        <Search size={13} strokeWidth={1.75} aria-hidden='true' />
+        <input
+          type='search'
+          className='ms-input ms-input--sm ms-history__search'
+          placeholder='Filter history'
+          aria-label='Search command history'
+          value={query}
+          data-autofocus
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
       {items.length === 0 ? (
         <p className='ms-history__empty'>
           {history.length === 0 ? 'No commands executed yet.' : 'No history entries match.'}
@@ -133,7 +140,7 @@ function HistoryPanel({
           ))}
         </ul>
       )}
-      <p className='ms-history__hint'>Selecting fills the input; press Enter to run.</p>
+      <p className='ms-history__hint'>Click fills the input without running</p>
     </div>
   );
 }
@@ -356,6 +363,7 @@ export function CommandBar() {
     <footer className='ms-cmd' data-testid='command-bar' aria-label='PyMOL command bar'>
       {inlineError && (
         <div className='ms-cmd__error' role='alert' data-testid='command-error'>
+          <CircleAlert size={14} strokeWidth={1.75} className='ms-cmd__error-icon' aria-hidden='true' />
           <span className='ms-cmd__error-text'>
             {inlineError.message}
             {inlineError.compatibility && (
@@ -370,7 +378,7 @@ export function CommandBar() {
             aria-label='Dismiss command error'
             onClick={() => setInlineError(null)}
           >
-            <X size={16} />
+            <X size={14} strokeWidth={1.75} />
           </button>
         </div>
       )}
@@ -392,6 +400,7 @@ export function CommandBar() {
             aria-activedescendant={showCompletions ? `ms-cmd-opt-${selectedIndex}` : undefined}
             aria-label='PyMOL command input'
             aria-invalid={inlineError ? true : undefined}
+            title='Tab completes · Enter runs · ↑/↓ recall history'
             placeholder='Type a command, e.g. show cartoon, polymer'
             autoComplete='off'
             autoCapitalize='off'
@@ -444,7 +453,7 @@ export function CommandBar() {
             setReferenceOpen((value) => !value);
           }}
         >
-          <CircleHelp size={16} />
+          <CircleHelp size={16} strokeWidth={1.75} />
         </button>
         <button
           ref={historyBtnRef}
@@ -459,7 +468,7 @@ export function CommandBar() {
             setHistoryOpen((value) => !value);
           }}
         >
-          <History size={16} />
+          <History size={15} strokeWidth={1.75} />
           <span className='ms-cmd__btn-label'>History</span>
         </button>
         <button
@@ -476,7 +485,7 @@ export function CommandBar() {
           }
           onClick={() => void execute()}
         >
-          <Play size={16} />
+          <Play size={15} strokeWidth={1.5} fill='currentColor' />
         </button>
       </div>
 
@@ -543,6 +552,11 @@ export function CommandBar() {
               >
                 <span aria-hidden='true'>e.g.</span> {help.example}
               </button>
+              {showCompletions ? (
+                <span className='ms-cmd__hint-keys' aria-hidden='true'>
+                  <kbd className='ms-kbd'>Tab</kbd>
+                </span>
+              ) : null}
             </div>
           )}
         </div>

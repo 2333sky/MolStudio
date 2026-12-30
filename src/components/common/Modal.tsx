@@ -150,7 +150,7 @@ export function Modal({
                 onClick={requestClose}
                 aria-label="Close dialog"
               >
-                <X size={16} />
+                <X size={16} strokeWidth={1.75} />
               </button>
             ) : null}
           </header>

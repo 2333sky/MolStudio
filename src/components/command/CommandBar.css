@@ -24,7 +24,7 @@
   flex: none;
   color: var(--ms-accent-strong);
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   white-space: nowrap;
   user-select: none;
@@ -125,6 +125,17 @@
   }
 }
 
+.ms-cmd__btn svg {
+  flex: none;
+}
+
+.ms-cmd__btn[aria-expanded='true'],
+.ms-cmd__btn[aria-expanded='true']:not(:disabled):hover {
+  border-color: var(--ms-accent);
+  background: var(--ms-bg-accent-soft);
+  color: var(--ms-accent-strong);
+}
+
 .ms-cmd__btn:disabled {
   border-color: var(--ms-border-1);
   background: var(--ms-bg-1);
@@ -165,9 +176,9 @@
 .ms-cmd__error {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--ms-space-2);
-  padding: var(--ms-space-1) var(--ms-space-3);
+  padding: var(--ms-space-2) var(--ms-space-3);
   border-top: 1px solid color-mix(in srgb, var(--ms-danger) 14%, transparent);
   background: var(--ms-bg-danger-soft);
   color: var(--ms-danger-strong);
@@ -175,34 +186,52 @@
   line-height: var(--ms-lh-snug);
 }
 
+.ms-cmd__error-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ms-danger-strong);
+}
+
 .ms-cmd__error-text {
   flex: 1;
   min-width: 0;
+  padding-top: 1px;
   overflow-wrap: anywhere;
 }
 
+/* Text stays lowercase: runCommand() reads innerText for compatibility checks. */
 .ms-cmd__error-compat {
   margin-left: var(--ms-space-2);
   padding: 0 var(--ms-space-1);
-  border: 1px solid currentColor;
+  border: 1px solid color-mix(in srgb, var(--ms-danger) 28%, transparent);
   border-radius: var(--ms-radius-xs);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
-  opacity: 0.8;
+  white-space: nowrap;
 }
 
 .ms-cmd__error-close {
   display: grid;
   place-items: center;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
+  margin-top: -2px;
   border-radius: var(--ms-radius-xs);
   color: inherit;
   opacity: 0.75;
   transition:
     background var(--ms-dur-fast) var(--ms-ease),
     opacity var(--ms-dur-fast) var(--ms-ease);
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .ms-cmd__error-close {
+    width: 40px;
+    height: 40px;
+    margin-top: -10px;
+    margin-right: -6px;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -226,7 +255,9 @@
   overflow: hidden;
   border-radius: var(--ms-radius-md);
   background: var(--ms-surface-float);
-  box-shadow: var(--ms-shadow-pop);
+  box-shadow:
+    0 0 0 1px var(--ms-border-1),
+    0 8px 24px rgba(15, 23, 42, 0.1);
 }
 
 .ms-completions {
@@ -284,9 +315,13 @@
 
 .ms-completion__tag {
   flex: none;
-  color: var(--ms-text-4);
+  padding: 0 4px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-xs);
+  color: var(--ms-text-3);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
+  line-height: 15px;
 }
 
 .ms-completion__meta {
@@ -377,6 +412,25 @@
   }
 }
 
+.ms-cmd__hint-example:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 1px;
+}
+
+.ms-cmd__hint-keys {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.ms-cmd__hint-keys .ms-kbd {
+  height: 18px;
+  min-width: 24px;
+  background: var(--ms-bg-1);
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+}
+
 /* History popover panel */
 .ms-history {
   display: flex;
@@ -385,8 +439,49 @@
   padding: var(--ms-space-1);
 }
 
-.ms-history__search {
+.ms-history__search-wrap,
+.ms-cmdref__search-wrap {
+  position: relative;
   flex: none;
+}
+
+.ms-history__search-wrap > svg,
+.ms-cmdref__search-wrap > svg {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  color: var(--ms-text-4);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.ms-history__search,
+.ms-cmdref__search {
+  width: 100%;
+  padding-left: 26px;
+}
+
+.ms-cmdref__search {
+  padding-right: 36px;
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-xs);
+}
+
+.ms-history__search {
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-xs);
+}
+
+.ms-cmdref__count {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  color: var(--ms-text-4);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  line-height: 1;
+  pointer-events: none;
+  transform: translateY(-50%);
 }
 
 .ms-history__list {
@@ -409,7 +504,8 @@
   border-radius: var(--ms-radius-sm);
   color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
+  line-height: var(--ms-lh-snug);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -420,6 +516,7 @@
 
 .ms-history__item:focus-visible {
   background: var(--ms-bg-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ms-accent);
   color: var(--ms-accent-strong);
   outline: none;
 }
@@ -454,14 +551,10 @@
   padding: var(--ms-space-1);
 }
 
-.ms-cmdref__search {
-  flex: none;
-}
-
 .ms-cmdref__list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   max-height: min(46vh, 380px);
   margin: 0;
   padding: 0;
@@ -472,8 +565,8 @@
 .ms-cmdref__row {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: var(--ms-space-1) var(--ms-space-2);
+  gap: 2px;
+  padding: 6px var(--ms-space-2);
   border-radius: var(--ms-radius-sm);
   transition: background var(--ms-dur-fast) var(--ms-ease);
 }
@@ -486,7 +579,7 @@
 
 .ms-cmdref__item {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: var(--ms-space-2);
   width: 100%;
   color: var(--ms-text-1);
@@ -494,15 +587,18 @@
 }
 
 .ms-cmdref__syntax {
+  flex: 1;
   min-width: 0;
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-fs-2xs);
+  font-size: var(--ms-fs-xs);
   line-height: var(--ms-lh-snug);
   overflow-wrap: anywhere;
 }
 
 .ms-cmdref__tag {
   flex: none;
+  margin-top: 1px;
+  margin-left: auto;
   padding: 0 var(--ms-space-1);
   border: 1px solid var(--ms-border-2);
   border-radius: var(--ms-radius-xs);
@@ -510,6 +606,12 @@
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-2xs);
   line-height: 14px;
+}
+
+.ms-cmdref__tag--muted {
+  border-color: var(--ms-border-1);
+  background: var(--ms-bg-input);
+  color: var(--ms-text-4);
 }
 
 .ms-cmdref__example {
@@ -531,6 +633,8 @@
 
 .ms-cmdref__item:focus-visible,
 .ms-cmdref__example:focus-visible {
+  border-radius: var(--ms-radius-xs);
+  box-shadow: inset 0 0 0 1px var(--ms-accent);
   outline: none;
   color: var(--ms-accent-strong);
 }
@@ -543,8 +647,9 @@
 }
 
 .ms-cmdref__hint {
-  margin: 0;
-  padding: 0 var(--ms-space-1);
+  margin: 0 calc(var(--ms-space-1) * -1) calc(var(--ms-space-1) * -1);
+  padding: 6px var(--ms-space-2) 4px;
+  border-top: 1px solid var(--ms-border-1);
   color: var(--ms-text-4);
   font-size: var(--ms-fs-2xs);
 }

@@ -1,5 +1,6 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
+import { AlertTriangle, Download, RefreshCw, RotateCcw } from 'lucide-react';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -8,6 +9,7 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   error: Error | null;
+  componentStack: string | null;
 }
 
 /**
@@ -15,18 +17,19 @@ interface ErrorBoundaryState {
  * blanking the workbench without giving the user a recovery path.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null };
+  state: ErrorBoundaryState = { error: null, componentStack: null };
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('[MolStudio] Uncaught UI error:', error, info.componentStack);
+    if (info.componentStack) this.setState({ componentStack: info.componentStack });
   }
 
   private handleReset = () => {
-    this.setState({ error: null });
+    this.setState({ error: null, componentStack: null });
   };
 
   private handleReload = () => {
@@ -36,14 +39,25 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render(): ReactNode {
     if (!this.state.error) return this.props.children;
     const message = this.state.error.message || 'An unexpected rendering error occurred.';
+    const details = this.state.componentStack
+      ? `${message}\n\nComponent stack:${this.state.componentStack}`
+      : message;
     return (
       <div role="alert" data-testid="error-boundary" className="ms-error-screen">
         <div className="ms-error-card">
-          <h1>MolStudio encountered an unexpected error</h1>
-          <p>
-            The user interface failed to render. Your session state in memory may still be recoverable.
-          </p>
-          <pre>{message}</pre>
+          <div className="ms-error-card__header">
+            <span className="ms-error-card__icon" aria-hidden="true">
+              <AlertTriangle size={16} strokeWidth={1.75} />
+            </span>
+            <div className="ms-error-card__titles">
+              <h1>Interface error</h1>
+              <p>Your session may still be recoverable.</p>
+            </div>
+          </div>
+          <details className="ms-error-card__details">
+            <summary>Error details</summary>
+            <pre>{details}</pre>
+          </details>
           <div className="ms-error-card__actions">
             {this.props.onExportEmergency && (
               <button
@@ -51,13 +65,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 className="ms-btn ms-btn--primary"
                 onClick={this.props.onExportEmergency}
               >
+                <Download size={14} strokeWidth={1.75} aria-hidden="true" />
                 Export Project Backup
               </button>
             )}
             <button type="button" className="ms-btn" onClick={this.handleReset}>
+              <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
               Try Recovering UI
             </button>
             <button type="button" className="ms-btn" onClick={this.handleReload}>
+              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
               Reload Page
             </button>
           </div>
