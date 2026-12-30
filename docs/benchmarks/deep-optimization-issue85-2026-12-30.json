@@ -1,0 +1,4987 @@
+{
+  "metadata": {
+    "date": "2026-12-30",
+    "generatedAtIso": "2026-12-30T03:23:15.869Z",
+    "baselineRef": "2b1c6a0",
+    "baselineCommit": "2b1c6a043fada35bb7fde31c57db46468682f4af",
+    "currentCommit": "2b1c6a043fada35bb7fde31c57db46468682f4af",
+    "branch": "qoder/general-session-z9tsxm",
+    "note": "Current numbers include uncommitted working-tree changes on top of currentCommit.",
+    "runs": 7,
+    "warmup": 2,
+    "nodeFlags": [
+      "--expose-gc",
+      "--max-old-space-size=6144"
+    ],
+    "outPrefix": "docs/benchmarks/deep-optimization-issue85-2026-12-30",
+    "hardware": {
+      "cpuModel": "Intel(R) Xeon(R) Processor",
+      "cpuCores": 4,
+      "totalMemoryGb": 7.76,
+      "platform": "linux",
+      "release": "5.10.134-013.10.2.kangaroo.al8.x86_64",
+      "arch": "x64"
+    },
+    "versions": {
+      "node": "v22.23.2",
+      "esbuild": "0.25.12",
+      "molstar": "5.14.0"
+    }
+  },
+  "fixtures": [
+    {
+      "id": "11fb",
+      "label": "11FB (real PDB)",
+      "kind": "real",
+      "url": "https://files.rcsb.org/download/11FB.pdb",
+      "sha256": "d2ab746cdf99298cdd596e5367ea754f19d72508d4d7160759794fd164ba8475",
+      "fileBytes": 293382,
+      "atoms": 1573,
+      "bonds": 1405,
+      "chains": 1,
+      "residues": 365,
+      "units": 5
+    },
+    {
+      "id": "3hyw",
+      "label": "3HYW (real mmCIF)",
+      "kind": "real",
+      "url": "https://files.rcsb.org/download/3HYW.cif",
+      "sha256": "71edcf35f4cce362c2523a47031b7ae00b272e7dd0dbd46a6219141c4fcf9f1a",
+      "fileBytes": 2375589,
+      "atoms": 22002,
+      "bonds": 21443,
+      "chains": 6,
+      "residues": 3767,
+      "units": 63
+    },
+    {
+      "id": "6fvv",
+      "label": "6FVV (real mmCIF)",
+      "kind": "real",
+      "url": "https://files.rcsb.org/download/6FVV.cif",
+      "sha256": "9636a48ee1d933963cf77049ab8dd086ac44956b1a0896e04ce54bbac98cc88a",
+      "fileBytes": 11702131,
+      "atoms": 110420,
+      "bonds": 112345,
+      "chains": 47,
+      "residues": 14025,
+      "units": 59
+    },
+    {
+      "id": "synth-1m",
+      "label": "Synthetic 1M atoms (200 chains, ALA α-helix, 5 atoms/res)",
+      "kind": "synthetic",
+      "atoms": 1000000,
+      "bonds": 999800,
+      "chains": 200,
+      "residues": 200000,
+      "generator": "makeRawSynthetic(1_000_000, 200) NeRF ALA α-helix"
+    },
+    {
+      "id": "synth-manychain",
+      "label": "Synthetic 100k atoms (1,000 chains, ALA α-helix)",
+      "kind": "synthetic",
+      "atoms": 100000,
+      "bonds": 99000,
+      "chains": 1000,
+      "residues": 20000,
+      "generator": "makeRawSynthetic(100_000, 1_000) NeRF ALA α-helix"
+    },
+    {
+      "id": "derive-1m",
+      "label": "Synthetic 1M atoms in 4 DomainObjects (200 chains each)",
+      "kind": "synthetic",
+      "atoms": 1000000,
+      "generator": "makeSyntheticDomain(4 obj, 200 chains/obj, 250 res, 5 atoms/res)"
+    },
+    {
+      "id": "derive-400k",
+      "label": "Synthetic 400k atoms in 2 DomainObjects (100 chains each)",
+      "kind": "synthetic",
+      "atoms": 400000,
+      "generator": "makeSyntheticDomain(2 obj, 100 chains/obj, 400 res, 5 atoms/res)"
+    }
+  ],
+  "node": {
+    "baseline": {
+      "metrics": {
+        "loadHeadless:11fb": {
+          "medianMs": 25.287,
+          "p90Ms": 26.706,
+          "minMs": 22.826,
+          "maxMs": 26.706,
+          "meanMs": 24.926,
+          "runs": [
+            26.008,
+            24.374,
+            22.826,
+            26.706,
+            25.287,
+            23.663,
+            25.62
+          ]
+        },
+        "extract:11fb": {
+          "medianMs": 1.561,
+          "p90Ms": 1.664,
+          "minMs": 1.442,
+          "maxMs": 1.664,
+          "meanMs": 1.558,
+          "runs": [
+            1.598,
+            1.537,
+            1.561,
+            1.442,
+            1.626,
+            1.481,
+            1.664
+          ]
+        },
+        "inferBonds:11fb": {
+          "medianMs": 1.305,
+          "p90Ms": 1.319,
+          "minMs": 1.287,
+          "maxMs": 1.319,
+          "meanMs": 1.302,
+          "runs": [
+            1.293,
+            1.298,
+            1.287,
+            1.306,
+            1.319,
+            1.305,
+            1.305
+          ]
+        },
+        "finalize:11fb": {
+          "medianMs": 3.225,
+          "p90Ms": 3.342,
+          "minMs": 3.025,
+          "maxMs": 3.342,
+          "meanMs": 3.176,
+          "runs": [
+            3.241,
+            3.025,
+            3.342,
+            3.096,
+            3.272,
+            3.027,
+            3.225
+          ]
+        },
+        "nciWarm:11fb": {
+          "medianMs": 16.888,
+          "p90Ms": 18.683,
+          "minMs": 11.936,
+          "maxMs": 18.683,
+          "meanMs": 16.453,
+          "runs": [
+            18.056,
+            15.402,
+            17.357,
+            11.936,
+            18.683,
+            16.888,
+            16.849
+          ]
+        },
+        "nciCold:11fb": {
+          "medianMs": 18.29,
+          "p90Ms": 21.851,
+          "minMs": 13.802,
+          "maxMs": 21.851,
+          "meanMs": 17.945,
+          "runs": [
+            21.851,
+            14.316,
+            18.29,
+            13.802,
+            20.66,
+            17.442,
+            19.253
+          ]
+        },
+        "colorLayers:11fb": {
+          "medianMs": 3.285,
+          "p90Ms": 3.55,
+          "minMs": 2.182,
+          "maxMs": 3.55,
+          "meanMs": 2.926,
+          "runs": [
+            3.55,
+            3.345,
+            2.378,
+            3.363,
+            2.378,
+            2.182,
+            3.285
+          ]
+        },
+        "colorLayersCartoon:11fb": {
+          "medianMs": 0.878,
+          "p90Ms": 2.001,
+          "minMs": 0.853,
+          "maxMs": 2.001,
+          "meanMs": 1.043,
+          "runs": [
+            0.853,
+            0.873,
+            0.923,
+            2.001,
+            0.905,
+            0.878,
+            0.871
+          ]
+        },
+        "loadHeadless:3hyw": {
+          "medianMs": 203.753,
+          "p90Ms": 214.032,
+          "minMs": 202.034,
+          "maxMs": 214.032,
+          "meanMs": 206.368,
+          "runs": [
+            202.791,
+            203.753,
+            214.032,
+            202.387,
+            202.034,
+            205.851,
+            213.727
+          ]
+        },
+        "extract:3hyw": {
+          "medianMs": 26.597,
+          "p90Ms": 29.825,
+          "minMs": 26.155,
+          "maxMs": 29.825,
+          "meanMs": 27.007,
+          "runs": [
+            26.326,
+            29.825,
+            26.49,
+            26.98,
+            26.676,
+            26.155,
+            26.597
+          ]
+        },
+        "inferBonds:3hyw": {
+          "medianMs": 23.549,
+          "p90Ms": 24.685,
+          "minMs": 20.646,
+          "maxMs": 24.685,
+          "meanMs": 22.682,
+          "runs": [
+            23.83,
+            24.685,
+            21.52,
+            23.549,
+            20.646,
+            23.826,
+            20.722
+          ]
+        },
+        "finalize:3hyw": {
+          "medianMs": 57.18,
+          "p90Ms": 58.536,
+          "minMs": 55.592,
+          "maxMs": 58.536,
+          "meanMs": 57.167,
+          "runs": [
+            58.307,
+            57.062,
+            55.592,
+            57.18,
+            58.536,
+            56.295,
+            57.197
+          ]
+        },
+        "nciWarm:3hyw": {
+          "medianMs": 158.313,
+          "p90Ms": 171.242,
+          "minMs": 153.303,
+          "maxMs": 171.242,
+          "meanMs": 159.326,
+          "runs": [
+            160.169,
+            156.416,
+            158.313,
+            171.242,
+            158.348,
+            157.489,
+            153.303
+          ]
+        },
+        "nciCold:3hyw": {
+          "medianMs": 178.589,
+          "p90Ms": 186.725,
+          "minMs": 170.274,
+          "maxMs": 186.725,
+          "meanMs": 177.539,
+          "runs": [
+            178.842,
+            178.589,
+            174.052,
+            180.437,
+            186.725,
+            173.852,
+            170.274
+          ]
+        },
+        "colorLayers:3hyw": {
+          "medianMs": 23.587,
+          "p90Ms": 25.047,
+          "minMs": 22.171,
+          "maxMs": 25.047,
+          "meanMs": 23.404,
+          "runs": [
+            22.787,
+            23.981,
+            22.171,
+            23.587,
+            25.047,
+            22.583,
+            23.674
+          ]
+        },
+        "colorLayersCartoon:3hyw": {
+          "medianMs": 9.371,
+          "p90Ms": 10.705,
+          "minMs": 9.314,
+          "maxMs": 10.705,
+          "meanMs": 9.75,
+          "runs": [
+            10.7,
+            10.705,
+            9.319,
+            9.314,
+            9.315,
+            9.371,
+            9.526
+          ]
+        },
+        "loadHeadless:6fvv": {
+          "medianMs": 1142.249,
+          "p90Ms": 1184.602,
+          "minMs": 1123.695,
+          "maxMs": 1184.602,
+          "meanMs": 1143.376,
+          "runs": [
+            1146.746,
+            1142.249,
+            1146.758,
+            1123.695,
+            1184.602,
+            1129.748,
+            1129.829
+          ]
+        },
+        "extract:6fvv": {
+          "medianMs": 156.53,
+          "p90Ms": 160.153,
+          "minMs": 154.771,
+          "maxMs": 160.153,
+          "meanMs": 156.667,
+          "runs": [
+            155.659,
+            156.53,
+            156.739,
+            154.771,
+            155.8,
+            160.153,
+            157.018
+          ]
+        },
+        "inferBonds:6fvv": {
+          "medianMs": 99.162,
+          "p90Ms": 103.504,
+          "minMs": 98.411,
+          "maxMs": 103.504,
+          "meanMs": 100.791,
+          "runs": [
+            98.411,
+            103.274,
+            99.162,
+            103.145,
+            98.884,
+            103.504,
+            99.153
+          ]
+        },
+        "finalize:6fvv": {
+          "medianMs": 354.267,
+          "p90Ms": 372.329,
+          "minMs": 343.795,
+          "maxMs": 372.329,
+          "meanMs": 354.894,
+          "runs": [
+            348.889,
+            372.329,
+            354.267,
+            361.582,
+            348.949,
+            354.446,
+            343.795
+          ]
+        },
+        "nciWarm:6fvv": {
+          "medianMs": 480.168,
+          "p90Ms": 494.53,
+          "minMs": 474.697,
+          "maxMs": 494.53,
+          "meanMs": 481.549,
+          "runs": [
+            480.152,
+            494.53,
+            479.086,
+            480.168,
+            482.034,
+            474.697,
+            480.177
+          ]
+        },
+        "nciCold:6fvv": {
+          "medianMs": 558.798,
+          "p90Ms": 571.79,
+          "minMs": 554.591,
+          "maxMs": 571.79,
+          "meanMs": 560.832,
+          "runs": [
+            564.417,
+            557.954,
+            558.798,
+            560.724,
+            571.79,
+            557.553,
+            554.591
+          ]
+        },
+        "colorLayers:6fvv": {
+          "medianMs": 176.543,
+          "p90Ms": 207.167,
+          "minMs": 166.71,
+          "maxMs": 207.167,
+          "meanMs": 179.479,
+          "runs": [
+            166.71,
+            168.339,
+            171.783,
+            176.543,
+            179.634,
+            186.176,
+            207.167
+          ]
+        },
+        "colorLayersCartoon:6fvv": {
+          "medianMs": 92.602,
+          "p90Ms": 122.098,
+          "minMs": 87.758,
+          "maxMs": 122.098,
+          "meanMs": 96.528,
+          "runs": [
+            92.502,
+            122.098,
+            94.001,
+            87.758,
+            94.141,
+            92.591,
+            92.602
+          ]
+        },
+        "inferBonds:synth-1m": {
+          "medianMs": 834.808,
+          "p90Ms": 851.52,
+          "minMs": 814.678,
+          "maxMs": 851.52,
+          "meanMs": 831.563,
+          "runs": [
+            851.52,
+            837.82,
+            814.678,
+            834.808,
+            818.989
+          ]
+        },
+        "finalize:synth-1m": {
+          "medianMs": 3492.934,
+          "p90Ms": 3834.803,
+          "minMs": 3373.126,
+          "maxMs": 3834.803,
+          "meanMs": 3535.029,
+          "runs": [
+            3834.803,
+            3492.934,
+            3373.126,
+            3477.024,
+            3497.256
+          ]
+        },
+        "inferBonds:synth-manychain": {
+          "medianMs": 63.95,
+          "p90Ms": 64.084,
+          "minMs": 62.837,
+          "maxMs": 64.084,
+          "meanMs": 63.659,
+          "runs": [
+            63.95,
+            62.837,
+            63.354,
+            64.084,
+            64.071
+          ]
+        },
+        "finalize:synth-manychain": {
+          "medianMs": 274.301,
+          "p90Ms": 276.971,
+          "minMs": 271.665,
+          "maxMs": 276.971,
+          "meanMs": 274.626,
+          "runs": [
+            274.301,
+            276.589,
+            273.602,
+            276.971,
+            271.665
+          ]
+        },
+        "deriveOutlinerWarm:derive-1m": {
+          "medianMs": 881.476,
+          "p90Ms": 951.612,
+          "minMs": 867.571,
+          "maxMs": 951.612,
+          "meanMs": 901.991,
+          "runs": [
+            867.571,
+            951.612,
+            924.37,
+            878.521,
+            937.991,
+            881.476,
+            872.393
+          ]
+        },
+        "deriveViewWarm:derive-1m": {
+          "medianMs": 3687.427,
+          "p90Ms": 4271.38,
+          "minMs": 3418.169,
+          "maxMs": 4271.38,
+          "meanMs": 3707.173,
+          "runs": [
+            3506.108,
+            3418.169,
+            3746.616,
+            3725.353,
+            3687.427,
+            3595.155,
+            4271.38
+          ]
+        },
+        "deriveOutlinerCold:derive-1m": {
+          "medianMs": 964.635,
+          "p90Ms": 1068.919,
+          "minMs": 945.144,
+          "maxMs": 1068.919,
+          "meanMs": 987.644,
+          "runs": [
+            1068.919,
+            964.635,
+            1007.663,
+            945.144,
+            951.858
+          ]
+        },
+        "deriveOutlinerWarmSparseColors:derive-400k": {
+          "medianMs": 283.349,
+          "p90Ms": 326.464,
+          "minMs": 267.464,
+          "maxMs": 326.464,
+          "meanMs": 290.827,
+          "runs": [
+            314.733,
+            267.464,
+            267.939,
+            283.349,
+            282.445,
+            326.464,
+            293.395
+          ]
+        },
+        "maskSignatureCartoon:oneM": {
+          "medianMs": 66.655,
+          "p90Ms": 77.003,
+          "minMs": 65.833,
+          "maxMs": 77.003,
+          "meanMs": 69.175,
+          "runs": [
+            67.978,
+            77.003,
+            66.655,
+            66.521,
+            73.939,
+            65.833,
+            66.297
+          ]
+        },
+        "colorSignatureCartoon:oneM": {
+          "medianMs": 330.754,
+          "p90Ms": 351.983,
+          "minMs": 315.003,
+          "maxMs": 351.983,
+          "meanMs": 333.952,
+          "runs": [
+            315.003,
+            321.313,
+            342.643,
+            347.822,
+            328.146,
+            351.983,
+            330.754
+          ]
+        }
+      },
+      "digests": {
+        "table:11fb": {
+          "atoms": 1573,
+          "bonds": 1405,
+          "chains": 1,
+          "residueCount": 365,
+          "sha256": "0d68cc6d23ea52d4ec9f7fc5e97bc0a453c6fd840bea4fccf1dfdfbebe766098"
+        },
+        "nci:11fb": {
+          "contactCount": 38,
+          "sha256": "7ef928cb734371d939f3537e2c293442072b36edd1b2a4a1f07028b0bfbe4b0e"
+        },
+        "colorLayers:11fb": {
+          "layerCount": 962,
+          "sha256": "db2d0544cede724e705b2bce0db7f82e3c6bf33b4304c790b7be29cf8c1a4462"
+        },
+        "colorLayersCartoon:11fb": {
+          "layerCount": 162,
+          "sha256": "8a1cab69fd7e78c52d63bac4198b333503c4dd4bee53f86715da1ae40c098460"
+        },
+        "table:3hyw": {
+          "atoms": 22002,
+          "bonds": 21443,
+          "chains": 6,
+          "residueCount": 3767,
+          "sha256": "adeb1ec50a7f688ad30870fb5bd984c45019ec29428fa275cbb43c8f3409428b"
+        },
+        "nci:3hyw": {
+          "contactCount": 33,
+          "sha256": "7b787f3cadbfdbe52d51108a12e3146d392d303536bdfc390b295c7ff9de32e4"
+        },
+        "colorLayers:3hyw": {
+          "layerCount": 1025,
+          "sha256": "b05ba61b55caa8f917a39637b2d17b31810d1dd0cc78eaa1ea46b246762fa4fd"
+        },
+        "colorLayersCartoon:3hyw": {
+          "layerCount": 959,
+          "sha256": "64f230b86ac870e51ede15d12c0e9be5ee778d167e4f4ebbd7b4877ae08bbd9d"
+        },
+        "table:6fvv": {
+          "atoms": 110420,
+          "bonds": 112345,
+          "chains": 47,
+          "residueCount": 14025,
+          "sha256": "b32773aebe0ac2bc7365854b920573211c3826df66933874ccce429d90075e02"
+        },
+        "nci:6fvv": {
+          "contactCount": 26,
+          "sha256": "5fb7556358d3cb8275200cd9201550e1c17625c96e1d1d17523675d9919cc3cb"
+        },
+        "colorLayers:6fvv": {
+          "layerCount": 1025,
+          "sha256": "cc2c2dbb33ff385404e2ff5aefadcb877d576183835e68900da4e26de8a61078"
+        },
+        "colorLayersCartoon:6fvv": {
+          "layerCount": 1025,
+          "sha256": "828b5cb56f266a3e6d0d8088773846f23e7352d012018cbc50767abd4389abf5"
+        },
+        "synthTable:synth-1m": {
+          "atoms": 1000000,
+          "bonds": 999800,
+          "chains": 200,
+          "residueCount": 200000,
+          "sha256": "2619c0d68cfd139891d93b6576c756a9c996ab6efc755e3c983640f22a6ac3e8"
+        },
+        "synthTable:synth-manychain": {
+          "atoms": 100000,
+          "bonds": 99000,
+          "chains": 1000,
+          "residueCount": 20000,
+          "sha256": "93d3baf16ecc6089f549a3056f6d3e1572f7efab6759cdc88528a08e9fc9c2ed"
+        },
+        "outliner:derive-1m": {
+          "sha256": "6054eb71214d1717fd42646dbfa57b05752b3e177411b43ad5926a5a4fb2801e"
+        },
+        "view:derive-1m": {
+          "sha256": "c53e3d7218cd1707f736cf01bb90571b8cf94753438d9b83e4db1273448b5c70"
+        }
+      },
+      "meta": {
+        "11fb": {
+          "atoms": 1573,
+          "bonds": 1405,
+          "chains": 1,
+          "residues": 365,
+          "units": 5,
+          "ligandResn": "GDP",
+          "ligand": {
+            "resn": "GDP",
+            "residueKey": "A|202",
+            "atomCount": 28,
+            "targetUnits": 1,
+            "totalUnits": 5,
+            "nciContacts": 38
+          }
+        },
+        "3hyw": {
+          "atoms": 22002,
+          "bonds": 21443,
+          "chains": 6,
+          "residues": 3767,
+          "units": 63,
+          "ligandResn": "FAD",
+          "ligand": {
+            "resn": "FAD",
+            "residueKey": "A|441",
+            "atomCount": 53,
+            "targetUnits": 1,
+            "totalUnits": 63,
+            "nciContacts": 33
+          }
+        },
+        "6fvv": {
+          "atoms": 110420,
+          "bonds": 112345,
+          "chains": 47,
+          "residues": 14025,
+          "units": 59,
+          "ligandResn": "ATP",
+          "ligand": {
+            "resn": "ATP",
+            "residueKey": "I|501",
+            "atomCount": 31,
+            "targetUnits": 1,
+            "totalUnits": 59,
+            "nciContacts": 26
+          }
+        },
+        "synth-1m": {
+          "atoms": 1000000,
+          "bonds": 999800,
+          "chains": 200,
+          "residues": 200000
+        },
+        "synth-manychain": {
+          "atoms": 100000,
+          "bonds": 99000,
+          "chains": 1000,
+          "residues": 20000
+        },
+        "derive-1m": {
+          "atoms": 1000000,
+          "objects": 4,
+          "chainsPerObject": 200
+        },
+        "signatures": {
+          "cartoonMaskSize": 1000000,
+          "colorsSize": 1000000,
+          "baselineStyleMaskJsonChars": 17888900,
+          "baselineStyleColorJsonChars": 37361127,
+          "currentMaskSigChars": 17888900,
+          "currentColorSigChars": 37361127
+        }
+      },
+      "memory": {
+        "11fb": {
+          "retainedHeapBytes": 3008536,
+          "retainedMiB": 2.87,
+          "estimatedBytes": 2485634,
+          "estimatedMiB": 2.37,
+          "bytesPerAtom": 1913
+        },
+        "3hyw": {
+          "retainedHeapBytes": 28446248,
+          "retainedMiB": 27.13,
+          "estimatedBytes": 31425830,
+          "estimatedMiB": 29.97,
+          "bytesPerAtom": 1293
+        },
+        "6fvv": {
+          "retainedHeapBytes": 132214552,
+          "retainedMiB": 126.09,
+          "estimatedBytes": 157577342,
+          "estimatedMiB": 150.28,
+          "bytesPerAtom": 1197
+        }
+      }
+    },
+    "current": {
+      "metrics": {
+        "loadHeadless:11fb": {
+          "medianMs": 23.951,
+          "p90Ms": 26.311,
+          "minMs": 21.949,
+          "maxMs": 26.311,
+          "meanMs": 24.082,
+          "runs": [
+            26.311,
+            23.578,
+            23.326,
+            24.09,
+            23.951,
+            21.949,
+            25.369
+          ]
+        },
+        "extract:11fb": {
+          "medianMs": 0.902,
+          "p90Ms": 1.101,
+          "minMs": 0.88,
+          "maxMs": 1.101,
+          "meanMs": 0.945,
+          "runs": [
+            1.101,
+            0.902,
+            0.892,
+            0.88,
+            0.884,
+            1,
+            0.954
+          ]
+        },
+        "inferBonds:11fb": {
+          "medianMs": 1.225,
+          "p90Ms": 1.236,
+          "minMs": 1.21,
+          "maxMs": 1.236,
+          "meanMs": 1.223,
+          "runs": [
+            1.225,
+            1.212,
+            1.21,
+            1.236,
+            1.232,
+            1.226,
+            1.219
+          ]
+        },
+        "finalize:11fb": {
+          "medianMs": 2.73,
+          "p90Ms": 2.793,
+          "minMs": 2.64,
+          "maxMs": 2.793,
+          "meanMs": 2.736,
+          "runs": [
+            2.793,
+            2.73,
+            2.727,
+            2.727,
+            2.762,
+            2.64,
+            2.769
+          ]
+        },
+        "nciWarm:11fb": {
+          "medianMs": 8.272,
+          "p90Ms": 10.415,
+          "minMs": 7.218,
+          "maxMs": 10.415,
+          "meanMs": 8.437,
+          "runs": [
+            10.415,
+            8.272,
+            8.094,
+            8.825,
+            7.576,
+            8.66,
+            7.218
+          ]
+        },
+        "nciCold:11fb": {
+          "medianMs": 10.746,
+          "p90Ms": 13.149,
+          "minMs": 10.077,
+          "maxMs": 13.149,
+          "meanMs": 11.07,
+          "runs": [
+            11.37,
+            11.146,
+            10.645,
+            10.746,
+            10.356,
+            13.149,
+            10.077
+          ]
+        },
+        "colorLayers:11fb": {
+          "medianMs": 2.318,
+          "p90Ms": 6.103,
+          "minMs": 2.042,
+          "maxMs": 6.103,
+          "meanMs": 3.028,
+          "runs": [
+            6.103,
+            2.318,
+            2.253,
+            3.144,
+            2.303,
+            2.042,
+            3.035
+          ]
+        },
+        "colorLayersCartoon:11fb": {
+          "medianMs": 0.78,
+          "p90Ms": 1.873,
+          "minMs": 0.724,
+          "maxMs": 1.873,
+          "meanMs": 0.928,
+          "runs": [
+            0.724,
+            0.752,
+            0.796,
+            0.825,
+            1.873,
+            0.749,
+            0.78
+          ]
+        },
+        "loadHeadless:3hyw": {
+          "medianMs": 183.316,
+          "p90Ms": 198.014,
+          "minMs": 179.682,
+          "maxMs": 198.014,
+          "meanMs": 188.12,
+          "runs": [
+            183.316,
+            179.682,
+            195.811,
+            183.11,
+            196.141,
+            180.767,
+            198.014
+          ]
+        },
+        "extract:3hyw": {
+          "medianMs": 16.292,
+          "p90Ms": 19.076,
+          "minMs": 16.167,
+          "maxMs": 19.076,
+          "meanMs": 16.997,
+          "runs": [
+            16.177,
+            18.68,
+            16.203,
+            16.383,
+            16.292,
+            19.076,
+            16.167
+          ]
+        },
+        "inferBonds:3hyw": {
+          "medianMs": 16.977,
+          "p90Ms": 16.999,
+          "minMs": 16.899,
+          "maxMs": 16.999,
+          "meanMs": 16.958,
+          "runs": [
+            16.914,
+            16.899,
+            16.98,
+            16.954,
+            16.977,
+            16.981,
+            16.999
+          ]
+        },
+        "finalize:3hyw": {
+          "medianMs": 44.123,
+          "p90Ms": 45.81,
+          "minMs": 43.142,
+          "maxMs": 45.81,
+          "meanMs": 44.143,
+          "runs": [
+            44.123,
+            44.911,
+            43.193,
+            45.81,
+            43.142,
+            44.37,
+            43.451
+          ]
+        },
+        "nciWarm:3hyw": {
+          "medianMs": 78.642,
+          "p90Ms": 82.421,
+          "minMs": 75.608,
+          "maxMs": 82.421,
+          "meanMs": 78.655,
+          "runs": [
+            82.421,
+            78.642,
+            75.608,
+            80.481,
+            79.567,
+            75.951,
+            77.917
+          ]
+        },
+        "nciCold:3hyw": {
+          "medianMs": 99.684,
+          "p90Ms": 105.587,
+          "minMs": 93.733,
+          "maxMs": 105.587,
+          "meanMs": 99.56,
+          "runs": [
+            93.733,
+            99.047,
+            100.3,
+            94.155,
+            99.684,
+            105.587,
+            104.414
+          ]
+        },
+        "colorLayers:3hyw": {
+          "medianMs": 16.967,
+          "p90Ms": 18.908,
+          "minMs": 15.936,
+          "maxMs": 18.908,
+          "meanMs": 17.121,
+          "runs": [
+            17.042,
+            16.967,
+            15.936,
+            16.78,
+            17.263,
+            18.908,
+            16.955
+          ]
+        },
+        "colorLayersCartoon:3hyw": {
+          "medianMs": 8.41,
+          "p90Ms": 9.229,
+          "minMs": 7.164,
+          "maxMs": 9.229,
+          "meanMs": 8.49,
+          "runs": [
+            9.14,
+            9.229,
+            8.316,
+            8.41,
+            7.164,
+            8.838,
+            8.337
+          ]
+        },
+        "loadHeadless:6fvv": {
+          "medianMs": 1007.224,
+          "p90Ms": 1045.296,
+          "minMs": 974.077,
+          "maxMs": 1045.296,
+          "meanMs": 1006.788,
+          "runs": [
+            987.447,
+            1013.979,
+            1007.224,
+            1045.296,
+            974.077,
+            997.294,
+            1022.199
+          ]
+        },
+        "extract:6fvv": {
+          "medianMs": 101.196,
+          "p90Ms": 103.408,
+          "minMs": 100.62,
+          "maxMs": 103.408,
+          "meanMs": 101.456,
+          "runs": [
+            100.62,
+            101.68,
+            103.408,
+            101.196,
+            101.208,
+            101.028,
+            101.056
+          ]
+        },
+        "inferBonds:6fvv": {
+          "medianMs": 84.538,
+          "p90Ms": 89.377,
+          "minMs": 84.343,
+          "maxMs": 89.377,
+          "meanMs": 85.286,
+          "runs": [
+            84.457,
+            84.481,
+            89.377,
+            84.538,
+            84.704,
+            84.343,
+            85.103
+          ]
+        },
+        "finalize:6fvv": {
+          "medianMs": 264.713,
+          "p90Ms": 276.706,
+          "minMs": 258.496,
+          "maxMs": 276.706,
+          "meanMs": 264.47,
+          "runs": [
+            265.388,
+            264.847,
+            264.713,
+            276.706,
+            261.255,
+            258.496,
+            259.882
+          ]
+        },
+        "nciWarm:6fvv": {
+          "medianMs": 327.827,
+          "p90Ms": 363.038,
+          "minMs": 323.161,
+          "maxMs": 363.038,
+          "meanMs": 335.333,
+          "runs": [
+            325.046,
+            335.941,
+            363.038,
+            346.017,
+            323.161,
+            327.827,
+            326.304
+          ]
+        },
+        "nciCold:6fvv": {
+          "medianMs": 389.643,
+          "p90Ms": 436.099,
+          "minMs": 377.248,
+          "maxMs": 436.099,
+          "meanMs": 395.852,
+          "runs": [
+            436.099,
+            390.661,
+            386.616,
+            410.476,
+            380.224,
+            377.248,
+            389.643
+          ]
+        },
+        "colorLayers:6fvv": {
+          "medianMs": 116.931,
+          "p90Ms": 188.687,
+          "minMs": 113.776,
+          "maxMs": 188.687,
+          "meanMs": 128.068,
+          "runs": [
+            116.931,
+            188.687,
+            117.458,
+            113.776,
+            115.185,
+            114.395,
+            130.046
+          ]
+        },
+        "colorLayersCartoon:6fvv": {
+          "medianMs": 56.887,
+          "p90Ms": 68.262,
+          "minMs": 55.043,
+          "maxMs": 68.262,
+          "meanMs": 58.572,
+          "runs": [
+            58.911,
+            56.603,
+            56.887,
+            56.222,
+            58.074,
+            55.043,
+            68.262
+          ]
+        },
+        "inferBonds:synth-1m": {
+          "medianMs": 748.715,
+          "p90Ms": 785.897,
+          "minMs": 732.509,
+          "maxMs": 785.897,
+          "meanMs": 752.622,
+          "runs": [
+            785.897,
+            762.675,
+            732.509,
+            733.314,
+            748.715
+          ]
+        },
+        "finalize:synth-1m": {
+          "medianMs": 2901.602,
+          "p90Ms": 3306.609,
+          "minMs": 2822.623,
+          "maxMs": 3306.609,
+          "meanMs": 2975.704,
+          "runs": [
+            3306.609,
+            2860.624,
+            2901.602,
+            2987.064,
+            2822.623
+          ]
+        },
+        "inferBonds:synth-manychain": {
+          "medianMs": 60.237,
+          "p90Ms": 60.712,
+          "minMs": 59.914,
+          "maxMs": 60.712,
+          "meanMs": 60.277,
+          "runs": [
+            60.712,
+            60.237,
+            60.092,
+            59.914,
+            60.431
+          ]
+        },
+        "finalize:synth-manychain": {
+          "medianMs": 217.865,
+          "p90Ms": 218.82,
+          "minMs": 216.836,
+          "maxMs": 218.82,
+          "meanMs": 217.842,
+          "runs": [
+            217.865,
+            216.947,
+            218.82,
+            218.742,
+            216.836
+          ]
+        },
+        "deriveOutlinerWarm:derive-1m": {
+          "medianMs": 323.032,
+          "p90Ms": 347.04,
+          "minMs": 297.05,
+          "maxMs": 347.04,
+          "meanMs": 319.99,
+          "runs": [
+            328.683,
+            347.04,
+            322.039,
+            324.935,
+            297.15,
+            323.032,
+            297.05
+          ]
+        },
+        "deriveViewWarm:derive-1m": {
+          "medianMs": 472.887,
+          "p90Ms": 505.354,
+          "minMs": 447.042,
+          "maxMs": 505.354,
+          "meanMs": 473.656,
+          "runs": [
+            505.354,
+            478.655,
+            447.042,
+            487.848,
+            462.571,
+            472.887,
+            461.237
+          ]
+        },
+        "deriveOutlinerCold:derive-1m": {
+          "medianMs": 471.854,
+          "p90Ms": 484.371,
+          "minMs": 451.157,
+          "maxMs": 484.371,
+          "meanMs": 468.253,
+          "runs": [
+            481.363,
+            452.522,
+            484.371,
+            471.854,
+            451.157
+          ]
+        },
+        "deriveOutlinerWarmSparseColors:derive-400k": {
+          "medianMs": 21.51,
+          "p90Ms": 22.674,
+          "minMs": 20.342,
+          "maxMs": 22.674,
+          "meanMs": 21.42,
+          "runs": [
+            22.674,
+            22.289,
+            20.342,
+            20.483,
+            20.812,
+            21.51,
+            21.828
+          ]
+        },
+        "maskSignatureCartoon:oneM": {
+          "medianMs": 64.522,
+          "p90Ms": 65.445,
+          "minMs": 64.19,
+          "maxMs": 65.445,
+          "meanMs": 64.665,
+          "runs": [
+            65.445,
+            64.522,
+            64.328,
+            64.843,
+            64.19,
+            65.039,
+            64.286
+          ]
+        },
+        "colorSignatureCartoon:oneM": {
+          "medianMs": 113.603,
+          "p90Ms": 113.693,
+          "minMs": 112.836,
+          "maxMs": 113.693,
+          "meanMs": 113.487,
+          "runs": [
+            113.633,
+            113.693,
+            113.514,
+            113.616,
+            113.512,
+            112.836,
+            113.603
+          ]
+        }
+      },
+      "digests": {
+        "table:11fb": {
+          "atoms": 1573,
+          "bonds": 1405,
+          "chains": 1,
+          "residueCount": 365,
+          "sha256": "0d68cc6d23ea52d4ec9f7fc5e97bc0a453c6fd840bea4fccf1dfdfbebe766098"
+        },
+        "nci:11fb": {
+          "contactCount": 38,
+          "sha256": "7ef928cb734371d939f3537e2c293442072b36edd1b2a4a1f07028b0bfbe4b0e"
+        },
+        "colorLayers:11fb": {
+          "layerCount": 962,
+          "sha256": "db2d0544cede724e705b2bce0db7f82e3c6bf33b4304c790b7be29cf8c1a4462"
+        },
+        "colorLayersCartoon:11fb": {
+          "layerCount": 162,
+          "sha256": "8a1cab69fd7e78c52d63bac4198b333503c4dd4bee53f86715da1ae40c098460"
+        },
+        "table:3hyw": {
+          "atoms": 22002,
+          "bonds": 21443,
+          "chains": 6,
+          "residueCount": 3767,
+          "sha256": "adeb1ec50a7f688ad30870fb5bd984c45019ec29428fa275cbb43c8f3409428b"
+        },
+        "nci:3hyw": {
+          "contactCount": 33,
+          "sha256": "7b787f3cadbfdbe52d51108a12e3146d392d303536bdfc390b295c7ff9de32e4"
+        },
+        "colorLayers:3hyw": {
+          "layerCount": 1025,
+          "sha256": "b05ba61b55caa8f917a39637b2d17b31810d1dd0cc78eaa1ea46b246762fa4fd"
+        },
+        "colorLayersCartoon:3hyw": {
+          "layerCount": 959,
+          "sha256": "64f230b86ac870e51ede15d12c0e9be5ee778d167e4f4ebbd7b4877ae08bbd9d"
+        },
+        "table:6fvv": {
+          "atoms": 110420,
+          "bonds": 112345,
+          "chains": 47,
+          "residueCount": 14025,
+          "sha256": "b32773aebe0ac2bc7365854b920573211c3826df66933874ccce429d90075e02"
+        },
+        "nci:6fvv": {
+          "contactCount": 26,
+          "sha256": "5fb7556358d3cb8275200cd9201550e1c17625c96e1d1d17523675d9919cc3cb"
+        },
+        "colorLayers:6fvv": {
+          "layerCount": 1025,
+          "sha256": "cc2c2dbb33ff385404e2ff5aefadcb877d576183835e68900da4e26de8a61078"
+        },
+        "colorLayersCartoon:6fvv": {
+          "layerCount": 1025,
+          "sha256": "828b5cb56f266a3e6d0d8088773846f23e7352d012018cbc50767abd4389abf5"
+        },
+        "synthTable:synth-1m": {
+          "atoms": 1000000,
+          "bonds": 999800,
+          "chains": 200,
+          "residueCount": 200000,
+          "sha256": "2619c0d68cfd139891d93b6576c756a9c996ab6efc755e3c983640f22a6ac3e8"
+        },
+        "synthTable:synth-manychain": {
+          "atoms": 100000,
+          "bonds": 99000,
+          "chains": 1000,
+          "residueCount": 20000,
+          "sha256": "93d3baf16ecc6089f549a3056f6d3e1572f7efab6759cdc88528a08e9fc9c2ed"
+        },
+        "outliner:derive-1m": {
+          "sha256": "6054eb71214d1717fd42646dbfa57b05752b3e177411b43ad5926a5a4fb2801e"
+        },
+        "view:derive-1m": {
+          "sha256": "c53e3d7218cd1707f736cf01bb90571b8cf94753438d9b83e4db1273448b5c70"
+        }
+      },
+      "meta": {
+        "11fb": {
+          "atoms": 1573,
+          "bonds": 1405,
+          "chains": 1,
+          "residues": 365,
+          "units": 5,
+          "ligandResn": "GDP",
+          "ligand": {
+            "resn": "GDP",
+            "residueKey": "A|202",
+            "atomCount": 28,
+            "targetUnits": 1,
+            "totalUnits": 5,
+            "nciContacts": 38
+          }
+        },
+        "3hyw": {
+          "atoms": 22002,
+          "bonds": 21443,
+          "chains": 6,
+          "residues": 3767,
+          "units": 63,
+          "ligandResn": "FAD",
+          "ligand": {
+            "resn": "FAD",
+            "residueKey": "A|441",
+            "atomCount": 53,
+            "targetUnits": 1,
+            "totalUnits": 63,
+            "nciContacts": 33
+          }
+        },
+        "6fvv": {
+          "atoms": 110420,
+          "bonds": 112345,
+          "chains": 47,
+          "residues": 14025,
+          "units": 59,
+          "ligandResn": "ATP",
+          "ligand": {
+            "resn": "ATP",
+            "residueKey": "I|501",
+            "atomCount": 31,
+            "targetUnits": 1,
+            "totalUnits": 59,
+            "nciContacts": 26
+          }
+        },
+        "synth-1m": {
+          "atoms": 1000000,
+          "bonds": 999800,
+          "chains": 200,
+          "residues": 200000
+        },
+        "synth-manychain": {
+          "atoms": 100000,
+          "bonds": 99000,
+          "chains": 1000,
+          "residues": 20000
+        },
+        "derive-1m": {
+          "atoms": 1000000,
+          "objects": 4,
+          "chainsPerObject": 200
+        },
+        "signatures": {
+          "cartoonMaskSize": 1000000,
+          "colorsSize": 1000000,
+          "baselineStyleMaskJsonChars": 17888900,
+          "baselineStyleColorJsonChars": 37361127,
+          "currentMaskSigChars": 22,
+          "currentColorSigChars": 16
+        }
+      },
+      "memory": {
+        "11fb": {
+          "retainedHeapBytes": 3104208,
+          "retainedMiB": 2.96,
+          "estimatedBytes": 2485634,
+          "estimatedMiB": 2.37,
+          "bytesPerAtom": 1973
+        },
+        "3hyw": {
+          "retainedHeapBytes": 27879928,
+          "retainedMiB": 26.59,
+          "estimatedBytes": 31425830,
+          "estimatedMiB": 29.97,
+          "bytesPerAtom": 1267
+        },
+        "6fvv": {
+          "retainedHeapBytes": 127914008,
+          "retainedMiB": 121.99,
+          "estimatedBytes": 157577342,
+          "estimatedMiB": 150.28,
+          "bytesPerAtom": 1158
+        }
+      }
+    },
+    "metrics": [
+      {
+        "id": "loadHeadless:11fb",
+        "label": "loadHeadlessStructure (end-to-end)",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 25.287,
+          "p90Ms": 26.706,
+          "minMs": 22.826,
+          "maxMs": 26.706,
+          "meanMs": 24.926,
+          "runs": [
+            26.008,
+            24.374,
+            22.826,
+            26.706,
+            25.287,
+            23.663,
+            25.62
+          ]
+        },
+        "current": {
+          "medianMs": 23.951,
+          "p90Ms": 26.311,
+          "minMs": 21.949,
+          "maxMs": 26.311,
+          "meanMs": 24.082,
+          "runs": [
+            26.311,
+            23.578,
+            23.326,
+            24.09,
+            23.951,
+            21.949,
+            25.369
+          ]
+        },
+        "speedup": 1.0557805519602521
+      },
+      {
+        "id": "extract:11fb",
+        "label": "extractStructureData (isolated)",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 1.561,
+          "p90Ms": 1.664,
+          "minMs": 1.442,
+          "maxMs": 1.664,
+          "meanMs": 1.558,
+          "runs": [
+            1.598,
+            1.537,
+            1.561,
+            1.442,
+            1.626,
+            1.481,
+            1.664
+          ]
+        },
+        "current": {
+          "medianMs": 0.902,
+          "p90Ms": 1.101,
+          "minMs": 0.88,
+          "maxMs": 1.101,
+          "meanMs": 0.945,
+          "runs": [
+            1.101,
+            0.902,
+            0.892,
+            0.88,
+            0.884,
+            1,
+            0.954
+          ]
+        },
+        "speedup": 1.7305986696230597
+      },
+      {
+        "id": "inferBonds:11fb",
+        "label": "inferCovalentBondPairs",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 1.305,
+          "p90Ms": 1.319,
+          "minMs": 1.287,
+          "maxMs": 1.319,
+          "meanMs": 1.302,
+          "runs": [
+            1.293,
+            1.298,
+            1.287,
+            1.306,
+            1.319,
+            1.305,
+            1.305
+          ]
+        },
+        "current": {
+          "medianMs": 1.225,
+          "p90Ms": 1.236,
+          "minMs": 1.21,
+          "maxMs": 1.236,
+          "meanMs": 1.223,
+          "runs": [
+            1.225,
+            1.212,
+            1.21,
+            1.236,
+            1.232,
+            1.226,
+            1.219
+          ]
+        },
+        "speedup": 1.0653061224489795
+      },
+      {
+        "id": "finalize:11fb",
+        "label": "finalizeAtoms (incl. bond inference)",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 3.225,
+          "p90Ms": 3.342,
+          "minMs": 3.025,
+          "maxMs": 3.342,
+          "meanMs": 3.176,
+          "runs": [
+            3.241,
+            3.025,
+            3.342,
+            3.096,
+            3.272,
+            3.027,
+            3.225
+          ]
+        },
+        "current": {
+          "medianMs": 2.73,
+          "p90Ms": 2.793,
+          "minMs": 2.64,
+          "maxMs": 2.793,
+          "meanMs": 2.736,
+          "runs": [
+            2.793,
+            2.73,
+            2.727,
+            2.727,
+            2.762,
+            2.64,
+            2.769
+          ]
+        },
+        "speedup": 1.1813186813186813
+      },
+      {
+        "id": "nciWarm:11fb",
+        "label": "NCI computeHeadlessInteractions (warm features)",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 16.888,
+          "p90Ms": 18.683,
+          "minMs": 11.936,
+          "maxMs": 18.683,
+          "meanMs": 16.453,
+          "runs": [
+            18.056,
+            15.402,
+            17.357,
+            11.936,
+            18.683,
+            16.888,
+            16.849
+          ]
+        },
+        "current": {
+          "medianMs": 8.272,
+          "p90Ms": 10.415,
+          "minMs": 7.218,
+          "maxMs": 10.415,
+          "meanMs": 8.437,
+          "runs": [
+            10.415,
+            8.272,
+            8.094,
+            8.825,
+            7.576,
+            8.66,
+            7.218
+          ]
+        },
+        "speedup": 2.041586073500967
+      },
+      {
+        "id": "nciCold:11fb",
+        "label": "NCI computeHeadlessInteractions (cold features)",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 18.29,
+          "p90Ms": 21.851,
+          "minMs": 13.802,
+          "maxMs": 21.851,
+          "meanMs": 17.945,
+          "runs": [
+            21.851,
+            14.316,
+            18.29,
+            13.802,
+            20.66,
+            17.442,
+            19.253
+          ]
+        },
+        "current": {
+          "medianMs": 10.746,
+          "p90Ms": 13.149,
+          "minMs": 10.077,
+          "maxMs": 13.149,
+          "meanMs": 11.07,
+          "runs": [
+            11.37,
+            11.146,
+            10.645,
+            10.746,
+            10.356,
+            13.149,
+            10.077
+          ]
+        },
+        "speedup": 1.7020286618276566
+      },
+      {
+        "id": "colorLayers:11fb",
+        "label": "colorLayers (sticks, 1024-colour spectrum + overrides)",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 3.285,
+          "p90Ms": 3.55,
+          "minMs": 2.182,
+          "maxMs": 3.55,
+          "meanMs": 2.926,
+          "runs": [
+            3.55,
+            3.345,
+            2.378,
+            3.363,
+            2.378,
+            2.182,
+            3.285
+          ]
+        },
+        "current": {
+          "medianMs": 2.318,
+          "p90Ms": 6.103,
+          "minMs": 2.042,
+          "maxMs": 6.103,
+          "meanMs": 3.028,
+          "runs": [
+            6.103,
+            2.318,
+            2.253,
+            3.144,
+            2.303,
+            2.042,
+            3.035
+          ]
+        },
+        "speedup": 1.417169974115617
+      },
+      {
+        "id": "colorLayersCartoon:11fb",
+        "label": "colorLayers (cartoon trace anchors, 1024 colours)",
+        "fixture": "11fb",
+        "fixtureLabel": "11FB",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 0.878,
+          "p90Ms": 2.001,
+          "minMs": 0.853,
+          "maxMs": 2.001,
+          "meanMs": 1.043,
+          "runs": [
+            0.853,
+            0.873,
+            0.923,
+            2.001,
+            0.905,
+            0.878,
+            0.871
+          ]
+        },
+        "current": {
+          "medianMs": 0.78,
+          "p90Ms": 1.873,
+          "minMs": 0.724,
+          "maxMs": 1.873,
+          "meanMs": 0.928,
+          "runs": [
+            0.724,
+            0.752,
+            0.796,
+            0.825,
+            1.873,
+            0.749,
+            0.78
+          ]
+        },
+        "speedup": 1.1256410256410256
+      },
+      {
+        "id": "loadHeadless:3hyw",
+        "label": "loadHeadlessStructure (end-to-end)",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 203.753,
+          "p90Ms": 214.032,
+          "minMs": 202.034,
+          "maxMs": 214.032,
+          "meanMs": 206.368,
+          "runs": [
+            202.791,
+            203.753,
+            214.032,
+            202.387,
+            202.034,
+            205.851,
+            213.727
+          ]
+        },
+        "current": {
+          "medianMs": 183.316,
+          "p90Ms": 198.014,
+          "minMs": 179.682,
+          "maxMs": 198.014,
+          "meanMs": 188.12,
+          "runs": [
+            183.316,
+            179.682,
+            195.811,
+            183.11,
+            196.141,
+            180.767,
+            198.014
+          ]
+        },
+        "speedup": 1.1114850858626633
+      },
+      {
+        "id": "extract:3hyw",
+        "label": "extractStructureData (isolated)",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 26.597,
+          "p90Ms": 29.825,
+          "minMs": 26.155,
+          "maxMs": 29.825,
+          "meanMs": 27.007,
+          "runs": [
+            26.326,
+            29.825,
+            26.49,
+            26.98,
+            26.676,
+            26.155,
+            26.597
+          ]
+        },
+        "current": {
+          "medianMs": 16.292,
+          "p90Ms": 19.076,
+          "minMs": 16.167,
+          "maxMs": 19.076,
+          "meanMs": 16.997,
+          "runs": [
+            16.177,
+            18.68,
+            16.203,
+            16.383,
+            16.292,
+            19.076,
+            16.167
+          ]
+        },
+        "speedup": 1.6325190277436779
+      },
+      {
+        "id": "inferBonds:3hyw",
+        "label": "inferCovalentBondPairs",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 23.549,
+          "p90Ms": 24.685,
+          "minMs": 20.646,
+          "maxMs": 24.685,
+          "meanMs": 22.682,
+          "runs": [
+            23.83,
+            24.685,
+            21.52,
+            23.549,
+            20.646,
+            23.826,
+            20.722
+          ]
+        },
+        "current": {
+          "medianMs": 16.977,
+          "p90Ms": 16.999,
+          "minMs": 16.899,
+          "maxMs": 16.999,
+          "meanMs": 16.958,
+          "runs": [
+            16.914,
+            16.899,
+            16.98,
+            16.954,
+            16.977,
+            16.981,
+            16.999
+          ]
+        },
+        "speedup": 1.3871119750250338
+      },
+      {
+        "id": "finalize:3hyw",
+        "label": "finalizeAtoms (incl. bond inference)",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 57.18,
+          "p90Ms": 58.536,
+          "minMs": 55.592,
+          "maxMs": 58.536,
+          "meanMs": 57.167,
+          "runs": [
+            58.307,
+            57.062,
+            55.592,
+            57.18,
+            58.536,
+            56.295,
+            57.197
+          ]
+        },
+        "current": {
+          "medianMs": 44.123,
+          "p90Ms": 45.81,
+          "minMs": 43.142,
+          "maxMs": 45.81,
+          "meanMs": 44.143,
+          "runs": [
+            44.123,
+            44.911,
+            43.193,
+            45.81,
+            43.142,
+            44.37,
+            43.451
+          ]
+        },
+        "speedup": 1.2959227613716202
+      },
+      {
+        "id": "nciWarm:3hyw",
+        "label": "NCI computeHeadlessInteractions (warm features)",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 158.313,
+          "p90Ms": 171.242,
+          "minMs": 153.303,
+          "maxMs": 171.242,
+          "meanMs": 159.326,
+          "runs": [
+            160.169,
+            156.416,
+            158.313,
+            171.242,
+            158.348,
+            157.489,
+            153.303
+          ]
+        },
+        "current": {
+          "medianMs": 78.642,
+          "p90Ms": 82.421,
+          "minMs": 75.608,
+          "maxMs": 82.421,
+          "meanMs": 78.655,
+          "runs": [
+            82.421,
+            78.642,
+            75.608,
+            80.481,
+            79.567,
+            75.951,
+            77.917
+          ]
+        },
+        "speedup": 2.013084611276417
+      },
+      {
+        "id": "nciCold:3hyw",
+        "label": "NCI computeHeadlessInteractions (cold features)",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 178.589,
+          "p90Ms": 186.725,
+          "minMs": 170.274,
+          "maxMs": 186.725,
+          "meanMs": 177.539,
+          "runs": [
+            178.842,
+            178.589,
+            174.052,
+            180.437,
+            186.725,
+            173.852,
+            170.274
+          ]
+        },
+        "current": {
+          "medianMs": 99.684,
+          "p90Ms": 105.587,
+          "minMs": 93.733,
+          "maxMs": 105.587,
+          "meanMs": 99.56,
+          "runs": [
+            93.733,
+            99.047,
+            100.3,
+            94.155,
+            99.684,
+            105.587,
+            104.414
+          ]
+        },
+        "speedup": 1.7915513021146825
+      },
+      {
+        "id": "colorLayers:3hyw",
+        "label": "colorLayers (sticks, 1024-colour spectrum + overrides)",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 23.587,
+          "p90Ms": 25.047,
+          "minMs": 22.171,
+          "maxMs": 25.047,
+          "meanMs": 23.404,
+          "runs": [
+            22.787,
+            23.981,
+            22.171,
+            23.587,
+            25.047,
+            22.583,
+            23.674
+          ]
+        },
+        "current": {
+          "medianMs": 16.967,
+          "p90Ms": 18.908,
+          "minMs": 15.936,
+          "maxMs": 18.908,
+          "meanMs": 17.121,
+          "runs": [
+            17.042,
+            16.967,
+            15.936,
+            16.78,
+            17.263,
+            18.908,
+            16.955
+          ]
+        },
+        "speedup": 1.3901691518830672
+      },
+      {
+        "id": "colorLayersCartoon:3hyw",
+        "label": "colorLayers (cartoon trace anchors, 1024 colours)",
+        "fixture": "3hyw",
+        "fixtureLabel": "3HYW",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 9.371,
+          "p90Ms": 10.705,
+          "minMs": 9.314,
+          "maxMs": 10.705,
+          "meanMs": 9.75,
+          "runs": [
+            10.7,
+            10.705,
+            9.319,
+            9.314,
+            9.315,
+            9.371,
+            9.526
+          ]
+        },
+        "current": {
+          "medianMs": 8.41,
+          "p90Ms": 9.229,
+          "minMs": 7.164,
+          "maxMs": 9.229,
+          "meanMs": 8.49,
+          "runs": [
+            9.14,
+            9.229,
+            8.316,
+            8.41,
+            7.164,
+            8.838,
+            8.337
+          ]
+        },
+        "speedup": 1.114268727705113
+      },
+      {
+        "id": "loadHeadless:6fvv",
+        "label": "loadHeadlessStructure (end-to-end)",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 1142.249,
+          "p90Ms": 1184.602,
+          "minMs": 1123.695,
+          "maxMs": 1184.602,
+          "meanMs": 1143.376,
+          "runs": [
+            1146.746,
+            1142.249,
+            1146.758,
+            1123.695,
+            1184.602,
+            1129.748,
+            1129.829
+          ]
+        },
+        "current": {
+          "medianMs": 1007.224,
+          "p90Ms": 1045.296,
+          "minMs": 974.077,
+          "maxMs": 1045.296,
+          "meanMs": 1006.788,
+          "runs": [
+            987.447,
+            1013.979,
+            1007.224,
+            1045.296,
+            974.077,
+            997.294,
+            1022.199
+          ]
+        },
+        "speedup": 1.1340565753000325
+      },
+      {
+        "id": "extract:6fvv",
+        "label": "extractStructureData (isolated)",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 156.53,
+          "p90Ms": 160.153,
+          "minMs": 154.771,
+          "maxMs": 160.153,
+          "meanMs": 156.667,
+          "runs": [
+            155.659,
+            156.53,
+            156.739,
+            154.771,
+            155.8,
+            160.153,
+            157.018
+          ]
+        },
+        "current": {
+          "medianMs": 101.196,
+          "p90Ms": 103.408,
+          "minMs": 100.62,
+          "maxMs": 103.408,
+          "meanMs": 101.456,
+          "runs": [
+            100.62,
+            101.68,
+            103.408,
+            101.196,
+            101.208,
+            101.028,
+            101.056
+          ]
+        },
+        "speedup": 1.5468002687853275
+      },
+      {
+        "id": "inferBonds:6fvv",
+        "label": "inferCovalentBondPairs",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 99.162,
+          "p90Ms": 103.504,
+          "minMs": 98.411,
+          "maxMs": 103.504,
+          "meanMs": 100.791,
+          "runs": [
+            98.411,
+            103.274,
+            99.162,
+            103.145,
+            98.884,
+            103.504,
+            99.153
+          ]
+        },
+        "current": {
+          "medianMs": 84.538,
+          "p90Ms": 89.377,
+          "minMs": 84.343,
+          "maxMs": 89.377,
+          "meanMs": 85.286,
+          "runs": [
+            84.457,
+            84.481,
+            89.377,
+            84.538,
+            84.704,
+            84.343,
+            85.103
+          ]
+        },
+        "speedup": 1.1729872956540255
+      },
+      {
+        "id": "finalize:6fvv",
+        "label": "finalizeAtoms (incl. bond inference)",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 354.267,
+          "p90Ms": 372.329,
+          "minMs": 343.795,
+          "maxMs": 372.329,
+          "meanMs": 354.894,
+          "runs": [
+            348.889,
+            372.329,
+            354.267,
+            361.582,
+            348.949,
+            354.446,
+            343.795
+          ]
+        },
+        "current": {
+          "medianMs": 264.713,
+          "p90Ms": 276.706,
+          "minMs": 258.496,
+          "maxMs": 276.706,
+          "meanMs": 264.47,
+          "runs": [
+            265.388,
+            264.847,
+            264.713,
+            276.706,
+            261.255,
+            258.496,
+            259.882
+          ]
+        },
+        "speedup": 1.3383060144382783
+      },
+      {
+        "id": "nciWarm:6fvv",
+        "label": "NCI computeHeadlessInteractions (warm features)",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 480.168,
+          "p90Ms": 494.53,
+          "minMs": 474.697,
+          "maxMs": 494.53,
+          "meanMs": 481.549,
+          "runs": [
+            480.152,
+            494.53,
+            479.086,
+            480.168,
+            482.034,
+            474.697,
+            480.177
+          ]
+        },
+        "current": {
+          "medianMs": 327.827,
+          "p90Ms": 363.038,
+          "minMs": 323.161,
+          "maxMs": 363.038,
+          "meanMs": 335.333,
+          "runs": [
+            325.046,
+            335.941,
+            363.038,
+            346.017,
+            323.161,
+            327.827,
+            326.304
+          ]
+        },
+        "speedup": 1.4646993688744367
+      },
+      {
+        "id": "nciCold:6fvv",
+        "label": "NCI computeHeadlessInteractions (cold features)",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 558.798,
+          "p90Ms": 571.79,
+          "minMs": 554.591,
+          "maxMs": 571.79,
+          "meanMs": 560.832,
+          "runs": [
+            564.417,
+            557.954,
+            558.798,
+            560.724,
+            571.79,
+            557.553,
+            554.591
+          ]
+        },
+        "current": {
+          "medianMs": 389.643,
+          "p90Ms": 436.099,
+          "minMs": 377.248,
+          "maxMs": 436.099,
+          "meanMs": 395.852,
+          "runs": [
+            436.099,
+            390.661,
+            386.616,
+            410.476,
+            380.224,
+            377.248,
+            389.643
+          ]
+        },
+        "speedup": 1.4341281634727174
+      },
+      {
+        "id": "colorLayers:6fvv",
+        "label": "colorLayers (sticks, 1024-colour spectrum + overrides)",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 176.543,
+          "p90Ms": 207.167,
+          "minMs": 166.71,
+          "maxMs": 207.167,
+          "meanMs": 179.479,
+          "runs": [
+            166.71,
+            168.339,
+            171.783,
+            176.543,
+            179.634,
+            186.176,
+            207.167
+          ]
+        },
+        "current": {
+          "medianMs": 116.931,
+          "p90Ms": 188.687,
+          "minMs": 113.776,
+          "maxMs": 188.687,
+          "meanMs": 128.068,
+          "runs": [
+            116.931,
+            188.687,
+            117.458,
+            113.776,
+            115.185,
+            114.395,
+            130.046
+          ]
+        },
+        "speedup": 1.5098049276924
+      },
+      {
+        "id": "colorLayersCartoon:6fvv",
+        "label": "colorLayers (cartoon trace anchors, 1024 colours)",
+        "fixture": "6fvv",
+        "fixtureLabel": "6FVV",
+        "fixtureKind": "real",
+        "baseline": {
+          "medianMs": 92.602,
+          "p90Ms": 122.098,
+          "minMs": 87.758,
+          "maxMs": 122.098,
+          "meanMs": 96.528,
+          "runs": [
+            92.502,
+            122.098,
+            94.001,
+            87.758,
+            94.141,
+            92.591,
+            92.602
+          ]
+        },
+        "current": {
+          "medianMs": 56.887,
+          "p90Ms": 68.262,
+          "minMs": 55.043,
+          "maxMs": 68.262,
+          "meanMs": 58.572,
+          "runs": [
+            58.911,
+            56.603,
+            56.887,
+            56.222,
+            58.074,
+            55.043,
+            68.262
+          ]
+        },
+        "speedup": 1.6278235800798073
+      },
+      {
+        "id": "inferBonds:synth-1m",
+        "label": "inferCovalentBondPairs",
+        "fixture": "synth-1m",
+        "fixtureLabel": "synth-1m (1M atoms, 200 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 834.808,
+          "p90Ms": 851.52,
+          "minMs": 814.678,
+          "maxMs": 851.52,
+          "meanMs": 831.563,
+          "runs": [
+            851.52,
+            837.82,
+            814.678,
+            834.808,
+            818.989
+          ]
+        },
+        "current": {
+          "medianMs": 748.715,
+          "p90Ms": 785.897,
+          "minMs": 732.509,
+          "maxMs": 785.897,
+          "meanMs": 752.622,
+          "runs": [
+            785.897,
+            762.675,
+            732.509,
+            733.314,
+            748.715
+          ]
+        },
+        "speedup": 1.1149876788898312
+      },
+      {
+        "id": "finalize:synth-1m",
+        "label": "finalizeAtoms (incl. bond inference)",
+        "fixture": "synth-1m",
+        "fixtureLabel": "synth-1m (1M atoms, 200 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 3492.934,
+          "p90Ms": 3834.803,
+          "minMs": 3373.126,
+          "maxMs": 3834.803,
+          "meanMs": 3535.029,
+          "runs": [
+            3834.803,
+            3492.934,
+            3373.126,
+            3477.024,
+            3497.256
+          ]
+        },
+        "current": {
+          "medianMs": 2901.602,
+          "p90Ms": 3306.609,
+          "minMs": 2822.623,
+          "maxMs": 3306.609,
+          "meanMs": 2975.704,
+          "runs": [
+            3306.609,
+            2860.624,
+            2901.602,
+            2987.064,
+            2822.623
+          ]
+        },
+        "speedup": 1.2037950070340455
+      },
+      {
+        "id": "inferBonds:synth-manychain",
+        "label": "inferCovalentBondPairs",
+        "fixture": "synth-manychain",
+        "fixtureLabel": "synth-manychain (100k atoms, 1000 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 63.95,
+          "p90Ms": 64.084,
+          "minMs": 62.837,
+          "maxMs": 64.084,
+          "meanMs": 63.659,
+          "runs": [
+            63.95,
+            62.837,
+            63.354,
+            64.084,
+            64.071
+          ]
+        },
+        "current": {
+          "medianMs": 60.237,
+          "p90Ms": 60.712,
+          "minMs": 59.914,
+          "maxMs": 60.712,
+          "meanMs": 60.277,
+          "runs": [
+            60.712,
+            60.237,
+            60.092,
+            59.914,
+            60.431
+          ]
+        },
+        "speedup": 1.0616398559025184
+      },
+      {
+        "id": "finalize:synth-manychain",
+        "label": "finalizeAtoms (incl. bond inference)",
+        "fixture": "synth-manychain",
+        "fixtureLabel": "synth-manychain (100k atoms, 1000 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 274.301,
+          "p90Ms": 276.971,
+          "minMs": 271.665,
+          "maxMs": 276.971,
+          "meanMs": 274.626,
+          "runs": [
+            274.301,
+            276.589,
+            273.602,
+            276.971,
+            271.665
+          ]
+        },
+        "current": {
+          "medianMs": 217.865,
+          "p90Ms": 218.82,
+          "minMs": 216.836,
+          "maxMs": 218.82,
+          "meanMs": 217.842,
+          "runs": [
+            217.865,
+            216.947,
+            218.82,
+            218.742,
+            216.836
+          ]
+        },
+        "speedup": 1.2590411493355975
+      },
+      {
+        "id": "deriveOutlinerWarm:derive-1m",
+        "label": "deriveOutliner (warm caches)",
+        "fixture": "derive-1m",
+        "fixtureLabel": "synthetic 1M atoms (4 obj × 200 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 881.476,
+          "p90Ms": 951.612,
+          "minMs": 867.571,
+          "maxMs": 951.612,
+          "meanMs": 901.991,
+          "runs": [
+            867.571,
+            951.612,
+            924.37,
+            878.521,
+            937.991,
+            881.476,
+            872.393
+          ]
+        },
+        "current": {
+          "medianMs": 323.032,
+          "p90Ms": 347.04,
+          "minMs": 297.05,
+          "maxMs": 347.04,
+          "meanMs": 319.99,
+          "runs": [
+            328.683,
+            347.04,
+            322.039,
+            324.935,
+            297.15,
+            323.032,
+            297.05
+          ]
+        },
+        "speedup": 2.7287575224745537
+      },
+      {
+        "id": "deriveViewWarm:derive-1m",
+        "label": "deriveView (warm caches)",
+        "fixture": "derive-1m",
+        "fixtureLabel": "synthetic 1M atoms (4 obj × 200 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 3687.427,
+          "p90Ms": 4271.38,
+          "minMs": 3418.169,
+          "maxMs": 4271.38,
+          "meanMs": 3707.173,
+          "runs": [
+            3506.108,
+            3418.169,
+            3746.616,
+            3725.353,
+            3687.427,
+            3595.155,
+            4271.38
+          ]
+        },
+        "current": {
+          "medianMs": 472.887,
+          "p90Ms": 505.354,
+          "minMs": 447.042,
+          "maxMs": 505.354,
+          "meanMs": 473.656,
+          "runs": [
+            505.354,
+            478.655,
+            447.042,
+            487.848,
+            462.571,
+            472.887,
+            461.237
+          ]
+        },
+        "speedup": 7.797691626117868
+      },
+      {
+        "id": "deriveOutlinerCold:derive-1m",
+        "label": "deriveOutliner (cold, fresh atoms arrays)",
+        "fixture": "derive-1m",
+        "fixtureLabel": "synthetic 1M atoms (4 obj × 200 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 964.635,
+          "p90Ms": 1068.919,
+          "minMs": 945.144,
+          "maxMs": 1068.919,
+          "meanMs": 987.644,
+          "runs": [
+            1068.919,
+            964.635,
+            1007.663,
+            945.144,
+            951.858
+          ]
+        },
+        "current": {
+          "medianMs": 471.854,
+          "p90Ms": 484.371,
+          "minMs": 451.157,
+          "maxMs": 484.371,
+          "meanMs": 468.253,
+          "runs": [
+            481.363,
+            452.522,
+            484.371,
+            471.854,
+            451.157
+          ]
+        },
+        "speedup": 2.044350583019324
+      },
+      {
+        "id": "deriveOutlinerWarmSparseColors:derive-400k",
+        "label": "deriveOutliner (warm, 5% atoms coloured)",
+        "fixture": "derive-400k",
+        "fixtureLabel": "synthetic 400k atoms (2 obj × 100 chains)",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 283.349,
+          "p90Ms": 326.464,
+          "minMs": 267.464,
+          "maxMs": 326.464,
+          "meanMs": 290.827,
+          "runs": [
+            314.733,
+            267.464,
+            267.939,
+            283.349,
+            282.445,
+            326.464,
+            293.395
+          ]
+        },
+        "current": {
+          "medianMs": 21.51,
+          "p90Ms": 22.674,
+          "minMs": 20.342,
+          "maxMs": 22.674,
+          "meanMs": 21.42,
+          "runs": [
+            22.674,
+            22.289,
+            20.342,
+            20.483,
+            20.812,
+            21.51,
+            21.828
+          ]
+        },
+        "speedup": 13.172896327289632
+      },
+      {
+        "id": "maskSignatureCartoon:oneM",
+        "label": "maskSignature (cartoon mask)",
+        "fixture": "oneM",
+        "fixtureLabel": "1,000,000-key single-object projection",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 66.655,
+          "p90Ms": 77.003,
+          "minMs": 65.833,
+          "maxMs": 77.003,
+          "meanMs": 69.175,
+          "runs": [
+            67.978,
+            77.003,
+            66.655,
+            66.521,
+            73.939,
+            65.833,
+            66.297
+          ]
+        },
+        "current": {
+          "medianMs": 64.522,
+          "p90Ms": 65.445,
+          "minMs": 64.19,
+          "maxMs": 65.445,
+          "meanMs": 64.665,
+          "runs": [
+            65.445,
+            64.522,
+            64.328,
+            64.843,
+            64.19,
+            65.039,
+            64.286
+          ]
+        },
+        "speedup": 1.0330584916772574
+      },
+      {
+        "id": "colorSignatureCartoon:oneM",
+        "label": "colorSignature (cartoon, 1M colours + 250k rep overrides)",
+        "fixture": "oneM",
+        "fixtureLabel": "1,000,000-key single-object projection",
+        "fixtureKind": "synthetic",
+        "baseline": {
+          "medianMs": 330.754,
+          "p90Ms": 351.983,
+          "minMs": 315.003,
+          "maxMs": 351.983,
+          "meanMs": 333.952,
+          "runs": [
+            315.003,
+            321.313,
+            342.643,
+            347.822,
+            328.146,
+            351.983,
+            330.754
+          ]
+        },
+        "current": {
+          "medianMs": 113.603,
+          "p90Ms": 113.693,
+          "minMs": 112.836,
+          "maxMs": 113.693,
+          "meanMs": 113.487,
+          "runs": [
+            113.633,
+            113.693,
+            113.514,
+            113.616,
+            113.512,
+            112.836,
+            113.603
+          ]
+        },
+        "speedup": 2.9114900134679544
+      }
+    ],
+    "goldenChecks": [
+      {
+        "id": "table:11fb",
+        "description": "Canonical AtomRecord + bond table SHA-256 (keys, coords, ss, altloc, bonds, kinds)",
+        "match": true,
+        "baselineDigest": "0d68cc6d23ea52d4ec9f7fc5e97bc0a453c6fd840bea4fccf1dfdfbebe766098",
+        "currentDigest": "0d68cc6d23ea52d4ec9f7fc5e97bc0a453c6fd840bea4fccf1dfdfbebe766098"
+      },
+      {
+        "id": "nci:11fb",
+        "description": "Full NCI rows JSON SHA-256 (categories, pair keys, feature keys, distances, flags)",
+        "match": true,
+        "baselineDigest": "7ef928cb734371d939f3537e2c293442072b36edd1b2a4a1f07028b0bfbe4b0e",
+        "currentDigest": "7ef928cb734371d939f3537e2c293442072b36edd1b2a4a1f07028b0bfbe4b0e"
+      },
+      {
+        "id": "colorLayers:11fb",
+        "description": "Overpaint layer sequence (color, clear flag, sorted atom keys per bundle) SHA-256",
+        "match": true,
+        "baselineDigest": "db2d0544cede724e705b2bce0db7f82e3c6bf33b4304c790b7be29cf8c1a4462",
+        "currentDigest": "db2d0544cede724e705b2bce0db7f82e3c6bf33b4304c790b7be29cf8c1a4462"
+      },
+      {
+        "id": "colorLayersCartoon:11fb",
+        "description": "Overpaint layer sequence (color, clear flag, sorted atom keys per bundle) SHA-256",
+        "match": true,
+        "baselineDigest": "8a1cab69fd7e78c52d63bac4198b333503c4dd4bee53f86715da1ae40c098460",
+        "currentDigest": "8a1cab69fd7e78c52d63bac4198b333503c4dd4bee53f86715da1ae40c098460"
+      },
+      {
+        "id": "table:3hyw",
+        "description": "Canonical AtomRecord + bond table SHA-256 (keys, coords, ss, altloc, bonds, kinds)",
+        "match": true,
+        "baselineDigest": "adeb1ec50a7f688ad30870fb5bd984c45019ec29428fa275cbb43c8f3409428b",
+        "currentDigest": "adeb1ec50a7f688ad30870fb5bd984c45019ec29428fa275cbb43c8f3409428b"
+      },
+      {
+        "id": "nci:3hyw",
+        "description": "Full NCI rows JSON SHA-256 (categories, pair keys, feature keys, distances, flags)",
+        "match": true,
+        "baselineDigest": "7b787f3cadbfdbe52d51108a12e3146d392d303536bdfc390b295c7ff9de32e4",
+        "currentDigest": "7b787f3cadbfdbe52d51108a12e3146d392d303536bdfc390b295c7ff9de32e4"
+      },
+      {
+        "id": "colorLayers:3hyw",
+        "description": "Overpaint layer sequence (color, clear flag, sorted atom keys per bundle) SHA-256",
+        "match": true,
+        "baselineDigest": "b05ba61b55caa8f917a39637b2d17b31810d1dd0cc78eaa1ea46b246762fa4fd",
+        "currentDigest": "b05ba61b55caa8f917a39637b2d17b31810d1dd0cc78eaa1ea46b246762fa4fd"
+      },
+      {
+        "id": "colorLayersCartoon:3hyw",
+        "description": "Overpaint layer sequence (color, clear flag, sorted atom keys per bundle) SHA-256",
+        "match": true,
+        "baselineDigest": "64f230b86ac870e51ede15d12c0e9be5ee778d167e4f4ebbd7b4877ae08bbd9d",
+        "currentDigest": "64f230b86ac870e51ede15d12c0e9be5ee778d167e4f4ebbd7b4877ae08bbd9d"
+      },
+      {
+        "id": "table:6fvv",
+        "description": "Canonical AtomRecord + bond table SHA-256 (keys, coords, ss, altloc, bonds, kinds)",
+        "match": true,
+        "baselineDigest": "b32773aebe0ac2bc7365854b920573211c3826df66933874ccce429d90075e02",
+        "currentDigest": "b32773aebe0ac2bc7365854b920573211c3826df66933874ccce429d90075e02"
+      },
+      {
+        "id": "nci:6fvv",
+        "description": "Full NCI rows JSON SHA-256 (categories, pair keys, feature keys, distances, flags)",
+        "match": true,
+        "baselineDigest": "5fb7556358d3cb8275200cd9201550e1c17625c96e1d1d17523675d9919cc3cb",
+        "currentDigest": "5fb7556358d3cb8275200cd9201550e1c17625c96e1d1d17523675d9919cc3cb"
+      },
+      {
+        "id": "colorLayers:6fvv",
+        "description": "Overpaint layer sequence (color, clear flag, sorted atom keys per bundle) SHA-256",
+        "match": true,
+        "baselineDigest": "cc2c2dbb33ff385404e2ff5aefadcb877d576183835e68900da4e26de8a61078",
+        "currentDigest": "cc2c2dbb33ff385404e2ff5aefadcb877d576183835e68900da4e26de8a61078"
+      },
+      {
+        "id": "colorLayersCartoon:6fvv",
+        "description": "Overpaint layer sequence (color, clear flag, sorted atom keys per bundle) SHA-256",
+        "match": true,
+        "baselineDigest": "828b5cb56f266a3e6d0d8088773846f23e7352d012018cbc50767abd4389abf5",
+        "currentDigest": "828b5cb56f266a3e6d0d8088773846f23e7352d012018cbc50767abd4389abf5"
+      },
+      {
+        "id": "synthTable:synth-1m",
+        "description": "Canonical AtomRecord + bond table SHA-256 (keys, coords, ss, altloc, bonds, kinds)",
+        "match": true,
+        "baselineDigest": "2619c0d68cfd139891d93b6576c756a9c996ab6efc755e3c983640f22a6ac3e8",
+        "currentDigest": "2619c0d68cfd139891d93b6576c756a9c996ab6efc755e3c983640f22a6ac3e8"
+      },
+      {
+        "id": "synthTable:synth-manychain",
+        "description": "Canonical AtomRecord + bond table SHA-256 (keys, coords, ss, altloc, bonds, kinds)",
+        "match": true,
+        "baselineDigest": "93d3baf16ecc6089f549a3056f6d3e1572f7efab6759cdc88528a08e9fc9c2ed",
+        "currentDigest": "93d3baf16ecc6089f549a3056f6d3e1572f7efab6759cdc88528a08e9fc9c2ed"
+      },
+      {
+        "id": "outliner:derive-1m",
+        "description": "Full OutlinerRow[] JSON SHA-256",
+        "match": true,
+        "baselineDigest": "6054eb71214d1717fd42646dbfa57b05752b3e177411b43ad5926a5a4fb2801e",
+        "currentDigest": "6054eb71214d1717fd42646dbfa57b05752b3e177411b43ad5926a5a4fb2801e"
+      },
+      {
+        "id": "view:derive-1m",
+        "description": "Full StudioViewState JSON SHA-256",
+        "match": true,
+        "baselineDigest": "c53e3d7218cd1707f736cf01bb90571b8cf94753438d9b83e4db1273448b5c70",
+        "currentDigest": "c53e3d7218cd1707f736cf01bb90571b8cf94753438d9b83e4db1273448b5c70"
+      },
+      {
+        "id": "browserCounts:small-pdb-11fb",
+        "description": "Browser production-build atom/bond/residue/unit/SS/valence counts, ligand choice, NCI row count",
+        "match": true,
+        "baselineDigest": "a4b6ccd4494763b9267e2e177f60e2ba02d1e38528a91a0a6508b799d72ba5c1",
+        "currentDigest": "a4b6ccd4494763b9267e2e177f60e2ba02d1e38528a91a0a6508b799d72ba5c1"
+      },
+      {
+        "id": "browserCounts:medium-cif-3hyw",
+        "description": "Browser production-build atom/bond/residue/unit/SS/valence counts, ligand choice, NCI row count",
+        "match": true,
+        "baselineDigest": "54299179558707f6768cd7a0cf5cca6269d6f5e28585193ebbd2446a09fc5786",
+        "currentDigest": "54299179558707f6768cd7a0cf5cca6269d6f5e28585193ebbd2446a09fc5786"
+      },
+      {
+        "id": "browserCounts:large-cif-6fvv",
+        "description": "Browser production-build atom/bond/residue/unit/SS/valence counts, ligand choice, NCI row count",
+        "match": true,
+        "baselineDigest": "44ad908c7e0b4bfcbea0a6d83df006906213875773c6c1ed41c59657fbf00f24",
+        "currentDigest": "44ad908c7e0b4bfcbea0a6d83df006906213875773c6c1ed41c59657fbf00f24"
+      }
+    ]
+  },
+  "browser": {
+    "baseline": {
+      "metadata": {
+        "date": "2026-12-30",
+        "dateLocal": "2026-12-30",
+        "generatedAtIso": "2026-12-30T03:28:28.208Z",
+        "gitCommit": "2b1c6a043fada35bb7fde31c57db46468682f4af",
+        "buildMode": "production vite build + vite preview (no HMR/dev server)",
+        "previewPort": 16431,
+        "runs": 5,
+        "warmup": 1,
+        "hardware": {
+          "cpuModel": "Intel(R) Xeon(R) Processor",
+          "cpuCores": 4,
+          "totalMemoryGb": 7.76,
+          "platform": "linux",
+          "release": "5.10.134-013.10.2.kangaroo.al8.x86_64",
+          "arch": "x64"
+        },
+        "versions": {
+          "node": "v22.23.2",
+          "chromium": "152.0.7977.82",
+          "esbuild": "0.25.12"
+        },
+        "browserUserAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36"
+      },
+      "tiers": [
+        {
+          "id": "small-pdb-11fb",
+          "label": "Small — 11FB (PDB)",
+          "format": "pdb",
+          "url": "https://files.rcsb.org/download/11FB.pdb",
+          "sha256": "d2ab746cdf99298cdd596e5367ea754f19d72508d4d7160759794fd164ba8475",
+          "fileBytes": 293382,
+          "warmupRuns": 1,
+          "measuredRuns": 5,
+          "cutoffAngstrom": 5,
+          "runtime": {
+            "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+            "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
+            "hardwareConcurrency": 4,
+            "deviceMemoryGb": 8
+          },
+          "counts": {
+            "atoms": 1573,
+            "residues": 365,
+            "units": 5,
+            "chains": 1,
+            "unitRanges": 5,
+            "bonds": 1405,
+            "valenceHints": 1573,
+            "ssHelixAtoms": 603,
+            "ssSheetAtoms": 339,
+            "ssEmptyAtoms": 631,
+            "modelCount": 1,
+            "unitIds": 5
+          },
+          "ligand": {
+            "resn": "GDP",
+            "residueKey": "A|202",
+            "atomCount": 28
+          },
+          "nciContactCount": 38,
+          "stages": {
+            "parseMs": {
+              "medianMs": 0.6,
+              "p90Ms": 0.7,
+              "minMs": 0.5,
+              "maxMs": 0.7,
+              "meanMs": 0.58
+            },
+            "trajectoryMs": {
+              "medianMs": 10.3,
+              "p90Ms": 15.5,
+              "minMs": 9.2,
+              "maxMs": 15.5,
+              "meanMs": 11.24
+            },
+            "structureOfModelMs": {
+              "medianMs": 0,
+              "p90Ms": 0.1,
+              "minMs": 0,
+              "maxMs": 0.1,
+              "meanMs": 0.04
+            },
+            "dsspMs": {
+              "medianMs": 0.2,
+              "p90Ms": 0.2,
+              "minMs": 0,
+              "maxMs": 0.2,
+              "meanMs": 0.14
+            },
+            "dsspKabschSanderMs": {
+              "medianMs": 1.3,
+              "p90Ms": 1.5,
+              "minMs": 0.9,
+              "maxMs": 1.5,
+              "meanMs": 1.2
+            },
+            "dsspKabschSanderPlusValenceMs": {
+              "medianMs": 2.1,
+              "p90Ms": 2.5,
+              "minMs": 1.6,
+              "maxMs": 2.5,
+              "meanMs": 2.06
+            },
+            "extractStructureDataMs": {
+              "medianMs": 8.6,
+              "p90Ms": 10.1,
+              "minMs": 8.4,
+              "maxMs": 10.1,
+              "meanMs": 8.92
+            },
+            "finalizeAndIndexMs": {
+              "medianMs": 4.2,
+              "p90Ms": 4.9,
+              "minMs": 4,
+              "maxMs": 4.9,
+              "meanMs": 4.3
+            },
+            "valenceMs": {
+              "medianMs": 0.9,
+              "p90Ms": 1,
+              "minMs": 0.7,
+              "maxMs": 1,
+              "meanMs": 0.86
+            },
+            "nciMs": {
+              "medianMs": 19.4,
+              "p90Ms": 23.5,
+              "minMs": 17.1,
+              "maxMs": 23.5,
+              "meanMs": 19.46
+            },
+            "dsspPlusValenceMs": {
+              "medianMs": 1,
+              "p90Ms": 1.2,
+              "minMs": 0.7,
+              "maxMs": 1.2,
+              "meanMs": 1
+            },
+            "stageLoadSumMs": {
+              "medianMs": 25.8,
+              "p90Ms": 30.3,
+              "minMs": 23.3,
+              "maxMs": 30.3,
+              "meanMs": 26.08
+            },
+            "stageLoadPlusNciMs": {
+              "medianMs": 45.2,
+              "p90Ms": 49.9,
+              "minMs": 40.4,
+              "maxMs": 49.9,
+              "meanMs": 45.54
+            }
+          },
+          "loadHeadlessStructure": {
+            "medianMs": 24.6,
+            "p90Ms": 26.4,
+            "minMs": 22.9,
+            "maxMs": 26.4,
+            "meanMs": 24.6
+          },
+          "blocking": {
+            "loadOnly": {
+              "wall": {
+                "medianMs": 24.6,
+                "p90Ms": 26.4,
+                "minMs": 22.9,
+                "maxMs": 26.4,
+                "meanMs": 24.6
+              },
+              "longtaskRunsWithAny": 0,
+              "longtaskTotalCount": 0,
+              "longtaskMeanTotalMs": 0,
+              "longtaskMaxSingleMs": 0,
+              "longtaskTotalOver200Ms": 0,
+              "rafMaxGapMs": 26.5,
+              "rafGapsOver50MsPerRunMean": 0,
+              "rafGapsOver100MsPerRunMean": 0,
+              "estimatedDroppedFramesPerRunMean": 0,
+              "runs": [
+                {
+                  "wallMs": 26.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 26.5,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 22.9,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 23.1,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 25.7,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 25.8,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 23.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 23.5,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 24.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 24.8,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                }
+              ]
+            },
+            "loadPlusNci": {
+              "wall": {
+                "medianMs": 45.2,
+                "p90Ms": 52.1,
+                "minMs": 43.1,
+                "maxMs": 52.1,
+                "meanMs": 46.02
+              },
+              "longtaskRunsWithAny": 1,
+              "longtaskTotalCount": 1,
+              "longtaskMeanTotalMs": 10.4,
+              "longtaskMaxSingleMs": 52,
+              "longtaskTotalOver200Ms": 0,
+              "rafMaxGapMs": 52.4,
+              "rafGapsOver50MsPerRunMean": 0.2,
+              "rafGapsOver100MsPerRunMean": 0,
+              "estimatedDroppedFramesPerRunMean": 1.2,
+              "runs": [
+                {
+                  "wallMs": 52.1,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 52,
+                  "longtaskMaxMs": 52,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 52.4,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 2
+                },
+                {
+                  "wallMs": 45.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 45.3,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 1
+                },
+                {
+                  "wallMs": 46.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 46.6,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 1
+                },
+                {
+                  "wallMs": 43.3,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 43.3,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 1
+                },
+                {
+                  "wallMs": 43.1,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 43.2,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "medium-cif-3hyw",
+          "label": "Medium — 3HYW (mmCIF)",
+          "format": "mmcif",
+          "url": "https://files.rcsb.org/download/3HYW.cif",
+          "sha256": "71edcf35f4cce362c2523a47031b7ae00b272e7dd0dbd46a6219141c4fcf9f1a",
+          "fileBytes": 2375589,
+          "warmupRuns": 1,
+          "measuredRuns": 5,
+          "cutoffAngstrom": 5,
+          "runtime": {
+            "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+            "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
+            "hardwareConcurrency": 4,
+            "deviceMemoryGb": 8
+          },
+          "counts": {
+            "atoms": 22002,
+            "residues": 3767,
+            "units": 63,
+            "chains": 6,
+            "unitRanges": 63,
+            "bonds": 21440,
+            "valenceHints": 22002,
+            "ssHelixAtoms": 7501,
+            "ssSheetAtoms": 4902,
+            "ssEmptyAtoms": 9599,
+            "modelCount": 1,
+            "unitIds": 63
+          },
+          "ligand": {
+            "resn": "FAD",
+            "residueKey": "A|441",
+            "atomCount": 53
+          },
+          "nciContactCount": 33,
+          "stages": {
+            "parseMs": {
+              "medianMs": 16.9,
+              "p90Ms": 19.1,
+              "minMs": 16.6,
+              "maxMs": 19.1,
+              "meanMs": 17.32
+            },
+            "trajectoryMs": {
+              "medianMs": 12.6,
+              "p90Ms": 12.9,
+              "minMs": 12.3,
+              "maxMs": 12.9,
+              "meanMs": 12.58
+            },
+            "structureOfModelMs": {
+              "medianMs": 0.8,
+              "p90Ms": 0.9,
+              "minMs": 0.6,
+              "maxMs": 0.9,
+              "meanMs": 0.76
+            },
+            "dsspMs": {
+              "medianMs": 0.5,
+              "p90Ms": 0.6,
+              "minMs": 0.3,
+              "maxMs": 0.6,
+              "meanMs": 0.46
+            },
+            "dsspKabschSanderMs": {
+              "medianMs": 11.5,
+              "p90Ms": 12.4,
+              "minMs": 10.1,
+              "maxMs": 12.4,
+              "meanMs": 11.36
+            },
+            "dsspKabschSanderPlusValenceMs": {
+              "medianMs": 21.5,
+              "p90Ms": 25.7,
+              "minMs": 19.9,
+              "maxMs": 25.7,
+              "meanMs": 22.04
+            },
+            "extractStructureDataMs": {
+              "medianMs": 107.9,
+              "p90Ms": 117.6,
+              "minMs": 97.6,
+              "maxMs": 117.6,
+              "meanMs": 107.6
+            },
+            "finalizeAndIndexMs": {
+              "medianMs": 59.2,
+              "p90Ms": 76.1,
+              "minMs": 55.8,
+              "maxMs": 76.1,
+              "meanMs": 62.24
+            },
+            "valenceMs": {
+              "medianMs": 10,
+              "p90Ms": 13.3,
+              "minMs": 9.8,
+              "maxMs": 13.3,
+              "meanMs": 10.68
+            },
+            "nciMs": {
+              "medianMs": 183.4,
+              "p90Ms": 195.2,
+              "minMs": 178.6,
+              "maxMs": 195.2,
+              "meanMs": 184.7
+            },
+            "dsspPlusValenceMs": {
+              "medianMs": 10.5,
+              "p90Ms": 13.8,
+              "minMs": 10.1,
+              "maxMs": 13.8,
+              "meanMs": 11.14
+            },
+            "stageLoadSumMs": {
+              "medianMs": 211.4,
+              "p90Ms": 236.7,
+              "minMs": 196.4,
+              "maxMs": 236.7,
+              "meanMs": 211.64
+            },
+            "stageLoadPlusNciMs": {
+              "medianMs": 397.8,
+              "p90Ms": 431.9,
+              "minMs": 375,
+              "maxMs": 431.9,
+              "meanMs": 396.34
+            }
+          },
+          "loadHeadlessStructure": {
+            "medianMs": 200.4,
+            "p90Ms": 218.5,
+            "minMs": 194.2,
+            "maxMs": 218.5,
+            "meanMs": 205.8
+          },
+          "blocking": {
+            "loadOnly": {
+              "wall": {
+                "medianMs": 200.4,
+                "p90Ms": 218.5,
+                "minMs": 194.2,
+                "maxMs": 218.5,
+                "meanMs": 205.8
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 205.4,
+              "longtaskMaxSingleMs": 218,
+              "longtaskTotalOver200Ms": 2,
+              "rafMaxGapMs": 218.8,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 11,
+              "runs": [
+                {
+                  "wallMs": 218.5,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 218,
+                  "longtaskMaxMs": 218,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 218.8,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 12
+                },
+                {
+                  "wallMs": 217.7,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 217,
+                  "longtaskMaxMs": 217,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 218,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 12
+                },
+                {
+                  "wallMs": 200.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 200,
+                  "longtaskMaxMs": 200,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 200.6,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 11
+                },
+                {
+                  "wallMs": 194.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 194,
+                  "longtaskMaxMs": 194,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 194.5,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 10
+                },
+                {
+                  "wallMs": 198.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 198,
+                  "longtaskMaxMs": 198,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 198.5,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 10
+                }
+              ]
+            },
+            "loadPlusNci": {
+              "wall": {
+                "medianMs": 381.4,
+                "p90Ms": 417.5,
+                "minMs": 378.2,
+                "maxMs": 417.5,
+                "meanMs": 392.9
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 392.6,
+              "longtaskMaxSingleMs": 417,
+              "longtaskTotalOver200Ms": 5,
+              "rafMaxGapMs": 417.7,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 22,
+              "runs": [
+                {
+                  "wallMs": 417.5,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 417,
+                  "longtaskMaxMs": 417,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 417.7,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 24
+                },
+                {
+                  "wallMs": 408.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 408,
+                  "longtaskMaxMs": 408,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 408.7,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 23
+                },
+                {
+                  "wallMs": 381.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 381,
+                  "longtaskMaxMs": 381,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 381.6,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 21
+                },
+                {
+                  "wallMs": 378.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 378,
+                  "longtaskMaxMs": 378,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 378.4,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 21
+                },
+                {
+                  "wallMs": 379.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 379,
+                  "longtaskMaxMs": 379,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 379.3,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 21
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "large-cif-6fvv",
+          "label": "Large — 6FVV (mmCIF)",
+          "format": "mmcif",
+          "url": "https://files.rcsb.org/download/6FVV.cif",
+          "sha256": "9636a48ee1d933963cf77049ab8dd086ac44956b1a0896e04ce54bbac98cc88a",
+          "fileBytes": 11702131,
+          "warmupRuns": 1,
+          "measuredRuns": 5,
+          "cutoffAngstrom": 5,
+          "runtime": {
+            "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+            "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
+            "hardwareConcurrency": 4,
+            "deviceMemoryGb": 8
+          },
+          "counts": {
+            "atoms": 110420,
+            "residues": 14025,
+            "units": 59,
+            "chains": 47,
+            "unitRanges": 59,
+            "bonds": 112317,
+            "valenceHints": 110420,
+            "ssHelixAtoms": 58447,
+            "ssSheetAtoms": 16960,
+            "ssEmptyAtoms": 35013,
+            "modelCount": 1,
+            "unitIds": 59
+          },
+          "ligand": {
+            "resn": "ATP",
+            "residueKey": "I|501",
+            "atomCount": 31
+          },
+          "nciContactCount": 26,
+          "stages": {
+            "parseMs": {
+              "medianMs": 82.3,
+              "p90Ms": 88.1,
+              "minMs": 81.5,
+              "maxMs": 88.1,
+              "meanMs": 83.32
+            },
+            "trajectoryMs": {
+              "medianMs": 57.1,
+              "p90Ms": 59.5,
+              "minMs": 55.1,
+              "maxMs": 59.5,
+              "meanMs": 56.86
+            },
+            "structureOfModelMs": {
+              "medianMs": 9,
+              "p90Ms": 9.6,
+              "minMs": 2.8,
+              "maxMs": 9.6,
+              "meanMs": 7.96
+            },
+            "dsspMs": {
+              "medianMs": 1.3,
+              "p90Ms": 1.4,
+              "minMs": 1.3,
+              "maxMs": 1.4,
+              "meanMs": 1.34
+            },
+            "dsspKabschSanderMs": {
+              "medianMs": 38.9,
+              "p90Ms": 40.5,
+              "minMs": 38.6,
+              "maxMs": 40.5,
+              "meanMs": 39.18
+            },
+            "dsspKabschSanderPlusValenceMs": {
+              "medianMs": 90,
+              "p90Ms": 97.5,
+              "minMs": 87.3,
+              "maxMs": 97.5,
+              "meanMs": 91.28
+            },
+            "extractStructureDataMs": {
+              "medianMs": 555.2,
+              "p90Ms": 561.6,
+              "minMs": 544.6,
+              "maxMs": 561.6,
+              "meanMs": 553.02
+            },
+            "finalizeAndIndexMs": {
+              "medianMs": 298.3,
+              "p90Ms": 321.3,
+              "minMs": 278.5,
+              "maxMs": 321.3,
+              "meanMs": 302.36
+            },
+            "valenceMs": {
+              "medianMs": 50.9,
+              "p90Ms": 58.7,
+              "minMs": 48.7,
+              "maxMs": 58.7,
+              "meanMs": 52.1
+            },
+            "nciMs": {
+              "medianMs": 610,
+              "p90Ms": 693.7,
+              "minMs": 606.6,
+              "maxMs": 693.7,
+              "meanMs": 625.88
+            },
+            "dsspPlusValenceMs": {
+              "medianMs": 52.3,
+              "p90Ms": 60,
+              "minMs": 50,
+              "maxMs": 60,
+              "meanMs": 53.44
+            },
+            "stageLoadSumMs": {
+              "medianMs": 1055.4,
+              "p90Ms": 1088,
+              "minMs": 1030.9,
+              "maxMs": 1088,
+              "meanMs": 1056.96
+            },
+            "stageLoadPlusNciMs": {
+              "medianMs": 1665.5,
+              "p90Ms": 1753.7,
+              "minMs": 1637.5,
+              "maxMs": 1753.7,
+              "meanMs": 1682.84
+            }
+          },
+          "loadHeadlessStructure": {
+            "medianMs": 1036.5,
+            "p90Ms": 1076.3,
+            "minMs": 1025.4,
+            "maxMs": 1076.3,
+            "meanMs": 1043.26
+          },
+          "blocking": {
+            "loadOnly": {
+              "wall": {
+                "medianMs": 1036.5,
+                "p90Ms": 1076.3,
+                "minMs": 1025.4,
+                "maxMs": 1076.3,
+                "meanMs": 1043.26
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 1042.8,
+              "longtaskMaxSingleMs": 1076,
+              "longtaskTotalOver200Ms": 5,
+              "rafMaxGapMs": 1076.7,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 61,
+              "runs": [
+                {
+                  "wallMs": 1076.3,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1076,
+                  "longtaskMaxMs": 1076,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1076.7,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 63
+                },
+                {
+                  "wallMs": 1036.5,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1036,
+                  "longtaskMaxMs": 1036,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1036.8,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 61
+                },
+                {
+                  "wallMs": 1045.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1045,
+                  "longtaskMaxMs": 1045,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1046,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 61
+                },
+                {
+                  "wallMs": 1032.5,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1032,
+                  "longtaskMaxMs": 1032,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1032.8,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 60
+                },
+                {
+                  "wallMs": 1025.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1025,
+                  "longtaskMaxMs": 1025,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1025.8,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 60
+                }
+              ]
+            },
+            "loadPlusNci": {
+              "wall": {
+                "medianMs": 1641.1,
+                "p90Ms": 1659.6,
+                "minMs": 1639.4,
+                "maxMs": 1659.6,
+                "meanMs": 1647.26
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 1647,
+              "longtaskMaxSingleMs": 1659,
+              "longtaskTotalOver200Ms": 5,
+              "rafMaxGapMs": 1659.9,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 97.4,
+              "runs": [
+                {
+                  "wallMs": 1659.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1659,
+                  "longtaskMaxMs": 1659,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1659.9,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 98
+                },
+                {
+                  "wallMs": 1640.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1640,
+                  "longtaskMaxMs": 1640,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1640.8,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 97
+                },
+                {
+                  "wallMs": 1641.1,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1641,
+                  "longtaskMaxMs": 1641,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1641.5,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 97
+                },
+                {
+                  "wallMs": 1655.8,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1656,
+                  "longtaskMaxMs": 1656,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1656.1,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 98
+                },
+                {
+                  "wallMs": 1639.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1639,
+                  "longtaskMaxMs": 1639,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1640,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 97
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "current": {
+      "metadata": {
+        "date": "2026-12-30",
+        "dateLocal": "2026-12-30",
+        "generatedAtIso": "2026-12-30T03:29:24.470Z",
+        "gitCommit": "2b1c6a043fada35bb7fde31c57db46468682f4af",
+        "buildMode": "production vite build + vite preview (no HMR/dev server)",
+        "previewPort": 16432,
+        "runs": 5,
+        "warmup": 1,
+        "hardware": {
+          "cpuModel": "Intel(R) Xeon(R) Processor",
+          "cpuCores": 4,
+          "totalMemoryGb": 7.76,
+          "platform": "linux",
+          "release": "5.10.134-013.10.2.kangaroo.al8.x86_64",
+          "arch": "x64"
+        },
+        "versions": {
+          "node": "v22.23.2",
+          "chromium": "152.0.7977.82",
+          "esbuild": "0.25.12"
+        },
+        "browserUserAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36"
+      },
+      "tiers": [
+        {
+          "id": "small-pdb-11fb",
+          "label": "Small — 11FB (PDB)",
+          "format": "pdb",
+          "url": "https://files.rcsb.org/download/11FB.pdb",
+          "sha256": "d2ab746cdf99298cdd596e5367ea754f19d72508d4d7160759794fd164ba8475",
+          "fileBytes": 293382,
+          "warmupRuns": 1,
+          "measuredRuns": 5,
+          "cutoffAngstrom": 5,
+          "runtime": {
+            "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+            "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
+            "hardwareConcurrency": 4,
+            "deviceMemoryGb": 8
+          },
+          "counts": {
+            "atoms": 1573,
+            "residues": 365,
+            "units": 5,
+            "chains": 1,
+            "unitRanges": 5,
+            "bonds": 1405,
+            "valenceHints": 1573,
+            "ssHelixAtoms": 603,
+            "ssSheetAtoms": 339,
+            "ssEmptyAtoms": 631,
+            "modelCount": 1,
+            "unitIds": 5
+          },
+          "ligand": {
+            "resn": "GDP",
+            "residueKey": "A|202",
+            "atomCount": 28
+          },
+          "nciContactCount": 38,
+          "stages": {
+            "parseMs": {
+              "medianMs": 0.6,
+              "p90Ms": 0.7,
+              "minMs": 0.5,
+              "maxMs": 0.7,
+              "meanMs": 0.58
+            },
+            "trajectoryMs": {
+              "medianMs": 10.4,
+              "p90Ms": 11.8,
+              "minMs": 9.3,
+              "maxMs": 11.8,
+              "meanMs": 10.56
+            },
+            "structureOfModelMs": {
+              "medianMs": 0.1,
+              "p90Ms": 0.1,
+              "minMs": 0,
+              "maxMs": 0.1,
+              "meanMs": 0.08
+            },
+            "dsspMs": {
+              "medianMs": 0.1,
+              "p90Ms": 0.1,
+              "minMs": 0.1,
+              "maxMs": 0.1,
+              "meanMs": 0.1
+            },
+            "dsspKabschSanderMs": {
+              "medianMs": 0.9,
+              "p90Ms": 1.3,
+              "minMs": 0.9,
+              "maxMs": 1.3,
+              "meanMs": 1.02
+            },
+            "dsspKabschSanderPlusValenceMs": {
+              "medianMs": 2,
+              "p90Ms": 2.4,
+              "minMs": 1.7,
+              "maxMs": 2.4,
+              "meanMs": 2
+            },
+            "extractStructureDataMs": {
+              "medianMs": 8.6,
+              "p90Ms": 11.2,
+              "minMs": 7,
+              "maxMs": 11.2,
+              "meanMs": 8.76
+            },
+            "finalizeAndIndexMs": {
+              "medianMs": 3.7,
+              "p90Ms": 6.8,
+              "minMs": 3.5,
+              "maxMs": 6.8,
+              "meanMs": 4.44
+            },
+            "valenceMs": {
+              "medianMs": 1,
+              "p90Ms": 1.1,
+              "minMs": 0.8,
+              "maxMs": 1.1,
+              "meanMs": 0.98
+            },
+            "nciMs": {
+              "medianMs": 11.4,
+              "p90Ms": 13.1,
+              "minMs": 10.5,
+              "maxMs": 13.1,
+              "meanMs": 11.7
+            },
+            "dsspPlusValenceMs": {
+              "medianMs": 1.1,
+              "p90Ms": 1.2,
+              "minMs": 0.9,
+              "maxMs": 1.2,
+              "meanMs": 1.08
+            },
+            "stageLoadSumMs": {
+              "medianMs": 25.6,
+              "p90Ms": 27.8,
+              "minMs": 23.3,
+              "maxMs": 27.8,
+              "meanMs": 25.5
+            },
+            "stageLoadPlusNciMs": {
+              "medianMs": 37,
+              "p90Ms": 40.4,
+              "minMs": 34.2,
+              "maxMs": 40.4,
+              "meanMs": 37.2
+            }
+          },
+          "loadHeadlessStructure": {
+            "medianMs": 23.6,
+            "p90Ms": 26.8,
+            "minMs": 21.9,
+            "maxMs": 26.8,
+            "meanMs": 24.26
+          },
+          "blocking": {
+            "loadOnly": {
+              "wall": {
+                "medianMs": 23.6,
+                "p90Ms": 26.8,
+                "minMs": 21.9,
+                "maxMs": 26.8,
+                "meanMs": 24.26
+              },
+              "longtaskRunsWithAny": 0,
+              "longtaskTotalCount": 0,
+              "longtaskMeanTotalMs": 0,
+              "longtaskMaxSingleMs": 0,
+              "longtaskTotalOver200Ms": 0,
+              "rafMaxGapMs": 26.9,
+              "rafGapsOver50MsPerRunMean": 0,
+              "rafGapsOver100MsPerRunMean": 0,
+              "estimatedDroppedFramesPerRunMean": 0,
+              "runs": [
+                {
+                  "wallMs": 26.8,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 26.9,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 22.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 22.6,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 26.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 26.9,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 21.9,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 22,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 23.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 23.8,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                }
+              ]
+            },
+            "loadPlusNci": {
+              "wall": {
+                "medianMs": 34.1,
+                "p90Ms": 38,
+                "minMs": 31.3,
+                "maxMs": 38,
+                "meanMs": 34.26
+              },
+              "longtaskRunsWithAny": 0,
+              "longtaskTotalCount": 0,
+              "longtaskMeanTotalMs": 0,
+              "longtaskMaxSingleMs": 0,
+              "longtaskTotalOver200Ms": 0,
+              "rafMaxGapMs": 38.2,
+              "rafGapsOver50MsPerRunMean": 0,
+              "rafGapsOver100MsPerRunMean": 0,
+              "estimatedDroppedFramesPerRunMean": 0.6,
+              "runs": [
+                {
+                  "wallMs": 38,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 38.2,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 1
+                },
+                {
+                  "wallMs": 35.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 35.3,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 1
+                },
+                {
+                  "wallMs": 34.1,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 34.2,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 1
+                },
+                {
+                  "wallMs": 32.7,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 33,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                },
+                {
+                  "wallMs": 31.3,
+                  "longtaskSupported": true,
+                  "longtaskCount": 0,
+                  "longtaskTotalMs": 0,
+                  "longtaskMaxMs": 0,
+                  "longtaskOver100Ms": 0,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 31.4,
+                  "rafGapsOver50Ms": 0,
+                  "rafGapsOver100Ms": 0,
+                  "estimatedDroppedFrames": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "medium-cif-3hyw",
+          "label": "Medium — 3HYW (mmCIF)",
+          "format": "mmcif",
+          "url": "https://files.rcsb.org/download/3HYW.cif",
+          "sha256": "71edcf35f4cce362c2523a47031b7ae00b272e7dd0dbd46a6219141c4fcf9f1a",
+          "fileBytes": 2375589,
+          "warmupRuns": 1,
+          "measuredRuns": 5,
+          "cutoffAngstrom": 5,
+          "runtime": {
+            "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+            "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
+            "hardwareConcurrency": 4,
+            "deviceMemoryGb": 8
+          },
+          "counts": {
+            "atoms": 22002,
+            "residues": 3767,
+            "units": 63,
+            "chains": 6,
+            "unitRanges": 63,
+            "bonds": 21440,
+            "valenceHints": 22002,
+            "ssHelixAtoms": 7501,
+            "ssSheetAtoms": 4902,
+            "ssEmptyAtoms": 9599,
+            "modelCount": 1,
+            "unitIds": 63
+          },
+          "ligand": {
+            "resn": "FAD",
+            "residueKey": "A|441",
+            "atomCount": 53
+          },
+          "nciContactCount": 33,
+          "stages": {
+            "parseMs": {
+              "medianMs": 16.4,
+              "p90Ms": 16.7,
+              "minMs": 16.2,
+              "maxMs": 16.7,
+              "meanMs": 16.46
+            },
+            "trajectoryMs": {
+              "medianMs": 12.2,
+              "p90Ms": 12.6,
+              "minMs": 11.8,
+              "maxMs": 12.6,
+              "meanMs": 12.2
+            },
+            "structureOfModelMs": {
+              "medianMs": 0.7,
+              "p90Ms": 0.9,
+              "minMs": 0.6,
+              "maxMs": 0.9,
+              "meanMs": 0.72
+            },
+            "dsspMs": {
+              "medianMs": 0.5,
+              "p90Ms": 0.5,
+              "minMs": 0.4,
+              "maxMs": 0.5,
+              "meanMs": 0.46
+            },
+            "dsspKabschSanderMs": {
+              "medianMs": 10.8,
+              "p90Ms": 11,
+              "minMs": 9.9,
+              "maxMs": 11,
+              "meanMs": 10.6
+            },
+            "dsspKabschSanderPlusValenceMs": {
+              "medianMs": 24.1,
+              "p90Ms": 24.4,
+              "minMs": 21.2,
+              "maxMs": 24.4,
+              "meanMs": 23.42
+            },
+            "extractStructureDataMs": {
+              "medianMs": 96.1,
+              "p90Ms": 117.3,
+              "minMs": 94.1,
+              "maxMs": 117.3,
+              "meanMs": 101.08
+            },
+            "finalizeAndIndexMs": {
+              "medianMs": 47.6,
+              "p90Ms": 66,
+              "minMs": 43.2,
+              "maxMs": 66,
+              "meanMs": 49.8
+            },
+            "valenceMs": {
+              "medianMs": 13.3,
+              "p90Ms": 13.4,
+              "minMs": 10.9,
+              "maxMs": 13.4,
+              "meanMs": 12.82
+            },
+            "nciMs": {
+              "medianMs": 107.7,
+              "p90Ms": 135.9,
+              "minMs": 101.4,
+              "maxMs": 135.9,
+              "meanMs": 112.06
+            },
+            "dsspPlusValenceMs": {
+              "medianMs": 13.8,
+              "p90Ms": 13.9,
+              "minMs": 11.3,
+              "maxMs": 13.9,
+              "meanMs": 13.28
+            },
+            "stageLoadSumMs": {
+              "medianMs": 186.3,
+              "p90Ms": 227.3,
+              "minMs": 180.3,
+              "maxMs": 227.3,
+              "meanMs": 193.54
+            },
+            "stageLoadPlusNciMs": {
+              "medianMs": 298.9,
+              "p90Ms": 363.2,
+              "minMs": 281.7,
+              "maxMs": 363.2,
+              "meanMs": 305.6
+            }
+          },
+          "loadHeadlessStructure": {
+            "medianMs": 192.7,
+            "p90Ms": 201.7,
+            "minMs": 182.9,
+            "maxMs": 201.7,
+            "meanMs": 191.34
+          },
+          "blocking": {
+            "loadOnly": {
+              "wall": {
+                "medianMs": 192.7,
+                "p90Ms": 201.7,
+                "minMs": 182.9,
+                "maxMs": 201.7,
+                "meanMs": 191.34
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 191.2,
+              "longtaskMaxSingleMs": 201,
+              "longtaskTotalOver200Ms": 1,
+              "rafMaxGapMs": 201.9,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 10,
+              "runs": [
+                {
+                  "wallMs": 201.7,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 201,
+                  "longtaskMaxMs": 201,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 201.9,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 11
+                },
+                {
+                  "wallMs": 182.9,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 183,
+                  "longtaskMaxMs": 183,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 183,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 9
+                },
+                {
+                  "wallMs": 192.7,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 193,
+                  "longtaskMaxMs": 193,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 193,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 10
+                },
+                {
+                  "wallMs": 183.3,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 183,
+                  "longtaskMaxMs": 183,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 183.5,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 10
+                },
+                {
+                  "wallMs": 196.1,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 196,
+                  "longtaskMaxMs": 196,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 0,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 196.3,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 10
+                }
+              ]
+            },
+            "loadPlusNci": {
+              "wall": {
+                "medianMs": 291.6,
+                "p90Ms": 314.8,
+                "minMs": 289.2,
+                "maxMs": 314.8,
+                "meanMs": 296.52
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 296.2,
+              "longtaskMaxSingleMs": 315,
+              "longtaskTotalOver200Ms": 5,
+              "rafMaxGapMs": 315,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 16.2,
+              "runs": [
+                {
+                  "wallMs": 289.4,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 289,
+                  "longtaskMaxMs": 289,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 289.7,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 16
+                },
+                {
+                  "wallMs": 314.8,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 315,
+                  "longtaskMaxMs": 315,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 315,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 17
+                },
+                {
+                  "wallMs": 289.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 289,
+                  "longtaskMaxMs": 289,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 289.5,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 16
+                },
+                {
+                  "wallMs": 297.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 297,
+                  "longtaskMaxMs": 297,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 298,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 16
+                },
+                {
+                  "wallMs": 291.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 291,
+                  "longtaskMaxMs": 291,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 294.3,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 16
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "large-cif-6fvv",
+          "label": "Large — 6FVV (mmCIF)",
+          "format": "mmcif",
+          "url": "https://files.rcsb.org/download/6FVV.cif",
+          "sha256": "9636a48ee1d933963cf77049ab8dd086ac44956b1a0896e04ce54bbac98cc88a",
+          "fileBytes": 11702131,
+          "warmupRuns": 1,
+          "measuredRuns": 5,
+          "cutoffAngstrom": 5,
+          "runtime": {
+            "runtimeContext": "SyncRuntimeContext (Mol* synchronous RuntimeContext)",
+            "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36",
+            "hardwareConcurrency": 4,
+            "deviceMemoryGb": 8
+          },
+          "counts": {
+            "atoms": 110420,
+            "residues": 14025,
+            "units": 59,
+            "chains": 47,
+            "unitRanges": 59,
+            "bonds": 112317,
+            "valenceHints": 110420,
+            "ssHelixAtoms": 58447,
+            "ssSheetAtoms": 16960,
+            "ssEmptyAtoms": 35013,
+            "modelCount": 1,
+            "unitIds": 59
+          },
+          "ligand": {
+            "resn": "ATP",
+            "residueKey": "I|501",
+            "atomCount": 31
+          },
+          "nciContactCount": 26,
+          "stages": {
+            "parseMs": {
+              "medianMs": 80.7,
+              "p90Ms": 81.5,
+              "minMs": 80.1,
+              "maxMs": 81.5,
+              "meanMs": 80.82
+            },
+            "trajectoryMs": {
+              "medianMs": 57.2,
+              "p90Ms": 58.7,
+              "minMs": 55.9,
+              "maxMs": 58.7,
+              "meanMs": 57.18
+            },
+            "structureOfModelMs": {
+              "medianMs": 8.9,
+              "p90Ms": 10,
+              "minMs": 2.8,
+              "maxMs": 10,
+              "meanMs": 6.84
+            },
+            "dsspMs": {
+              "medianMs": 1.4,
+              "p90Ms": 1.5,
+              "minMs": 1.3,
+              "maxMs": 1.5,
+              "meanMs": 1.4
+            },
+            "dsspKabschSanderMs": {
+              "medianMs": 39.8,
+              "p90Ms": 40.4,
+              "minMs": 39.2,
+              "maxMs": 40.4,
+              "meanMs": 39.9
+            },
+            "dsspKabschSanderPlusValenceMs": {
+              "medianMs": 90.4,
+              "p90Ms": 93.4,
+              "minMs": 89.1,
+              "maxMs": 93.4,
+              "meanMs": 90.9
+            },
+            "extractStructureDataMs": {
+              "medianMs": 498.1,
+              "p90Ms": 508.2,
+              "minMs": 491.9,
+              "maxMs": 508.2,
+              "meanMs": 500.1
+            },
+            "finalizeAndIndexMs": {
+              "medianMs": 261.1,
+              "p90Ms": 269.9,
+              "minMs": 247.7,
+              "maxMs": 269.9,
+              "meanMs": 257.8
+            },
+            "valenceMs": {
+              "medianMs": 51.2,
+              "p90Ms": 53.1,
+              "minMs": 48.7,
+              "maxMs": 53.1,
+              "meanMs": 51
+            },
+            "nciMs": {
+              "medianMs": 435.7,
+              "p90Ms": 452.2,
+              "minMs": 433.5,
+              "maxMs": 452.2,
+              "meanMs": 441.62
+            },
+            "dsspPlusValenceMs": {
+              "medianMs": 52.6,
+              "p90Ms": 54.4,
+              "minMs": 50.2,
+              "maxMs": 54.4,
+              "meanMs": 52.4
+            },
+            "stageLoadSumMs": {
+              "medianMs": 955.7,
+              "p90Ms": 972.6,
+              "minMs": 943.1,
+              "maxMs": 972.6,
+              "meanMs": 955.14
+            },
+            "stageLoadPlusNciMs": {
+              "medianMs": 1407.9,
+              "p90Ms": 1408.6,
+              "minMs": 1376.6,
+              "maxMs": 1408.6,
+              "meanMs": 1396.76
+            }
+          },
+          "loadHeadlessStructure": {
+            "medianMs": 946.9,
+            "p90Ms": 972.5,
+            "minMs": 934.1,
+            "maxMs": 972.5,
+            "meanMs": 949.1
+          },
+          "blocking": {
+            "loadOnly": {
+              "wall": {
+                "medianMs": 946.9,
+                "p90Ms": 972.5,
+                "minMs": 934.1,
+                "maxMs": 972.5,
+                "meanMs": 949.1
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 948.8,
+              "longtaskMaxSingleMs": 972,
+              "longtaskTotalOver200Ms": 5,
+              "rafMaxGapMs": 972.8,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 55.6,
+              "runs": [
+                {
+                  "wallMs": 946.9,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 947,
+                  "longtaskMaxMs": 947,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 947.1,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 55
+                },
+                {
+                  "wallMs": 934.1,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 934,
+                  "longtaskMaxMs": 934,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 934.3,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 55
+                },
+                {
+                  "wallMs": 950.3,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 950,
+                  "longtaskMaxMs": 950,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 950.5,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 56
+                },
+                {
+                  "wallMs": 941.7,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 941,
+                  "longtaskMaxMs": 941,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 942.1,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 55
+                },
+                {
+                  "wallMs": 972.5,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 972,
+                  "longtaskMaxMs": 972,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 972.8,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 57
+                }
+              ]
+            },
+            "loadPlusNci": {
+              "wall": {
+                "medianMs": 1401.2,
+                "p90Ms": 1455.6,
+                "minMs": 1361.7,
+                "maxMs": 1455.6,
+                "meanMs": 1397.58
+              },
+              "longtaskRunsWithAny": 5,
+              "longtaskTotalCount": 5,
+              "longtaskMeanTotalMs": 1397.2,
+              "longtaskMaxSingleMs": 1455,
+              "longtaskTotalOver200Ms": 5,
+              "rafMaxGapMs": 1455.9,
+              "rafGapsOver50MsPerRunMean": 1,
+              "rafGapsOver100MsPerRunMean": 1,
+              "estimatedDroppedFramesPerRunMean": 82.6,
+              "runs": [
+                {
+                  "wallMs": 1367.5,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1367,
+                  "longtaskMaxMs": 1367,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1367.8,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 81
+                },
+                {
+                  "wallMs": 1401.2,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1401,
+                  "longtaskMaxMs": 1401,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1401.5,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 83
+                },
+                {
+                  "wallMs": 1361.7,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1361,
+                  "longtaskMaxMs": 1361,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1362,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 80
+                },
+                {
+                  "wallMs": 1401.9,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1402,
+                  "longtaskMaxMs": 1402,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1402.2,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 83
+                },
+                {
+                  "wallMs": 1455.6,
+                  "longtaskSupported": true,
+                  "longtaskCount": 1,
+                  "longtaskTotalMs": 1455,
+                  "longtaskMaxMs": 1455,
+                  "longtaskOver100Ms": 1,
+                  "longtaskOver200Ms": 1,
+                  "rafSampleCount": 3,
+                  "rafMaxGapMs": 1455.9,
+                  "rafGapsOver50Ms": 1,
+                  "rafGapsOver100Ms": 1,
+                  "estimatedDroppedFrames": 86
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

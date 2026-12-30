@@ -7,7 +7,7 @@ import {
 } from '../domain/atoms';
 import type { BondTopologyStatus, DomainState } from '../domain/state';
 import { inferCovalentBondPairs } from '../domain/bonds';
-import { buildSpatialGrid } from '../domain/spatialGrid';
+import { buildSpatialGridFromArrays } from '../domain/spatialGrid';
 import type { ResiPoint, SelectionExpr, ResiTerm } from './expression';
 import { parseSelection } from './expression';
 
@@ -39,14 +39,6 @@ export interface SelectionEvalContext {
   objects: SelectionSourceObject[];
   currentSelection: AtomSelection;
   resolveNamed(name: string): AtomSelection | undefined;
-}
-
-interface AtomCoord {
-  objectId: string;
-  key: string;
-  x: number;
-  y: number;
-  z: number;
 }
 
 class EvalContext implements SelectionEvalContext {
@@ -113,14 +105,14 @@ function objectMatches(obj: SelectionSourceObject, value: string): boolean {
   return obj.id === value || obj.name === value;
 }
 
-function collectCoords(sel: AtomSelection, ctx: EvalContext): AtomCoord[] {
-  const out: AtomCoord[] = [];
+function collectTargetAtoms(sel: AtomSelection, ctx: EvalContext): AtomRecord[] {
+  const out: AtomRecord[] = [];
   for (const [objectId, keys] of sel) {
     const map = ctx.atomByObject.get(objectId);
     if (!map) continue;
     for (const key of keys) {
       const atom = map.get(key);
-      if (atom) out.push({ objectId, key, x: atom.x, y: atom.y, z: atom.z });
+      if (atom) out.push(atom);
     }
   }
   return out;
@@ -135,11 +127,20 @@ function filterWithin(
   if (!(distance >= 0) || !Number.isFinite(distance)) {
     throw new SelectionError(`Distance must be a non-negative finite number (got ${distance})`);
   }
-  const targets = collectCoords(targetSel, ctx);
+  const targets = collectTargetAtoms(targetSel, ctx);
   const out: AtomSelection = new Map();
   if (!targets.length) return out;
   const queryRadius = Math.sqrt(distance * distance + 1e-9);
-  const grid = buildSpatialGrid(targets, Math.max(distance, 1e-3));
+  const n = targets.length;
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  const zs = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    xs[i] = targets[i]!.x;
+    ys[i] = targets[i]!.y;
+    zs[i] = targets[i]!.z;
+  }
+  const grid = buildSpatialGridFromArrays(xs, ys, zs, n, Math.max(distance, 1e-3));
   for (const [objectId, keys] of leftSel) {
     const map = ctx.atomByObject.get(objectId);
     if (!map) continue;

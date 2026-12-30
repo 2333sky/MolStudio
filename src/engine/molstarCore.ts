@@ -13,7 +13,7 @@
  * - Non-covalent interaction (NCI) provider configuration, threshold
  *   reporting and per-object headless contact computation
  */
-import { Bond, Structure, StructureElement, StructureProperties, Unit } from 'molstar/lib/mol-model/structure.js';
+import { Bond, Structure, StructureElement, Unit } from 'molstar/lib/mol-model/structure.js';
 import { BondType, SecondaryStructureType } from 'molstar/lib/mol-model/structure/model/types.js';
 import { CIF } from 'molstar/lib/mol-io/reader/cif.js';
 import { parsePDB } from 'molstar/lib/mol-io/reader/pdb/parser.js';
@@ -23,8 +23,16 @@ import { ModelSecondaryStructure } from 'molstar/lib/mol-model-formats/structure
 import { SecondaryStructureProvider } from 'molstar/lib/mol-model-props/computed/secondary-structure.js';
 import { calcValenceModel } from 'molstar/lib/mol-model-props/computed/chemistry/valence-model.js';
 import { AtomGeometry } from 'molstar/lib/mol-model-props/computed/chemistry/geometry.js';
-import { computeInteractions, ContactProviderParams } from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
+import {
+  BridgeProviderParams,
+  computeInteractions,
+  ContactProviderParams,
+  InteractionsParams,
+  type Interactions,
+  type InteractionsProps,
+} from 'molstar/lib/mol-model-props/computed/interactions/interactions.js';
 import { InteractionFlag, interactionTypeLabel } from 'molstar/lib/mol-model-props/computed/interactions/common.js';
+import { ParamDefinition as PD } from 'molstar/lib/mol-util/param-definition.js';
 import type { RuntimeContext } from 'molstar/lib/mol-task/index.js';
 import { SyncRuntimeContext } from 'molstar/lib/mol-task/execution/synchronous.js';
 import { AssetManager } from 'molstar/lib/mol-util/assets.js';
@@ -167,7 +175,11 @@ export async function attachStructureSecondaryStructure(
  * `ModelSecondaryStructure`.
  */
 export function extractStructureData(structure: Structure, format?: 'pdb' | 'mmcif'): ExtractedStructureData {
-  const raw: RawAtom[] = [];
+  let totalElements = 0;
+  for (const unit of structure.units) {
+    if (Unit.isAtomic(unit)) totalElements += unit.elements.length;
+  }
+  const raw: RawAtom[] = new Array(totalElements);
   const unitRanges: ExtractedUnitRange[] = [];
   const rangeByUnit = new Map<Unit, { start: number; unit: Unit.Atomic }>();
   const computedSsMap = SecondaryStructureProvider.get(structure).value;
@@ -175,65 +187,109 @@ export function extractStructureData(structure: Structure, format?: 'pdb' | 'mmc
     const s = String(value ?? '');
     return s && s !== '.' && s !== '?' ? s : '';
   };
+  let outIdx = 0;
 
+  // Read typed model columns directly (indexed by model atom index `element`,
+  // while residue/chain/secondary-structure columns are indexed by rI/cI).
+  // Neighbouring locality caches avoid per-atom Property wrapper overhead and
+  // repeated string conversions without changing any field's semantics.
   for (const unit of structure.units) {
     if (!Unit.isAtomic(unit)) continue;
     const atomicUnit = unit as Unit.Atomic;
-    const start = raw.length;
+    const elements = atomicUnit.elements;
+    const length = elements.length;
+    const start = outIdx;
     rangeByUnit.set(unit, { start, unit: atomicUnit });
-    const elements = unit.elements;
-    unitRanges.push({ unit, start, length: elements.length });
-    const unitSecondaryStructure =
-      computedSsMap?.get(unit.invariantId) ?? ModelSecondaryStructure.Provider.get(unit.model);
-    for (let i = 0; i < elements.length; i++) {
-      const element = elements[i]!;
-      const loc = StructureElement.Location.create(structure, unit, element);
-      const chain = String(StructureProperties.chain.auth_asym_id(loc) ?? '');
-      const segi = normalizeCode(StructureProperties.chain.label_asym_id(loc));
-      const resSeqRaw = Number(StructureProperties.residue.auth_seq_id(loc));
-      const resSeq = Number.isFinite(resSeqRaw) ? resSeqRaw : 0;
-      const insCode = normalizeCode(StructureProperties.residue.pdbx_PDB_ins_code(loc));
-      const resn = String(StructureProperties.atom.label_comp_id(loc) ?? '');
-      const name = String(
-        StructureProperties.atom.auth_atom_id(loc) || StructureProperties.atom.label_atom_id(loc) || '',
-      );
-      const altloc = normalizeCode(StructureProperties.atom.label_alt_id(loc));
-      const elem = String(StructureProperties.atom.type_symbol(loc) ?? '');
-      const x = Number(StructureProperties.atom.x(loc));
-      const y = Number(StructureProperties.atom.y(loc));
-      const z = Number(StructureProperties.atom.z(loc));
-      const bRaw = Number(StructureProperties.atom.B_iso_or_equiv(loc));
-      const bfactor = Number.isFinite(bRaw) ? bRaw : 0;
-      const idRaw = Number(StructureProperties.atom.id(loc));
-      const id = Number.isFinite(idRaw) ? idRaw : raw.length + 1;
-      const occRaw = Number(StructureProperties.atom.occupancy(loc));
-      const occupancy = Number.isFinite(occRaw) ? occRaw : 1;
+    unitRanges.push({ unit, start, length });
 
-      const rI = unit.residueIndex[element];
-      const residueIndex = unitSecondaryStructure ? rI : undefined;
-      const ssFlag = Number(
-        unitSecondaryStructure && residueIndex !== undefined
-          ? unitSecondaryStructure.type[unitSecondaryStructure.getIndex(residueIndex)]
-          : 0,
-      );
-      const ss = classifySecondaryStructureFlag(ssFlag);
-      const entityType = StructureProperties.entity.type(loc);
-      let labelSeqId: number | undefined;
-      if (format === 'mmcif' && entityType === 'polymer') {
-        const v = Number(StructureProperties.residue.label_seq_id(loc));
-        if (Number.isFinite(v) && v >= 1) labelSeqId = Math.trunc(v);
+    const model = atomicUnit.model;
+    const hierarchy = model.atomicHierarchy;
+    const atomCols = hierarchy.atoms;
+    const resCols = hierarchy.residues;
+    const chainCols = hierarchy.chains;
+    const confCols = model.atomicConformation;
+    const conf = atomicUnit.conformation;
+    const residueIndexCol = atomicUnit.residueIndex;
+    const chainIndexCol = atomicUnit.chainIndex;
+    const entityTypeCol = model.entities.data.type;
+    const entityIndex = hierarchy.index;
+    const molTypeCol = hierarchy.derived.residue.moleculeType;
+    const chemMap = model.properties.chemicalComponentMap;
+    const ss = computedSsMap?.get(atomicUnit.invariantId) ?? ModelSecondaryStructure.Provider.get(model);
+    const ssCache: (SecondaryStructureCode | undefined)[] = [];
+
+    let lastCI = -1;
+    let lastChain = '';
+    let lastSegi = '';
+    let lastIsPolymer = false;
+    let lastIsSolvent = false;
+    let lastRI = -1;
+    let lastResSeq = 0;
+    let lastInsCode = '';
+    let lastLabelSeqId: number | undefined;
+    let lastSs: SecondaryStructureCode = '';
+    let lastResnRaw: string | undefined;
+    let lastChemCompType: string | undefined;
+
+    for (let i = 0; i < length; i++) {
+      const element = elements[i]!;
+      const cI = chainIndexCol[element]!;
+      if (cI !== lastCI) {
+        lastCI = cI;
+        lastChain = String(chainCols.auth_asym_id.value(cI) ?? '');
+        lastSegi = normalizeCode(chainCols.label_asym_id.value(cI));
+        const entityType = String(entityTypeCol.value(entityIndex.getEntityFromChain(cI)) ?? '');
+        lastIsPolymer = entityType === 'polymer';
+        lastIsSolvent = entityType === 'water';
       }
-      const mtRaw = unit.model.atomicHierarchy.derived.residue.moleculeType[rI];
+      const rI = residueIndexCol[element]!;
+      if (rI !== lastRI) {
+        lastRI = rI;
+        const resSeqRaw = Number(resCols.auth_seq_id.value(rI));
+        lastResSeq = Number.isFinite(resSeqRaw) ? resSeqRaw : 0;
+        lastInsCode = normalizeCode(resCols.pdbx_PDB_ins_code.value(rI));
+        if (format === 'mmcif' && lastIsPolymer) {
+          const v = Number(resCols.label_seq_id.value(rI));
+          lastLabelSeqId = Number.isFinite(v) && v >= 1 ? Math.trunc(v) : undefined;
+        } else {
+          lastLabelSeqId = undefined;
+        }
+        let ssCode = ssCache[rI];
+        if (ssCode === undefined) {
+          ssCode = classifySecondaryStructureFlag(Number(ss ? ss.type[ss.getIndex(rI)] : 0));
+          ssCache[rI] = ssCode;
+        }
+        lastSs = ssCode;
+      }
+      const resn = String(atomCols.label_comp_id.value(element) ?? '');
+      let chemCompType: string | undefined;
+      if (resn === lastResnRaw) {
+        chemCompType = lastChemCompType;
+      } else {
+        lastResnRaw = resn;
+        const compTypeRaw = chemMap.get(resn)?.type;
+        chemCompType = compTypeRaw ? String(compTypeRaw).trim().toLowerCase() : undefined;
+        lastChemCompType = chemCompType;
+      }
+      const name = String(atomCols.auth_atom_id.value(element) || atomCols.label_atom_id.value(element) || '');
+      const altloc = normalizeCode(atomCols.label_alt_id.value(element));
+      const elem = String(atomCols.type_symbol.value(element) ?? '');
+      const mtRaw = molTypeCol[rI];
       const moleculeType = typeof mtRaw === 'number' && Number.isFinite(mtRaw) ? mtRaw : undefined;
-      // Use optional chaining on map lookup: StructureProperties.residue.chem_comp_type
-      // dereferences `.get(compId).type` without a null check when a CCD entry is absent.
-      const compTypeRaw = unit.model.properties.chemicalComponentMap.get(resn)?.type;
-      const chemCompType = compTypeRaw ? String(compTypeRaw).trim().toLowerCase() : undefined;
-      raw.push({
+
+      const x = conf.x(element);
+      const y = conf.y(element);
+      const z = conf.z(element);
+      const bRaw = Number(confCols.B_iso_or_equiv.value(element));
+      const idRaw = Number(confCols.atomId.value(element));
+      const occRaw = Number(confCols.occupancy.value(element));
+      const id = Number.isFinite(idRaw) ? idRaw : outIdx + 1;
+
+      raw[outIdx++] = {
         id,
-        chain,
-        resSeq,
-        insCode,
+        chain: lastChain,
+        resSeq: lastResSeq,
+        insCode: lastInsCode,
         resn,
         name,
         altloc,
@@ -241,25 +297,27 @@ export function extractStructureData(structure: Structure, format?: 'pdb' | 'mmc
         x: Number.isFinite(x) ? x : 0,
         y: Number.isFinite(y) ? y : 0,
         z: Number.isFinite(z) ? z : 0,
-        isPolymer: entityType === 'polymer',
-        isSolvent: entityType === 'water',
-        bfactor,
-        occupancy,
-        segi,
-        labelAsymId: segi,
+        isPolymer: lastIsPolymer,
+        isSolvent: lastIsSolvent,
+        bfactor: Number.isFinite(bRaw) ? bRaw : 0,
+        occupancy: Number.isFinite(occRaw) ? occRaw : 1,
+        segi: lastSegi,
+        labelAsymId: lastSegi,
         ...(moleculeType !== undefined ? { moleculeType } : {}),
         ...(chemCompType ? { chemCompType } : {}),
-        ss,
-        ...(labelSeqId !== undefined ? { labelSeqId } : {}),
-      });
+        ss: lastSs,
+        ...(lastLabelSeqId !== undefined ? { labelSeqId: lastLabelSeqId } : {}),
+      };
     }
   }
+  raw.length = outIdx;
 
   // Extract the runtime bond graph (intra-unit and inter-unit) preserving order & aromaticity.
   const bonds: RawBond[] = [];
-  const seen = new Map<string, number>();
+  const n = outIdx;
+  const seen = new Map<number, number>();
+  const iter = new Bond.ElementBondIterator();
   for (const { start, unit } of rangeByUnit.values()) {
-    const iter = new Bond.ElementBondIterator();
     const elements = unit.elements;
     for (let i = 0; i < elements.length; i++) {
       iter.setElement(structure, unit, i as StructureElement.UnitIndex);
@@ -270,9 +328,9 @@ export function extractStructureData(structure: Structure, format?: 'pdb' | 'mmc
         const a = start + i;
         const b = otherRange.start + bond.otherIndex;
         if (a === b) continue;
-        const lo = Math.min(a, b);
-        const hi = Math.max(a, b);
-        const key = `${lo}:${hi}`;
+        const lo = a < b ? a : b;
+        const hi = a < b ? b : a;
+        const key = lo * n + hi;
         const order = typeof bond.order === 'number' && bond.order > 0 ? bond.order : undefined;
         const aromatic = BondType.is(bond.type, AROMATIC_BOND_FLAG);
         const isCoordination = BondType.is(bond.type, METAL_COORDINATION_BOND_FLAG);
@@ -377,10 +435,9 @@ export async function loadHeadlessStructure(
   }
   const atomsByUnit = new Map<Unit, string[]>();
   for (const range of unitRanges) {
-    atomsByUnit.set(
-      range.unit,
-      table.atoms.slice(range.start, range.start + range.length).map((atom) => atom.key),
-    );
+    const keys = new Array<string>(range.length);
+    for (let i = 0; i < range.length; i++) keys[i] = table.atoms[range.start + i]!.key;
+    atomsByUnit.set(range.unit, keys);
   }
   const valenceHints = await computeStructureValenceHints(structure, unitRanges, table, SyncRuntimeContext);
   return {
@@ -607,6 +664,78 @@ export function collectFocusInteractions(
 }
 
 /**
+ * Unit ids of `atomsByUnit` that contain at least one key in `keys`.
+ */
+export function targetUnitIdsForKeys(
+  atomsByUnit: ReadonlyMap<Unit, readonly string[]>,
+  keys: ReadonlySet<string>,
+): Set<number> {
+  const ids = new Set<number>();
+  if (keys.size === 0) return ids;
+  for (const [unit, unitKeys] of atomsByUnit) {
+    for (let i = 0; i < unitKeys.length; i++) {
+      if (keys.has(unitKeys[i]!)) {
+        ids.add(unit.id);
+        break;
+      }
+    }
+  }
+  return ids;
+}
+
+/**
+ * Compute Mol* non-covalent interactions while skipping inter-unit contact
+ * computation for unit pairs that touch no unit in `targetUnitIds`.
+ *
+ * Uses Mol*'s public `ComputeInterctionsOptions.unitPairTest` hook on
+ * `computeInteractions` (no mirrored provider tables or private internals):
+ * - `unitsFeatures` (including `features-${cacheKey}` `unit.transientCache` entries),
+ *   `unitsContacts` for **every** unit, `bridges`, and `refineInteractions` are all
+ *   computed by Mol* itself exactly as in an unfiltered `computeInteractions` call.
+ * - `Structure.eachUnitPair` consults `unitPairTest` before running contact
+ *   testers on a unit pair. `unitPairTest` is symmetric, so retained unit-pair
+ *   visitation order and `(unitA, unitB)` orientation are unchanged.
+ * - `collectObjectInteractions` only keeps contacts with exactly one ligand
+ *   endpoint. Every such contact is either intra on a target unit (all target
+ *   intra contacts are computed) or inter on a pair touching a target unit
+ *   (all retained by `unitPairTest`).
+ * - Refiners on retained edges only compare inter edges of the same unit pair
+ *   (all edges of a retained unit pair are kept) and `unitsContacts` (complete),
+ *   EXCEPT the weak-hydrogen-bond and water-bridge refiners which can inspect
+ *   inter contacts incident to atoms on non-target units.
+ *
+ * Therefore returns `null` (caller falls back to unfiltered `computeInteractions`)
+ * when `targetUnitIds` is empty, any provider/contacts param group is missing,
+ * `weak-hydrogen-bonds` is enabled, or any bridge provider is enabled — both of
+ * which are already `'off'` in MolStudio's `buildInteractionProviders` defaults.
+ */
+export async function computeTargetedInteractions(
+  ctx: Parameters<typeof computeInteractions>[0],
+  structure: Structure,
+  props: Partial<InteractionsProps>,
+  targetUnitIds: ReadonlySet<number>,
+): Promise<Interactions | null> {
+  if (targetUnitIds.size === 0) return null;
+  const p = { ...PD.getDefaultValues(InteractionsParams), ...props } as InteractionsProps;
+  if (!p.providers || !p.bridges || !p.contacts) return null;
+  const providersMap = p.providers as unknown as Record<string, { name: 'on' | 'off'; params: any } | undefined>;
+  if (providersMap['weak-hydrogen-bonds']?.name !== 'off') return null;
+  for (const key of Object.keys(ContactProviderParams)) {
+    if (!providersMap[key]) return null;
+  }
+  const bridgesMap = p.bridges as unknown as Record<string, { name: 'on' | 'off' } | undefined>;
+  for (const key of Object.keys(BridgeProviderParams)) {
+    if (!bridgesMap[key] || bridgesMap[key]!.name !== 'off') return null;
+  }
+
+  return computeInteractions(ctx, structure, props, {
+    unitPairTest: (unitA, unitB) =>
+      (targetUnitIds.has(unitA.id) || targetUnitIds.has(unitB.id)) &&
+      Structure.validUnitPair(structure, unitA, unitB),
+  });
+}
+
+/**
  * Compute per-object Mol* native non-covalent interactions purely on CPU (no
  * WebGL viewer required), using the exact same `collectObjectInteractions`
  * pipeline as `MolstarAdapter`.
@@ -623,11 +752,17 @@ export async function computeHeadlessInteractions(
   for (const [objId, ligandKeys] of ligand) {
     const record = loaded.get(objId);
     if (!record || ligandKeys.size === 0) continue;
-    const interactions = await computeInteractions(
-      { runtime: SyncRuntimeContext, assetManager } as any,
+    const ctx = { runtime: SyncRuntimeContext, assetManager } as any;
+    const targetUnitIds = targetUnitIdsForKeys(record.atomsByUnit, ligandKeys);
+    const targeted = await computeTargetedInteractions(
+      ctx,
       record.structure,
       { providers } as any,
+      targetUnitIds,
     );
+    const interactions =
+      targeted ??
+      (await computeInteractions(ctx, record.structure, { providers } as any));
     out.push(
       ...collectObjectInteractions(
         objId,

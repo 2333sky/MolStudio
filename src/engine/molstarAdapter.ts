@@ -151,8 +151,10 @@ import {
   collectFocusInteractions,
   collectObjectInteractions,
   computeStructureValenceHints,
+  computeTargetedInteractions,
   describeInteractionThresholds as describeMolstarInteractionThresholds,
   extractStructureData,
+  targetUnitIdsForKeys,
   type ExtractedUnitRange,
   type RawInteractionsGraph,
 } from './molstarCore';
@@ -342,7 +344,18 @@ function objectNodeRefs(nodes: ObjectNodes): string[] {
 // resn/name/altloc) all collapse to the same base key here, so Mol*-side
 // lookups cannot distinguish those duplicates and resolve to the first match.
 function stripDuplicateSuffix(key: string): string {
-  return key.replace(/#\d+$/, '');
+  return key.indexOf('#') === -1 ? key : key.replace(/#\d+$/, '');
+}
+
+/** 32-bit FNV-1a over UTF-16 code units + length framing + avalanche. Module-level (inlinable, no closures). */
+function hashKeyString(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  }
+  h = Math.imul(h ^ s.length, 0x85ebca6b);
+  h ^= h >>> 15;
+  return (h ^ (h >>> 13)) >>> 0;
 }
 
 /** Selection identity digest for KD index invalidation (`target === 'selection'`). */
@@ -1654,13 +1667,15 @@ export class MolstarAdapter implements ViewerPort {
       const atomsByUnit = new Map<Unit, string[]>();
       const keyByElement = new Map<number, string>();
       for (const range of unitRanges) {
-        atomsByUnit.set(
-          range.unit,
-          table.atoms.slice(range.start, range.start + range.length).map((atom) => atom.key),
-        );
+        const keys = new Array<string>(range.length);
+        for (let i = 0; i < range.length; i++) {
+          const atom = table.atoms[range.start + i]!;
+          keys[i] = atom.key;
+        }
+        atomsByUnit.set(range.unit, keys);
         if (Unit.isAtomic(range.unit)) {
           for (let i = 0; i < range.length; i++) {
-            keyByElement.set(range.unit.elements[i], table.atoms[range.start + i].key);
+            keyByElement.set(range.unit.elements[i]!, table.atoms[range.start + i]!.key);
           }
         }
       }
@@ -1876,21 +1891,63 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   private maskSignature(obj: ViewerProjectionObject, kind: RepKind): string {
-    const mask = [...(obj.masks[kind] ?? [])].sort();
-    return JSON.stringify({
-      mask,
-      ...(kind === 'sticks' ? { stickRadius: this.stickRadius } : {}),
-    });
+    // Order-independent hash + count (avoids sorting and serializing 1M keys
+    // on every projection emit). Only invalidates geometry cells, never colors.
+    let sum1 = 0;
+    let sum2 = 0;
+    let count = 0;
+    for (const key of obj.masks[kind] ?? []) {
+      count++;
+      let h = 0x811c9dc5;
+      for (let i = 0; i < key.length; i++) {
+        h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+      }
+      sum1 = (sum1 + h) >>> 0;
+      sum2 = (sum2 + Math.imul(h ^ (h >>> 16), 0x9e3779b1)) >>> 0;
+    }
+    const base = `m${count}:${sum1.toString(36)}:${sum2.toString(36)}`;
+    return kind === 'sticks' ? `${base}:r${this.stickRadius}` : base;
   }
 
   private colorSignature(obj: ViewerProjectionObject, kind: RepKind): string {
     // Insertion order matters: duplicate-suffixed keys collapse to one base key
     // and the newest assignment wins, so a reorder must invalidate the cell.
-    return JSON.stringify([
-      [...obj.colors.entries()],
-      [...(obj.repColors?.get(kind) ?? [])],
-      obj.objectColor ?? null,
-    ]);
+    // Inline local-var rolling hash avoids multi-MB JSON strings and closures.
+    let h1 = 0x811c9dc5 | 0;
+    let h2 = 0x9e3779b9 | 0;
+    h1 = Math.imul(h1 ^ obj.colors.size, 0x01000193);
+    h2 = Math.imul(h2 ^ obj.colors.size, 0x85ebca6b);
+    for (const [key, hex] of obj.colors) {
+      const k = hashKeyString(key);
+      const v = hashKeyString(hex);
+      h1 = Math.imul(h1 ^ k, 0x01000193);
+      h1 = Math.imul(h1 ^ v, 0x01000193);
+      h2 = Math.imul(h2 ^ k, 0x85ebca6b);
+      h2 = Math.imul(h2 ^ v, 0x85ebca6b);
+    }
+    const repColors = obj.repColors?.get(kind);
+    const repSize = repColors?.size ?? 0;
+    h1 = Math.imul(h1 ^ (repSize ^ 0x5bd1e995), 0x01000193);
+    h2 = Math.imul(h2 ^ repSize, 0x85ebca6b);
+    if (repColors) {
+      for (const [key, hex] of repColors) {
+        const k = hashKeyString(key);
+        const v = hashKeyString(hex);
+        h1 = Math.imul(h1 ^ k, 0x01000193);
+        h1 = Math.imul(h1 ^ v, 0x01000193);
+        h2 = Math.imul(h2 ^ k, 0x85ebca6b);
+        h2 = Math.imul(h2 ^ v, 0x85ebca6b);
+      }
+    }
+    if (obj.objectColor == null) {
+      h1 = Math.imul(h1 ^ 0x3c6ef372, 0x01000193);
+      h2 = Math.imul(h2 ^ 0x3c6ef372, 0x85ebca6b);
+    } else {
+      const o = hashKeyString(obj.objectColor);
+      h1 = Math.imul(h1 ^ (o ^ 0x7f4a7c15), 0x01000193);
+      h2 = Math.imul(h2 ^ o, 0x85ebca6b);
+    }
+    return `c:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
   }
 
   private overpaintRefFor(objectId: string, kind: RepKind): string {
@@ -1903,7 +1960,15 @@ export class MolstarAdapter implements ViewerPort {
     record: AdapterRecord,
   ): { hex: string; keys: Iterable<string> } | null {
     if (!obj.objectColor) return null;
-    return { hex: obj.objectColor, keys: record.atoms.map((atom) => atom.key) };
+    const atoms = record.atoms;
+    return {
+      hex: obj.objectColor,
+      keys: {
+        *[Symbol.iterator]() {
+          for (const atom of atoms) yield atom.key;
+        },
+      },
+    };
   }
 
   private repRefFor(objectId: string, kind: RepKind): string {
@@ -1950,7 +2015,6 @@ export class MolstarAdapter implements ViewerPort {
       for (const kind of REP_KINDS) {
         const maskKeys = obj.masks[kind];
         const wantedMask = maskKeys && maskKeys.size > 0 ? this.maskSignature(obj, kind) : null;
-        const wantedColor = this.colorSignature(obj, kind);
         const existing = nodes.kinds[kind];
         if (wantedMask === null) {
           if (existing) {
@@ -1959,6 +2023,7 @@ export class MolstarAdapter implements ViewerPort {
           }
           continue;
         }
+        const wantedColor = this.colorSignature(obj, kind);
         if (!existing || existing.signature !== wantedMask) {
           if (existing) {
             await this.deleteRefs(existing.refs);
@@ -2232,11 +2297,53 @@ export class MolstarAdapter implements ViewerPort {
     }
   }
 
+  /** Build a bundle for keys (base keys or duplicate-suffixed keys; suffixes are stripped). */
   private bundleForStructure(structure: Structure, keys: ReadonlySet<string>): StructureElement.Bundle | undefined {
     const loci = this.lociForStructure(structure, keys);
     if (!loci) return undefined;
     try {
       return StructureElement.Bundle.fromLoci(loci);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Build a bundle for keys that are ALREADY stripped base keys. Avoids the
+   * intermediate Set of stripped keys on large pre-grouped color layers.
+   */
+  private bundleForBaseKeys(
+    structure: Structure,
+    baseKeys: Iterable<string>,
+  ): StructureElement.Bundle | undefined {
+    const indexed = this.structureKeyIndex.get(structure);
+    if (!indexed) {
+      const set = baseKeys instanceof Set ? baseKeys : new Set(baseKeys);
+      return this.bundleForStructure(structure, set);
+    }
+    if (!structure || !Array.isArray((structure as any).units)) return undefined;
+    const perUnit = new Map<Unit, number[]>();
+    for (const base of baseKeys) {
+      const hits = indexed.get(base);
+      if (!hits) continue;
+      for (const hit of hits) {
+        const list = perUnit.get(hit.unit);
+        if (list) list.push(hit.element);
+        else perUnit.set(hit.unit, [hit.element]);
+      }
+    }
+    if (perUnit.size === 0) return undefined;
+    const groups: { unit: Unit; indices: number[] }[] = [];
+    for (const [unit, indices] of perUnit) {
+      groups.push({ unit, indices: indices.sort((a, b) => a - b) });
+    }
+    try {
+      return StructureElement.Bundle.fromLoci(
+        StructureElement.Loci(
+          structure,
+          groups.map((g) => ({ unit: g.unit, indices: OrderedSet.ofSortedArray(g.indices) as any })),
+        ),
+      );
     } catch {
       return undefined;
     }
@@ -2306,11 +2413,11 @@ export class MolstarAdapter implements ViewerPort {
         if (anchors && !anchors.has(base)) continue;
         keys.add(base);
       }
-      const bundle = this.bundleForStructure(structure, keys);
+      const bundle = this.bundleForBaseKeys(structure, keys);
       if (bundle) layers.push({ bundle, color: parseHexColor(objectColor.hex), clear: false });
     }
-    // Collapse to one hex per base key, newest assignment last: later overpaint
-    // layers win, so a base key must never appear in two layers.
+    // Collapse to one hex per base key, newest assignment wins: later overpaint
+    // layers win, so a base key must never appear in two atom-color layers.
     const finalHex = new Map<string, string>();
     for (const [key, hex] of colors) {
       const base = stripDuplicateSuffix(key);
@@ -2326,18 +2433,18 @@ export class MolstarAdapter implements ViewerPort {
         finalHex.set(base, hex);
       }
     }
-    const byColor = new Map<string, Set<string>>();
+    const byColor = new Map<string, string[]>();
     for (const [base, hex] of finalHex) {
       if (anchors && !anchors.has(base)) continue;
-      let set = byColor.get(hex);
-      if (!set) {
-        set = new Set<string>();
-        byColor.set(hex, set);
+      let list = byColor.get(hex);
+      if (!list) {
+        list = [];
+        byColor.set(hex, list);
       }
-      set.add(base);
+      list.push(base);
     }
-    for (const [hex, keys] of byColor) {
-      const bundle = this.bundleForStructure(structure, keys);
+    for (const [hex, baseKeys] of byColor) {
+      const bundle = this.bundleForBaseKeys(structure, baseKeys);
       if (!bundle) continue;
       const color = parseHexColor(hex);
       layers.push({ bundle, color, clear: false });
@@ -3322,16 +3429,23 @@ export class MolstarAdapter implements ViewerPort {
   protected async runInteractionProviders(
     record: AdapterRecord,
     providers: Record<string, { name: 'on' | 'off'; params: Record<string, unknown> }>,
+    targetUnitIds?: ReadonlySet<number>,
   ): Promise<any> {
     const plugin = this.requirePlugin();
     return plugin.runTask(
-      Task.create('molstudio-interactions', (runtime) =>
-        computeInteractions(
-          { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any,
-          record.structure,
-          { providers } as any,
-        ),
-      ),
+      Task.create('molstudio-interactions', async (runtime) => {
+        const ctx = { runtime, assetManager: plugin.managers.asset, errorContext: plugin.errorContext } as any;
+        if (targetUnitIds && targetUnitIds.size > 0) {
+          const targeted = await computeTargetedInteractions(
+            ctx,
+            record.structure,
+            { providers } as any,
+            targetUnitIds,
+          );
+          if (targeted) return targeted;
+        }
+        return computeInteractions(ctx, record.structure, { providers } as any);
+      }),
     );
   }
 
@@ -3351,7 +3465,8 @@ export class MolstarAdapter implements ViewerPort {
     for (const [objId, ligandKeys] of ligand) {
       const record = this.records.get(objId);
       if (!record || ligandKeys.size === 0) continue;
-      const interactions = await this.runInteractionProviders(record, providers);
+      const targetUnitIds = targetUnitIdsForKeys(record.atomsByUnit, ligandKeys);
+      const interactions = await this.runInteractionProviders(record, providers, targetUnitIds);
       out.push(
         ...collectObjectInteractions(
           objId,

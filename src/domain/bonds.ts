@@ -8,7 +8,7 @@
  * the Mol* graph at load time (bonds are never persisted in project files).
  */
 
-import { buildSpatialGrid } from './spatialGrid';
+import { buildSpatialGridFromArrays } from './spatialGrid';
 
 export interface BondGeometryAtom {
   x: number;
@@ -61,46 +61,56 @@ const GRID_CELL = 3.4;
  * the Mol* bond graph.
  */
 export function inferCovalentBondPairs(atoms: ReadonlyArray<BondGeometryAtom>): BondIndexPair[] {
-  const indexed: { origIdx: number; radius: number; atom: BondGeometryAtom }[] = [];
-  for (let i = 0; i < atoms.length; i++) {
-    const atom = atoms[i]!;
-    const radius = covalentRadiusOf(atom.elem);
-    if (!radius) continue;
-    indexed.push({ origIdx: i, radius, atom });
+  const n = atoms.length;
+  if (n < 2) return [];
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  const zs = new Float64Array(n);
+  const radii = new Float64Array(n);
+  const orig = new Uint32Array(n);
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    const a = atoms[i]!;
+    const r = covalentRadiusOf(a.elem);
+    if (!r) continue;
+    xs[m] = a.x;
+    ys[m] = a.y;
+    zs[m] = a.z;
+    radii[m] = r;
+    orig[m] = i;
+    m++;
   }
-  if (indexed.length < 2) return [];
+  if (m < 2) return [];
 
-  const grid = buildSpatialGrid(
-    indexed.map((entry) => entry.atom),
-    GRID_CELL,
-  );
+  const grid = buildSpatialGridFromArrays(xs, ys, zs, m, GRID_CELL);
   const pairs: BondIndexPair[] = [];
-  for (let i = 0; i < indexed.length; i++) {
-    const aEntry = indexed[i]!;
-    const a = aEntry.atom;
-    const ra = aEntry.radius;
-    const res = grid.find(a.x, a.y, a.z, ra + MAX_COVALENT_RADIUS + BOND_TOLERANCE);
-    for (let k = 0; k < res.count; k++) {
-      const j = res.indices[k]!;
+  const searchRadius = MAX_COVALENT_RADIUS + BOND_TOLERANCE;
+  for (let i = 0; i < m; i++) {
+    const ai = orig[i]!;
+    const a = atoms[ai]!;
+    const ra = radii[i]!;
+    const aChain = a.chain;
+    const aResSeq = a.resSeq;
+    const aIns = a.insCode;
+    const aName = a.name;
+    const aAlt = a.altloc;
+    const res = grid.find(xs[i]!, ys[i]!, zs[i]!, ra + searchRadius);
+    const { count, indices, squaredDistances } = res;
+    for (let k = 0; k < count; k++) {
+      const j = indices[k]!;
       if (j <= i) continue;
-      const bEntry = indexed[j]!;
-      const b = bEntry.atom;
-      const rb = bEntry.radius;
+      const b = atoms[orig[j]!]!;
+      const rb = radii[j]!;
       // Conflicting non-empty altlocs belong to mutually exclusive conformations.
-      if (a.altloc && b.altloc && a.altloc !== b.altloc) continue;
+      if (aAlt && b.altloc && aAlt !== b.altloc) continue;
       // Alternate locations of the same atom are not covalently bonded to each other.
-      if (
-        a.chain === b.chain &&
-        a.resSeq === b.resSeq &&
-        a.insCode === b.insCode &&
-        a.name === b.name
-      ) {
+      if (aChain === b.chain && aResSeq === b.resSeq && aIns === b.insCode && aName === b.name) {
         continue;
       }
-      const distSq = res.squaredDistances[k]!;
+      const distSq = squaredDistances[k]!;
       const maxDistance = ra + rb + BOND_TOLERANCE;
       if (distSq >= MIN_BOND_DISTANCE_SQ && distSq < maxDistance * maxDistance) {
-        pairs.push({ a: aEntry.origIdx, b: bEntry.origIdx });
+        pairs.push({ a: ai, b: orig[j]! });
       }
     }
   }

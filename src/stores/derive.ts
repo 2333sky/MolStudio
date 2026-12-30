@@ -2,6 +2,7 @@ import {
   cloneSelection,
   selectionSize,
   selectionToAtomSets,
+  type AtomRecord,
   type AtomSelection,
 } from '../domain/atoms';
 import {
@@ -86,15 +87,25 @@ export interface DeriveInput {
   hover?: AtomSelection | null;
 }
 
+// `DomainObject.atoms` is copy-on-write immutable (same contract as
+// `bondGraphCache` in selection/evaluate.ts), so element summaries and the
+// all-atom key set can be cached per array reference.
+const elementsByAtomsCache = new WeakMap<AtomRecord[], string[]>();
+const objectKeysCache = new WeakMap<AtomRecord[], ReadonlySet<string>>();
+
 function toStudioObject(o: DomainObject): StudioObject {
-  const elementCounts = new Map<string, number>();
-  for (const atom of o.atoms) {
-    const elem = atom.elem.toUpperCase();
-    elementCounts.set(elem, (elementCounts.get(elem) ?? 0) + 1);
+  let elements = elementsByAtomsCache.get(o.atoms);
+  if (!elements) {
+    const elementCounts = new Map<string, number>();
+    for (const atom of o.atoms) {
+      const elem = atom.elem.toUpperCase();
+      elementCounts.set(elem, (elementCounts.get(elem) ?? 0) + 1);
+    }
+    elements = [...elementCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+      .map(([elem]) => elem);
+    elementsByAtomsCache.set(o.atoms, elements);
   }
-  const elements = [...elementCounts.entries()]
-    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
-    .map(([elem]) => elem);
   return {
     id: o.id,
     name: o.name,
@@ -108,18 +119,28 @@ function toStudioObject(o: DomainObject): StudioObject {
     revision: o.revision,
     hasLigand: o.hasLigand,
     hasPlddt: o.hasPlddt,
-    elements,
+    elements: [...elements],
     superposed: Boolean(o.superpose),
   };
 }
 
-function dominantColor(colors: ReadonlyMap<string, string> | undefined, keys: Iterable<string>): { color: string | null; mixed: boolean } {
-  if (!colors || colors.size === 0) return { color: null, mixed: false };
+function dominantColor(
+  colors: ReadonlyMap<string, string> | undefined,
+  keys: ReadonlySet<string>,
+): { color: string | null; mixed: boolean } {
+  if (!colors || colors.size === 0 || keys.size === 0) return { color: null, mixed: false };
   const counts = new Map<string, number>();
-  for (const key of keys) {
-    const hex = colors.get(key);
-    if (!hex) continue;
-    counts.set(hex, (counts.get(hex) ?? 0) + 1);
+  if (colors.size < keys.size) {
+    for (const [key, hex] of colors) {
+      if (!hex || !keys.has(key)) continue;
+      counts.set(hex, (counts.get(hex) ?? 0) + 1);
+    }
+  } else {
+    for (const key of keys) {
+      const hex = colors.get(key);
+      if (!hex) continue;
+      counts.set(hex, (counts.get(hex) ?? 0) + 1);
+    }
   }
   if (counts.size === 0) return { color: null, mixed: false };
   let best = '';
@@ -137,7 +158,7 @@ function dominantColor(colors: ReadonlyMap<string, string> | undefined, keys: It
 /** Distinct atom-level `<rep>_color` overrides covering the given atoms. */
 function repOverridesFor(
   domain: DomainState,
-  members: Iterable<[string, Iterable<string>]>,
+  members: Iterable<readonly [string, ReadonlySet<string>]>,
 ): Partial<Record<RepKind, string[]>> {
   const out: Partial<Record<RepKind, string[]>> = {};
   for (const [objId, keys] of members) {
@@ -147,9 +168,15 @@ function repOverridesFor(
       const overrides = byKind.get(kind);
       if (!overrides || overrides.size === 0) continue;
       const seen = new Set(out[kind] ?? []);
-      for (const key of keys) {
-        const hex = overrides.get(key);
-        if (hex) seen.add(hex);
+      if (overrides.size < keys.size) {
+        for (const [key, hex] of overrides) {
+          if (hex && keys.has(key)) seen.add(hex);
+        }
+      } else {
+        for (const key of keys) {
+          const hex = overrides.get(key);
+          if (hex) seen.add(hex);
+        }
       }
       if (seen.size > 0) out[kind] = [...seen].sort().slice(0, 4);
     }
@@ -187,25 +214,23 @@ function selectionTouches(selection: AtomSelection, objectId: string, keys?: Rea
   return false;
 }
 
-function objectKeys(object: DomainObject): Set<string> {
-  const keys = new Set<string>();
-  for (const atom of object.atoms) keys.add(atom.key);
+function objectKeys(object: DomainObject): ReadonlySet<string> {
+  let keys = objectKeysCache.get(object.atoms);
+  if (!keys) {
+    const built = new Set<string>();
+    for (const atom of object.atoms) built.add(atom.key);
+    keys = built;
+    objectKeysCache.set(object.atoms, built);
+  }
   return keys;
 }
 
 export function deriveOutliner(domain: DomainState): OutlinerRow[] {
   const rows: OutlinerRow[] = [];
   const anyVisible = domain.objects.some((o) => domain.objectVisible.get(o.id) !== false);
-  const allMasks = Object.fromEntries(
-    REP_KINDS.map((kind) => [kind, new Set<string>()]),
-  ) as Record<RepKind, Set<string>>;
-  for (const obj of domain.objects) {
-    const rec = domain.masks.get(obj.id);
-    if (!rec) continue;
-    for (const kind of REP_KINDS) for (const key of rec[kind] ?? []) allMasks[kind].add(`${obj.id}|${key}`);
-  }
-  const allReps: RepKind[] = [];
-  for (const kind of REP_KINDS) if (allMasks[kind].size > 0) allReps.push(kind);
+  const allReps = REP_KINDS.filter((kind) =>
+    domain.objects.some((obj) => (domain.masks.get(obj.id)?.[kind]?.size ?? 0) > 0),
+  );
   rows.push({
     id: 'all',
     kind: 'all',
@@ -285,10 +310,8 @@ export function deriveOutliner(domain: DomainState): OutlinerRow[] {
 
   for (const sel of domain.selections) {
     let count = 0;
-    const memberKeys: string[] = [];
-    for (const [objId, keys] of sel.members) {
+    for (const [, keys] of sel.members) {
       count += keys.size;
-      for (const key of keys) memberKeys.push(`${objId}|${key}`);
     }
     let color: string | null = null;
     let mixed = false;
@@ -404,7 +427,14 @@ export function deriveView(input: DeriveInput): StudioViewState {
     const hovered = input.hover?.get(obj.id);
     const residueMaps = new Map<string, Map<string, SequenceResidueView>>();
     for (const chain of obj.chains) residueMaps.set(chain, new Map());
+    const chainCounts = new Map<string, { atomCount: number; selectedAtomCount: number }>();
+    for (const chain of obj.chains) chainCounts.set(chain, { atomCount: 0, selectedAtomCount: 0 });
     for (const atom of obj.atoms) {
+      const cc = chainCounts.get(atom.chain);
+      if (cc) {
+        cc.atomCount++;
+        if (sel?.has(atom.key)) cc.selectedAtomCount++;
+      }
       if (atom.isSolvent) continue;
       const residues = residueMaps.get(atom.chain);
       if (!residues) continue;
@@ -426,14 +456,10 @@ export function deriveView(input: DeriveInput): StudioViewState {
       if (hovered?.has(atom.key)) entry.hovered = true;
     }
     for (const chain of obj.chains) {
-      let atomCount = 0;
-      let selectedAtomCount = 0;
-      for (const atom of obj.atoms) {
-        if (atom.chain !== chain) continue;
-        atomCount++;
-        if (sel?.has(atom.key)) selectedAtomCount++;
+      const cc = chainCounts.get(chain);
+      if (cc && cc.atomCount > 0) {
+        chains.push({ objectId: obj.id, chain, atomCount: cc.atomCount, selectedAtomCount: cc.selectedAtomCount });
       }
-      if (atomCount > 0) chains.push({ objectId: obj.id, chain, atomCount, selectedAtomCount });
       const residues = residueMaps.get(chain);
       if (residues && residues.size > 0) {
         sequences.push({ objectId: obj.id, chain, residues: [...residues.values()] });
