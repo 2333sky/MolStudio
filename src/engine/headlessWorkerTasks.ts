@@ -21,24 +21,52 @@ import {
 
 export const DEFAULT_HEADLESS_WORKER_CACHE_SIZE = 6;
 /**
- * Byte budget for retained `HeadlessLoadedStructure` graphs across cached entries.
- * Measured retained heap for 6FVV (110,420 atoms, 112,345 bonds) is ~122 MiB
- * (formula estimates ~150 MiB; ~1.15 KB/atom plus bond/source-text footprint),
- * so 6 large entries by count alone
- * could retain ~1 GiB+ in the worker. Default 512 MiB holds several medium structures
- * while evicting older ones before multi-gigabyte structures accumulate.
+ * Byte budget for retained `HeadlessCachedStructure` graphs in the worker LRU.
+ * Cached entries drop `rawAtoms`, `bonds` (raw rows)
+ * and `unitRanges` after load and use a lazy `posByKey` view instead of an
+ * eager `{x, y, z}` Map, retaining only what `includeTable`, valence hints and
+ * NCI computation read. Measured narrowed retained heap (`--expose-gc`
+ * double-GC delta, Node v22 Linux x86_64; see
+ * `docs/benchmarks/million-atoms-issue85-2026-12-30.md`) is ~63.4 MiB for 6FVV
+ * (110,420 atoms; down from ~116.4 MiB baseline worker cache), ~13.1 MiB for
+ * 3HYW (22,002 atoms; down from ~23.8 MiB), and ~1.2 MiB for 11FB (down from
+ * ~1.9 MiB). Default 512 MiB bounds multi-structure retention while keeping
+ * several medium structures.
  */
 export const DEFAULT_HEADLESS_WORKER_CACHE_BYTES = 512 * 1024 * 1024;
 const MAX_CANCELLED_IDS = 256;
 
-/** Conservative post-load retained-heap estimate in bytes (V8 sliced strings may retain source text). */
+/** Cached subset of `HeadlessLoadedStructure` retained by the worker LRU. */
+export type HeadlessCachedStructure = Pick<
+  HeadlessLoadedStructure,
+  'objectId' | 'structure' | 'table' | 'atomsByUnit' | 'posByKey' | 'valenceHints'
+>;
+
+/**
+ * Conservative post-load retained-heap estimate in bytes for the narrowed
+ * worker cache entry. Source text is no longer retained once parsed, so only
+ * table atoms/bonds and a fixed graph/Mol* base overhead are budgeted.
+ * Intentionally over-estimates measured narrowed retained heap (~1.40–1.48×
+ * on medium/large synthetic and real mmCIF tiers, ~1.70× on tiny 11FB) so the
+ * byte budget never under-counts and over-admits cache entries.
+ */
 export function estimateHeadlessLoadedBytes(
-  loaded: HeadlessLoadedStructure,
-  sourceTextLength: number,
+  loaded: Pick<HeadlessLoadedStructure, 'table'>,
+  _sourceTextLength?: number,
 ): number {
   const atoms = loaded.table.atoms.length;
   const bonds = loaded.table.bonds.length;
-  return atoms * 1150 + bonds * 64 + sourceTextLength * 2;
+  return atoms * 800 + bonds * 64 + 768 * 1024;
+}
+
+/**
+ * Project a freshly loaded structure onto the narrowed graph retained by the
+ * worker LRU. Drops `rawAtoms`, `bonds` (raw rows) and `unitRanges`, which no
+ * worker request handler reads after load.
+ */
+export function toHeadlessCachedStructure(loaded: HeadlessLoadedStructure): HeadlessCachedStructure {
+  const { rawAtoms: _rawAtoms, bonds: _bonds, unitRanges: _unitRanges, ...runtime } = loaded;
+  return runtime;
 }
 
 export interface HeadlessWorkerTaskRunnerOptions {
@@ -54,7 +82,7 @@ export interface HeadlessWorkerTaskRunner {
 
 interface CacheEntry {
   signature: string;
-  promise: Promise<HeadlessLoadedStructure>;
+  promise: Promise<HeadlessCachedStructure>;
   bytes: number;
 }
 
@@ -98,7 +126,7 @@ export function createHeadlessWorkerTaskRunner(
     evictToBudget(key);
   }
 
-  function ensureLoaded(source: HeadlessSourceSpec): Promise<HeadlessLoadedStructure> {
+  function ensureLoaded(source: HeadlessSourceSpec): Promise<HeadlessCachedStructure> {
     const cached = cache.get(source.objectId);
     if (cached && cached.signature === source.signature) {
       touch(source.objectId, cached);
@@ -109,7 +137,9 @@ export function createHeadlessWorkerTaskRunner(
       signature: source.signature,
       // Pre-load footprint estimate until parsing completes and refines it.
       bytes: sourceChars * 12 + 64 * 1024,
-      promise: loadHeadlessStructure(source.objectId, source.format, source.sourceText),
+      promise: loadHeadlessStructure(source.objectId, source.format, source.sourceText).then(
+        toHeadlessCachedStructure,
+      ),
     };
     entry.promise = entry.promise.then(
       (loaded) => {
@@ -186,7 +216,7 @@ export function createHeadlessWorkerTaskRunner(
       if (request.type === 'headless-interactions') {
         void (async () => {
           try {
-            const loaded = new Map<string, HeadlessLoadedStructure>();
+            const loaded = new Map<string, HeadlessCachedStructure>();
             for (const source of request.sources) {
               loaded.set(source.objectId, await ensureLoaded(source));
             }

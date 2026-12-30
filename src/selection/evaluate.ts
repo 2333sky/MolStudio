@@ -18,6 +18,8 @@ export interface SelectionSourceObject {
   id: string;
   name?: string;
   atoms: AtomRecord[];
+  /** 1:1 index of `obj.atoms` by unique `atom.key` (as produced by `finalizeAtoms`); optional. */
+  byKey?: ReadonlyMap<string, AtomRecord>;
   /** Undirected bond graph keyed by AtomKey (includes metal coordination). Undefined means unavailable. */
   bondNeighbors?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Covalent-only adjacency (excludes `metal-coordination` edges). Undefined means not provided separately. */
@@ -572,14 +574,52 @@ export function evaluateSelectionText(source: string, ctx: SelectionEvalContext)
   return evaluateSelection(parseSelection(source), ctx);
 }
 
+// Atom arrays are copy-on-write immutable (same contract as `bondGraphCache`
+// below). Reuse the existing `obj.byKey` index for sparse selections instead of
+// retaining an extra N-entry Map/Set per object: verify once per `(atoms, byKey)`
+// pair that it is a 1:1 index of `atoms` (so duplicate keys or stale `byKey`
+// maps safely fall back to the exact `obj.atoms` scan). Only one tiny record per
+// `atoms` array is retained — zero additional per-atom memory.
+const verifiedUniqueIndexCache = new WeakMap<
+  AtomRecord[],
+  { byKey: ReadonlyMap<string, AtomRecord>; usable: boolean }
+>();
+
+function uniqueIndexFor(
+  atoms: AtomRecord[],
+  byKey: ReadonlyMap<string, AtomRecord> | undefined,
+): ReadonlyMap<string, AtomRecord> | null {
+  if (!byKey || byKey.size !== atoms.length) return null;
+  const cached = verifiedUniqueIndexCache.get(atoms);
+  if (cached && cached.byKey === byKey) return cached.usable ? byKey : null;
+  let usable = true;
+  for (let i = 0; i < atoms.length; i++) {
+    if (byKey.get(atoms[i]!.key) !== atoms[i]) {
+      usable = false;
+      break;
+    }
+  }
+  verifiedUniqueIndexCache.set(atoms, { byKey, usable });
+  return usable ? byKey : null;
+}
+
 /** Count distinct residues (object + chain + resi) touched by a selection. */
 export function countSelectionResidues(sel: AtomSelection, objects: SelectionSourceObject[]): number {
   let count = 0;
   for (const [objectId, keys] of sel) {
+    if (!keys || keys.size === 0) continue;
     const obj = objects.find((o) => o.id === objectId);
     if (!obj) continue;
     const residueKeys = new Set<string>();
-    for (const atom of obj.atoms) if (keys.has(atom.key)) residueKeys.add(atom.residueKey);
+    const index = keys.size * 2 < obj.atoms.length ? uniqueIndexFor(obj.atoms, obj.byKey) : null;
+    if (index) {
+      for (const key of keys) {
+        const atom = index.get(key);
+        if (atom !== undefined) residueKeys.add(atom.residueKey);
+      }
+    } else {
+      for (const atom of obj.atoms) if (keys.has(atom.key)) residueKeys.add(atom.residueKey);
+    }
     count += residueKeys.size;
   }
   return count;
@@ -592,7 +632,12 @@ export function filterSelectionToObjects(sel: AtomSelection, objects: SelectionS
     const keys = sel.get(obj.id);
     if (!keys || !keys.size) continue;
     const alive = new Set<string>();
-    for (const atom of obj.atoms) if (keys.has(atom.key)) alive.add(atom.key);
+    const index = keys.size * 2 < obj.atoms.length ? uniqueIndexFor(obj.atoms, obj.byKey) : null;
+    if (index) {
+      for (const key of keys) if (index.has(key)) alive.add(key);
+    } else {
+      for (const atom of obj.atoms) if (keys.has(atom.key)) alive.add(atom.key);
+    }
     if (alive.size) out.set(obj.id, alive);
   }
   return out;
@@ -677,6 +722,7 @@ export function createSelectionEvalContext(
       id: obj.id,
       name: obj.name,
       atoms: obj.atoms,
+      byKey: obj.byKey,
       bondNeighbors: graphs?.all,
       covalentNeighbors: graphs?.covalent,
       bondTopologyStatus,

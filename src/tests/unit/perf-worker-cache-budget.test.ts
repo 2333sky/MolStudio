@@ -67,12 +67,13 @@ function loadSettled(
 }
 
 describe('worker headless cache byte budget and LRU eviction', () => {
-  it('estimateHeadlessLoadedBytes applies the documented per-atom / per-bond / source-char formula', async () => {
+  it('estimateHeadlessLoadedBytes applies the documented per-atom / per-bond / base formula independent of source length', async () => {
     const src = makeSource('est', 0);
     const loaded = await loadHeadlessStructure('est', 'pdb', src.sourceText);
     const a = loaded.table.atoms.length;
     const b = loaded.table.bonds.length;
-    expect(estimateHeadlessLoadedBytes(loaded, 1000)).toBe(a * 1150 + b * 64 + 2000);
+    expect(estimateHeadlessLoadedBytes(loaded, 1000)).toBe(a * 800 + b * 64 + 768 * 1024);
+    expect(estimateHeadlessLoadedBytes(loaded, 10_000_000)).toBe(estimateHeadlessLoadedBytes(loaded, 1000));
   });
 
   it('evicts the least-recently-used entry when maxCacheEntries is exceeded and refreshes recency on hit', async () => {
@@ -100,17 +101,18 @@ describe('worker headless cache byte budget and LRU eviction', () => {
 
   it('enforces maxCacheBytes by evicting oldest non-protected entries after re-touching', async () => {
     // Every source has the same source length so post-load and pre-load estimates
-    // are identical across A, B, C, D.
-    const a = makeSource('A', 200);
-    const b = makeSource('B', 200);
-    const c = makeSource('C', 200);
-    const d = makeSource('D', 200);
+    // are identical across A, B, C, D. 2,000 REMARK lines make the pre-load
+    // estimate comfortably exceed 2*post, so `maxCacheBytes = post + pre` keeps
+    // two post-load entries and evicts the oldest when a third touches the cache.
+    const a = makeSource('A', 2000);
+    const b = makeSource('B', 2000);
+    const c = makeSource('C', 2000);
+    const d = makeSource('D', 2000);
     const probe = await loadHeadlessStructure('probe', 'pdb', a.sourceText);
     const post = estimateHeadlessLoadedBytes(probe, a.sourceText.length);
     const pre = a.sourceText.length * 12 + 64 * 1024;
-    // Budget fits `post + pre` (two cached post-load entries plus one incoming
-    // pre-load estimate) but not `2*post + pre` (three entries during touch).
     const maxCacheBytes = post + pre;
+    expect(pre).toBeGreaterThan(2 * post);
     expect(2 * post).toBeLessThan(maxCacheBytes);
 
     const runner = createHeadlessWorkerTaskRunner({ maxCacheEntries: 50, maxCacheBytes });
