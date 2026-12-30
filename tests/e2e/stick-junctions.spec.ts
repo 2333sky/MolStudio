@@ -59,18 +59,6 @@ interface StickInspection {
   allJunctionPickable: boolean;
   junctionAlphaFactors: number[];
   bondAlphaFactors: number[];
-  ballSphereRoCount: number;
-  ballSlotCount: number;
-  ballMultiOrZeroKeySlots: number;
-  expectedBallKeys: number;
-  ballMissingCount: number;
-  ballUnexpectedCount: number;
-  ballDuplicateCount: number;
-  ballOverlapWithJunctionCount: number;
-  ballUSizeFactors: number[];
-  ballDSizeTypes: string[];
-  ballInstanceGran: string[];
-  ballRadiiByKey: Record<string, number[]>;
 }
 
 /**
@@ -88,7 +76,6 @@ async function inspectSticks(
   const colorSerials = options.colorSerials ?? [];
   return page.evaluate(async (colorSerialList: number[]) => {
     const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-    const sjMod = await import(/* @vite-ignore */ String('/src/engine/stickJunction.ts'));
     const viewer = (mod.session as any).viewer;
     const plugin = viewer.plugin;
     const cells: Map<string, any> = plugin.state.data.cells;
@@ -140,16 +127,6 @@ async function inspectSticks(
     let bondRoCount = 0;
     const bondRoTypes = new Set<string>();
     const nonBondNonJunctionRoTypes = new Set<string>();
-    let ballSphereRoCount = 0;
-    let ballSlotCount = 0;
-    let ballMultiOrZeroKeySlots = 0;
-    const ballKeyCounts: Record<string, number> = {};
-    const ballKeySet = new Set<string>();
-    const expectedBallKeySet = new Set<string>();
-    const ballRadiiByKey: Record<string, number[]> = {};
-    const ballUSizeFactors: number[] = [];
-    const ballDSizeTypes: string[] = [];
-    const ballInstanceGran: string[] = [];
     let slotCount = 0;
     let multiOrZeroKeySlots = 0;
     const actualKeySet = new Set<string>();
@@ -225,29 +202,10 @@ async function inspectSticks(
           }
         }
       }
-      const modelStickFlags = new Map<any, Uint8Array>();
-      const stickFlagAt = (u: any, li: number): number => {
-        const cached: Uint8Array | undefined = modelStickFlags.get(u.model);
-        const flags: Uint8Array = cached ?? sjMod.getModelStickFlags(u.model);
-        if (!cached) modelStickFlags.set(u.model, flags);
-        return flags[u.elements[li]] ?? 0;
-      };
       for (const [u, localSet] of unitLocalSets) {
         for (const li of localSet) {
-          if (stickFlagAt(u, li) !== 1) continue;
           const resolved = resolveAtom(u, li);
           if (resolved) expectedKeySet.add(resolved.key);
-        }
-      }
-      // Every water/solvent/metal/inorganic atom in the component's units is a ball
-      // atom: `stick-ball` must draw each one once (regardless of bond presence),
-      // while `stick-junction` meshes and bonds never draw it.
-      for (const u of unitsList) {
-        if (!u || !u.elements) continue;
-        for (let li = 0; li < u.elements.length; li++) {
-          if (stickFlagAt(u, li) !== 0) continue;
-          const resolved = resolveAtom(u, li);
-          if (resolved) expectedBallKeySet.add(resolved.key);
         }
       }
 
@@ -287,47 +245,7 @@ async function inspectSticks(
       for (const m of members) {
         const probeLoci = repr.getLoci({ objectId: m.id, instanceId: 0, groupId: 0 });
         const kind = probeLoci?.kind;
-        if (kind === 'element-loci' && m.type === 'spheres') {
-          // `stick-ball` impostor vdW spheres: counted separately from junction meshes.
-          ballSphereRoCount++;
-          const ballGroupCount = Number(m.values.uGroupCount?.ref?.value ?? 0);
-          const ballInstCount = Number(m.values.instanceCount?.ref?.value ?? 1);
-          const tSizeArr = m.values.tSize?.ref?.value?.array as ArrayLike<number> | undefined;
-          const dSizeType = String(m.values.dSizeType?.ref?.value ?? '');
-          ballUSizeFactors.push(Number(m.values.uSizeFactor?.ref?.value));
-          ballDSizeTypes.push(dSizeType);
-          ballInstanceGran.push(String(m.values.instanceGranularity?.ref?.value));
-          for (let inst = 0; inst < ballInstCount; inst++) {
-            for (let g = 0; g < ballGroupCount; g++) {
-              const l = repr.getLoci({ objectId: m.id, instanceId: inst, groupId: g });
-              const slotKeys: string[] = [];
-              if (l && l.kind === 'element-loci' && Array.isArray(l.elements)) {
-                for (const e of l.elements) {
-                  for (const li of indexValues(e.indices)) {
-                    const r = resolveAtom(e.unit, li);
-                    if (r) slotKeys.push(r.key);
-                  }
-                }
-              }
-              ballSlotCount++;
-              if (slotKeys.length !== 1) ballMultiOrZeroKeySlots++;
-              if (dSizeType === 'group' && tSizeArr && g * 3 + 2 < tSizeArr.length) {
-                const packed =
-                  Number(tSizeArr[g * 3]!) * 65536 +
-                  Number(tSizeArr[g * 3 + 1]!) * 256 +
-                  Number(tSizeArr[g * 3 + 2]!) -
-                  1;
-                for (const k of slotKeys) {
-                  (ballRadiiByKey[k] ??= []).push(packed / 100);
-                }
-              }
-              for (const k of slotKeys) {
-                ballKeyCounts[k] = (ballKeyCounts[k] ?? 0) + 1;
-                ballKeySet.add(k);
-              }
-            }
-          }
-        } else if (kind === 'element-loci') {
+        if (kind === 'element-loci') {
           junctionRoCount++;
           if (m.state.visible === false) allJunctionVisible = false;
           if (m.state.pickable === false) allJunctionPickable = false;
@@ -533,17 +451,6 @@ async function inspectSticks(
     const unexpected: string[] = [];
     for (const k of actualKeySet) if (!expectedKeySet.has(k)) unexpected.push(k);
 
-    let ballMissingCount = 0;
-    for (const k of expectedBallKeySet) if (!ballKeySet.has(k)) ballMissingCount++;
-    let ballUnexpectedCount = 0;
-    for (const k of ballKeySet) if (!expectedBallKeySet.has(k)) ballUnexpectedCount++;
-    let ballDuplicateCount = 0;
-    let ballOverlapWithJunctionCount = 0;
-    for (const k of ballKeySet) {
-      ballDuplicateCount += Math.max(0, (ballKeyCounts[k] ?? 0) - 1);
-      if (actualKeySet.has(k)) ballOverlapWithJunctionCount++;
-    }
-
     const serials = new Set<number>();
     const perResn: Record<string, number> = {};
     for (const k of actualKeySet) {
@@ -600,18 +507,6 @@ async function inspectSticks(
       allJunctionPickable,
       junctionAlphaFactors: [...junctionAlphaSet].sort(numSort),
       bondAlphaFactors: [...bondAlphaSet].sort(numSort),
-      ballSphereRoCount,
-      ballSlotCount,
-      ballMultiOrZeroKeySlots,
-      expectedBallKeys: expectedBallKeySet.size,
-      ballMissingCount,
-      ballUnexpectedCount,
-      ballDuplicateCount,
-      ballOverlapWithJunctionCount,
-      ballUSizeFactors,
-      ballDSizeTypes,
-      ballInstanceGran,
-      ballRadiiByKey,
     };
   }, colorSerials);
 }
@@ -689,14 +584,9 @@ test.describe('ChimeraX-style pure Stick junctions (issue #88)', () => {
     const info = await inspectSticks(page, { colorSerials: [1, 9, 10] });
     expect(info.repCount).toBe(1);
     expect(info.repTypes).toEqual(['stick-junction']);
-    expect(info.visuals).toEqual([['intra-bond', 'inter-bond', 'stick-junction', 'stick-ball']]);
+    expect(info.visuals).toEqual([['intra-bond', 'inter-bond', 'stick-junction']]);
     expect(info.visuals[0]).not.toContain('element-sphere');
     expect(info.nonBondNonJunctionRoTypes).toEqual([]);
-    // All 27 motif atoms are carbon-containing organic ligand atoms (stick atoms):
-    // `stick-ball` must not draw a single vdW ball on them.
-    expect(info.ballSphereRoCount).toBe(0);
-    expect(info.ballSlotCount).toBe(0);
-    expect(info.expectedBallKeys).toBe(0);
     expect(info.junctionRoCount).toBeGreaterThan(0);
     expect(info.bondRoCount).toBeGreaterThan(0);
 
@@ -1416,7 +1306,7 @@ test.describe('ChimeraX-style pure Stick junctions (issue #88)', () => {
 
     const full = await inspectSticks(page);
     expect(full.repTypes).toContain('stick-junction');
-    expect(full.visuals.every((v) => !v.includes('element-sphere') && v.includes('stick-ball'))).toBe(true);
+    expect(full.visuals.every((v) => !v.includes('element-sphere'))).toBe(true);
     expect(full.nonBondNonJunctionRoTypes).toEqual([]);
     expect(full.missingCount).toBe(0);
     expect(full.unexpectedCount).toBe(0);
@@ -1426,29 +1316,6 @@ test.describe('ChimeraX-style pure Stick junctions (issue #88)', () => {
     expect(full.minRadius).toBeCloseTo(0.25, 2);
     expect(full.maxRadius).toBeCloseTo(0.25, 2);
     expect(full.maxCenterError).toBeLessThan(0.02);
-
-    // Water/solvent/metal/inorganic atoms in `show sticks, all` render once each via
-    // `stick-ball` impostor spheres at full vdW radii (never 0.25 stick radius, never
-    // junction spheres), disjoint from junction mesh slots.
-    expect(full.expectedBallKeys).toBeGreaterThan(0);
-    expect(full.ballSphereRoCount).toBeGreaterThan(0);
-    expect(full.ballSlotCount).toBe(full.expectedBallKeys);
-    expect(full.ballMultiOrZeroKeySlots).toBe(0);
-    expect(full.ballMissingCount).toBe(0);
-    expect(full.ballUnexpectedCount).toBe(0);
-    expect(full.ballDuplicateCount).toBe(0);
-    expect(full.ballOverlapWithJunctionCount).toBe(0);
-    for (const f of full.ballUSizeFactors) expect(f).toBe(1);
-    for (const t of full.ballDSizeTypes) expect(t).toBe('group');
-    for (const g of full.ballInstanceGran) expect(g).toBe('false');
-    for (const radii of Object.values(full.ballRadiiByKey)) {
-      expect(radii.length).toBeGreaterThan(0);
-      for (const r of radii) {
-        expect(r).toBeGreaterThan(1.0);
-        expect(r).toBeLessThan(3.0);
-        expect(Math.abs(r - 0.25)).toBeGreaterThan(0.5);
-      }
-    }
 
     const registryCheck = await page.evaluate(async () => {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
@@ -1463,12 +1330,7 @@ test.describe('ChimeraX-style pure Stick junctions (issue #88)', () => {
     });
     expect(registryCheck.ballAndStick).toEqual(['element-sphere', 'intra-bond', 'inter-bond']);
     expect(registryCheck.spacefill).toContain('element-sphere');
-    expect(registryCheck.stickJunction).toEqual([
-      'intra-bond',
-      'inter-bond',
-      'stick-junction',
-      'stick-ball',
-    ]);
+    expect(registryCheck.stickJunction).toEqual(['intra-bond', 'inter-bond', 'stick-junction']);
     expect(registryCheck.stickJunctionSize?.name).toBe('uniform');
 
     const bench = await page.evaluate(async () => {
@@ -1493,15 +1355,11 @@ test.describe('ChimeraX-style pure Stick junctions (issue #88)', () => {
       const warmMs = performance.now() - tWarm;
 
       const expected = new Set<number>();
-      const modelStickFlags = sjMod.getModelStickFlags(bigUnit.model);
-      const isStickLocal = (li: number) => modelStickFlags[bigUnit.elements[li]] === 1;
-      for (let t = 0; t < bigUnit.bonds.edgeCount * 2; t++) {
-        if (isStickLocal(bigUnit.bonds.a[t])) expected.add(bigUnit.bonds.a[t]);
-      }
+      for (let t = 0; t < bigUnit.bonds.edgeCount * 2; t++) expected.add(bigUnit.bonds.a[t]);
       const iu = sourceData.interUnitBonds;
       for (let e = 0; e < iu.edgeCount; e++) {
         const edge = iu.edges[e];
-        if (edge.unitA === bigUnit.id && isStickLocal(edge.indexA)) expected.add(edge.indexA);
+        if (edge.unitA === bigUnit.id) expected.add(edge.indexA);
       }
       let tableMismatch = warm.groupCount !== expected.size ? 1 : 0;
       const mapped = new Set<number>();

@@ -74,7 +74,10 @@ function sourceNameFromUrl(url: string): string {
  * PyMOL's `auto_show_classified` / `preset.classified` (`SelectorClassifyAtoms`):
  * - polymer atoms get `cartoon`;
  * - organic small molecules (`isOrganic`) get `sticks`;
- * - water/solvent (`isSolvent`) and inorganic/metal ions get `spheres` (vdW balls);
+ * - water/solvent (`isSolvent`) and inorganic/metal ions also get `sticks`, which
+ *   the viewer renders with Mol*'s native `ball-and-stick` style (water at preset
+ *   opacity 0.6, ions opaque) rather than full vdW spheres; explicit `show spheres`
+ *   still adds them to `spheres` for full vdW `spacefill` balls;
  * - PyMOL `Selector.cpp` `obj->NAtom < 50` rule: when the whole object has fewer
  *   than 50 atoms, polymer atoms also get `sticks` so single-residue peptides or
  *   tiny fragments do not disappear into a barely visible cartoon.
@@ -95,20 +98,17 @@ function sourceNameFromUrl(url: string): string {
 export function applyDefaultRepresentations(state: DomainState, object: DomainObject): number {
   const cartoonKeys: string[] = [];
   const stickKeys: string[] = [];
-  const sphereKeys: string[] = [];
   const smallObject = object.atoms.length < 50;
   for (const atom of object.atoms) {
     if (!object.byKey.has(atom.key)) continue;
     if (atom.isPolymer) {
       cartoonKeys.push(atom.key);
       if (smallObject) stickKeys.push(atom.key);
-    } else if (atom.isOrganic) {
-      stickKeys.push(atom.key);
     } else {
-      sphereKeys.push(atom.key);
+      stickKeys.push(atom.key);
     }
   }
-  if (cartoonKeys.length === 0 && stickKeys.length === 0 && sphereKeys.length === 0) return 0;
+  if (cartoonKeys.length === 0 && stickKeys.length === 0) return 0;
   const record = ensureMask(state, object.id);
   let added = 0;
   for (const key of cartoonKeys) {
@@ -119,11 +119,6 @@ export function applyDefaultRepresentations(state: DomainState, object: DomainOb
   for (const key of stickKeys) {
     if (record.sticks.has(key)) continue;
     record.sticks.add(key);
-    added += 1;
-  }
-  for (const key of sphereKeys) {
-    if (record.spheres.has(key)) continue;
-    record.spheres.add(key);
     added += 1;
   }
   return added;

@@ -16,12 +16,7 @@ function expectPureStickParams(params: any, radius: number): void {
   expect(params.type.name).toBe(STICK_JUNCTION_REP_TYPE);
   expect(params.sizeTheme.name).toBe('uniform');
   expect(params.sizeTheme.params.value).toBeCloseTo(radius, 10);
-  expect(params.type.params.visuals).toEqual([
-    'intra-bond',
-    'inter-bond',
-    STICK_JUNCTION_REP_TYPE,
-    'stick-ball',
-  ]);
+  expect(params.type.params.visuals).toEqual(['intra-bond', 'inter-bond', STICK_JUNCTION_REP_TYPE]);
   expect(params.type.params.visuals).not.toContain('element-sphere');
   expect(params.type.params.sizeFactor).toBe(1);
   expect(params.type.params.sizeAspectRatio).toBe(1);
@@ -212,7 +207,7 @@ describe('pure Stick consistency across focus, X-ray peek and overlays', () => {
           size: 'uniform',
           sizeParams: { value: radius },
           typeParams: {
-            visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_REP_TYPE, 'stick-ball'],
+            visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_REP_TYPE],
             sizeFactor: 1,
             sizeAspectRatio: 1,
             multipleBonds: 'off',
@@ -255,12 +250,7 @@ describe('pure Stick consistency across focus, X-ray peek and overlays', () => {
       // Underlying multi-representation rebuilt cleanly: junction + cylinder visuals, no element-sphere.
       const repr = (targetCellAfter.obj!.data as any).repr;
       expect(repr.renderObjects.length).toBeGreaterThan(0);
-      expect(repr.props.visuals).toEqual([
-        'intra-bond',
-        'inter-bond',
-        STICK_JUNCTION_REP_TYPE,
-        'stick-ball',
-      ]);
+      expect(repr.props.visuals).toEqual(['intra-bond', 'inter-bond', STICK_JUNCTION_REP_TYPE]);
 
       // And tag-based discovery (used by syncFocusOverpaint) still finds both cells.
       const foundTarget = StateSelection.findTagInSubtree(
