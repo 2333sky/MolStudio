@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Droplets } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Droplets, Info } from 'lucide-react';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import type { RailPanelProps } from '@/app/railExtensions';
 import { ToolPanel } from '@/components/panels/ToolPanel';
 import { Button, NumberInput, Selector, Switch } from '@/components/ui';
@@ -11,6 +12,7 @@ import {
   defaultPaletteForScale,
   defaultRangeForScale,
   getHydrophobicityScale,
+  hydrophobicityColorbarCss,
   idleHydrophobicityStatus,
   type HydrophobicityPaletteId,
 } from '@/domain/hydrophobicityScales';
@@ -29,6 +31,11 @@ function formatTick(value: number): string {
   if (value === 0) return '0';
   const fixed = value.toFixed(1);
   return value > 0 ? `+${fixed}` : fixed;
+}
+
+function tagProgressTrack(el: HTMLDivElement | null) {
+  const track = el?.querySelector('[role="progressbar"]');
+  if (track) track.setAttribute('data-testid', 'mlp-progress-bar');
 }
 
 export default function HydrophobicityPanel({ extension, onClose }: Partial<RailPanelProps> = {}) {
@@ -144,6 +151,20 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
     void applyEnable(scaleId, paletteId, range, target);
   };
 
+  const domainSpan = scale.domain[1] - scale.domain[0];
+  const clampPct = (v: number) => Math.max(0, Math.min(100, v));
+  const minPct = domainSpan > 0 ? clampPct(((range[0] - scale.domain[0]) / domainSpan) * 100) : 0;
+  const maxPct = domainSpan > 0 ? clampPct(((range[1] - scale.domain[0]) / domainSpan) * 100) : 100;
+  const pct = Math.round(mlpCompute.progress * 100);
+  const progressWrapRef = useRef<HTMLDivElement | null>(null);
+  const progressRef = useCallback((el: HTMLDivElement | null) => {
+    tagProgressTrack(el);
+  }, []);
+  useEffect(() => {
+    if (!mlpComputing) return;
+    tagProgressTrack(progressWrapRef.current);
+  });
+
   return (
     <ToolPanel
       toolId={extension?.id ?? 'hydrophobicity-surface'}
@@ -152,12 +173,17 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
       onClose={onClose}
     >
       <div className="ms-hydrophob" data-hydrophob-panel="1">
-        <p className="ms-hydrophob-intro">
-          Colors a dedicated surface representation by MLP lipophilicity potential (default) or
-          residue Kyte–Doolittle hydropathy. Uses the independent domain{' '}
-          <code>surfaceColoring</code> state — PyMOL atom colors and surface masks are never changed.
-          Hydrophobicity is a physicochemical property, not solvent accessibility or ΔG.
-        </p>
+        <div className="ms-hydrophob-topline">
+          <span className="ms-hydrophob-scale-name" title={scale.citation}>
+            {scale.name}
+          </span>
+          <span
+            className="ms-hydrophob-info"
+            title="Colors a dedicated surface by MLP lipophilicity potential (default) or residue Kyte–Doolittle hydropathy. Uses independent surfaceColoring state — PyMOL atom colors and surface masks are never changed. Physicochemical property, not solvent accessibility or ΔG."
+          >
+            <Info size={13} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        </div>
 
         <Selector
           label="Scale"
@@ -203,32 +229,40 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
           onChange={(value) => setComputeMode(value === 'combined' ? 'combined' : 'independent')}
         />
 
-        <Selector
-          label="Diverging palette"
-          data-testid="hydrophob-palette"
-          options={HYDROPHOBICITY_PALETTES.map((p) => ({ value: p.id, label: p.label }))}
-          value={paletteId}
-          isDisabled={busy}
-          onChange={(value) => {
-            const nextPalette = value as HydrophobicityPaletteId;
-            setDraftPaletteId(nextPalette);
-            if (active) {
-              void run(async () => {
-                if (studioApi.recolorHydrophobicitySurface) {
-                  await studioApi.recolorHydrophobicitySurface({ paletteId: nextPalette, ...(activeColoring ? { layerId: activeColoring.layerId } : {}) });
-                }
-              });
-            }
-          }}
-        />
+        <div className="ms-hydrophob-palette-block">
+          <Selector
+            label="Diverging palette"
+            data-testid="hydrophob-palette"
+            options={HYDROPHOBICITY_PALETTES.map((p) => ({ value: p.id, label: p.label }))}
+            value={paletteId}
+            isDisabled={busy}
+            onChange={(value) => {
+              const nextPalette = value as HydrophobicityPaletteId;
+              setDraftPaletteId(nextPalette);
+              if (active) {
+                void run(async () => {
+                  if (studioApi.recolorHydrophobicitySurface) {
+                    await studioApi.recolorHydrophobicitySurface({ paletteId: nextPalette, ...(activeColoring ? { layerId: activeColoring.layerId } : {}) });
+                  }
+                });
+              }
+            }}
+          />
+          <div
+            className="ms-hydrophob-palette-ramp"
+            style={{ background: hydrophobicityColorbarCss(paletteId, range) }}
+            aria-hidden="true"
+          />
+        </div>
 
         <div className="ms-hydrophob-range-row">
           <NumberInput
             label="Min (hydrophilic)"
+            isLabelHidden={false}
             data-testid="hydrophob-min"
             value={range[0]}
             step={0.1}
-                        aria-describedby="hydrophob-range-hint"
+            aria-describedby="hydrophob-range-hint"
             isDisabled={busy}
             onChange={(nextMin) => {
               const next: [number, number] = [nextMin, range[1]];
@@ -247,10 +281,11 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
           />
           <NumberInput
             label="Max (hydrophobic)"
+            isLabelHidden={false}
             data-testid="hydrophob-max"
             value={range[1]}
             step={0.1}
-                        aria-describedby="hydrophob-range-hint"
+            aria-describedby="hydrophob-range-hint"
             isDisabled={busy}
             onChange={(nextMax) => {
               const next: [number, number] = [range[0], nextMax];
@@ -268,22 +303,35 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
             }}
           />
         </div>
-        <div id="hydrophob-range-hint" className="ms-hydrophob-range-hint">
+        <div id="hydrophob-range-hint" className="ms-sr-only">
           Scale domain {formatTick(scale.domain[0])} … {formatTick(scale.domain[1])}. Press Enter or
           blur to apply a range.
         </div>
+        <div
+          className="ms-hydrophob-domain-track"
+          title={`Scale domain ${formatTick(scale.domain[0])} to ${formatTick(scale.domain[1])} · active ${formatTick(range[0])} to ${formatTick(range[1])}`}
+          aria-hidden="true"
+        >
+          <div className="ms-hydrophob-domain-zero" style={{ left: `${domainSpan > 0 ? clampPct(((0 - scale.domain[0]) / domainSpan) * 100) : 50}%` }} />
+          <div
+            className="ms-hydrophob-domain-fill"
+            style={{ left: `${minPct}%`, width: `${Math.max(0, maxPct - minPct)}%` }}
+          />
+        </div>
 
-        <Switch
-          label="Show legend"
-          data-testid="hydrophob-legend-toggle"
-          value={showLegend}
-          onChange={(checked) => {
-            setDraftShowLegend(checked);
-            if (active && studioApi.recolorHydrophobicitySurface) {
-              void studioApi.recolorHydrophobicitySurface({ showLegend: checked, ...(activeColoring ? { layerId: activeColoring.layerId } : {}) }).catch(() => {});
-            }
-          }}
-        />
+        <div className="ms-hydrophob-switch-row">
+          <Switch
+            label="Show legend"
+            data-testid="hydrophob-legend-toggle"
+            value={showLegend}
+            onChange={(checked) => {
+              setDraftShowLegend(checked);
+              if (active && studioApi.recolorHydrophobicitySurface) {
+                void studioApi.recolorHydrophobicitySurface({ showLegend: checked, ...(activeColoring ? { layerId: activeColoring.layerId } : {}) }).catch(() => {});
+              }
+            }}
+          />
+        </div>
 
         <div className="ms-hydrophob-actions">
           <Button
@@ -298,34 +346,30 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
 
         {mlpComputing ? (
           <div
+            ref={progressWrapRef}
             className="ms-hydrophob-mlp-progress"
             data-testid="mlp-progress"
             data-job-id={mlpCompute.jobId ?? ''}
           >
-            <div className="ms-hydrophob-mlp-progress-row">
-              <span data-testid="mlp-progress-label">
-                Computing MLP field… {Math.round(mlpCompute.progress * 100)}%
+            <div className="ms-hydrophob-mlp-head">
+              <span data-testid="mlp-progress-label" className="ms-hydrophob-mlp-label">
+                Computing MLP field… {pct}%
               </span>
-            </div>
-            <div
-              className="ms-hydrophob-mlp-progress-track"
-              role="progressbar"
-              aria-label="MLP field computation progress"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(mlpCompute.progress * 100)}
-              data-testid="mlp-progress-bar"
-            >
-              <div
-                className="ms-hydrophob-mlp-progress-fill"
-                style={{ width: `${Math.round(mlpCompute.progress * 100)}%` }}
+              <Button
+                label="Cancel MLP"
+                data-testid="mlp-cancel"
+                variant="secondary"
+                onClick={() => studioApi.cancelMlpCompute?.()}
               />
             </div>
-            <Button
-              label="Cancel MLP calculation"
-              data-testid="mlp-cancel"
-              variant="secondary"
-              onClick={() => studioApi.cancelMlpCompute?.()}
+            <ProgressBar
+              ref={progressRef}
+              className="ms-hydrophob-progressbar"
+              label="MLP field computation progress"
+              isLabelHidden
+              value={pct}
+              max={100}
+              variant="accent"
             />
           </div>
         ) : null}
@@ -342,37 +386,53 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
           data-active={active ? 'true' : 'false'}
           aria-live="polite"
         >
-          <strong>{active ? 'Hydrophobicity surface active' : 'Hydrophobicity surface off'}</strong>
-          <span className="ms-hydrophob-mono">
-            Residues: {status.mappedResidueCount} mapped · {status.unmappedResidueCount} unmapped
-          </span>
-          <span>Unmapped residues / outside grid use neutral grey ({UNMAPPED_HYDROPHOBICITY_COLOR}).</span>
+          <div className="ms-hydrophob-status-line">
+            <span className={`ms-hydrophob-dot${active ? ' is-on' : ''}`} aria-hidden="true" />
+            <strong>{active ? 'Active' : 'Off'}</strong>
+            <span className="ms-hydrophob-mono ms-hydrophob-counts">
+              {status.mappedResidueCount} mapped · {status.unmappedResidueCount} unmapped
+            </span>
+          </div>
+          <div
+            className="ms-hydrophob-unmapped"
+            title={`Unmapped residues / outside grid use neutral grey (${UNMAPPED_HYDROPHOBICITY_COLOR}).`}
+          >
+            <span
+              className="ms-hydrophob-unmapped-swatch"
+              style={{ backgroundColor: UNMAPPED_HYDROPHOBICITY_COLOR }}
+              aria-hidden="true"
+            />
+            <span>Unmapped → neutral grey</span>
+          </div>
         </div>
 
         {hydroLayers.length > 0 ? (
-          <div className="ms-hydrophob-status" data-testid="hydro-layer-list">
-            <strong>Hydrophobicity layers ({hydroLayers.length})</strong>
+          <div className="ms-hydrophob-layers" data-testid="hydro-layer-list">
+            <div className="ms-hydrophob-layers-head">
+              <strong>Layers</strong>
+              <span className="ms-hydrophob-count-chip">{hydroLayers.length}</span>
+            </div>
             {hydroLayers.map((layer) => {
               const stale = !isSurfaceLayerRevisionCurrent(objects, layer);
               return (
                 <div
                   key={layer.layerId}
+                  className="ms-hydrophob-layer-row"
                   data-testid="surface-layer-row"
                   data-layer-id={layer.layerId}
                   data-kind="hydrophobicity"
                   data-mode={layer.mode}
                   data-visible={layer.visible !== false ? 'true' : 'false'}
                   data-active={activeColoring?.layerId === layer.layerId ? 'true' : 'false'}
-                  style={{ borderTop: '1px solid rgba(15,23,42,0.12)', paddingTop: 6, marginBottom: 6 }}
                 >
-                  <div className="ms-hydrophob-mono">
-                    {layer.objectIds.join(', ')}{' '}
+                  <div className="ms-hydrophob-layer-meta ms-hydrophob-mono">
+                    <span className="ms-hydrophob-layer-objs">{layer.objectIds.join(', ')}</span>
                     {layer.mode === 'combined' ? (
-                      <span data-testid="surface-combined-badge">Combined</span>
+                      <span className="ms-hydrophob-tag" data-testid="surface-combined-badge">Combined</span>
                     ) : null}
-                    {stale ? <span data-testid="surface-layer-stale"> (stale)</span> : null}
+                    {stale ? <span className="ms-hydrophob-tag is-stale" data-testid="surface-layer-stale" title="Structure changed since compute (stale)">Stale</span> : null}
                   </div>
-                  <div className="ms-hydrophob-actions" style={{ marginTop: 4 }}>
+                  <div className="ms-hydrophob-layer-actions">
                     <Button
                       label={layer.visible === false ? 'Show' : 'Hide'}
                       data-testid="surface-layer-toggle"
@@ -396,18 +456,20 @@ export default function HydrophobicityPanel({ extension, onClose }: Partial<Rail
 
         {mlpFieldKey && gridCacheState && gridCacheState !== 'persisted' ? (
           <div
-            className="ms-hydrophob-status"
+            className="ms-hydrophob-cache"
             data-testid="hydrophob-cache-status"
             data-state={gridCacheState}
             role="status"
           >
-            {gridCacheState === 'unpersisted'
-              ? 'MLP grid is currently displayed from memory, but could not be saved to browser storage (quota or storage unavailable). Recalculate if the session reloads.'
-              : gridCacheState === 'restoring'
-                ? 'Restoring cached MLP grid from browser storage…'
-                : 'Cached MLP grid is missing and could not be restored. Recalculate MLP to restore the surface.'}
+            <span className="ms-hydrophob-cache-msg">
+              {gridCacheState === 'unpersisted'
+                ? 'MLP grid is currently displayed from memory (not saved to browser storage).'
+                : gridCacheState === 'restoring'
+                  ? 'Restoring cached MLP grid from browser storage…'
+                  : 'Cached MLP grid could not be restored. Recalculate MLP to recover.'}
+            </span>
             {gridCacheState === 'missing' && activeColoring ? (
-              <div style={{ marginTop: 8 }}>
+              <div className="ms-hydrophob-cache-actions">
                 <Button
                   label="Recalculate MLP"
                   data-testid="hydrophob-recalculate"

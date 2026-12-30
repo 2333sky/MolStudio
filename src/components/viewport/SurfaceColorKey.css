@@ -110,3 +110,47 @@
   background: rgba(59, 130, 246, 0.14);
   color: #1d4ed8;
 }
+
+/* Hydrophobicity legend card: compact lab-notebook polish.
+   Scoped strictly to --hydro modifier so ES legend pixels stay identical. */
+.ms-surface-color-key--hydro {
+  gap: 3px;
+}
+
+.ms-surface-color-key--hydro .ms-surface-color-key__title {
+  font-weight: 600;
+  font-size: 11px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.ms-surface-color-key--hydro .ms-surface-color-key__units {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 400;
+  opacity: 0.8;
+  text-align: right;
+}
+
+.ms-surface-color-key--hydro .ms-surface-color-key__swatch {
+  height: 10px;
+  border-color: rgba(107, 114, 128, 0.4);
+}
+
+.ms-surface-color-key--hydro .ms-surface-color-key__ticks {
+  font-size: 10px;
+}
+
+.ms-surface-color-key--hydro .ms-surface-color-key__row {
+  font-size: 10.5px;
+}
+
+.ms-surface-color-key--hydro .ms-surface-color-key__unmapped {
+  font-size: 10px;
+}
+
+.ms-surface-color-key--hydro .ms-hydro-citation {
+  font-size: 9.5px;
+  opacity: 0.82;
+  line-height: 1.35;
+}

@@ -296,7 +296,7 @@ function hydroCard(
   return (
     <div
       key={layer.layerId}
-      className={`ms-surface-color-key${themeClass}`}
+      className={`ms-surface-color-key ms-surface-color-key--hydro${themeClass}`}
       data-testid="hydrophobicity-legend"
       data-layer-id={layer.layerId}
       data-mode={layer.mode}
@@ -306,13 +306,15 @@ function hydroCard(
       data-palette={paletteId}
       data-cache-state={gridCacheState ?? 'persisted'}
     >
-      <div className="ms-surface-color-key__title">{scale.name}</div>
+      <div className="ms-surface-color-key__title">
+        <span className="ms-hydro-title-name">{scale.name}</span>
+        <span className="ms-surface-color-key__units ms-hydro-unit">{scale.unit}</span>
+      </div>
       <div className="ms-surface-color-key__row">
         {combinedBadge(layer)}
         {staleBadge(stale)}
         {layer.objectIds.join(', ')}
       </div>
-      <div className="ms-surface-color-key__row">{scale.unit}</div>
       <div
         className="ms-surface-color-key__swatch"
         data-testid="hydrophobicity-colorbar"
@@ -338,9 +340,9 @@ function hydroCard(
           aria-hidden="true"
         />
         <span>{UNMAPPED_LEGEND_LABEL}</span>
+        <span className="ms-sr-only">{UNMAPPED_LEGEND_NOTE}</span>
       </div>
-      <div className="ms-surface-color-key__meta">{UNMAPPED_LEGEND_NOTE}</div>
-      <div className="ms-surface-color-key__meta">{scale.citation}</div>
+      <div className="ms-surface-color-key__meta ms-hydro-citation">{scale.citation}</div>
     </div>
   );
 }

@@ -84,7 +84,7 @@ function DiffBody({ report }: { report: ElectrostaticFieldReport }) {
   return (
     <div className="es-report-diff-list">
       <div className="es-report-diff-block" data-testid="es-report-unmatched">
-        <h4 className="es-report-h4">Unmatched atoms ({diff.unmatchedTotal})</h4>
+        <h4 className="es-report-h4">Unmatched ({diff.unmatchedTotal})</h4>
         {diff.unmatched.length === 0 ? (
           <p className="es-muted">None</p>
         ) : (
@@ -100,7 +100,7 @@ function DiffBody({ report }: { report: ElectrostaticFieldReport }) {
       </div>
 
       <div className="es-report-diff-block" data-testid="es-report-renamed">
-        <h4 className="es-report-h4">Renamed atoms / residues ({diff.renamedTotal})</h4>
+        <h4 className="es-report-h4">Renamed ({diff.renamedTotal})</h4>
         {diff.renamed.length === 0 ? (
           <p className="es-muted">None</p>
         ) : (
@@ -117,7 +117,7 @@ function DiffBody({ report }: { report: ElectrostaticFieldReport }) {
 
       <div className="es-report-diff-block" data-testid="es-report-added">
         <h4 className="es-report-h4">
-          Added atoms ({diff.addedTotal}: {diff.addedHydrogenCount} H, {diff.addedHeavyCount} heavy)
+          Added ({diff.addedTotal}: {diff.addedHydrogenCount} H, {diff.addedHeavyCount} heavy)
         </h4>
         {diff.added.length === 0 ? (
           <p className="es-muted">None</p>
@@ -134,7 +134,7 @@ function DiffBody({ report }: { report: ElectrostaticFieldReport }) {
       </div>
 
       <div className="es-report-diff-block" data-testid="es-report-unverified">
-        <h4 className="es-report-h4">Unverified components — ligands / cofactors / metals ({diff.unverifiedTotal})</h4>
+        <h4 className="es-report-h4">Unverified ({diff.unverifiedTotal})</h4>
         {diff.unverified.length === 0 ? (
           <p className="es-muted">None</p>
         ) : (
@@ -175,7 +175,7 @@ export function ElectrostaticsReportSection({ fieldKey }: ElectrostaticsReportSe
   return (
     <section className="es-section es-report-section" data-testid="es-report-section" aria-label="Provenance and preparation report">
       <div className="es-report-header">
-        <h3 className="es-heading">Provenance &amp; preparation report</h3>
+        <h3 className="es-heading">Provenance report</h3>
         <Button
           size="sm"
           data-testid="es-report-export"
@@ -188,7 +188,7 @@ export function ElectrostaticsReportSection({ fieldKey }: ElectrostaticsReportSe
 
       {!report ? (
         <p className="es-muted" data-testid="es-report-empty">
-          No provenance report recorded for the active electrostatic field yet. Apply a solved grid or import an external .dx grid to generate one.
+          No provenance report yet — apply a solved grid or import a .dx grid.
         </p>
       ) : (
         <>
@@ -200,27 +200,26 @@ export function ElectrostaticsReportSection({ fieldKey }: ElectrostaticsReportSe
             >
               {report.sourceKind === 'solver' ? 'APBS solver' : 'External .dx (solver provenance unknown)'}
             </span>
-            <span className="es-muted es-mono" data-testid="es-report-version">report v{report.reportVersion}</span>
+            <span className="es-muted es-mono" data-testid="es-report-version">v{report.reportVersion}</span>
           </div>
 
           <div className="es-report-block" data-testid="es-report-tools">
-            <div>PDB2PQR version: <span className="es-mono">{report.tools.pdb2pqr.version ?? 'Unknown'}</span></div>
-            <div>APBS version: <span className="es-mono">{report.tools.apbs.version ?? 'Unknown'}</span></div>
+            <div className="es-report-kv-line"><span>PDB2PQR version: </span><span className="es-mono">{report.tools.pdb2pqr.version ?? 'Unknown'}</span></div>
+            <div className="es-report-kv-line"><span>APBS version: </span><span className="es-mono">{report.tools.apbs.version ?? 'Unknown'}</span></div>
           </div>
 
           <div className="es-report-block" data-testid="es-report-input-summary">
             {report.sourceKind === 'solver' ? (
               <>
                 <div>
-                  Input atoms: {fmtVal(report.input.atomCount)} (heavy {fmtVal(report.input.heavyAtomCount)}, H {fmtVal(report.input.hydrogenCount)}) · residues {fmtVal(report.input.residueCount)} · chains {fmtVal(report.input.chainCount)}
+                  Atoms {fmtVal(report.input.atomCount)} (heavy {fmtVal(report.input.heavyAtomCount)}, H {fmtVal(report.input.hydrogenCount)}) · {fmtVal(report.input.residueCount)} res · {fmtVal(report.input.chainCount)} chains
                 </div>
                 <div>
-                  Prepared atoms: {fmtVal(report.prepared.atomCount)} (heavy {fmtVal(report.prepared.heavyAtomCount)}, H {fmtVal(report.prepared.hydrogenCount)})
+                  Prepared {fmtVal(report.prepared.atomCount)} (+H {fmtVal(report.prepared.addedHydrogenCount)}, −heavy {fmtVal(report.prepared.droppedHeavyAtomCount)})
                 </div>
-                <div>
-                  Added H: {fmtVal(report.prepared.addedHydrogenCount)} · Dropped heavy atoms: {fmtVal(report.prepared.droppedHeavyAtomCount)}
+                <div className="es-report-sha es-mono" title={report.input.sha256 ?? undefined}>
+                  Input sha256: {report.input.sha256 ?? 'Unknown'}
                 </div>
-                <div className="es-report-sha es-mono">Input sha256: {report.input.sha256 ?? 'Unknown'}</div>
               </>
             ) : (
               <>
@@ -232,11 +231,18 @@ export function ElectrostaticsReportSection({ fieldKey }: ElectrostaticsReportSe
           </div>
 
           <div className="es-report-block" data-testid="es-report-units">
-            <div>Potential units: <span className="es-mono">{report.units.potential}</span> · Length units: <span className="es-mono">{report.units.length}</span></div>
-            <div className="es-mono">
-              origin {fmtVec(report.grid.origin)} Å · spacing {fmtVec(report.grid.spacing)} Å · dimensions {fmtVec(report.grid.dimensions)} · voxels {report.grid.voxelCount}
+            <div>
+              Units: <span className="es-mono">{report.units.potential}</span> · Length: <span className="es-mono">{report.units.length}</span>
             </div>
-            {report.units.note && <p className="es-muted">{report.units.note}</p>}
+            <details className="es-details es-report-geom-details">
+              <summary>Grid geometry</summary>
+              <div className="es-details-body">
+                <div className="es-mono">
+                  origin {fmtVec(report.grid.origin)} Å · spacing {fmtVec(report.grid.spacing)} Å · dimensions {fmtVec(report.grid.dimensions)} · voxels {report.grid.voxelCount}
+                </div>
+                {report.units.note && <p className="es-muted">{report.units.note}</p>}
+              </div>
+            </details>
           </div>
 
           <div className="es-report-block" data-testid="es-report-params">
