@@ -16,3 +16,9 @@ export {
   type SegmentedControlItemProps,
 } from './SegmentedControl';
 export { ColorSwatchField, type ColorSwatchFieldProps } from './ColorSwatchField';
+export { IconButton, type IconButtonProps, type IconButtonSize, type IconButtonVariant } from './IconButton';
+export { InfoTip, type InfoTipProps } from './InfoTip';
+export { RangeSlider, type RangeSliderProps, type RangeSliderValue } from './RangeSlider';
+export { ProgressBar, type ProgressBarProps } from './ProgressBar';
+export { Kbd, type KbdProps } from './Kbd';
+export { Badge, type BadgeProps, type BadgeTone } from './Badge';
