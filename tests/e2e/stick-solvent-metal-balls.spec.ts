@@ -1,23 +1,28 @@
 import { expect, test, type Page } from '@playwright/test';
-import { getState, openApp, runCommand } from './helpers';
+import { getState, loadStructure, openApp, runCommand } from './helpers';
 
 /**
- * Real-browser regression coverage for PyMOL-classified ingest defaults and
- * vdW balls for water/solvent/metal/inorganic atoms in every pure-Stick context
- * (domain `sticks`, Modern focus target/surroundings, X-ray peek):
+ * Real-browser regression coverage for Mol*-native water/solvent/metal/inorganic
+ * rendering and PyMOL-classified ingest defaults:
  * - polymer -> cartoon (`sticks` too when the object has `< 50` atoms)
- * - organic -> sticks; water/solvent/metal/inorganic -> spheres (never default sticks)
- * - in `stick-junction` contexts, ball atoms render via `stick-ball` (`Spheres`
- *   impostor at vdW radius, `uSizeFactor === 1`, independent of `stick_radius`),
- *   never as stick-radius junction spheres and never disappearing.
- * - domain `sticks` excludes ball keys already drawn by `masks.spheres`
- *   (`spacefill`) so overlap never double-draws a vdW sphere, while `hide spheres`
- *   hands them back to `stick-ball` so they never disappear either.
+ * - organic -> pure `stick-junction` sticks; water/solvent/metal/inorganic also live
+ *   in default `sticks` (so they are visible by default) but render with Mol*'s
+ *   native `ball-and-stick` representation (`element-sphere` at `sizeFactor: 0.15`
+ *   over `size: 'physical'` vdW, plus native `intra-bond`/`inter-bond`):
+ *     - water/solvent at Mol* `polymer-and-ligand` preset opacity `alpha: 0.6`
+ *     - metal/inorganic ions at default opaque `alpha: 1`
+ *   Polymer/organic `sticks` use pure `stick-junction` (3 visuals, never vdW
+ *   spheres and never `element-sphere`).
+ * - explicit `show spheres` uses `spacefill` at full vdW radius and temporarily
+ *   takes non-stick water/ion keys out of the `ball-and-stick` sub-bundles so
+ *   nothing double-draws; `hide spheres` hands them back so nothing vanishes.
+ * - X-ray peek stays pure `stick-junction` (no `stick-ball`/`element-sphere`).
  */
 
 const VDW_O = 1.52;
 const VDW_ZN = 2.1;
 const VDW_CL = 1.75;
+const BS_SIZE_FACTOR = 0.15;
 
 function atomLine(
   record: 'ATOM  ' | 'HETATM',
@@ -57,13 +62,13 @@ function conect(a: number, b: number): string {
 /**
  * 70 atoms total (`>= 50`, so polymer defaults to cartoon only, no polymer sticks):
  * - chain A: 12 ALA x 5 atoms = 60 polymer atoms (serials 1..60)
- * - chain B: LIG C1(61), O1(62), C2(63) bonded organic ligand -> default sticks
- * - chain C: 3 HOH waters (64..66) -> default spheres
- * - chain D: 2 ZN ions (67..68, bondless) -> default spheres
- * - chain E: 2 CL ions (69..70, bondless) -> default spheres
+ * - chain B: LIG C1(61), O1(62), C2(63) bonded organic ligand -> pure sticks
+ * - chain C: 3 HOH waters (64..66, bondless) -> native ball-and-stick (alpha 0.6)
+ * - chain D: 2 ZN ions (67..68, bondless) -> native ball-and-stick (alpha 1)
+ * - chain E: 2 CL ions (69..70, bondless) -> native ball-and-stick (alpha 1)
  */
 function makeMixedPdb(): string {
-  const lines = ['HEADER    STICK SOLVENT METAL BALLS E2E'];
+  const lines = ['HEADER    STICK SOLVENT METAL NATIVE E2E'];
   let serial = 1;
   for (let r = 1; r <= 12; r++) {
     const x0 = (r - 1) * 3.6;
@@ -114,6 +119,7 @@ interface DomainSnapshot {
     water: string[];
     zn: string[];
     cl: string[];
+    ion: string[];
     ball: string[];
   } | null;
 }
@@ -136,6 +142,7 @@ async function readDomainSnapshot(page: Page): Promise<DomainSnapshot> {
     const water = byRes('HOH');
     const zn = byRes('ZN');
     const cl = byRes('CL');
+    const ion = [...zn, ...cl].sort();
     return {
       objectIds: objs.map((o) => o.id),
       objectId: obj.id,
@@ -144,74 +151,107 @@ async function readDomainSnapshot(page: Page): Promise<DomainSnapshot> {
         : null,
       keys: {
         ala: byRes('ALA'),
-        lig: byRes('LIG'),
+        lig: atoms
+          .filter((a) => a.resn === 'LIG' || a.resn === 'MK1')
+          .map((a) => a.key)
+          .sort(),
         water,
         zn,
         cl,
-        ball: [...water, ...zn, ...cl].sort(),
+        ion,
+        ball: [...water, ...ion].sort(),
       },
     };
   });
 }
 
-type InspectMode = 'domain-sticks' | 'domain-spheres' | 'focus-target' | 'focus-surr' | 'xray';
+type Target =
+  | { kind: 'suffix'; suffix: string }
+  | { kind: 'xray' };
 
-interface RepInspection {
+interface CellInspection {
+  exists: boolean;
+  ready: boolean;
+  ref: string | null;
   typeName: string | undefined;
   sizeThemeName: string | undefined;
   sizeThemeValue: number | undefined;
   sizeFactor: number | undefined;
+  alphaParam: number | undefined;
   visuals: string[];
-  sphereRoCount: number;
   sphereCounts: Record<string, number>;
-  sphereRadiiByKey: Record<string, number[]>;
-  meshElementCounts: Record<string, number>;
-  allElementCounts: Record<string, number>;
+  sphereRawRadii: Record<string, number[]>;
+  sphereEffectiveRadii: Record<string, number[]>;
   sphereUSizeFactors: number[];
-  sphereDSizeTypes: string[];
-  sphereInstanceGran: string[];
+  sphereAlphas: number[];
+  junctionMeshKeys: Record<string, number>;
+  roTypes: string[];
 }
 
-async function inspectRepr(page: Page, mode: InspectMode): Promise<RepInspection | null> {
-  return page.evaluate(async (inspectMode: InspectMode): Promise<RepInspection | null> => {
+async function inspectCell(page: Page, target: Target): Promise<CellInspection> {
+  return page.evaluate(async (t: Target): Promise<CellInspection> => {
+    const empty: CellInspection = {
+      exists: false,
+      ready: false,
+      ref: null,
+      typeName: undefined,
+      sizeThemeName: undefined,
+      sizeThemeValue: undefined,
+      sizeFactor: undefined,
+      alphaParam: undefined,
+      visuals: [],
+      sphereCounts: {},
+      sphereRawRadii: {},
+      sphereEffectiveRadii: {},
+      sphereUSizeFactors: [],
+      sphereAlphas: [],
+      junctionMeshKeys: {},
+      roTypes: [],
+    };
     try {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
       const session: any = (mod as any).session;
       const viewer: any = session.viewer;
       const plugin = viewer?.plugin;
-      if (!plugin) return null;
+      if (!plugin) return empty;
 
       const cells: Map<string, any> = plugin.state.data.cells;
-      let cell: any;
-      if (inspectMode === 'domain-sticks' || inspectMode === 'domain-spheres') {
-        const suffix = inspectMode === 'domain-sticks' ? '/sticks/rep' : '/spheres/rep';
+      let cell: any = null;
+      let foundRef: string | null = null;
+      if (t.kind === 'suffix') {
         for (const [ref, c] of cells.entries()) {
-          if (String(ref).endsWith(suffix)) {
+          if (String(ref).endsWith(t.suffix)) {
             cell = c;
+            foundRef = String(ref);
             break;
           }
         }
-      } else if (inspectMode === 'focus-target' || inspectMode === 'focus-surr') {
-        const tag =
-          inspectMode === 'focus-target' ? 'structure-focus-target-repr' : 'structure-focus-surr-repr';
-        for (const [, c] of cells.entries()) {
-          const tags = c?.transform?.tags ?? [];
-          if (tags.includes(tag)) {
-            cell = c;
-            break;
-          }
-        }
-      } else if (inspectMode === 'xray') {
+      } else {
         const refs: string[] = viewer.xrayRefs ?? [];
         for (const ref of refs) {
           const c = cells.get(ref);
-          if (c?.transform?.params?.type?.name === 'stick-junction' && c?.obj?.data?.repr) {
+          if (c && String(ref).endsWith('/rep')) {
             cell = c;
+            foundRef = String(ref);
             break;
           }
         }
       }
-      if (!cell?.obj?.data?.repr) return null;
+      if (!cell || !foundRef) return empty;
+
+      const base: CellInspection = {
+        ...empty,
+        exists: true,
+        ref: foundRef,
+        typeName: cell.transform?.params?.type?.name,
+        sizeThemeName: cell.transform?.params?.sizeTheme?.name,
+        sizeThemeValue: cell.transform?.params?.sizeTheme?.params?.value,
+        sizeFactor: cell.transform?.params?.type?.params?.sizeFactor,
+        alphaParam: cell.transform?.params?.type?.params?.alpha,
+        visuals: cell.transform?.params?.type?.params?.visuals ?? [],
+      };
+      const repr: any = cell.obj?.data?.repr;
+      if (!repr) return base;
 
       const keyByElement = new Map<number, string>();
       for (const record of (viewer.records as Map<string, any>).values()) {
@@ -233,35 +273,51 @@ async function inspectRepr(page: Page, mode: InspectMode): Promise<RepInspection
         return out;
       };
 
-      const repr: any = cell.obj.data.repr;
-      const tp = cell.transform?.params ?? {};
-      const sphereCounts: Record<string, number> = {};
-      const sphereRadiiByKey: Record<string, number[]> = {};
-      const meshElementCounts: Record<string, number> = {};
-      const allElementCounts: Record<string, number> = {};
-      const sphereUSizeFactors: number[] = [];
-      const sphereDSizeTypes: string[] = [];
-      const sphereInstanceGran: string[] = [];
-      let sphereRoCount = 0;
-
+      const roTypes = new Set<string>();
+      const members: any[] = [];
       for (const ro of repr.renderObjects ?? []) {
-        if (!ro || ro.state?.visible === false) continue;
-        const isSpheres = ro.type === 'spheres';
-        const groupCount = Number(ro.values?.uGroupCount?.ref?.value ?? 0);
-        const instanceCount = Number(ro.values?.instanceCount?.ref?.value ?? 1);
-        if (groupCount <= 0 || instanceCount <= 0) continue;
-        const dSizeType = String(ro.values?.dSizeType?.ref?.value ?? '');
-        if (isSpheres) {
-          sphereRoCount++;
-          sphereUSizeFactors.push(Number(ro.values?.uSizeFactor?.ref?.value ?? NaN));
-          sphereDSizeTypes.push(dSizeType);
-          sphereInstanceGran.push(String(ro.values?.instanceGranularity?.ref?.value));
+        if (ro?.members?.length) {
+          for (const m of ro.members) members.push(m);
+        } else if (ro) {
+          members.push(ro);
         }
-        const tSizeArr = ro.values?.tSize?.ref?.value?.array as ArrayLike<number> | undefined;
+      }
+
+      for (const m of members) {
+        if (!m || m.state?.visible === false) continue;
+        roTypes.add(String(m.type));
+        const isSpheres = m.type === 'spheres';
+        const groupCount = Number(m.values?.uGroupCount?.ref?.value ?? 0);
+        const instanceCount = Number(m.values?.instanceCount?.ref?.value ?? 1);
+        if (groupCount <= 0 || instanceCount <= 0) continue;
+        const dSizeType = String(m.values?.dSizeType?.ref?.value ?? '');
+        const uSize = Number(m.values?.uSize?.ref?.value ?? NaN);
+        const uSizeFactor = Number(m.values?.uSizeFactor?.ref?.value ?? 1);
+        const uAlpha = Number(m.values?.uAlpha?.ref?.value ?? m.values?.alpha?.ref?.value ?? NaN);
+        const tSizeArr = m.values?.tSize?.ref?.value?.array as ArrayLike<number> | undefined;
+        if (isSpheres) {
+          base.sphereUSizeFactors.push(uSizeFactor);
+          base.sphereAlphas.push(uAlpha);
+        }
+        const rawAt = (inst: number, g: number): number => {
+          if (dSizeType === 'uniform') return uSize;
+          if (!tSizeArr) return NaN;
+          const idx =
+            dSizeType === 'groupInstance' ? (inst * groupCount + g) * 3 : g * 3;
+          if (idx + 2 >= tSizeArr.length) return NaN;
+          const packed =
+            Number(tSizeArr[idx]) * 65536 +
+            Number(tSizeArr[idx + 1]) * 256 +
+            Number(tSizeArr[idx + 2]) -
+            1;
+          return packed / 100;
+        };
+
         for (let inst = 0; inst < instanceCount; inst++) {
           for (let g = 0; g < groupCount; g++) {
-            const l = repr.getLoci({ objectId: ro.id, instanceId: inst, groupId: g });
+            const l = repr.getLoci({ objectId: m.id, instanceId: inst, groupId: g });
             if (l?.kind !== 'element-loci') continue;
+            const raw = rawAt(inst, g);
             for (const e of l.elements ?? []) {
               if (!e?.unit || e.indices === undefined) continue;
               const elems: ArrayLike<number> = e.unit.elements;
@@ -269,394 +325,461 @@ async function inspectRepr(page: Page, mode: InspectMode): Promise<RepInspection
                 const globalElem = elems[localIdx];
                 if (typeof globalElem !== 'number') continue;
                 const key = keyByElement.get(globalElem) ?? `elem:${globalElem}`;
-                allElementCounts[key] = (allElementCounts[key] ?? 0) + 1;
                 if (isSpheres) {
-                  sphereCounts[key] = (sphereCounts[key] ?? 0) + 1;
-                  if (dSizeType === 'group' && tSizeArr && g * 3 + 2 < tSizeArr.length) {
-                    const packed =
-                      Number(tSizeArr[g * 3]) * 65536 +
-                      Number(tSizeArr[g * 3 + 1]) * 256 +
-                      Number(tSizeArr[g * 3 + 2]) -
-                      1;
-                    (sphereRadiiByKey[key] ??= []).push(packed / 100);
+                  base.sphereCounts[key] = (base.sphereCounts[key] ?? 0) + 1;
+                  if (Number.isFinite(raw)) {
+                    (base.sphereRawRadii[key] ??= []).push(raw);
+                    (base.sphereEffectiveRadii[key] ??= []).push(raw * uSizeFactor);
                   }
-                } else if (ro.type === 'mesh') {
-                  meshElementCounts[key] = (meshElementCounts[key] ?? 0) + 1;
+                } else if (m.type === 'mesh') {
+                  base.junctionMeshKeys[key] = (base.junctionMeshKeys[key] ?? 0) + 1;
                 }
               }
             }
           }
         }
       }
-
-      return {
-        typeName: tp.type?.name,
-        sizeThemeName: tp.sizeTheme?.name,
-        sizeThemeValue: tp.sizeTheme?.params?.value,
-        sizeFactor: tp.type?.params?.sizeFactor,
-        visuals: tp.type?.params?.visuals ?? [],
-        sphereRoCount,
-        sphereCounts,
-        sphereRadiiByKey,
-        meshElementCounts,
-        allElementCounts,
-        sphereUSizeFactors,
-        sphereDSizeTypes,
-        sphereInstanceGran,
-      };
-    } catch (err) {
+      base.roTypes = [...roTypes].sort();
+      base.ready = true;
+      return base;
+    } catch {
       // State-tree rebuild in flight (cell deleted/replaced): caller retries.
-      (globalThis as any).__stickBallInspectError = String((err as any)?.stack ?? err);
-      return null;
+      return empty;
     }
-  }, mode);
+  }, target);
 }
 
-async function waitForRepr(
+async function waitForCell(
   page: Page,
-  mode: InspectMode,
-  predicate: (info: RepInspection) => boolean,
+  target: Target,
+  predicate: (info: CellInspection) => boolean,
   timeoutMs = 60_000,
-): Promise<RepInspection> {
+): Promise<CellInspection> {
   const deadline = Date.now() + timeoutMs;
-  let lastInfo: RepInspection | null = null;
+  let last: CellInspection | null = null;
   while (Date.now() < deadline) {
-    const info = await inspectRepr(page, mode);
-    if (info) {
-      lastInfo = info;
+    const info = await inspectCell(page, target);
+    if (info.ready) {
+      last = info;
       if (predicate(info)) return info;
+    } else if (!info.exists && predicate(info)) {
+      return info;
     }
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(350);
   }
-  const lastErr = await page.evaluate(() => (globalThis as any).__stickBallInspectError ?? null);
-  const summary = lastInfo
-    ? JSON.stringify({
-        typeName: lastInfo.typeName,
-        visuals: lastInfo.visuals,
-        sphereCountsKeys: sortedKeys(lastInfo.sphereCounts),
-        sphereRadiiByKey: lastInfo.sphereRadiiByKey,
-        meshCountsKeys: sortedKeys(lastInfo.meshElementCounts),
-        allElementCountsKeys: sortedKeys(lastInfo.allElementCounts),
-        sphereDSizeTypes: lastInfo.sphereDSizeTypes,
-        sphereUSizeFactors: lastInfo.sphereUSizeFactors,
-      })
-    : 'null (cell missing or threw)';
-  throw new Error(`waitForRepr(${mode}) timed out after ${timeoutMs}ms. last=${summary} lastErr=${lastErr}`);
+  throw new Error(
+    `waitForCell(${JSON.stringify(target)}) timed out. last=${JSON.stringify(
+      last
+        ? {
+            exists: last.exists,
+            typeName: last.typeName,
+            sizeThemeName: last.sizeThemeName,
+            sizeThemeValue: last.sizeThemeValue,
+            alphaParam: last.alphaParam,
+            sizeFactor: last.sizeFactor,
+            visuals: last.visuals,
+            sphereKeys: sortedKeys(last.sphereCounts),
+            sphereUSizeFactors: last.sphereUSizeFactors,
+            sphereAlphas: last.sphereAlphas,
+            junctionKeys: sortedKeys(last.junctionMeshKeys),
+          }
+        : null,
+    )}`,
+  );
+}
+
+async function listProjectionRepRefs(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
+    const viewer: any = (mod as any).session.viewer;
+    const out: string[] = [];
+    for (const ref of viewer.plugin.state.data.cells.keys()) {
+      const s = String(ref);
+      if (s.startsWith('ms/proj/') && s.endsWith('/rep')) out.push(s);
+    }
+    return out.sort();
+  });
 }
 
 function sortedKeys(rec: Record<string, unknown>): string[] {
   return Object.keys(rec).sort();
 }
 
-function expectKeySetsEqual(actualKeys: string[], expectedKeys: string[]): void {
-  expect([...actualKeys].sort()).toEqual([...expectedKeys].sort());
+function expectOncePerKey(counts: Record<string, number>, expectedKeys: string[]): void {
+  expect(sortedKeys(counts)).toEqual([...expectedKeys].sort());
+  for (const key of expectedKeys) expect(counts[key], `draw count for ${key}`).toBe(1);
 }
 
-/**
- * Invariants that hold for every `stick-junction` representation on this fixture:
- * - `stick-ball` impostor spheres draw ONLY water/metal/inorganic (`ballKeys`) atoms,
- *   each at most once, each at its exact vdW radius (never `stick_radius`), with
- *   `uSizeFactor === 1`, `dSizeType === 'group'`, `instanceGranularity === false`.
- * - junction sphere meshes never draw a ball atom (`meshElementCounts` has 0 balls).
- */
-function assertStickBallInvariants(
-  info: RepInspection,
-  ballKeySet: Set<string>,
-  expectedRadius: (key: string) => number,
+function assertSmallBallRadii(
+  info: CellInspection,
+  expectedVdwByKey: Record<string, number>,
 ): void {
-  for (const key of Object.keys(info.sphereCounts)) {
-    expect(ballKeySet.has(key), `stick-ball must not draw stick atom ${key}`).toBe(true);
-    expect(info.sphereCounts[key]).toBe(1);
-    const radii = info.sphereRadiiByKey[key] ?? [];
-    expect(radii.length, `vdW tSize samples for ${key}`).toBeGreaterThan(0);
-    const exp = expectedRadius(key);
-    for (const r of radii) expect(Math.abs(r - exp), `radius of ${key} vs vdW ${exp}`).toBeLessThan(0.02);
-  }
-  for (const f of info.sphereUSizeFactors) expect(f).toBe(1);
-  for (const t of info.sphereDSizeTypes) expect(t).toBe('group');
-  for (const g of info.sphereInstanceGran) expect(g).toBe('false');
-  for (const bKey of ballKeySet) {
-    expect(info.meshElementCounts[bKey] ?? 0, `junction sphere count on ball atom ${bKey}`).toBe(0);
-  }
-}
-
-async function settleCamera(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-    const viewer = (mod as any).session.viewer;
-    await new Promise<void>((resolve) => {
-      viewer?.plugin?.canvas3d?.requestCameraReset?.();
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    });
-  });
-  await page.waitForTimeout(600);
-}
-
-async function findClickPointForAtoms(
-  page: Page,
-  matchResn: string,
-): Promise<{ x: number; y: number; key: string } | null> {
-  return page.evaluate(async (resnFilter: string) => {
-    const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));
-    const session: any = (mod as any).session;
-    const viewer: any = session.viewer;
-    const rect = viewer.container.getBoundingClientRect();
-    const offsets = [
-      [0, 0],
-      [3, 0],
-      [-3, 0],
-      [0, 3],
-      [0, -3],
-      [6, 0],
-      [-6, 0],
-      [0, 6],
-      [0, -6],
-    ];
-    for (const obj of session.domain.objects as any[]) {
-      for (const atom of obj.atoms as any[]) {
-        if (atom.resn !== resnFilter) continue;
-        const p = viewer.projectAtom(obj.id, atom.key);
-        if (!p) continue;
-        for (const [dx, dy] of offsets) {
-          const cssX = p.x + dx!;
-          const cssY = p.y + dy!;
-          const x = Math.round(rect.left + cssX);
-          const y = Math.round(rect.top + cssY);
-          if (x <= rect.left || x >= rect.right || y <= rect.top || y >= rect.bottom) continue;
-          if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') continue;
-          const hit = viewer.identifyHit(x, y, cssX, cssY);
-          if (hit && hit.objectId === obj.id && hit.key === atom.key) {
-            return { x, y, key: atom.key };
-          }
-        }
-      }
+  for (const [key, vdw] of Object.entries(expectedVdwByKey)) {
+    const eff = info.sphereEffectiveRadii[key] ?? [];
+    const raw = info.sphereRawRadii[key] ?? [];
+    expect(eff.length, `effective radius samples for ${key}`).toBeGreaterThan(0);
+    for (const r of eff) {
+      expect(Math.abs(r - vdw * BS_SIZE_FACTOR), `effective radius of ${key}`).toBeLessThan(0.02);
     }
-    return null;
-  }, matchResn);
+    for (const r of raw) {
+      expect(Math.abs(r - vdw), `physical vdW tSize of ${key}`).toBeLessThan(0.02);
+    }
+  }
 }
 
-test.describe('PyMOL classified defaults and water/metal vdW balls in stick contexts', () => {
-  test('ingest defaults and domain sticks keep water/metal/ions as vdW balls without double-drawing', async ({
+function vdwMapFor(keys: DomainSnapshot['keys']): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const k of keys!.water) out[k] = VDW_O;
+  for (const k of keys!.zn) out[k] = VDW_ZN;
+  for (const k of keys!.cl) out[k] = VDW_CL;
+  return out;
+}
+
+function assertNativeBallAndStickParams(
+  info: CellInspection,
+  expectedAlpha: number,
+): void {
+  expect(info.typeName).toBe('ball-and-stick');
+  expect(info.alphaParam).toBeCloseTo(expectedAlpha, 5);
+  expect(info.sizeThemeName).toBe('physical');
+  expect(info.sizeFactor).toBeCloseTo(BS_SIZE_FACTOR, 5);
+  expect([...info.visuals].sort()).toEqual(
+    ['element-sphere', 'intra-bond', 'inter-bond'].sort(),
+  );
+  for (const a of info.sphereAlphas) expect(Math.abs(a - expectedAlpha)).toBeLessThan(0.01);
+  for (const f of info.sphereUSizeFactors) expect(Math.abs(f - BS_SIZE_FACTOR)).toBeLessThan(1e-5);
+}
+
+function assertPureStickParams(info: CellInspection, stickRadius: number): void {
+  expect(info.typeName).toBe('stick-junction');
+  expect(info.sizeThemeName).toBe('uniform');
+  expect(info.sizeThemeValue).toBeCloseTo(stickRadius, 4);
+  expect(info.visuals).toEqual(['intra-bond', 'inter-bond', 'stick-junction']);
+  expect(info.visuals).not.toContain('element-sphere');
+  expect(info.visuals).not.toContain('stick-ball');
+  // Pure stick junctions are mesh spheres, never `spheres` impostors / vdW balls.
+  expect(info.sphereCounts).toEqual({});
+}
+
+test.describe('Mol*-native water/metal ball-and-stick and pure stick defaults', () => {
+  test('real 1hsg.pdb default renders its 127 waters as native semi-transparent Mol* ball-and-stick small spheres, never vdW balls', async ({
     page,
   }) => {
-    test.setTimeout(300_000);
-    const objectId = await uploadMixedPdb(page);
+    test.setTimeout(240_000);
+    await openApp(page);
+    await loadStructure(page, '1hsg.pdb');
+
+    const snap = await readDomainSnapshot(page);
+    const k = snap.keys!;
+    expect(k.water).toHaveLength(127);
+    expect(k.lig.length).toBeGreaterThan(0);
+    expect(k.ala.length).toBeGreaterThan(0);
+
+    // Default masks: water and ligand live in `sticks` (water rendered via native
+    // ball-and-stick by the viewer), `spheres` is NOT defaulted to full vdW balls.
+    expect(snap.masks?.spheres).toEqual([]);
+    expect(snap.masks?.cartoon.length).toBeGreaterThan(0);
+    for (const w of k.water) expect(snap.masks?.sticks).toContain(w);
+    for (const l of k.lig) expect(snap.masks?.sticks).toContain(l);
+
+    const objRow = (await getState(page)).outliner.find((r) => r.id === `obj:${snap.objectId}`);
+    expect(objRow?.activeReps).toEqual(expect.arrayContaining(['cartoon', 'sticks']));
+    expect(objRow?.activeReps).not.toContain('spheres');
+
+    const waterInfo = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (info) => sortedKeys(info.sphereCounts).length === 127,
+    );
+    assertNativeBallAndStickParams(waterInfo, 0.6);
+    expectOncePerKey(waterInfo.sphereCounts, k.water);
+    const expectedWaterVdw: Record<string, number> = {};
+    for (const w of k.water) expectedWaterVdw[w] = VDW_O;
+    assertSmallBallRadii(waterInfo, expectedWaterVdw);
+    // Guard against the regression explicitly: effective radius must be ~0.228 A,
+    // far below the 1.52 A full vdW ball.
+    for (const samples of Object.values(waterInfo.sphereEffectiveRadii)) {
+      for (const r of samples) expect(r).toBeLessThan(0.3);
+    }
+
+    const pureStickInfo = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks/rep' },
+      (i) => i.typeName === 'stick-junction' && sortedKeys(i.junctionMeshKeys).length > 0,
+    );
+    for (const lk of k.lig) expect(pureStickInfo.junctionMeshKeys[lk] ?? 0).toBeGreaterThan(0);
+    for (const wk of k.water) expect(pureStickInfo.junctionMeshKeys[wk] ?? 0).toBe(0);
+
+    // `spheres` (`spacefill`) cell is not built by default.
+    const spheresCell = await inspectCell(page, { kind: 'suffix', suffix: '/spheres/rep' });
+    expect(spheresCell.exists).toBe(false);
+
+    // Explicit `show spheres, solvent` switches to full vdW spacefill without
+    // double-drawing the native small water balls; `hide spheres` switches back.
+    await runCommand(page, 'show spheres, solvent');
+    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(127);
+    const vdWSpheres = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/spheres/rep' },
+      (info) => sortedKeys(info.sphereCounts).length === 127,
+    );
+    expect(vdWSpheres.typeName).toBe('spacefill');
+    expectOncePerKey(vdWSpheres.sphereCounts, k.water);
+    for (const samples of Object.values(vdWSpheres.sphereEffectiveRadii)) {
+      for (const r of samples) expect(Math.abs(r - VDW_O)).toBeLessThan(0.02);
+    }
+    await waitForCell(page, { kind: 'suffix', suffix: '/sticks-water/rep' }, (i) => !i.exists);
+
+    await runCommand(page, 'hide spheres');
+    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(0);
+    const restoredWater = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (info) => sortedKeys(info.sphereCounts).length === 127,
+    );
+    assertNativeBallAndStickParams(restoredWater, 0.6);
+    expectOncePerKey(restoredWater.sphereCounts, k.water);
+    await waitForCell(page, { kind: 'suffix', suffix: '/spheres/rep' }, (i) => !i.exists);
+  });
+
+  test('mixed defaults split pure sticks, native water ball-and-stick (alpha 0.6) and native ion ball-and-stick (alpha 1) disjointly', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    await uploadMixedPdb(page);
 
     const initial = await readDomainSnapshot(page);
     const k = initial.keys!;
     expect(k.ala).toHaveLength(60);
     expect(k.lig).toHaveLength(3);
-    expect(k.ball).toHaveLength(7); // 3 HOH + 2 ZN + 2 CL
+    expect(k.water).toHaveLength(3);
+    expect(k.ion).toHaveLength(4); // 2 ZN + 2 CL
+    expect(k.ball).toHaveLength(7);
+
     expect(initial.masks?.cartoon).toEqual(k.ala);
-    expect(initial.masks?.sticks).toEqual(k.lig);
-    expect(initial.masks?.spheres).toEqual(k.ball);
+    expect(initial.masks?.sticks).toEqual([...k.lig, ...k.ball].sort());
+    expect(initial.masks?.spheres).toEqual([]);
 
-    const activeReps = (await getState(page)).outliner.find((r) => r.id === `obj:${objectId}`)?.activeReps;
-    expect(activeReps).toEqual(expect.arrayContaining(['cartoon', 'sticks', 'spheres']));
-
-    const ballSet = new Set(k.ball);
-    const expectedRadius = (key: string): number => {
-      if (k.water.includes(key)) return VDW_O;
-      if (k.zn.includes(key)) return VDW_ZN;
-      if (k.cl.includes(key)) return VDW_CL;
-      throw new Error(`Unexpected non-ball key in stick-ball: ${key}`);
-    };
-
-    // Default `spheres` draws all 7 ball atoms once; default `sticks` draws LIG only (0 balls).
-    const initSpheres = await waitForRepr(
+    const stickMain = await waitForCell(
       page,
-      'domain-spheres',
-      (info) => sortedKeys(info.allElementCounts).length === 7,
+      { kind: 'suffix', suffix: '/sticks/rep' },
+      (i) => i.typeName === 'stick-junction' && sortedKeys(i.junctionMeshKeys).length > 0,
     );
-    expectKeySetsEqual(sortedKeys(initSpheres.allElementCounts), k.ball);
-    for (const bk of k.ball) expect(initSpheres.allElementCounts[bk]).toBe(1);
+    assertPureStickParams(stickMain, 0.25);
+    for (const mk of sortedKeys(stickMain.junctionMeshKeys)) expect(k.lig).toContain(mk);
 
-    const initSticks = await waitForRepr(page, 'domain-sticks', () => true);
-    expect(initSticks.typeName).toBe('stick-junction');
-    expect(initSticks.sphereCounts).toEqual({});
-    assertStickBallInvariants(initSticks, ballSet, expectedRadius);
-
-    // Defaults belong to the load transaction: undo removes object + masks, redo restores them.
-    await runCommand(page, 'undo');
-    await expect.poll(async () => (await getState(page)).objects.length).toBe(0);
-    await runCommand(page, 'redo');
-    await expect.poll(async () => (await getState(page)).objects.length).toBe(1);
-    const afterRedo = await readDomainSnapshot(page);
-    expect(afterRedo.masks?.cartoon).toEqual(k.ala);
-    expect(afterRedo.masks?.sticks).toEqual(k.lig);
-    expect(afterRedo.masks?.spheres).toEqual(k.ball);
-
-    // Add water/Zn/Cl to `sticks` while `spheres` is still shown: real set masks keep
-    // both memberships, but rendering must not double-draw the vdW spheres and must
-    // not put junction balls on them.
-    await runCommand(page, 'show sticks, resn HOH or resn ZN or resn CL');
-    await expect
-      .poll(async () => (await readDomainSnapshot(page)).masks?.sticks.length)
-      .toBe(10);
-    await page.waitForTimeout(800);
-    const overlapSticks = await inspectRepr(page, 'domain-sticks');
-    expect(overlapSticks).not.toBeNull();
-    // All 7 ball atoms are still covered by `masks.spheres`, so `sticks` excludes them
-    // from its bundle: `stick-ball` draws 0 (no duplicates).
-    expect(overlapSticks!.sphereCounts).toEqual({});
-    assertStickBallInvariants(overlapSticks!, ballSet, expectedRadius);
-    const overlapSpheres = await inspectRepr(page, 'domain-spheres');
-    expect(overlapSpheres).not.toBeNull();
-    expectKeySetsEqual(sortedKeys(overlapSpheres!.allElementCounts), k.ball);
-
-    // `hide spheres, all`: water/metal/ions must NOT disappear — `stick-ball` now draws
-    // all 7 at full vdW radius, once each, and junction meshes still never touch them.
-    await runCommand(page, 'hide spheres, all');
-    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(0);
-    const hiddenSpheresSticks = await waitForRepr(
+    const waterInfo = await waitForCell(
       page,
-      'domain-sticks',
-      (info) => sortedKeys(info.sphereCounts).length === 7,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 3,
     );
-    expectKeySetsEqual(sortedKeys(hiddenSpheresSticks.sphereCounts), k.ball);
-    assertStickBallInvariants(hiddenSpheresSticks, ballSet, expectedRadius);
-    expect(hiddenSpheresSticks.sphereRoCount).toBeGreaterThan(0);
-    expect(hiddenSpheresSticks.visuals).toContain('stick-ball');
-    expect(hiddenSpheresSticks.visuals).not.toContain('element-sphere');
-    // LIG still draws junction spheres (pure Stick on organic atoms untouched).
-    expect(sortedKeys(hiddenSpheresSticks.meshElementCounts).length).toBeGreaterThan(0);
-    for (const mk of sortedKeys(hiddenSpheresSticks.meshElementCounts)) {
-      expect(k.lig).toContain(mk);
+    assertNativeBallAndStickParams(waterInfo, 0.6);
+    expectOncePerKey(waterInfo.sphereCounts, k.water);
+    assertSmallBallRadii(waterInfo, Object.fromEntries(k.water.map((key) => [key, VDW_O])));
+
+    const ionInfo = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-ion/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 4,
+    );
+    assertNativeBallAndStickParams(ionInfo, 1);
+    expectOncePerKey(ionInfo.sphereCounts, k.ion);
+    assertSmallBallRadii(ionInfo, {
+      ...Object.fromEntries(k.zn.map((key) => [key, VDW_ZN])),
+      ...Object.fromEntries(k.cl.map((key) => [key, VDW_CL])),
+    });
+
+    // Domain pure stick, water and ion bundles are pairwise disjoint.
+    expect(stickMain.junctionMeshKeys).not.toHaveProperty(k.water[0]!);
+    for (const wk of k.water) {
+      expect(waterInfo.sphereCounts[wk]).toBe(1);
+      expect(ionInfo.sphereCounts[wk]).toBeUndefined();
     }
-    // The `spheres` representation cell is gone, so each ball is on screen exactly once.
-    expect(await inspectRepr(page, 'domain-spheres')).toBeNull();
-
-    // Partial re-show of spheres (water + Zn) splits ball drawing cleanly between
-    // `spacefill` (5 shown) and `stick-ball` (remaining 2 Cl): disjoint, union = 7.
-    await runCommand(page, 'show spheres, resn HOH or resn ZN');
-    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(5);
-    const splitSticks = await waitForRepr(
-      page,
-      'domain-sticks',
-      (info) => sortedKeys(info.sphereCounts).length === 2,
-    );
-    expectKeySetsEqual(sortedKeys(splitSticks.sphereCounts), k.cl);
-    assertStickBallInvariants(splitSticks, ballSet, expectedRadius);
-
-    const splitSpheres = await waitForRepr(
-      page,
-      'domain-spheres',
-      (info) => sortedKeys(info.allElementCounts).length === 5,
-    );
-    const spacefillKeys = sortedKeys(splitSpheres.allElementCounts);
-    const stickBallKeys = sortedKeys(splitSticks.sphereCounts);
-    expectKeySetsEqual(spacefillKeys, [...k.water, ...k.zn]);
-    for (const key of stickBallKeys) expect(spacefillKeys).not.toContain(key);
-    expectKeySetsEqual([...spacefillKeys, ...stickBallKeys], k.ball);
-
-    // Changing `stick_radius` must not change water/metal/ion vdW ball radii.
-    await runCommand(page, 'hide spheres, all');
-    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(0);
-    await runCommand(page, 'set stick_radius, 0.65');
-    const resized = await waitForRepr(
-      page,
-      'domain-sticks',
-      (info) =>
-        sortedKeys(info.sphereCounts).length === 7 &&
-        typeof info.sizeThemeValue === 'number' &&
-        Math.abs(info.sizeThemeValue - 0.65) < 1e-5,
-    );
-    expectKeySetsEqual(sortedKeys(resized.sphereCounts), k.ball);
-    assertStickBallInvariants(resized, ballSet, expectedRadius);
   });
 
-  test('Modern focus target renders focused metal ion and water as full vdW balls in stick-junction', async ({
+  test('undo/redo, show spheres/hide spheres, hide sticks and hide everything keep water/ions reversible without double-drawing or vanishing', async ({
     page,
   }) => {
     test.setTimeout(300_000);
     await uploadMixedPdb(page);
-    await runCommand(page, 'hide everything');
-    await runCommand(page, 'show spheres, resn ZN');
-    await runCommand(page, 'set stick_radius, 0.3');
-    await runCommand(page, 'zoom resn ZN, 5');
-    await settleCamera(page);
-    expect((await getState(page)).profile.mousePreset).toBe('modern');
+    const k = (await readDomainSnapshot(page)).keys!;
+    const vdwAll = vdwMapFor(k);
 
-    const znSnap = await readDomainSnapshot(page);
-    const k = znSnap.keys!;
-    const ballSet = new Set(k.ball);
-    const expectedRadius = (key: string): number => {
-      if (k.water.includes(key)) return VDW_O;
-      if (k.zn.includes(key)) return VDW_ZN;
-      if (k.cl.includes(key)) return VDW_CL;
-      throw new Error(`Unexpected non-ball key: ${key}`);
-    };
-
-    const znPoint = await findClickPointForAtoms(page, 'ZN');
-    expect(znPoint).not.toBeNull();
-    await page.mouse.click(znPoint!.x, znPoint!.y);
-
-    const znFocus = await waitForRepr(
+    // Load is one undo step; redo restores native default water/ion reps.
+    await runCommand(page, 'undo');
+    await expect.poll(async () => (await getState(page)).objects.length).toBe(0);
+    await waitForCell(page, { kind: 'suffix', suffix: '/sticks-water/rep' }, (i) => !i.exists);
+    await runCommand(page, 'redo');
+    await expect.poll(async () => (await getState(page)).objects.length).toBe(1);
+    await waitForCell(
       page,
-      'focus-target',
-      (info) =>
-        info.typeName === 'stick-junction' && sortedKeys(info.sphereCounts).length > 0,
-      90_000,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 3,
     );
-    expect(znFocus.visuals).toContain('stick-ball');
-    expect(znFocus.visuals).not.toContain('element-sphere');
-    expect(znFocus.sizeThemeValue).toBeCloseTo(0.3, 5);
-    assertStickBallInvariants(znFocus, ballSet, expectedRadius);
-    // Focus target is the clicked Zn (drawn as a vdW ball, never a junction sphere).
-    expectKeySetsEqual(sortedKeys(znFocus.sphereCounts), [znPoint!.key]);
-    expect(Math.abs((znFocus.sphereRadiiByKey[znPoint!.key]?.[0] ?? 0) - VDW_ZN)).toBeLessThan(0.02);
-
-    // Surroundings (if present as stick-junction) also never draw small vdW-scaled balls.
-    const znSurr = await inspectRepr(page, 'focus-surr');
-    if (znSurr && znSurr.typeName === 'stick-junction') {
-      assertStickBallInvariants(znSurr, ballSet, expectedRadius);
-    }
-
-    // Now focus a water molecule: it too must be drawn by `stick-ball` at vdW O radius.
-    await runCommand(page, 'hide spheres, all');
-    await runCommand(page, 'show spheres, resn HOH');
-    await runCommand(page, 'zoom resn HOH, 5');
-    await settleCamera(page);
-
-    const waterPoint = await findClickPointForAtoms(page, 'HOH');
-    expect(waterPoint).not.toBeNull();
-    await page.mouse.click(waterPoint!.x, waterPoint!.y);
-
-    const waterFocus = await waitForRepr(
+    await waitForCell(
       page,
-      'focus-target',
-      (info) =>
-        info.typeName === 'stick-junction' &&
-        sortedKeys(info.sphereCounts).includes(waterPoint!.key) &&
-        Object.keys(info.sphereCounts).every((key) => k.water.includes(key)),
-      90_000,
+      { kind: 'suffix', suffix: '/sticks-ion/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 4,
     );
-    assertStickBallInvariants(waterFocus, ballSet, expectedRadius);
-    for (const key of Object.keys(waterFocus.sphereCounts)) {
-      for (const r of waterFocus.sphereRadiiByKey[key] ?? []) {
-        expect(Math.abs(r - VDW_O)).toBeLessThan(0.02);
+
+    // Explicit `show spheres` on water + Zn: those 5 draw as full vdW spacefill balls
+    // once each; they leave `ball-and-stick` (no double-draw) while Cl stays in ion-bs.
+    await runCommand(page, 'show spheres, resn HOH or resn ZN');
+    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(5);
+    expect((await readDomainSnapshot(page)).masks?.sticks).toEqual([...k.lig, ...k.ball].sort());
+
+    const vdWSpheres = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/spheres/rep' },
+      (i) => i.typeName === 'spacefill' && sortedKeys(i.sphereCounts).length === 5,
+    );
+    expectOncePerKey(vdWSpheres.sphereCounts, [...k.water, ...k.zn]);
+    for (const key of [...k.water, ...k.zn]) {
+      for (const f of vdWSpheres.sphereUSizeFactors) expect(f).toBe(1);
+      for (const r of vdWSpheres.sphereEffectiveRadii[key] ?? []) {
+        expect(Math.abs(r - vdwAll[key]!)).toBeLessThan(0.02);
       }
     }
+
+    await waitForCell(page, { kind: 'suffix', suffix: '/sticks-water/rep' }, (i) => !i.exists);
+    const partialIon = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-ion/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 2 && !i.sphereCounts[k.zn[0]!],
+    );
+    expectOncePerKey(partialIon.sphereCounts, k.cl);
+    for (const key of k.cl) {
+      for (const r of partialIon.sphereEffectiveRadii[key] ?? []) {
+        expect(Math.abs(r - VDW_CL * BS_SIZE_FACTOR)).toBeLessThan(0.02);
+      }
+    }
+
+    // `hide spheres`: water and Zn return to native ball-and-stick (never vanish) and
+    // `spheres` cell disappears — each of the 7 non-stick atoms drawn exactly once overall.
+    await runCommand(page, 'hide spheres');
+    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(0);
+    const backWater = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 3,
+    );
+    const backIon = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-ion/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 4,
+    );
+    await waitForCell(page, { kind: 'suffix', suffix: '/spheres/rep' }, (i) => !i.exists);
+    const totalBallCounts: Record<string, number> = {};
+    for (const src of [backWater.sphereCounts, backIon.sphereCounts]) {
+      for (const [key, n] of Object.entries(src)) totalBallCounts[key] = (totalBallCounts[key] ?? 0) + n;
+    }
+    expectOncePerKey(totalBallCounts, k.ball);
+
+    // `hide sticks, resn HOH` removes only water; `undo`/`redo` toggle it reversibly.
+    await runCommand(page, 'hide sticks, resn HOH');
+    await expect
+      .poll(async () => (await readDomainSnapshot(page)).masks?.sticks.includes(k.water[0]!))
+      .toBe(false);
+    await waitForCell(page, { kind: 'suffix', suffix: '/sticks-water/rep' }, (i) => !i.exists);
+    const ionStillThere = await inspectCell(page, { kind: 'suffix', suffix: '/sticks-ion/rep' });
+    expectOncePerKey(ionStillThere.sphereCounts, k.ion);
+    const spheresStillAbsent = await inspectCell(page, { kind: 'suffix', suffix: '/spheres/rep' });
+    expect(spheresStillAbsent.exists).toBe(false);
+
+    await runCommand(page, 'undo');
+    const undoneWater = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 3,
+    );
+    expectOncePerKey(undoneWater.sphereCounts, k.water);
+    await runCommand(page, 'redo');
+    await waitForCell(page, { kind: 'suffix', suffix: '/sticks-water/rep' }, (i) => !i.exists);
+    await runCommand(page, 'show sticks, resn HOH');
+    await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 3,
+    );
+
+    // `stick_radius` changes pure stick thickness only, never native water/ion ball sizes.
+    await runCommand(page, 'set stick_radius, 0.65');
+    await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks/rep' },
+      (i) => i.sizeThemeValue !== undefined && Math.abs(i.sizeThemeValue - 0.65) < 1e-4,
+    );
+    const resizedWater = await inspectCell(page, { kind: 'suffix', suffix: '/sticks-water/rep' });
+    assertNativeBallAndStickParams(resizedWater, 0.6);
+    assertSmallBallRadii(resizedWater, Object.fromEntries(k.water.map((key) => [key, VDW_O])));
+
+    // `hide everything` removes every representation cell of the object.
+    await runCommand(page, 'hide everything');
+    await expect
+      .poll(async () => (await listProjectionRepRefs(page)).length, { timeout: 30_000 })
+      .toBe(0);
   });
 
-  test('X-ray peek stick-junction renders solvent/metal/ions as vdW balls without connector junctions', async ({
+  test('`show sticks, all` keeps polymer/ligand pure stick-junction while water/metal use native ball-and-stick, and X-ray peek stays pure stick', async ({
     page,
   }) => {
     test.setTimeout(240_000);
     const objectId = await uploadMixedPdb(page);
-    await runCommand(page, 'set stick_radius, 0.4');
+    const k = (await readDomainSnapshot(page)).keys!;
+
+    await runCommand(page, 'set stick_radius, 0.3');
+    await runCommand(page, 'show sticks, all');
+    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.sticks.length).toBe(70);
+
+    const mainInfo = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks/rep' },
+      (i) => i.sizeThemeValue !== undefined && Math.abs(i.sizeThemeValue - 0.3) < 1e-4 && Object.keys(i.junctionMeshKeys).length > 0,
+    );
+    assertPureStickParams(mainInfo, 0.3);
+    for (const mk of sortedKeys(mainInfo.junctionMeshKeys)) {
+      expect(k.ala.includes(mk) || k.lig.includes(mk)).toBe(true);
+    }
+    for (const bk of k.ball) {
+      expect(mainInfo.junctionMeshKeys[bk] ?? 0, `pure stick junction on ball atom ${bk}`).toBe(0);
+    }
+
+    const waterInfo = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-water/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 3,
+    );
+    assertNativeBallAndStickParams(waterInfo, 0.6);
+    const ionInfo = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks-ion/rep' },
+      (i) => sortedKeys(i.sphereCounts).length === 4,
+    );
+    assertNativeBallAndStickParams(ionInfo, 1);
+
+    // Overlap of pure sticks and spheres on ALA CA is allowed (PyMOL sticks+spheres),
+    // while water overlap is exclusive to `spacefill` (no double-drawn water).
+    await runCommand(page, 'show spheres, name CA or resn HOH');
+    await expect.poll(async () => (await readDomainSnapshot(page)).masks?.spheres.length).toBe(12 + 3);
+    await waitForCell(page, { kind: 'suffix', suffix: '/sticks-water/rep' }, (i) => !i.exists);
+    await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/spheres/rep' },
+      (i) => i.typeName === 'spacefill' && sortedKeys(i.sphereCounts).length === 15,
+    );
+    const overlapMain = await waitForCell(
+      page,
+      { kind: 'suffix', suffix: '/sticks/rep' },
+      (i) => i.typeName === 'stick-junction' && Object.keys(i.junctionMeshKeys).length > 0,
+    );
+    for (const mk of sortedKeys(overlapMain.junctionMeshKeys)) {
+      expect(k.ala.includes(mk) || k.lig.includes(mk)).toBe(true);
+    }
+    await runCommand(page, 'hide spheres');
+
+    // X-ray peek renders stick-junction pure sticks (PR #91), no vdW stick-ball / element-sphere.
     await runCommand(page, 'hide everything');
-
-    const snap = await readDomainSnapshot(page);
-    const k = snap.keys!;
-    const ballSet = new Set(k.ball);
-    const expectedRadius = (key: string): number => {
-      if (k.water.includes(key)) return VDW_O;
-      if (k.zn.includes(key)) return VDW_ZN;
-      if (k.cl.includes(key)) return VDW_CL;
-      throw new Error(`Unexpected non-ball key: ${key}`);
-    };
-
+    await runCommand(page, 'set stick_radius, 0.4');
     const xrayKeys = [...k.lig, ...k.ball].sort();
     await page.evaluate(
       async ([objId, keys]) => {
@@ -668,18 +791,15 @@ test.describe('PyMOL classified defaults and water/metal vdW balls in stick cont
       [objectId, xrayKeys] as const,
     );
 
-    const xrayInfo = await waitForRepr(
+    const xrayInfo = await waitForCell(
       page,
-      'xray',
-      (info) => sortedKeys(info.sphereCounts).length === 7,
+      { kind: 'xray' },
+      (i) => i.typeName === 'stick-junction' && Object.keys(i.junctionMeshKeys).length > 0,
       90_000,
     );
-    expect(xrayInfo.typeName).toBe('stick-junction');
-    expect(xrayInfo.sizeThemeValue).toBeCloseTo(0.4, 5);
-    expect(xrayInfo.visuals).toContain('stick-ball');
-    expect(xrayInfo.visuals).not.toContain('element-sphere');
-    expectKeySetsEqual(sortedKeys(xrayInfo.sphereCounts), k.ball);
-    assertStickBallInvariants(xrayInfo, ballSet, expectedRadius);
+    assertPureStickParams(xrayInfo, 0.4);
+    for (const mk of sortedKeys(xrayInfo.junctionMeshKeys)) expect(k.lig).toContain(mk);
+    for (const bk of k.ball) expect(xrayInfo.junctionMeshKeys[bk] ?? 0).toBe(0);
 
     await page.evaluate(async () => {
       const mod = await import(/* @vite-ignore */ String('/src/stores/studioStore.ts'));

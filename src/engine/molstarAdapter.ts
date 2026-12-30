@@ -67,7 +67,6 @@ import {
 import { ClipBatchScheduler } from './clipBatchScheduler';
 import { SurfaceRenderer } from './surfaceRenderer';
 import {
-  STICK_BALL_SUB_VISUAL,
   STICK_JUNCTION_REP_TYPE,
   STICK_JUNCTION_SUB_VISUAL,
   ensureStickJunctionRepresentation,
@@ -225,14 +224,16 @@ const INTERACTION_OVERLAY_STICK_SIZE_FACTOR = 0.2;
 /** Matches `ball-and-stick`'s default `sizeAspectRatio` so overlay stick thickness is unchanged. */
 const INTERACTION_OVERLAY_STICK_SIZE_ASPECT_RATIO = 2 / 3;
 
+/** Mol* `polymer-and-ligand` preset opacity for water (`ball-and-stick` with `alpha: 0.6`). */
+const MOLSTAR_PRESET_WATER_ALPHA = 0.6;
+
 /**
- * Shared pure Stick (`stick-junction`) params for every stick context (domain
- * `sticks`, native focus target/surroundings, X-ray peek): polymer/organic atoms
- * get single full-radius cylinders (`multipleBonds: 'off'`, `aromaticBonds: false`)
- * joined by junction spheres equal to the stick radius (`sizeParams.value`), never
- * `element-sphere` / vdW balls on stick atoms; water/solvent/metal/inorganic atoms
- * get full vdW balls from the `stick-ball` sub-visual. Callers keep their own
- * color/overpaint layers.
+ * Shared pure Stick (`stick-junction`) params for polymer/organic stick contexts
+ * (pure-stick `sticks` component, native focus target/surroundings, X-ray peek,
+ * native interaction overlay sticks): single full-radius cylinders
+ * (`multipleBonds: 'off'`, `aromaticBonds: false`) joined by junction spheres
+ * equal to the stick radius (`sizeParams.value`), never `element-sphere` or vdW
+ * balls. Callers keep their own color/overpaint layers.
  */
 function createPureStickRepresentationParams(
   plugin: PluginUIContext,
@@ -245,7 +246,7 @@ function createPureStickRepresentationParams(
     size: 'uniform',
     sizeParams: { value: radius },
     typeParams: {
-      visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL, STICK_BALL_SUB_VISUAL],
+      visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL],
       sizeFactor: 1,
       sizeAspectRatio: 1,
       multipleBonds: 'off',
@@ -604,8 +605,11 @@ export class MolstarAdapter implements ViewerPort {
   private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
   /** Per-structure set of base keys that are the trace (cartoon) atom of their residue. */
   private traceAnchorKeys = new WeakMap<Structure, Set<string>>();
-  /** Per-atom-array key/baseKey → isStickAtom (`isPolymer || isOrganic`) lookup. */
-  private stickAtomFlagsByAtoms = new WeakMap<AtomRecord[], Map<string, boolean>>();
+  /** Per-atom-array key/baseKey → sticks sub-bundle class (`main` pure stick, `water` solvent, `ion` metal/inorganic). */
+  private stickAtomClassByAtoms = new WeakMap<
+    AtomRecord[],
+    Map<string, 'main' | 'water' | 'ion'>
+  >();
   private latestProjection: ViewerProjection | null = null;
   private objectVisible = new Map<string, boolean>();
   private pendingProjection: ViewerProjection | null = null;
@@ -1987,26 +1991,28 @@ export class MolstarAdapter implements ViewerPort {
     this.syncing = false;
   }
 
-  private atomStickFlagMap(atoms: AtomRecord[]): Map<string, boolean> {
-    let map = this.stickAtomFlagsByAtoms.get(atoms);
+  private atomStickClassMap(atoms: AtomRecord[]): Map<string, 'main' | 'water' | 'ion'> {
+    let map = this.stickAtomClassByAtoms.get(atoms);
     if (map) return map;
-    map = new Map<string, boolean>();
+    map = new Map<string, 'main' | 'water' | 'ion'>();
     for (const atom of atoms) {
-      const isStick = !!atom.isPolymer || !!atom.isOrganic;
+      const cls: 'main' | 'water' | 'ion' =
+        atom.isPolymer || atom.isOrganic ? 'main' : atom.isSolvent ? 'water' : 'ion';
       const base = stripDuplicateSuffix(atom.key);
-      if (!map.has(base)) map.set(base, isStick);
-      map.set(atom.key, isStick);
+      if (!map.has(base)) map.set(base, cls);
+      map.set(atom.key, cls);
     }
-    this.stickAtomFlagsByAtoms.set(atoms, map);
+    this.stickAtomClassByAtoms.set(atoms, map);
     return map;
   }
 
   /**
-   * Keys in `masks.sticks` that would draw a solvent/metal/inorganic ball already
-   * drawn by `masks.spheres` (`spacefill`). Stick atoms (`isPolymer || isOrganic`)
-   * are never excluded — they only draw sticks and stick-radius junction spheres,
-   * never vdW balls. Domain masks themselves keep exact set semantics; this only
-   * avoids double-drawing the same vdW sphere in two representations.
+   * Non-stick keys (`!isPolymer && !isOrganic` — water/solvent, metal/inorganic)
+   * in BOTH `masks.sticks` and `masks.spheres`. Those keys are drawn by `spheres`
+   * (`spacefill`) while the overlap lasts, so they are kept out of the native
+   * `ball-and-stick` water/ion bundles to avoid drawing two ball styles at once.
+   * Stick atoms (`main` class) are never excluded: pure sticks and spacefill can
+   * overlay freely like PyMOL. Domain masks keep exact set semantics.
    */
   private sticksSpheresOverlap(obj: ViewerProjectionObject, record: AdapterRecord): Set<string> {
     const overlap = new Set<string>();
@@ -2015,24 +2021,71 @@ export class MolstarAdapter implements ViewerPort {
     if (!sticks || sticks.size === 0 || !spheres || spheres.size === 0) return overlap;
     const sphereBase = new Set<string>();
     for (const k of spheres) sphereBase.add(stripDuplicateSuffix(k));
-    const flags = this.atomStickFlagMap(record.atoms);
+    const classes = this.atomStickClassMap(record.atoms);
     for (const key of sticks) {
       const base = stripDuplicateSuffix(key);
       if (!sphereBase.has(base)) continue;
-      if (flags.get(key) ?? flags.get(base)) continue;
+      const cls = classes.get(key) ?? classes.get(base) ?? 'main';
+      if (cls === 'main') continue;
       overlap.add(key);
     }
     return overlap;
   }
 
-  /** `masks.sticks` keys that belong in the `sticks` component/overpaint bundle. */
-  private sticksBundleKeys(obj: ViewerProjectionObject, record: AdapterRecord): Set<string> {
-    const sticks = obj.masks.sticks ?? new Set<string>();
-    const overlap = this.sticksSpheresOverlap(obj, record);
-    if (overlap.size === 0) return new Set(sticks);
-    const out = new Set<string>();
-    for (const key of sticks) if (!overlap.has(key)) out.add(key);
-    return out;
+  /**
+   * Partition `masks.sticks` into disjoint sub-bundles:
+   * - `main`: polymer/organic stick atoms → pure `stick-junction` (sticks only);
+   * - `water`: solvent atoms not drawn by `masks.spheres` → native Mol* `ball-and-stick`
+   *   with preset opacity `alpha: 0.6`;
+   * - `ion`: metal/inorganic atoms not drawn by `masks.spheres` → native Mol* `ball-and-stick`
+   *   with default opaque `alpha` (`1`).
+   */
+  private sticksParts(
+    obj: ViewerProjectionObject,
+    record: AdapterRecord,
+  ): { main: Set<string>; water: Set<string>; ion: Set<string> } {
+    const main = new Set<string>();
+    const water = new Set<string>();
+    const ion = new Set<string>();
+    const sticks = obj.masks.sticks;
+    if (sticks && sticks.size > 0) {
+      const overlap = this.sticksSpheresOverlap(obj, record);
+      const classes = this.atomStickClassMap(record.atoms);
+      for (const key of sticks) {
+        const base = stripDuplicateSuffix(key);
+        const cls = classes.get(key) ?? classes.get(base) ?? 'main';
+        if (cls === 'main') {
+          main.add(key);
+        } else if (!overlap.has(key)) {
+          if (cls === 'water') water.add(key);
+          else ion.add(key);
+        }
+      }
+    }
+    return { main, water, ion };
+  }
+
+  private sticksSubRefs(objectId: string): Record<
+    'main' | 'water' | 'ion',
+    { comp: string; rep: string; over: string }
+  > {
+    return {
+      main: {
+        comp: `ms/proj/${objectId}/sticks/comp`,
+        rep: this.repRefFor(objectId, 'sticks'),
+        over: this.overpaintRefFor(objectId, 'sticks'),
+      },
+      water: {
+        comp: `ms/proj/${objectId}/sticks-water/comp`,
+        rep: `ms/proj/${objectId}/sticks-water/rep`,
+        over: `ms/proj/${objectId}/sticks-water/overpaint`,
+      },
+      ion: {
+        comp: `ms/proj/${objectId}/sticks-ion/comp`,
+        rep: `ms/proj/${objectId}/sticks-ion/rep`,
+        over: `ms/proj/${objectId}/sticks-ion/overpaint`,
+      },
+    };
   }
 
   private hashKeySummary(keys: Iterable<string>): { count: number; sum1: number; sum2: number } {
@@ -2192,7 +2245,12 @@ export class MolstarAdapter implements ViewerPort {
               refs,
               signature: wantedMask,
               colorSignature: wantedColor,
-              overpaintRef: refs.includes(overRef) ? overRef : null,
+              overpaintRef:
+                kind === 'sticks'
+                  ? (refs.find((r) => r.endsWith('/overpaint')) ?? null)
+                  : refs.includes(overRef)
+                    ? overRef
+                    : null,
             };
           } catch (err) {
             this.reportError(`Failed to render ${record.name}: ${errMessage(err)}`);
@@ -2228,28 +2286,13 @@ export class MolstarAdapter implements ViewerPort {
     const maskKeys = obj.masks[kind];
     if (!maskKeys || maskKeys.size === 0) return refs;
     if (kind === 'labels') return refs;
+    if (kind === 'sticks') return this.rebuildSticksKind(obj, record);
     const repType = REP_TRANSFORM[kind];
     const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
-    if (kind === 'sticks') {
-      // Pure Stick: polymer/organic atoms get half-bond cylinders joined by
-      // equal-radius junction spheres (never element-sphere or vdW balls on stick
-      // atoms, and single full-radius cylinders for double/triple/aromatic bonds).
-      // Water/solvent/metal/inorganic atoms in the bundle get vdW impostor balls
-      // from `stick-ball`; keys already in `masks.spheres` are excluded from the
-      // bundle below so they are not drawn twice. Cylinder and junction radii
-      // both equal stickRadius. Ball-and-stick / spacefill stay untouched.
-      ensureStickJunctionRepresentation(plugin.representation.structure.registry);
-      typeParams.visuals = ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL, STICK_BALL_SUB_VISUAL];
-      typeParams.sizeFactor = 1;
-      typeParams.sizeAspectRatio = 1;
-      typeParams.multipleBonds = 'off';
-      typeParams.aromaticBonds = false;
-    }
     typeParams.clip = this.currentClipParam();
     const repParams = createStructureRepresentationParams(plugin, undefined, {
       type: repType as any,
       ...(Object.keys(typeParams).length > 0 ? { typeParams } : {}),
-      ...(kind === 'sticks' ? { size: 'uniform', sizeParams: { value: this.stickRadius } } : {}),
     } as any);
     if (isSurfaceLike(kind)) {
       const bundle = this.bundleForStructure(record.structure, maskKeys);
@@ -2302,8 +2345,7 @@ export class MolstarAdapter implements ViewerPort {
       this.lastSubmittedClipSig.set(repRef, JSON.stringify(typeParams.clip));
       refs.push(repRef);
     } else {
-      const bundleKeys = kind === 'sticks' ? this.sticksBundleKeys(obj, record) : maskKeys;
-      if (kind === 'sticks' && bundleKeys.size === 0) return refs;
+      const bundleKeys = maskKeys;
       const bundle = this.bundleForStructure(record.structure, bundleKeys);
       if (!bundle) return refs;
       const compRef = `ms/proj/${record.objectId}/${kind}/comp`;
@@ -2358,6 +2400,113 @@ export class MolstarAdapter implements ViewerPort {
   }
 
   /**
+   * Domain `sticks` split into Mol* native sub-representations on disjoint bundles:
+   * - polymer/organic stick atoms → pure `stick-junction` at `stickRadius` (cylinders
+   *   + equal-radius junction spheres, never vdW balls or `element-sphere`);
+   * - water/solvent → Mol*'s native `ball-and-stick` (`size: 'physical'`, native
+   *   `element-sphere` + `intra-bond` + `inter-bond` defaults) at preset `alpha: 0.6`
+   *   like Mol*'s `polymer-and-ligand` preset water;
+   * - metal/inorganic ions → Mol*'s native `ball-and-stick` with default `alpha: 1`
+   *   like Mol*'s `ion` preset.
+   * Water/ion keys already drawn by `masks.spheres` (`spacefill`) are excluded so
+   * they never draw twice; `hide spheres` hands them back to `ball-and-stick`.
+   */
+  private async rebuildSticksKind(
+    obj: ViewerProjectionObject,
+    record: AdapterRecord,
+  ): Promise<string[]> {
+    const plugin = this.requirePlugin();
+    ensureStickJunctionRepresentation(plugin.representation.structure.registry);
+    const parts = this.sticksParts(obj, record);
+    const subRefs = this.sticksSubRefs(obj.objectId);
+    const clip = this.currentClipParam();
+
+    const specs: Array<{
+      part: 'main' | 'water' | 'ion';
+      keys: Set<string>;
+      params: any;
+    }> = [];
+    if (parts.main.size > 0) {
+      specs.push({
+        part: 'main',
+        keys: parts.main,
+        params: createPureStickRepresentationParams(plugin, this.stickRadius, { clip }),
+      });
+    }
+    if (parts.water.size > 0) {
+      specs.push({
+        part: 'water',
+        keys: parts.water,
+        params: createStructureRepresentationParams(plugin, undefined, {
+          type: 'ball-and-stick',
+          size: 'physical',
+          colorParams: { carbonColor: { name: 'element-symbol', params: {} } },
+          typeParams: { alpha: MOLSTAR_PRESET_WATER_ALPHA, clip },
+        } as any),
+      });
+    }
+    if (parts.ion.size > 0) {
+      specs.push({
+        part: 'ion',
+        keys: parts.ion,
+        params: createStructureRepresentationParams(plugin, undefined, {
+          type: 'ball-and-stick',
+          size: 'physical',
+          colorParams: { carbonColor: { name: 'element-symbol', params: {} } },
+          typeParams: { clip },
+        } as any),
+      });
+    }
+
+    const refs: string[] = [];
+    for (const spec of specs) {
+      const bundle = this.bundleForStructure(record.structure, spec.keys);
+      if (!bundle) continue;
+      const { comp, rep, over } = subRefs[spec.part];
+      const b = plugin.state.data.build();
+      b.to(record.rootRef).apply(
+        StateTransforms.Model.StructureComponent as any,
+        {
+          type: { name: 'bundle', params: bundle },
+          nullIfEmpty: undefined,
+          label: `${record.name} ${spec.part === 'main' ? 'sticks' : spec.part}`,
+        } as any,
+        { ref: comp },
+      );
+      b.to(comp).apply(
+        StateTransforms.Representation.StructureRepresentation3D as any,
+        spec.params as any,
+        { ref: rep },
+      );
+      await b.commit();
+      this.appliedClipSignatures.set(rep, JSON.stringify(clip));
+      this.lastSubmittedClipSig.set(rep, JSON.stringify(clip));
+      refs.push(rep, comp);
+
+      const layers = this.colorLayers(
+        record.structure,
+        obj.colors,
+        spec.keys,
+        'sticks',
+        obj.repColors?.get('sticks'),
+        this.objectColorLayer(obj, record),
+      );
+      if (layers.length > 0) {
+        const b2 = plugin.state.data.build();
+        b2.to(rep).apply(
+          StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
+          { layers } as any,
+          { ref: over },
+        );
+        await b2.commit();
+        refs.unshift(over);
+      }
+    }
+    refs.sort((a, b) => refDepth(b) - refDepth(a));
+    return refs;
+  }
+
+  /**
    * Apply a color-only change without touching the representation geometry.
    * The overpaint cell is updated in place (or added/removed), so the cartoon
    * or any other representation is never deleted and rebuilt just to recolor.
@@ -2368,21 +2517,21 @@ export class MolstarAdapter implements ViewerPort {
     kind: RepKind,
     nodes: KindNodes,
   ): Promise<void> {
+    if (kind === 'sticks') {
+      await this.updateSticksOverpaint(obj, record, nodes);
+      return;
+    }
     const plugin = this.requirePlugin();
     const maskKeys = obj.masks[kind];
-    const restrictKeys =
-      kind === 'sticks' ? this.sticksBundleKeys(obj, record) : (maskKeys ?? new Set<string>());
-    const domainLayers =
-      kind === 'sticks' && restrictKeys.size === 0
-        ? []
-        : this.colorLayers(
-            record.structure,
-            obj.colors,
-            isSurfaceLike(kind) ? null : restrictKeys,
-            kind,
-            obj.repColors?.get(kind),
-            this.objectColorLayer(obj, record),
-          );
+    const restrictKeys = maskKeys ?? new Set<string>();
+    const domainLayers = this.colorLayers(
+      record.structure,
+      obj.colors,
+      isSurfaceLike(kind) ? null : restrictKeys,
+      kind,
+      obj.repColors?.get(kind),
+      this.objectColorLayer(obj, record),
+    );
     const layers = domainLayers;
     const overRef = this.overpaintRefFor(obj.objectId, kind);
     const repRef = this.repRefFor(obj.objectId, kind);
@@ -2407,6 +2556,65 @@ export class MolstarAdapter implements ViewerPort {
       nodes.refs.unshift(overRef);
     }
     await b.commit();
+  }
+
+  /** Per-sub-rep overpaint reconciliation for `sticks` (pure stick, water, ion). */
+  private async updateSticksOverpaint(
+    obj: ViewerProjectionObject,
+    record: AdapterRecord,
+    nodes: KindNodes,
+  ): Promise<void> {
+    const plugin = this.requirePlugin();
+    const parts = this.sticksParts(obj, record);
+    const subRefs = this.sticksSubRefs(obj.objectId);
+    const overSet = new Set(Object.values(subRefs).map((r) => r.over));
+    const toDelete: string[] = [];
+    let b: ReturnType<typeof plugin.state.data.build> | null = null;
+    let dirty = false;
+
+    for (const part of ['main', 'water', 'ion'] as const) {
+      const { rep, over } = subRefs[part];
+      const keys = parts[part];
+      const layers =
+        keys.size === 0
+          ? []
+          : this.colorLayers(
+              record.structure,
+              obj.colors,
+              keys,
+              'sticks',
+              obj.repColors?.get('sticks'),
+              this.objectColorLayer(obj, record),
+            );
+      const hasCell = nodes.refs.includes(over);
+      if (layers.length === 0) {
+        if (hasCell) {
+          toDelete.push(over);
+          nodes.refs = nodes.refs.filter((r) => r !== over);
+        }
+        continue;
+      }
+      if (!nodes.refs.includes(rep)) continue;
+      if (!b) b = plugin.state.data.build();
+      if (hasCell) {
+        b.to(over as any).update({ layers } as any);
+      } else {
+        b.to(rep as any).apply(
+          StateTransforms.Representation.OverpaintStructureRepresentation3DFromBundle as any,
+          { layers } as any,
+          { ref: over },
+        );
+        nodes.refs.unshift(over);
+      }
+      dirty = true;
+    }
+
+    if (dirty && b) await b.commit();
+    if (toDelete.length > 0) await this.deleteRefs(toDelete);
+    nodes.overpaintRef =
+      nodes.refs.find((r) => overSet.has(r) && r === subRefs.main.over) ??
+      nodes.refs.find((r) => overSet.has(r)) ??
+      null;
   }
 
   private keyAtLocation(structure: Structure, unit: Unit, elementIndex: any): string {
@@ -4730,7 +4938,7 @@ export class MolstarAdapter implements ViewerPort {
           type: STICK_JUNCTION_REP_TYPE as any,
           size: 'physical',
           typeParams: {
-            visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL, STICK_BALL_SUB_VISUAL],
+            visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL],
             sizeFactor: INTERACTION_OVERLAY_STICK_SIZE_FACTOR,
             sizeAspectRatio: INTERACTION_OVERLAY_STICK_SIZE_ASPECT_RATIO,
             multipleBonds: 'off',
