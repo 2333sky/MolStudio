@@ -339,6 +339,62 @@ export function finalizeAtoms(
 /** A selection is a per-object set of atom keys. */
 export type AtomSelection = Map<string, Set<string>>;
 
+export interface AtomPosition {
+  x: number;
+  y: number;
+  z: number;
+}
+
+class AtomPositionsView implements ReadonlyMap<string, AtomPosition> {
+  readonly [Symbol.toStringTag] = 'Map';
+  constructor(private readonly byKey: ReadonlyMap<string, AtomRecord>) {}
+
+  get size(): number {
+    return this.byKey.size;
+  }
+
+  get(key: string): AtomPosition | undefined {
+    const atom = this.byKey.get(key);
+    return atom ? { x: atom.x, y: atom.y, z: atom.z } : undefined;
+  }
+
+  has(key: string): boolean {
+    return this.byKey.has(key);
+  }
+
+  *[Symbol.iterator](): IterableIterator<[string, AtomPosition]> {
+    for (const [key, atom] of this.byKey) yield [key, { x: atom.x, y: atom.y, z: atom.z }];
+  }
+
+  entries(): IterableIterator<[string, AtomPosition]> {
+    return this[Symbol.iterator]();
+  }
+
+  *keys(): IterableIterator<string> {
+    for (const key of this.byKey.keys()) yield key;
+  }
+
+  *values(): IterableIterator<AtomPosition> {
+    for (const atom of this.byKey.values()) yield { x: atom.x, y: atom.y, z: atom.z };
+  }
+
+  forEach(callbackfn: (value: AtomPosition, key: string, map: ReadonlyMap<string, AtomPosition>) => void, thisArg?: unknown): void {
+    for (const [key, atom] of this.byKey) {
+      callbackfn.call(thisArg, { x: atom.x, y: atom.y, z: atom.z }, key, this);
+    }
+  }
+}
+
+/**
+ * Read-only `key -> {x, y, z}` view backed directly by `byKey` (1:1 with
+ * `finalizeAtoms` keys) without pre-allocating one object per atom and a
+ * second multi-million-entry Map. Coordinates are read on access, so callers
+ * must not mutate `byKey` atom coordinates in place without replacing `byKey`.
+ */
+export function atomPositionsByKey(byKey: ReadonlyMap<string, AtomRecord>): ReadonlyMap<string, AtomPosition> {
+  return new AtomPositionsView(byKey);
+}
+
 export function emptySelection(): AtomSelection {
   return new Map();
 }

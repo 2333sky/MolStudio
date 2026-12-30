@@ -93,6 +93,164 @@ export interface DeriveInput {
 const elementsByAtomsCache = new WeakMap<AtomRecord[], string[]>();
 const objectKeysCache = new WeakMap<AtomRecord[], ReadonlySet<string>>();
 
+interface ResidueSequenceTemplate {
+  resi: string;
+  resn: string;
+  code: string;
+  polymer: boolean;
+}
+
+interface ChainSequenceTemplateEntry {
+  atomCount: number;
+  templates: ResidueSequenceTemplate[];
+  indexByResidueKey: Map<string, number>;
+}
+
+interface ObjectSequenceTemplate {
+  chainsSnapshot: string[];
+  byKey: Map<string, AtomRecord>;
+  chains: Map<string, ChainSequenceTemplateEntry>;
+}
+
+const sequenceTemplateCache = new WeakMap<AtomRecord[], ObjectSequenceTemplate>();
+
+function sameChainList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sequenceTemplateFor(obj: DomainObject): ObjectSequenceTemplate {
+  const cached = sequenceTemplateCache.get(obj.atoms);
+  if (cached && cached.byKey === obj.byKey && sameChainList(cached.chainsSnapshot, obj.chains)) {
+    return cached;
+  }
+  const chains = new Map<string, ChainSequenceTemplateEntry>();
+  for (const chain of obj.chains) {
+    chains.set(chain, { atomCount: 0, templates: [], indexByResidueKey: new Map() });
+  }
+  for (const atom of obj.atoms) {
+    const entry = chains.get(atom.chain);
+    if (!entry) continue;
+    entry.atomCount++;
+    if (atom.isSolvent) continue;
+    if (entry.indexByResidueKey.has(atom.residueKey)) continue;
+    const oneLetter = residueOneLetter(atom.resn);
+    entry.indexByResidueKey.set(atom.residueKey, entry.templates.length);
+    entry.templates.push({
+      resi: atom.resi,
+      resn: atom.resn,
+      code: oneLetter === 'X' ? atom.resn : oneLetter,
+      polymer: atom.isPolymer,
+    });
+  }
+  const built: ObjectSequenceTemplate = {
+    chainsSnapshot: [...obj.chains],
+    byKey: obj.byKey,
+    chains,
+  };
+  sequenceTemplateCache.set(obj.atoms, built);
+  return built;
+}
+
+function deriveChainsAndSequences(
+  domain: DomainState,
+  hover: AtomSelection | null | undefined,
+  chains: StudioViewState['chains'],
+  sequences: StudioViewState['sequences'],
+): void {
+  for (const obj of domain.objects) {
+    const sel = domain.currentSelection.get(obj.id);
+    const hovered = hover?.get(obj.id);
+    const selSize = sel?.size ?? 0;
+    const hoverSize = hovered?.size ?? 0;
+    const template = sequenceTemplateFor(obj);
+    const canUseByKey = obj.byKey === template.byKey && obj.byKey.size === obj.atoms.length;
+
+    const stateByChain = new Map<
+      string,
+      {
+        atomCount: number;
+        selectedAtomCount: number;
+        residues: SequenceResidueView[];
+        indexByResidueKey: Map<string, number>;
+      }
+    >();
+    for (const [chain, ce] of template.chains) {
+      stateByChain.set(chain, {
+        atomCount: ce.atomCount,
+        selectedAtomCount: 0,
+        residues: ce.templates.map((t) => ({
+          resi: t.resi,
+          resn: t.resn,
+          code: t.code,
+          selected: false,
+          polymer: t.polymer,
+        })),
+        indexByResidueKey: ce.indexByResidueKey,
+      });
+    }
+
+    if (sel && selSize > 0) {
+      if (canUseByKey && selSize * 4 < obj.atoms.length) {
+        for (const key of sel) {
+          const atom = obj.byKey.get(key);
+          if (!atom) continue;
+          const st = stateByChain.get(atom.chain);
+          if (!st) continue;
+          st.selectedAtomCount++;
+          if (!atom.isSolvent) {
+            const idx = st.indexByResidueKey.get(atom.residueKey);
+            if (idx !== undefined) st.residues[idx]!.selected = true;
+          }
+        }
+      } else {
+        for (const atom of obj.atoms) {
+          if (!sel.has(atom.key)) continue;
+          const st = stateByChain.get(atom.chain);
+          if (!st) continue;
+          st.selectedAtomCount++;
+          if (atom.isSolvent) continue;
+          const idx = st.indexByResidueKey.get(atom.residueKey);
+          if (idx !== undefined) st.residues[idx]!.selected = true;
+        }
+      }
+    }
+
+    if (hovered && hoverSize > 0) {
+      if (canUseByKey && hoverSize * 4 < obj.atoms.length) {
+        for (const key of hovered) {
+          const atom = obj.byKey.get(key);
+          if (!atom || atom.isSolvent) continue;
+          const st = stateByChain.get(atom.chain);
+          if (!st) continue;
+          const idx = st.indexByResidueKey.get(atom.residueKey);
+          if (idx !== undefined) st.residues[idx]!.hovered = true;
+        }
+      } else {
+        for (const atom of obj.atoms) {
+          if (atom.isSolvent || !hovered.has(atom.key)) continue;
+          const st = stateByChain.get(atom.chain);
+          if (!st) continue;
+          const idx = st.indexByResidueKey.get(atom.residueKey);
+          if (idx !== undefined) st.residues[idx]!.hovered = true;
+        }
+      }
+    }
+
+    for (const chain of obj.chains) {
+      const st = stateByChain.get(chain);
+      if (!st) continue;
+      if (st.atomCount > 0) {
+        chains.push({ objectId: obj.id, chain, atomCount: st.atomCount, selectedAtomCount: st.selectedAtomCount });
+      }
+      if (st.residues.length > 0) {
+        sequences.push({ objectId: obj.id, chain, residues: st.residues });
+      }
+    }
+  }
+}
+
 function toStudioObject(o: DomainObject): StudioObject {
   let elements = elementsByAtomsCache.get(o.atoms);
   if (!elements) {
@@ -422,50 +580,7 @@ export function deriveView(input: DeriveInput): StudioViewState {
   }
   const chains: StudioViewState['chains'] = [];
   const sequences: ChainSequenceView[] = [];
-  for (const obj of domain.objects) {
-    const sel = domain.currentSelection.get(obj.id);
-    const hovered = input.hover?.get(obj.id);
-    const residueMaps = new Map<string, Map<string, SequenceResidueView>>();
-    for (const chain of obj.chains) residueMaps.set(chain, new Map());
-    const chainCounts = new Map<string, { atomCount: number; selectedAtomCount: number }>();
-    for (const chain of obj.chains) chainCounts.set(chain, { atomCount: 0, selectedAtomCount: 0 });
-    for (const atom of obj.atoms) {
-      const cc = chainCounts.get(atom.chain);
-      if (cc) {
-        cc.atomCount++;
-        if (sel?.has(atom.key)) cc.selectedAtomCount++;
-      }
-      if (atom.isSolvent) continue;
-      const residues = residueMaps.get(atom.chain);
-      if (!residues) continue;
-      let entry = residues.get(atom.residueKey);
-      if (!entry) {
-        const oneLetter = residueOneLetter(atom.resn);
-        entry = {
-          resi: atom.resi,
-          resn: atom.resn,
-          // Non-standard residues (ligands, waters, modified residues) show
-          // their residue name instead of an opaque 'X'.
-          code: oneLetter === 'X' ? atom.resn : oneLetter,
-          selected: false,
-          polymer: atom.isPolymer,
-        };
-        residues.set(atom.residueKey, entry);
-      }
-      if (sel?.has(atom.key)) entry.selected = true;
-      if (hovered?.has(atom.key)) entry.hovered = true;
-    }
-    for (const chain of obj.chains) {
-      const cc = chainCounts.get(chain);
-      if (cc && cc.atomCount > 0) {
-        chains.push({ objectId: obj.id, chain, atomCount: cc.atomCount, selectedAtomCount: cc.selectedAtomCount });
-      }
-      const residues = residueMaps.get(chain);
-      if (residues && residues.size > 0) {
-        sequences.push({ objectId: obj.id, chain, residues: [...residues.values()] });
-      }
-    }
-  }
+  deriveChainsAndSequences(domain, input.hover, chains, sequences);
   const recipes = listRecipes({ objects: domain.objects, currentSelection: domain.currentSelection });
 
   return {

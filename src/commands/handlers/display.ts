@@ -122,7 +122,7 @@ export const selectHandler: CommandHandler = (ctx, args) => {
   const count = selectionSize(members);
   const residues = countSelectionResidues(
     members,
-    state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })),
+    state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms, byKey: o.byKey })),
   );
   const warnings = count === 0 ? [`Selection '${isCurrent ? '(sele)' : name}' matched no atoms.`] : undefined;
   if (isCurrent) {
@@ -199,7 +199,7 @@ export const countAtomsHandler: CommandHandler = (ctx, args) => {
     selection = ctx.resolveSelection(label);
   }
   const atoms = selectionSize(selection);
-  const residues = countSelectionResidues(selection, state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms })));
+  const residues = countSelectionResidues(selection, state.objects.map((o) => ({ id: o.id, name: o.name, atoms: o.atoms, byKey: o.byKey })));
   return {
     status: 'ok',
     message: `${label}: ${atoms} atoms in ${residues} residues.`,

@@ -484,6 +484,23 @@ export function emptyDomain(projectName = 'Untitled'): DomainState {
 }
 
 export function cloneDomain(s: DomainState): DomainState {
+  const masks: DomainState['masks'] = new Map();
+  for (const [id, rec] of s.masks) {
+    const copy = {} as Record<RepKind, Set<string>>;
+    for (const kind of REP_KINDS) copy[kind] = new Set(rec[kind] ?? []);
+    masks.set(id, copy);
+  }
+  const colors: DomainState['colors'] = new Map();
+  for (const [id, map] of s.colors) colors.set(id, new Map(map));
+  const repColors: DomainState['repColors'] = new Map();
+  for (const [id, byKind] of s.repColors) {
+    const byKindCopy = new Map<RepKind, Map<string, string>>();
+    for (const [kind, map] of byKind) byKindCopy.set(kind, new Map(map));
+    repColors.set(id, byKindCopy);
+  }
+  const labels: DomainState['labels'] = new Map();
+  for (const [id, map] of s.labels) labels.set(id, new Map(map));
+
   return {
     // Atom arrays, byKey indexes, bond graphs, chains and ligand instances are
     // treated as immutable: coordinate changes replace the array (copy-on-write,
@@ -513,24 +530,12 @@ export function cloneDomain(s: DomainState): DomainState {
       members: cloneSelection(sel.members),
     })),
     currentSelection: cloneSelection(s.currentSelection),
-    masks: new Map(
-      [...s.masks].map(([id, rec]) => [
-        id,
-        Object.fromEntries(
-          REP_KINDS.map((kind) => [kind, new Set(rec[kind] ?? [])]),
-        ) as Record<RepKind, Set<string>>,
-      ]),
-    ),
-    colors: new Map([...s.colors].map(([id, map]) => [id, new Map(map)])),
-    repColors: new Map(
-      [...s.repColors].map(([id, byKind]) => [
-        id,
-        new Map([...byKind].map(([kind, map]) => [kind, new Map(map)])),
-      ]),
-    ),
+    masks,
+    colors,
+    repColors,
     objectColors: new Map(s.objectColors),
     objectVisible: new Map(s.objectVisible),
-    labels: new Map([...s.labels].map(([id, map]) => [id, new Map(map)])),
+    labels,
     measurements: s.measurements.map((m) => ({ ...m, atoms: m.atoms.map((a) => ({ ...a })) })),
     results: s.results.map((r) => ({
       ...r,
@@ -562,6 +567,48 @@ export function cloneDomain(s: DomainState): DomainState {
     counters: { ...s.counters },
     changeCounter: s.changeCounter,
   };
+}
+
+function selectionSetCount(sel: ReadonlyMap<string, ReadonlySet<string>>): number {
+  let count = 0;
+  for (const keys of sel.values()) count += keys.size;
+  return count;
+}
+
+/**
+ * Estimated snapshot-owned incremental bytes for history budgeting.
+ * Intentionally excludes copy-on-write shared structures (`atoms`, `byKey`,
+ * `bonds`, `sourceText`, chains) which are shared by reference across snapshots
+ * and counted once per object shell instead. Only O(collection sizes) reads are
+ * performed — never per-atom iteration — so evaluating a stack of 100 snapshots
+ * is sub-millisecond even on multi-million-atom structures.
+ */
+export function estimateDomainSnapshotBytes(s: DomainState): number {
+  let bytes = 8192; // DomainState + lighting/clipping/graphics/counters shells.
+  bytes += s.objects.length * 512;
+  for (const sel of s.selections) bytes += 512 + selectionSetCount(sel.members) * 48;
+  bytes += selectionSetCount(s.currentSelection) * 48;
+  for (const rec of s.masks.values()) {
+    bytes += 768;
+    for (const kind of REP_KINDS) bytes += (rec[kind]?.size ?? 0) * 48;
+  }
+  for (const map of s.colors.values()) bytes += 96 + map.size * 64;
+  for (const byKind of s.repColors.values()) {
+    bytes += 96 + byKind.size * 64;
+    for (const map of byKind.values()) bytes += map.size * 64;
+  }
+  bytes += s.objectColors.size * 64 + s.objectVisible.size * 64 + s.customColors.size * 64;
+  for (const map of s.labels.values()) bytes += 96 + map.size * 64;
+  for (const m of s.measurements) bytes += 256 + m.atoms.length * 128;
+  for (const r of s.results) {
+    bytes += 1024 + r.columns.length * 128 + r.warnings.length * 32;
+    for (const row of r.rows) bytes += 384 + selectionSetCount(row.members) * 48;
+  }
+  for (const o of s.overlays) {
+    bytes += 384 + selectionSetCount(o.members) * 48 + (o.ligand ? selectionSetCount(o.ligand) * 48 : 0);
+  }
+  bytes += s.scenes.length * 2048;
+  return Math.round(bytes);
 }
 
 export function findObject(state: DomainState, id: string): DomainObject | undefined {

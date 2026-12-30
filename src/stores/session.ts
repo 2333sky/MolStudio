@@ -83,6 +83,7 @@ import {
   emptyDomain,
   ensureColors,
   ensureMask,
+  estimateDomainSnapshotBytes,
   findObject,
   makeObjectId,
   nextId,
@@ -289,6 +290,13 @@ import type {
 } from '../engine/types';
 
 const HISTORY_LIMIT = 100;
+/**
+ * Byte budget for combined undo + redo snapshot-owned state (atom arrays and
+ * bond graphs are copy-on-write shared and excluded from per-entry estimates).
+ * Oldest entries are evicted once total estimated bytes exceed this cap, while
+ * always retaining the most recent undo/redo entry.
+ */
+export const HISTORY_BYTE_BUDGET = 512 * 1024 * 1024;
 const SCRIPT_HISTORY_LIMIT = 2000;
 const CONSOLE_LIMIT = 500;
 const TOAST_DURATION_MS = 4000;
@@ -484,6 +492,8 @@ export class StudioSession implements StudioApi {
   private dirty = false;
   private undoStack: UndoEntry[] = [];
   private redoStack: UndoEntry[] = [];
+  private readonly historyByteBudget: number;
+  private readonly historyEntryBytes = new WeakMap<UndoEntry, number>();
   private readonly historyOwnerTokens = new WeakMap<object, string>();
   private historyOwnerSeq = 0;
   /** Tracked FieldRepository pairs (ownerId -> fieldKeys) acquired by this session. */
@@ -511,8 +521,9 @@ export class StudioSession implements StudioApi {
   private readonly clippingController: ClippingController;
   private disposed = false;
 
-  constructor(options: { createViewer?: ViewerAdapterFactory; mlpComputeRunner?: MlpComputeRunner } = {}) {
+  constructor(options: { createViewer?: ViewerAdapterFactory; mlpComputeRunner?: MlpComputeRunner; historyByteBudget?: number } = {}) {
     this.createViewer = options.createViewer ?? defaultViewerAdapterFactory;
+    this.historyByteBudget = Math.max(0, options.historyByteBudget ?? HISTORY_BYTE_BUDGET);
     this.surfaceService = new SurfaceService({
       getDomain: () => this.domain,
       runDomainMutation: (fn, undoable) => this.runDomainMutation(fn, undoable),
@@ -910,6 +921,48 @@ export class StudioSession implements StudioApi {
     return historyFieldOwner(token);
   }
 
+  private pushUndoEntry(entry: UndoEntry): void {
+    this.pushHistoryEntry(this.undoStack, this.redoStack, entry);
+  }
+
+  private pushRedoEntry(entry: UndoEntry): void {
+    this.pushHistoryEntry(this.redoStack, this.undoStack, entry);
+  }
+
+  /**
+   * Push onto `stack` and bound both entry count (`HISTORY_LIMIT`) and combined
+   * snapshot-owned bytes (`historyByteBudget`). Evicts oldest entries of `stack`
+   * first (always keeping its newest entry), then oldest of `other`. Field
+   * ownership of evicted entries is released by the `commitDomain` /
+   * `syncFieldOwnership` call that immediately follows every caller.
+   */
+  private pushHistoryEntry(stack: UndoEntry[], other: UndoEntry[], entry: UndoEntry): void {
+    stack.push(entry);
+    while (stack.length > HISTORY_LIMIT) stack.shift();
+
+    const bytesOf = (e: UndoEntry): number => {
+      let b = this.historyEntryBytes.get(e);
+      if (b === undefined) {
+        b = estimateDomainSnapshotBytes(e.domain);
+        this.historyEntryBytes.set(e, b);
+      }
+      return b;
+    };
+
+    let total = 0;
+    for (const e of stack) total += bytesOf(e);
+    for (const e of other) total += bytesOf(e);
+
+    while (total > this.historyByteBudget && stack.length > 1) {
+      const removed = stack.shift()!;
+      total -= bytesOf(removed);
+    }
+    while (total > this.historyByteBudget && other.length > 0) {
+      const removed = other.shift()!;
+      total -= bytesOf(removed);
+    }
+  }
+
   private mlpTargetAtomsForColoring(coloring: HydrophobicitySurfaceLayer): AtomRecord[] {
     return this.surfaceService.mlpTargetAtomsForColoring(coloring);
   }
@@ -1008,9 +1061,8 @@ export class StudioSession implements StudioApi {
     const work = cloneDomain(this.domain);
     if (!fn(work)) return false;
     if (undoable) {
-      this.undoStack.push({ domain: before, activeResultId: this.activeResultId });
-      if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
       this.redoStack = [];
+      this.pushUndoEntry({ domain: before, activeResultId: this.activeResultId });
     }
     this.commitDomain(work);
     this.dirty = true;
@@ -1084,9 +1136,8 @@ export class StudioSession implements StudioApi {
         stale = true;
         return;
       }
-      this.undoStack.push({ domain: before, activeResultId: this.activeResultId });
-      if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
       this.redoStack = [];
+      this.pushUndoEntry({ domain: before, activeResultId: this.activeResultId });
       this.commitDomain(work);
       batchEpoch = this.commitEpoch;
       this.dirty = true;
@@ -1723,8 +1774,7 @@ export class StudioSession implements StudioApi {
   private performUndo(): boolean {
     const entry = this.undoStack.pop();
     if (!entry) return false;
-    this.redoStack.push({ domain: this.domain, activeResultId: this.activeResultId });
-    if (this.redoStack.length > HISTORY_LIMIT) this.redoStack.shift();
+    this.pushRedoEntry({ domain: this.domain, activeResultId: this.activeResultId });
     this.commitDomain(entry.domain);
     this.activeResultId =
       entry.activeResultId !== null && this.domain.results.some((r) => r.id === entry.activeResultId)
@@ -1738,7 +1788,7 @@ export class StudioSession implements StudioApi {
   private performRedo(): boolean {
     const entry = this.redoStack.pop();
     if (!entry) return false;
-    this.undoStack.push({ domain: this.domain, activeResultId: this.activeResultId });
+    this.pushUndoEntry({ domain: this.domain, activeResultId: this.activeResultId });
     this.commitDomain(entry.domain);
     this.activeResultId =
       entry.activeResultId !== null && this.domain.results.some((r) => r.id === entry.activeResultId)
@@ -2375,9 +2425,8 @@ export class StudioSession implements StudioApi {
     const work = cloneDomain(this.domain);
     work.currentSelection = compactSelection(selectionToggle(work.currentSelection, delta));
     const undoEntry: UndoEntry = { domain: before, activeResultId: beforeActive };
-    this.undoStack.push(undoEntry);
-    if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
     this.redoStack = [];
+    this.pushUndoEntry(undoEntry);
     this.commitDomain(work);
     this.dirty = true;
     if (this.activeResultId !== null && !this.domain.results.some((r) => r.id === this.activeResultId)) {
@@ -2677,9 +2726,8 @@ export class StudioSession implements StudioApi {
       // load's own transaction, so a single undo removes the object and its
       // cartoon together. Only this new object is touched.
       applyDefaultCartoon(work, parsed.object);
-      this.undoStack.push({ domain: before, activeResultId: this.activeResultId });
-      if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
       this.redoStack = [];
+      this.pushUndoEntry({ domain: before, activeResultId: this.activeResultId });
       this.commitDomain(work);
       this.dirty = true;
       const message = `Loaded ${describeLoaded(parsed.object, parsed.object.name)}`;

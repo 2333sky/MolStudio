@@ -38,6 +38,7 @@ import { SyncRuntimeContext } from 'molstar/lib/mol-task/execution/synchronous.j
 import { AssetManager } from 'molstar/lib/mol-util/assets.js';
 
 import {
+  atomPositionsByKey,
   finalizeAtoms,
   type AtomTable,
   type RawAtom,
@@ -91,9 +92,15 @@ export interface HeadlessLoadedStructure {
   unitRanges: ExtractedUnitRange[];
   table: AtomTable;
   atomsByUnit: Map<Unit, string[]>;
-  posByKey: Map<string, { x: number; y: number; z: number }>;
+  posByKey: ReadonlyMap<string, { x: number; y: number; z: number }>;
   valenceHints: Map<string, AtomValenceHint>;
 }
+
+/** Minimal per-object data needed by `computeHeadlessInteractions`. */
+export type HeadlessInteractionRecord = Pick<
+  HeadlessLoadedStructure,
+  'structure' | 'atomsByUnit' | 'posByKey'
+>;
 
 /**
  * Mol* iterates every known contact provider, so each key must be present with
@@ -429,10 +436,7 @@ export async function loadHeadlessStructure(
   const { rawAtoms, bonds, unitRanges } = extractStructureData(structure, format);
   if (rawAtoms.length === 0) throw new Error('No atoms were found in the structure.');
   const table = finalizeAtoms(objectId, rawAtoms, bonds);
-  const posByKey = new Map<string, { x: number; y: number; z: number }>();
-  for (const atom of table.atoms) {
-    posByKey.set(atom.key, { x: atom.x, y: atom.y, z: atom.z });
-  }
+  const posByKey = atomPositionsByKey(table.byKey);
   const atomsByUnit = new Map<Unit, string[]>();
   for (const range of unitRanges) {
     const keys = new Array<string>(range.length);
@@ -741,7 +745,7 @@ export async function computeTargetedInteractions(
  * pipeline as `MolstarAdapter`.
  */
 export async function computeHeadlessInteractions(
-  loaded: ReadonlyMap<string, HeadlessLoadedStructure>,
+  loaded: ReadonlyMap<string, HeadlessInteractionRecord>,
   ligand: ReadonlyMap<string, ReadonlySet<string>>,
   cutoff: number,
 ): Promise<ViewerNativeInteraction[]> {

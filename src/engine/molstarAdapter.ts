@@ -36,7 +36,7 @@ import { Color } from 'molstar/lib/mol-util/color/index.js';
 import { MarkerAction } from 'molstar/lib/mol-util/marker-action.js';
 import 'molstar/build/viewer/molstar.css';
 
-import { finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
+import { atomPositionsByKey, finalizeAtoms, makeAtomKey, normalizeResi, type AtomRecord, type RawAtom, type RawBond } from '../domain/atoms';
 import { normalizeBackgroundSetting } from '../domain/lighting';
 import { computePngPixelDimensions, embedPngDpiChunk } from '../domain/pngOptions';
 import {
@@ -305,7 +305,7 @@ interface AdapterRecord {
   structure: Structure;
   atoms: AtomRecord[];
   rawAtoms: RawAtom[];
-  posByKey: Map<string, { x: number; y: number; z: number }>;
+  posByKey: ReadonlyMap<string, { x: number; y: number; z: number }>;
   /** Final atom keys indexed by the element index inside each atomic unit. */
   atomsByUnit: Map<Unit, string[]>;
   /** Model data object; units cloned by representations keep the same model. */
@@ -345,6 +345,16 @@ function objectNodeRefs(nodes: ObjectNodes): string[] {
 // lookups cannot distinguish those duplicates and resolve to the first match.
 function stripDuplicateSuffix(key: string): string {
   return key.indexOf('#') === -1 ? key : key.replace(/#\d+$/, '');
+}
+
+function sortNumericIndices(indices: number[]): number[] {
+  for (let i = 1; i < indices.length; i++) {
+    if (indices[i - 1]! > indices[i]!) {
+      indices.sort((a, b) => a - b);
+      break;
+    }
+  }
+  return indices;
 }
 
 /** 32-bit FNV-1a over UTF-16 code units + length framing + avalanche. Module-level (inlinable, no closures). */
@@ -1660,10 +1670,7 @@ export class MolstarAdapter implements ViewerPort {
       const { rawAtoms, bonds, unitRanges } = this.extractRawAtoms(structure, params.format);
       if (!rawAtoms.length) throw new Error('No atoms were found in the structure.');
       const table = finalizeAtoms(objectId, rawAtoms, bonds);
-      const posByKey = new Map<string, { x: number; y: number; z: number }>();
-      for (const atom of table.atoms) {
-        posByKey.set(atom.key, { x: atom.x, y: atom.y, z: atom.z });
-      }
+      const posByKey = atomPositionsByKey(table.byKey);
       const atomsByUnit = new Map<Unit, string[]>();
       const keyByElement = new Map<number, string>();
       for (const range of unitRanges) {
@@ -2271,7 +2278,7 @@ export class MolstarAdapter implements ViewerPort {
         }
       }
       for (const [unit, indices] of perUnit) {
-        groups.push({ unit, indices: indices.sort((a, b) => a - b) });
+        groups.push({ unit, indices: sortNumericIndices(indices) });
       }
     } else {
       for (const unit of structure.units) {
@@ -2335,7 +2342,7 @@ export class MolstarAdapter implements ViewerPort {
     if (perUnit.size === 0) return undefined;
     const groups: { unit: Unit; indices: number[] }[] = [];
     for (const [unit, indices] of perUnit) {
-      groups.push({ unit, indices: indices.sort((a, b) => a - b) });
+      groups.push({ unit, indices: sortNumericIndices(indices) });
     }
     try {
       return StructureElement.Bundle.fromLoci(
@@ -2398,9 +2405,11 @@ export class MolstarAdapter implements ViewerPort {
     objectColor?: { hex: string; keys: Iterable<string> } | null,
   ): { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] {
     if (colors.size === 0 && (!repOverrides || repOverrides.size === 0) && !objectColor) return [];
-    const restrict = restrictKeys
-      ? new Set([...restrictKeys].map(stripDuplicateSuffix))
-      : null;
+    let restrict: Set<string> | null = null;
+    if (restrictKeys) {
+      restrict = new Set<string>();
+      for (const key of restrictKeys) restrict.add(stripDuplicateSuffix(key));
+    }
     const anchors = kind === 'cartoon' ? this.traceAnchorsFor(structure) : null;
     const layers: { bundle: StructureElement.Bundle; color: Color; clear: boolean }[] = [];
     // PyMOL's object color is the lowest-priority layer, so it goes first:
