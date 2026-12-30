@@ -1033,7 +1033,7 @@ test.describe('ChimeraX-style pure Stick junctions (issue #88)', () => {
         const dlen = Math.hypot(ddx, ddy);
         const inx = -ddy / dlen;
         const iny = ddx / dlen;
-        // Cap half-window at 0.30 A to stay clear of Mol*'s inner aromatic dash (~0.36 A inner edge).
+        // Pure Stick draws single full-radius cylinders (no inner aromatic dash); 0.30 A window stays clear of neighbors.
         const halfWin = 0.3 * scaleImg;
         let center = 0;
         for (let d = 0; d <= 6; d++) {

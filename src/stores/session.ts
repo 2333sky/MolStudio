@@ -2331,7 +2331,7 @@ export class StudioSession implements StudioApi {
     // Modern preset mirrors native Mol*: a plain click selects the clicked
     // residue into (sele) (the native SelectLoci mark renders it), the native
     // Camera.FocusLoci behavior focuses it and the native focus representation
-    // shows ball-and-stick surroundings with non-covalent interactions. A
+    // shows pure stick surroundings with non-covalent interactions. A
     // blank click deselects everything, like Mol*'s clickDeselectAllOnEmpty.
     if (!hit) {
       if (selectionSize(this.domain.currentSelection) > 0) {
