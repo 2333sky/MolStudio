@@ -18,15 +18,17 @@ export function PickPanel() {
 
   return (
     <ToolPanel toolId="pick" title="Pick" icon={MousePointer2}>
-      <div className="ms-seg ms-seg--block" role="group" aria-label="Pick granularity">
+      <div className="ms-seg ms-seg--block ms-pick-grid" role="group" aria-label="Pick granularity">
         {PICK_GRANULARITIES.map((id) => {
           const Icon = PICK_GRANULARITY_ICON[id];
+          const label = PICK_GRANULARITY_LABEL[id];
           return (
             <button
               key={id}
               type="button"
-              className={classNames('ms-seg__btn', granularity === id && 'is-active')}
+              className={classNames('ms-seg__btn ms-pick-tile', granularity === id && 'is-active')}
               aria-pressed={granularity === id}
+              title={`Pick by ${label.toLowerCase()}`}
               data-pick-granularity={id}
               onClick={() =>
                 void safeCall(() => {
@@ -35,8 +37,10 @@ export function PickPanel() {
                 }, 'Set pick granularity')
               }
             >
-              <Icon size={14} strokeWidth={1.5} className="ms-seg__glyph" aria-hidden="true" />
-              {PICK_GRANULARITY_LABEL[id]}
+              <span className="ms-pick-tile__icon" aria-hidden="true">
+                <Icon size={16} strokeWidth={1.5} className="ms-seg__glyph" />
+              </span>
+              <span className="ms-pick-tile__label">{label}</span>
             </button>
           );
         })}

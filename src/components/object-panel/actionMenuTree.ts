@@ -1,4 +1,18 @@
-import { Search, SlidersHorizontal } from 'lucide-react';
+import {
+  Atom,
+  CircleAlert,
+  Crosshair,
+  Eraser,
+  Filter,
+  Layers,
+  Link2,
+  Minus,
+  Plus,
+  Repeat,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import type { ColorMenuNode } from '@/components/common/colorMenuTree';
 
 export interface ActionMenuParams {
@@ -23,7 +37,8 @@ function selectCmd(targetName: string | null, expr: string): string {
 
 /**
  * Build PyMOL-compatible `A -> Find` and `A -> Modify` cascade submenus
- * modeled on `modules/pymol/menu.py`.
+ * modeled on `modules/pymol/menu.py`. Labels stay short and unique per level
+ * (action aria-labels equal their label); cutoffs ride in right-aligned chips.
  */
 export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuNode[] {
   const { expression, selectionTargetName, isObject, hasLigand, runCommand, onAddHydrogens, onRemoveHydrogens } =
@@ -36,33 +51,39 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       type: 'submenu',
       id: 'find-polar-contacts',
       label: 'Polar contacts',
+      icon: Crosshair,
+      hint: 'Hydrogen bonds & polar contacts',
       title: 'Polar contacts',
       children: [
         {
           type: 'action',
           id: 'find-polar-object',
-          label: 'To other atoms in object',
+          label: 'To object atoms',
+          icon: Atom,
           hint: '3.5 Å',
           run: () => runCommand(`interactions ${defaultPolarTarget}, 3.5`),
         },
         {
           type: 'action',
           id: 'find-polar-no-solvent',
-          label: 'To any atoms (excluding solvent)',
+          label: 'To non-solvent',
+          icon: Filter,
           hint: '3.5 Å',
           run: () => runCommand(`interactions (${defaultPolarTarget}) and not solvent, 3.5`),
         },
         {
           type: 'action',
           id: 'find-polar-sidechain',
-          label: 'Involving side chains',
+          label: 'Side chains',
+          icon: Layers,
           hint: '3.5 Å',
           run: () => runCommand(`interactions ${wrapped} and sidechain, 3.5`),
         },
         {
           type: 'action',
           id: 'find-polar-solvent',
-          label: 'Involving solvent',
+          label: 'With solvent',
+          icon: Layers,
           hint: '3.5 Å',
           run: () => runCommand(`interactions ${wrapped} and solvent, 3.5`),
         },
@@ -70,6 +91,7 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
           type: 'action',
           id: 'find-polar-within',
           label: 'Within selection',
+          icon: Crosshair,
           hint: '3.5 Å',
           run: () => runCommand(`interactions ${expression}, 3.5`),
         },
@@ -78,7 +100,8 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
     {
       type: 'action',
       id: 'find-all-nci',
-      label: 'All non-covalent interactions',
+      label: 'Non-covalent contacts',
+      icon: Link2,
       hint: '5.0 Å',
       run: () => runCommand(`interactions ${defaultPolarTarget}, 5`),
     },
@@ -86,6 +109,7 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       type: 'action',
       id: 'find-any-contacts',
       label: 'Any contacts',
+      icon: Crosshair,
       hint: '4.0 Å',
       run: () => runCommand(`select contacts, byres (${wrapped} around 4)`),
     },
@@ -93,14 +117,17 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
     {
       type: 'action',
       id: 'find-clashes',
-      label: 'Clashes (steric overlaps)',
+      label: 'Clashes',
+      icon: CircleAlert,
       hint: '≤ 2.2 Å',
       run: () => runCommand(`clashes ${expression}, 2.2`),
     },
     {
       type: 'action',
       id: 'find-disulfides',
-      label: 'Disulfides (S–S)',
+      label: 'Disulfides',
+      icon: Link2,
+      hint: 'S–S bridges',
       run: () =>
         runCommand(`select disulfides, ${wrapped} and resn CYS and name SG and bound_to (resn CYS and name SG)`),
     },
@@ -114,19 +141,23 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       type: 'submenu',
       id: 'modify-around',
       label: 'Around',
+      icon: Crosshair,
+      hint: 'Shell distance from target',
       title: 'Modify around',
       children: [
         ...aroundDistances.map<ColorMenuNode>((d) => ({
           type: 'action',
           id: `modify-around-res-${d}`,
-          label: `Residues within ${d} Å`,
+          label: `Residues ${d} Å`,
+          icon: Layers,
           run: () => runCommand(selectCmd(selectionTargetName, `byres (${wrapped} around ${d})`)),
         })),
         { type: 'separator' },
         ...aroundDistances.slice(0, 4).map<ColorMenuNode>((d) => ({
           type: 'action',
           id: `modify-around-atom-${d}`,
-          label: `Atoms within ${d} Å`,
+          label: `Atoms ${d} Å`,
+          icon: Atom,
           run: () => runCommand(selectCmd(selectionTargetName, `${wrapped} around ${d}`)),
         })),
       ],
@@ -135,6 +166,8 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       type: 'submenu',
       id: 'modify-expand',
       label: 'Expand',
+      icon: Plus,
+      hint: 'Grow selection outward',
       title: 'Expand selection',
       children: [
         ...expandDistances.map<ColorMenuNode>((d) => ({
@@ -147,25 +180,33 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
         {
           type: 'action',
           id: 'modify-expand-byres',
-          label: 'By residues (byres)',
+          label: 'By residues',
+          hint: 'byres',
+          icon: Layers,
           run: () => runCommand(selectCmd(selectionTargetName, `byres ${wrapped}`)),
         },
         {
           type: 'action',
           id: 'modify-expand-bychain',
-          label: 'By chains (bychain)',
+          label: 'By chains',
+          hint: 'bychain',
+          icon: Link2,
           run: () => runCommand(selectCmd(selectionTargetName, `bychain ${wrapped}`)),
         },
         {
           type: 'action',
           id: 'modify-expand-bymol',
-          label: 'By molecule (bymol)',
+          label: 'By molecule',
+          hint: 'bymolecule',
+          icon: Atom,
           run: () => runCommand(selectCmd(selectionTargetName, `bymolecule ${wrapped}`)),
         },
         {
           type: 'action',
           id: 'modify-expand-byobj',
-          label: 'By object (byobj)',
+          label: 'By object',
+          hint: 'byobject',
+          icon: Layers,
           run: () => runCommand(selectCmd(selectionTargetName, `byobject ${wrapped}`)),
         },
       ],
@@ -174,6 +215,8 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       type: 'submenu',
       id: 'modify-restrict',
       label: 'Restrict',
+      icon: Filter,
+      hint: 'Keep matching subset',
       title: 'Restrict selection',
       children: [
         {
@@ -185,7 +228,8 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
         {
           type: 'action',
           id: 'modify-restrict-organic',
-          label: 'To organic (ligands)',
+          label: 'To organic',
+          hint: 'Ligands',
           run: () => runCommand(selectCmd(selectionTargetName, `${wrapped} and organic`)),
         },
         {
@@ -209,13 +253,15 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
         {
           type: 'action',
           id: 'modify-restrict-ca',
-          label: 'To C-alpha (CA)',
+          label: 'To C-alpha',
+          hint: 'name CA',
           run: () => runCommand(selectCmd(selectionTargetName, `${wrapped} and name CA`)),
         },
         {
           type: 'action',
           id: 'modify-restrict-heavy',
-          label: 'To heavy atoms (not hydro)',
+          label: 'To heavy atoms',
+          hint: 'No hydrogens',
           run: () => runCommand(selectCmd(selectionTargetName, `${wrapped} and not hydro`)),
         },
       ],
@@ -223,7 +269,9 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
     {
       type: 'action',
       id: 'modify-complement',
-      label: 'Complement (invert)',
+      label: 'Invert selection',
+      icon: Repeat,
+      hint: 'Complement (not)',
       run: () => runCommand(selectCmd(selectionTargetName, `not ${wrapped}`)),
     },
     { type: 'separator' },
@@ -231,12 +279,16 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       type: 'submenu',
       id: 'modify-hydrogens',
       label: 'Hydrogens',
+      icon: Atom,
+      hint: 'Add or remove H',
       title: 'Hydrogens',
       children: [
         {
           type: 'action',
           id: 'modify-h-add',
-          label: 'Add (h_add)',
+          label: 'Add hydrogens',
+          icon: Plus,
+          hint: 'h_add',
           run: () => {
             if (onAddHydrogens) onAddHydrogens();
             else runCommand(`h_add ${expression}`);
@@ -245,7 +297,9 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
         {
           type: 'action',
           id: 'modify-h-remove',
-          label: 'Remove (h_remove)',
+          label: 'Remove hydrogens',
+          icon: Minus,
+          hint: 'h_remove',
           run: () => {
             if (onRemoveHydrogens) onRemoveHydrogens();
             else runCommand(`remove ${wrapped} and hydro`);
@@ -256,13 +310,17 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
     {
       type: 'action',
       id: 'modify-clean-tmol',
-      label: 'Clean for TMol (strip solvent/hetatm/alt)',
+      label: 'Clean structure',
+      icon: Eraser,
+      hint: 'Strip solvent, het, alt',
       run: () => runCommand(`remove ${wrapped} and (solvent or hetatm or not alt ""+A)`),
     },
     {
       type: 'action',
       id: 'modify-remove-atoms',
       label: 'Remove atoms',
+      icon: Trash2,
+      hint: 'remove',
       run: () => runCommand(`remove ${expression}`),
     },
   ];
@@ -273,6 +331,7 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       id: 'action-find',
       label: 'Find',
       icon: Search,
+      hint: 'Contacts, clashes, disulfides',
       title: 'Find',
       children: findChildren,
     },
@@ -281,6 +340,7 @@ export function buildActionFindModifyNodes(params: ActionMenuParams): ColorMenuN
       id: 'action-modify',
       label: 'Modify',
       icon: SlidersHorizontal,
+      hint: 'Expand, restrict, clean',
       title: 'Modify',
       children: modifyChildren,
     },

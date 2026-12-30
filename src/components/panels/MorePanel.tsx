@@ -1,3 +1,4 @@
+import { Badge } from '@astryxdesign/core/Badge';
 import { Ellipsis, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { classNames } from '@/app/format';
@@ -18,6 +19,8 @@ const SCOPE_FILTERS: { id: ScopeFilter; label: string }[] = [
   { id: 'roadmap', label: 'Roadmap' },
   { id: 'all', label: 'All' },
 ];
+
+const CATEGORY_FILTERS: string[] = MORE_AVAILABLE_GROUPS.map((group) => group.title);
 
 /** Catalogue groups are titled "P2 · Planned analysis"; drop the phase jargon. */
 function matchesQuery(meta: ToolMeta, query: string): boolean {
@@ -51,6 +54,9 @@ export function MorePanel() {
 
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<ScopeFilter>('available');
+  const [category, setCategory] = useState<string | null>(null);
+
+  const activeCategory = scope === 'roadmap' ? null : category;
 
   // Default to implemented Available tools; unimplemented P2/P3 items live
   // under Roadmap (or All / Roadmap scope, and search within that scope).
@@ -63,6 +69,7 @@ export function MorePanel() {
           ? [MORE_ROADMAP_GROUP]
           : [...MORE_AVAILABLE_GROUPS, MORE_ROADMAP_GROUP];
     return source
+      .filter((group) => activeCategory === null || group.title === activeCategory)
       .map((group) => ({
         title: group.title,
         items: group.items.filter(
@@ -73,7 +80,12 @@ export function MorePanel() {
         ),
       }))
       .filter((group) => group.items.length > 0);
-  }, [query, scope]);
+  }, [query, scope, activeCategory]);
+
+  const visibleCount = useMemo(
+    () => groups.reduce((total, group) => total + group.items.length, 0),
+    [groups],
+  );
 
   const openItem = async (meta: ToolMeta) => {
     if (meta.availability !== 'available') return;
@@ -110,6 +122,7 @@ export function MorePanel() {
   const resetFilters = () => {
     setQuery('');
     setScope('available');
+    setCategory(null);
   };
 
   const MoreIcon = TOOL_BY_ID.get('more')?.icon ?? Ellipsis;
@@ -118,7 +131,7 @@ export function MorePanel() {
     <ToolPanel toolId="more" title="More" icon={MoreIcon}>
       <div className="ms-more-filters">
         <label className="ms-search-box">
-          <Search size={16} aria-hidden="true" />
+          <Search size={14} strokeWidth={1.5} aria-hidden="true" />
           <input
             className="ms-input"
             type="search"
@@ -142,12 +155,34 @@ export function MorePanel() {
             </button>
           ))}
         </div>
+        {scope !== 'roadmap' ? (
+          <div className="ms-chip-row ms-more-cats" role="group" aria-label="Filter by category">
+            {CATEGORY_FILTERS.map((title) => {
+              const active = activeCategory === title;
+              return (
+                <button
+                  key={title}
+                  type="button"
+                  className={classNames('ms-chip-btn ms-more-cat', active && 'is-active')}
+                  aria-pressed={active}
+                  onClick={() => setCategory((current) => (current === title ? null : title))}
+                >
+                  {title}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        <div className="ms-more-summary">
+          <span className="ms-more-summary__label">Shown</span>
+          <Badge label={visibleCount} variant="neutral" className="ms-count-badge" />
+        </div>
       </div>
 
       {groups.length === 0 ? (
         <div className="ms-empty" data-testid="more-empty">
-          <span className="ms-empty__icon">
-            <Search size={16} />
+          <span className="ms-empty__icon" aria-hidden="true">
+            <Search size={16} strokeWidth={1.5} aria-hidden="true" />
           </span>
           <div className="ms-empty__title">No matching tools</div>
           <div className="ms-empty__actions">
@@ -171,14 +206,13 @@ export function MorePanel() {
                       className={classNames('ms-more-item', !available && 'is-unavailable')}
                       data-more-id={meta.id}
                       data-more-availability={meta.availability}
-                      title={meta.description}
+                      title={`${meta.hint} — ${meta.description}`}
                     >
                       <span className="ms-more-item__icon" aria-hidden="true">
                         <Icon size={15} strokeWidth={1.5} />
                       </span>
                       <div className="ms-more-item__text">
                         <span className="ms-more-item__label">{meta.label}</span>
-                        <span className="ms-more-item__hint">{meta.hint}</span>
                       </div>
                       {available ? (
                         <button
