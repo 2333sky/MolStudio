@@ -1,8 +1,8 @@
 import { VdwRadius } from 'molstar/lib/mol-model/structure/model/properties/atomic/measures.js';
 import { ElementSymbol } from 'molstar/lib/mol-model/structure/model/types.js';
-import type { AtomRecord, AtomSelection } from '../domain/atoms';
+import type { AtomSelection } from '../domain/atoms';
 import { COLOR_MAP } from '../domain/constants';
-import { buildSpatialGrid } from '../domain/spatialGrid';
+import { buildCachedSpatialGrid } from '../domain/spatialGrid';
 import { ensureColors, findObject, type DomainState } from '../domain/state';
 
 export const COLOR_THEMES = [
@@ -107,25 +107,173 @@ const SPHERE_POINT_COUNT = 92;
  * (`mol-model/structure/model/properties/atomic/measures.js`), falling back to
  * Mol*'s `DefaultVdwRadius` (1.7 Å) for unknown symbols.
  */
+const vdwRadiusMemo = new Map<string, number>();
+
 export function vdwRadiusOf(elem: string): number {
   const clean = (elem || '').trim().toUpperCase();
-  if (!clean) return VdwRadius(ElementSymbol(''));
+  const cached = vdwRadiusMemo.get(clean);
+  if (cached !== undefined) return cached;
   const normalized = clean === 'D' ? 'H' : clean;
-  return VdwRadius(ElementSymbol(normalized));
+  const value = VdwRadius(ElementSymbol(normalized));
+  if (vdwRadiusMemo.size >= 256) vdwRadiusMemo.clear();
+  vdwRadiusMemo.set(clean, value);
+  return value;
 }
 
-/** Golden-section spiral points on the unit sphere (Mol* `generateSpherePoints`). */
-function spherePoints(count: number): [number, number, number][] {
+/** Minimal atom shape needed by Shrake–Rupley SASA. */
+export interface SasaAtomLike {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+  elem: string;
+}
+
+/**
+ * Golden-section spiral points on the unit sphere (Mol* `generateSpherePoints`)
+ * precomputed once into flat typed arrays (no per-call tuple allocations).
+ */
+const SPHERE_X = new Float64Array(SPHERE_POINT_COUNT);
+const SPHERE_Y = new Float64Array(SPHERE_POINT_COUNT);
+const SPHERE_Z = new Float64Array(SPHERE_POINT_COUNT);
+{
   const inc = Math.PI * (3.0 - Math.sqrt(5.0));
-  const offset = 2.0 / count;
-  const points: [number, number, number][] = [];
-  for (let k = 0; k < count; k++) {
+  const offset = 2.0 / SPHERE_POINT_COUNT;
+  for (let k = 0; k < SPHERE_POINT_COUNT; k++) {
     const y = k * offset - 1.0 + offset / 2.0;
     const r = Math.sqrt(Math.max(0, 1.0 - y * y));
     const phi = k * inc;
-    points.push([Math.cos(phi) * r, y, Math.sin(phi) * r]);
+    SPHERE_X[k] = Math.cos(phi) * r;
+    SPHERE_Y[k] = y;
+    SPHERE_Z[k] = Math.sin(phi) * r;
   }
-  return points;
+}
+
+export interface SasaComputeOptions {
+  /** Only compute/report these atom keys; all `atoms` still occlude. */
+  targetKeys?: ReadonlySet<string>;
+  signal?: AbortSignal;
+  isCancelled?: () => boolean;
+  /** Atoms processed between cooperative yields (`<= 0` disables yielding). */
+  yieldEvery?: number;
+  yieldControl?: () => Promise<void>;
+}
+
+const DEFAULT_SASA_YIELD_EVERY = 256;
+const defaultSasaYieldControl = (): Promise<void> =>
+  new Promise((resolve) => {
+    // Macrotask yield: lets a Worker's `onmessage` deliver cancel messages.
+    setTimeout(resolve, 0);
+  });
+
+function* shrakeRupleyAreasSteps(
+  atoms: ReadonlyArray<SasaAtomLike>,
+  probeRadius: number,
+  targetKeys: ReadonlySet<string> | undefined,
+  yieldEvery: number,
+  isCancelled: (() => boolean) | undefined,
+): Generator<void, Map<string, number>, void> {
+  const areas = new Map<string, number>();
+  const n = atoms.length;
+  if (n === 0) return areas;
+  const radius = new Float64Array(n);
+  let maxRadius = 0;
+  for (let i = 0; i < n; i++) {
+    radius[i] = vdwRadiusOf(atoms[i]!.elem) + probeRadius;
+    if (radius[i]! > maxRadius) maxRadius = radius[i]!;
+  }
+  const grid = buildCachedSpatialGrid(atoms, Math.max(1e-3, 2 * maxRadius));
+  const scalingConstant = (4.0 * Math.PI) / SPHERE_POINT_COUNT;
+
+  // Reusable occluder buffers (grown on demand, never per atom).
+  let cap = 256;
+  let nbD2 = new Float64Array(cap);
+  let nbSqR = new Float64Array(cap);
+  let nbDx = new Float64Array(cap);
+  let nbDy = new Float64Array(cap);
+  let nbDz = new Float64Array(cap);
+
+  let sinceYield = 0;
+  for (let i = 0; i < n; i++) {
+    if (isCancelled && isCancelled()) return areas;
+    const a = atoms[i]!;
+    const wantArea = !targetKeys || targetKeys.has(a.key);
+    if (wantArea) {
+      const radius1 = radius[i]!;
+      const res = grid.find(a.x, a.y, a.z, radius1 + maxRadius);
+      let count = 0;
+      for (let k = 0; k < res.count; k++) {
+        const j = res.indices[k]!;
+        if (j === i) continue;
+        const radius2 = radius[j]!;
+        const d2 = res.squaredDistances[k]!;
+        const cutoff = radius1 + radius2;
+        if (d2 >= cutoff * cutoff) continue;
+        if (count === cap) {
+          cap *= 2;
+          const grow = (src: Float64Array) => {
+            const next = new Float64Array(cap);
+            next.set(src);
+            return next;
+          };
+          nbD2 = grow(nbD2);
+          nbSqR = grow(nbSqR);
+          nbDx = grow(nbDx);
+          nbDy = grow(nbDy);
+          nbDz = grow(nbDz);
+        }
+        const b = atoms[j]!;
+        nbD2[count] = d2;
+        nbSqR[count] = (d2 + radius1 * radius1 - radius2 * radius2) / (2 * radius1);
+        nbDx[count] = b.x - a.x;
+        nbDy[count] = b.y - a.y;
+        nbDz[count] = b.z - a.z;
+        count++;
+      }
+      // Closest occluders first (stable insertion sort) so sphere loop exits early.
+      for (let p = 1; p < count; p++) {
+        const keyD2 = nbD2[p]!;
+        const keySqR = nbSqR[p]!;
+        const keyDx = nbDx[p]!;
+        const keyDy = nbDy[p]!;
+        const keyDz = nbDz[p]!;
+        let q = p - 1;
+        while (q >= 0 && nbD2[q]! > keyD2) {
+          nbD2[q + 1] = nbD2[q]!;
+          nbSqR[q + 1] = nbSqR[q]!;
+          nbDx[q + 1] = nbDx[q]!;
+          nbDy[q + 1] = nbDy[q]!;
+          nbDz[q + 1] = nbDz[q]!;
+          q--;
+        }
+        nbD2[q + 1] = keyD2;
+        nbSqR[q + 1] = keySqR;
+        nbDx[q + 1] = keyDx;
+        nbDy[q + 1] = keyDy;
+        nbDz[q + 1] = keyDz;
+      }
+      let accessible = 0;
+      for (let s = 0; s < SPHERE_POINT_COUNT; s++) {
+        const sx = SPHERE_X[s]!;
+        const sy = SPHERE_Y[s]!;
+        const sz = SPHERE_Z[s]!;
+        let occluded = false;
+        for (let nb = 0; nb < count; nb++) {
+          if (sx * nbDx[nb]! + sy * nbDy[nb]! + sz * nbDz[nb]! > nbSqR[nb]!) {
+            occluded = true;
+            break;
+          }
+        }
+        if (!occluded) accessible++;
+      }
+      areas.set(a.key, scalingConstant * accessible * radius1 * radius1);
+    }
+    if (yieldEvery > 0 && ++sinceYield >= yieldEvery) {
+      sinceYield = 0;
+      yield;
+    }
+  }
+  return areas;
 }
 
 /**
@@ -137,60 +285,48 @@ function spherePoints(count: number): [number, number, number][] {
  * `probeRadius` is 1.4 Å for the solvent-accessible surface (PyMOL
  * `dot_solvent=1`) and 0 for the plain molecular/van der Waals surface
  * (PyMOL `dot_solvent=0`).
+ *
+ * When `targetKeys` is supplied, only those atom keys are computed and returned;
+ * occlusion against every atom in `atoms` is unchanged.
  */
 export function shrakeRupleyAreas(
-  atoms: readonly AtomRecord[],
+  atoms: ReadonlyArray<SasaAtomLike>,
   probeRadius: number,
+  targetKeys?: ReadonlySet<string>,
 ): Map<string, number> {
-  const areas = new Map<string, number>();
-  const n = atoms.length;
-  if (n === 0) return areas;
-  const radius = new Float64Array(n);
-  let maxRadius = 0;
-  for (let i = 0; i < n; i++) {
-    radius[i] = vdwRadiusOf(atoms[i].elem) + probeRadius;
-    if (radius[i] > maxRadius) maxRadius = radius[i];
+  const gen = shrakeRupleyAreasSteps(atoms, probeRadius, targetKeys, 0, undefined);
+  while (true) {
+    const step = gen.next();
+    if (step.done) return step.value;
   }
-  const grid = buildSpatialGrid(atoms, Math.max(1e-3, 2 * maxRadius));
-  const points = spherePoints(SPHERE_POINT_COUNT);
-  const scalingConstant = (4.0 * Math.PI) / SPHERE_POINT_COUNT;
-  for (let i = 0; i < n; i++) {
-    const a = atoms[i]!;
-    const radius1 = radius[i]!;
-    const res = grid.find(a.x, a.y, a.z, radius1 + maxRadius);
-    const neighbors: { d2: number; sqRadius: number; dx: number; dy: number; dz: number }[] = [];
-    for (let k = 0; k < res.count; k++) {
-      const j = res.indices[k]!;
-      if (j === i) continue;
-      const b = atoms[j]!;
-      const radius2 = radius[j]!;
-      const d2 = res.squaredDistances[k]!;
-      const cutoff = radius1 + radius2;
-      if (d2 >= cutoff * cutoff) continue;
-      neighbors.push({
-        d2,
-        sqRadius: (d2 + radius1 * radius1 - radius2 * radius2) / (2 * radius1),
-        dx: b.x - a.x,
-        dy: b.y - a.y,
-        dz: b.z - a.z,
-      });
-    }
-    // Closest occluders first so the sphere-point loop exits early.
-    neighbors.sort((p, q) => p.d2 - q.d2);
-    let accessible = 0;
-    for (const [sx, sy, sz] of points) {
-      let occluded = false;
-      for (const nb of neighbors) {
-        if (sx * nb.dx + sy * nb.dy + sz * nb.dz > nb.sqRadius) {
-          occluded = true;
-          break;
-        }
-      }
-      if (!occluded) accessible++;
-    }
-    areas.set(a.key, scalingConstant * accessible * radius1 * radius1);
+}
+
+/**
+ * Cooperative-chunked Shrake–Rupley SASA for Worker / off-main-thread execution.
+ * Produces bit-identical values to `shrakeRupleyAreas`. On cancellation the
+ * caller decides whether to reject/discard via `signal` / `isCancelled`.
+ */
+export async function shrakeRupleyAreasAsync(
+  atoms: ReadonlyArray<SasaAtomLike>,
+  probeRadius: number,
+  options: SasaComputeOptions = {},
+): Promise<Map<string, number>> {
+  const isCancelled = () => !!options.signal?.aborted || !!options.isCancelled?.();
+  const yieldEvery = options.yieldEvery ?? DEFAULT_SASA_YIELD_EVERY;
+  const yieldControl = options.yieldControl ?? defaultSasaYieldControl;
+  const gen = shrakeRupleyAreasSteps(
+    atoms,
+    probeRadius,
+    options.targetKeys,
+    yieldEvery,
+    isCancelled,
+  );
+  let step = gen.next();
+  while (!step.done) {
+    await yieldControl();
+    step = gen.next();
   }
-  return areas;
+  return step.value;
 }
 
 function hexToRgb(hex: string): [number, number, number] {

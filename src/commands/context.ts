@@ -3,6 +3,7 @@ import type { DomainObject, DomainState } from '../domain/state';
 import type { CommandSource, Compatibility, DrawerTab, PngCaptureOptions } from '../domain/types';
 import type { ProtonationDecision } from '../tools/protonation';
 import type { NTerminusDecision } from '../tools/hydrogens';
+import type { PocketAnalysis, PocketOptions } from '../tools/pocket';
 
 export interface ParsedStructureParams {
   objectId: string;
@@ -94,6 +95,19 @@ export interface CommandContext {
   computeValenceHints?(
     objectId: string,
   ): Promise<Map<string, import('../tools/hydrogens').AtomValenceHint> | null>;
+  /**
+   * Optional off-main-thread Shrake–Rupley SASA (`objectId -> atomKey -> area`).
+   * Optional so lightweight test contexts can fall back to inline computation.
+   */
+  computeSasa?(
+    selection: AtomSelection,
+    mode: 'solvent' | 'molecular',
+  ): Promise<Map<string, Map<string, number>> | null>;
+  /** Optional off-main-thread pocket neighbourhood analysis. */
+  computePocket?(
+    reference: AtomSelection,
+    options: PocketOptions,
+  ): Promise<PocketAnalysis | null>;
   /** Current Mol* camera snapshot (null when no viewer is mounted). */
   getCameraSnapshot(): unknown | null;
   /** Restore a Mol* camera snapshot (no-op without a viewer). */

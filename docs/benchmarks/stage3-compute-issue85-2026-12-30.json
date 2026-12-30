@@ -1,0 +1,2738 @@
+{
+  "metadata": {
+    "date": "2026-12-30",
+    "generatedAtIso": "2026-12-30T10:02:44.867Z",
+    "baselineRef": "baa9be7",
+    "baselineCommit": "baa9be7b0c5f04bbcd920f6de2fb46d2cf163b53",
+    "currentCommit": "baa9be7b0c5f04bbcd920f6de2fb46d2cf163b53",
+    "branch": "qoder/issue85-stage3",
+    "runs": 7,
+    "warmup": 2,
+    "nodeFlags": [
+      "--expose-gc",
+      "--max-old-space-size=6144"
+    ],
+    "outPrefix": "docs/benchmarks/stage3-compute-issue85-2026-12-30",
+    "hardware": {
+      "cpuModel": "Intel(R) Xeon(R) Processor",
+      "cpuCores": 4,
+      "totalMemoryGb": 7.76,
+      "platform": "linux",
+      "release": "5.10.134-013.10.2.kangaroo.al8.x86_64",
+      "arch": "x64"
+    },
+    "versions": {
+      "node": "v22.23.2",
+      "esbuild": "0.25.12",
+      "molstar": "5.14.0"
+    }
+  },
+  "scopeNote": "Refs #85. Pure CPU/data-path stage-3 benchmark. No GPU/WebGL/VRAM/Surface/30-min SLO certification; no 1M-atom WebGL stress test. Issue #85 stays open.",
+  "fixtures": [
+    {
+      "id": "11fb",
+      "label": "11FB (real PDB)",
+      "url": "https://files.rcsb.org/download/11FB.pdb",
+      "sha256": "d2ab746cdf99298cdd596e5367ea754f19d72508d4d7160759794fd164ba8475",
+      "fileBytes": 293382
+    },
+    {
+      "id": "3hyw",
+      "label": "3HYW (real mmCIF)",
+      "url": "https://files.rcsb.org/download/3HYW.cif",
+      "sha256": "71edcf35f4cce362c2523a47031b7ae00b272e7dd0dbd46a6219141c4fcf9f1a",
+      "fileBytes": 2375589
+    },
+    {
+      "id": "6fvv",
+      "label": "6FVV (real mmCIF)",
+      "url": "https://files.rcsb.org/download/6FVV.cif",
+      "sha256": "9636a48ee1d933963cf77049ab8dd086ac44956b1a0896e04ce54bbac98cc88a",
+      "fileBytes": 11702131
+    }
+  ],
+  "node": {
+    "baseline": {
+      "hasStage3Apis": false,
+      "metrics": {
+        "sasa.full.1.4.cold:11fb": {
+          "medianMs": 32.765,
+          "p90Ms": 42.622,
+          "minMs": 31.181,
+          "maxMs": 42.622,
+          "meanMs": 35.941,
+          "runs": [
+            31.289,
+            41.062,
+            31.181,
+            42.622,
+            32.645,
+            40.026,
+            32.765
+          ]
+        },
+        "sasa.full.0.cold:11fb": {
+          "medianMs": 14.34,
+          "p90Ms": 32.679,
+          "minMs": 11.458,
+          "maxMs": 32.679,
+          "meanMs": 17.478,
+          "runs": [
+            22.787,
+            32.679,
+            11.826,
+            14.34,
+            17.726,
+            11.528,
+            11.458
+          ]
+        },
+        "sasa.subset.1.4.cold:11fb": {
+          "medianMs": 23.475,
+          "p90Ms": 26.671,
+          "minMs": 22.395,
+          "maxMs": 26.671,
+          "meanMs": 24.351,
+          "runs": [
+            26.301,
+            22.763,
+            22.897,
+            26.671,
+            22.395,
+            25.959,
+            23.475
+          ]
+        },
+        "sasa.subset.1.4.warm:11fb": {
+          "medianMs": 22.124,
+          "p90Ms": 22.799,
+          "minMs": 21.983,
+          "maxMs": 22.799,
+          "meanMs": 22.233,
+          "runs": [
+            22.113,
+            22.274,
+            22.124,
+            22.307,
+            21.983,
+            22.799,
+            22.032
+          ]
+        },
+        "sasa.subset.0.warm:11fb": {
+          "medianMs": 10.945,
+          "p90Ms": 14.273,
+          "minMs": 10.658,
+          "maxMs": 14.273,
+          "meanMs": 11.529,
+          "runs": [
+            10.871,
+            10.658,
+            10.893,
+            14.273,
+            10.945,
+            11.008,
+            12.055
+          ]
+        },
+        "sasa.full.1.4.cold:3hyw": {
+          "medianMs": 291.575,
+          "p90Ms": 293.688,
+          "minMs": 269.181,
+          "maxMs": 293.688,
+          "meanMs": 287.473,
+          "runs": [
+            269.181,
+            293.305,
+            293.688,
+            282.835,
+            293.616,
+            291.575,
+            288.109
+          ]
+        },
+        "sasa.full.0.cold:3hyw": {
+          "medianMs": 139.209,
+          "p90Ms": 145.197,
+          "minMs": 132.674,
+          "maxMs": 145.197,
+          "meanMs": 138.779,
+          "runs": [
+            144.891,
+            145.197,
+            141.991,
+            134.424,
+            133.066,
+            139.209,
+            132.674
+          ]
+        },
+        "sasa.subset.1.4.cold:3hyw": {
+          "medianMs": 289.853,
+          "p90Ms": 291.07,
+          "minMs": 281.884,
+          "maxMs": 291.07,
+          "meanMs": 287.297,
+          "runs": [
+            290.504,
+            289.853,
+            290.045,
+            281.884,
+            284.576,
+            291.07,
+            283.145
+          ]
+        },
+        "sasa.subset.1.4.warm:3hyw": {
+          "medianMs": 289.551,
+          "p90Ms": 296.906,
+          "minMs": 280.541,
+          "maxMs": 296.906,
+          "meanMs": 288.824,
+          "runs": [
+            281.203,
+            280.541,
+            289.476,
+            289.551,
+            294.357,
+            296.906,
+            289.735
+          ]
+        },
+        "sasa.subset.0.warm:3hyw": {
+          "medianMs": 141.901,
+          "p90Ms": 142.812,
+          "minMs": 138.759,
+          "maxMs": 142.812,
+          "meanMs": 141.523,
+          "runs": [
+            141.184,
+            142.812,
+            138.759,
+            141.901,
+            140.805,
+            142.662,
+            142.54
+          ]
+        },
+        "sasa.full.1.4.cold:6fvv": {
+          "medianMs": 1351.886,
+          "p90Ms": 1438.942,
+          "minMs": 1337.366,
+          "maxMs": 1438.942,
+          "meanMs": 1377.092,
+          "runs": [
+            1415.929,
+            1341.339,
+            1337.366,
+            1438.942,
+            1351.886
+          ]
+        },
+        "sasa.full.0.cold:6fvv": {
+          "medianMs": 707.843,
+          "p90Ms": 713.362,
+          "minMs": 669.834,
+          "maxMs": 713.362,
+          "meanMs": 699.11,
+          "runs": [
+            669.834,
+            713.362,
+            707.843,
+            695.32,
+            709.192
+          ]
+        },
+        "sasa.subset.1.4.cold:6fvv": {
+          "medianMs": 1388.075,
+          "p90Ms": 1411.274,
+          "minMs": 1335.551,
+          "maxMs": 1411.274,
+          "meanMs": 1379.499,
+          "runs": [
+            1411.274,
+            1335.642,
+            1388.075,
+            1376.197,
+            1335.551,
+            1406.19,
+            1403.566
+          ]
+        },
+        "sasa.subset.1.4.warm:6fvv": {
+          "medianMs": 1371.559,
+          "p90Ms": 1423.552,
+          "minMs": 1326.886,
+          "maxMs": 1423.552,
+          "meanMs": 1365.523,
+          "runs": [
+            1336.194,
+            1386.25,
+            1334.287,
+            1423.552,
+            1326.886,
+            1379.933,
+            1371.559
+          ]
+        },
+        "sasa.subset.0.warm:6fvv": {
+          "medianMs": 674.431,
+          "p90Ms": 708.929,
+          "minMs": 659.862,
+          "maxMs": 708.929,
+          "meanMs": 679.272,
+          "runs": [
+            661.748,
+            659.862,
+            662.608,
+            685.376,
+            674.431,
+            708.929,
+            701.953
+          ]
+        },
+        "pocket.refObj:11fb": {
+          "medianMs": 1.355,
+          "p90Ms": 1.495,
+          "minMs": 0.623,
+          "maxMs": 1.495,
+          "meanMs": 1.177,
+          "runs": [
+            1.495,
+            0.623,
+            1.254,
+            1.355,
+            1.424,
+            1.458,
+            0.63
+          ]
+        },
+        "pocket.allObj:11fb": {
+          "medianMs": 0.486,
+          "p90Ms": 1.259,
+          "minMs": 0.455,
+          "maxMs": 1.259,
+          "meanMs": 0.592,
+          "runs": [
+            1.259,
+            0.455,
+            0.486,
+            0.484,
+            0.489,
+            0.477,
+            0.49
+          ]
+        },
+        "pocket.refObj:3hyw": {
+          "medianMs": 11.425,
+          "p90Ms": 31.476,
+          "minMs": 11.134,
+          "maxMs": 31.476,
+          "meanMs": 14.732,
+          "runs": [
+            31.476,
+            11.798,
+            11.425,
+            11.293,
+            11.147,
+            14.853,
+            11.134
+          ]
+        },
+        "pocket.allObj:3hyw": {
+          "medianMs": 11.283,
+          "p90Ms": 14.805,
+          "minMs": 11.145,
+          "maxMs": 14.805,
+          "meanMs": 11.922,
+          "runs": [
+            14.805,
+            11.257,
+            11.145,
+            11.283,
+            11.773,
+            11.176,
+            12.013
+          ]
+        },
+        "pocket.refObj:6fvv": {
+          "medianMs": 30.316,
+          "p90Ms": 34.137,
+          "minMs": 29.964,
+          "maxMs": 34.137,
+          "meanMs": 31.782,
+          "runs": [
+            34.137,
+            29.968,
+            30.316,
+            29.964,
+            33.861,
+            30.133,
+            34.098
+          ]
+        },
+        "pocket.allObj:6fvv": {
+          "medianMs": 30.153,
+          "p90Ms": 32.928,
+          "minMs": 29.926,
+          "maxMs": 32.928,
+          "meanMs": 30.541,
+          "runs": [
+            29.926,
+            30.183,
+            30.011,
+            32.928,
+            30.621,
+            29.965,
+            30.153
+          ]
+        },
+        "pocket.refObj:multi-6fvv-3hyw": {
+          "medianMs": 48.608,
+          "p90Ms": 50.574,
+          "minMs": 41.648,
+          "maxMs": 50.574,
+          "meanMs": 46.577,
+          "runs": [
+            41.648,
+            48.608,
+            50.574,
+            42.334,
+            50.158,
+            49.96,
+            42.756
+          ]
+        },
+        "pocket.allObj:multi-6fvv-3hyw": {
+          "medianMs": 48.325,
+          "p90Ms": 74.521,
+          "minMs": 43.388,
+          "maxMs": 74.521,
+          "meanMs": 50.598,
+          "runs": [
+            47.028,
+            74.521,
+            48.728,
+            48.325,
+            48.661,
+            43.388,
+            43.537
+          ]
+        }
+      },
+      "digests": {
+        "sasa:full:1.4:11fb": {
+          "sha256": "1d01fe657dd399c63f33d36547d5f84357e4c4ca5885f6c1b4a2e15c7ff9c36e",
+          "count": 1573,
+          "sum": 8794.070986
+        },
+        "sasa:full:0:11fb": {
+          "sha256": "1b4b536b20aac08e19c4e6ad46db8b8df8cb5293972a98da59531daf5eeaf119",
+          "count": 1573,
+          "sum": 22724.444421
+        },
+        "sasa:subset:1.4:11fb": {
+          "sha256": "16f38054cd937f876a8aa6ff3d17803acc6657c3e2ce2d5698a0942b1c1d835a",
+          "count": 28,
+          "sum": 1.164629
+        },
+        "sasa:subset:0:11fb": {
+          "sha256": "3dc0f0689b8bf64d78fcdddfef7369b877461b217868b3d1123a18bf025d0d07",
+          "count": 28,
+          "sum": 322.483885
+        },
+        "sasa:full:1.4:3hyw": {
+          "sha256": "d4872f77f9529553fb16a4de2b3b0ec21a80cacc3378449ad7bfbeeb23727bd3",
+          "count": 22002,
+          "sum": 85108.123554
+        },
+        "sasa:full:0:3hyw": {
+          "sha256": "4f5ab01b36df6439f29b81bd170033decf5ea2ba128f4d7a92f9d6580b16c8a5",
+          "count": 22002,
+          "sum": 299792.549359
+        },
+        "sasa:subset:1.4:3hyw": {
+          "sha256": "e141ad35c62edc719e4e4b3c2fc30f74246543dae5315d3ef4b9167a4aaeabfb",
+          "count": 53,
+          "sum": 3.789908
+        },
+        "sasa:subset:0:3hyw": {
+          "sha256": "7ad4c90b0acbddfacf4bbea4d764b31ee4f5b8939b933fe5996937c64ce3e042",
+          "count": 53,
+          "sum": 593.5847
+        },
+        "sasa:full:1.4:6fvv": {
+          "sha256": "071393fed25e5f0e9f524a8e7e89b83475fa7c496df9d18a0c3cc1efe05b0afa",
+          "count": 110420,
+          "sum": 523739.113679
+        },
+        "sasa:full:0:6fvv": {
+          "sha256": "25bf331ac9d16da56e49084a8222e732d33e94bfc0094e06ace7279f4a7fed37",
+          "count": 110420,
+          "sum": 1463079.568989
+        },
+        "sasa:subset:1.4:6fvv": {
+          "sha256": "f68d528bf9ee8e883c39899414fe44bff4cab737f91f83c55632916934e11564",
+          "count": 31,
+          "sum": 85.869972
+        },
+        "sasa:subset:0:6fvv": {
+          "sha256": "52fc804e240c2ccf207c4842818c662a3fbf1c92ad54b7b0e62a53f4fdcb8c61",
+          "count": 31,
+          "sum": 374.237157
+        },
+        "pocket:reference-objects:11fb": {
+          "sha256": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+          "rows": 19
+        },
+        "pocket:all-objects:11fb": {
+          "sha256": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+          "rows": 19
+        },
+        "pocket:reference-objects:3hyw": {
+          "sha256": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+          "rows": 31
+        },
+        "pocket:all-objects:3hyw": {
+          "sha256": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+          "rows": 31
+        },
+        "pocket:reference-objects:6fvv": {
+          "sha256": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+          "rows": 15
+        },
+        "pocket:all-objects:6fvv": {
+          "sha256": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+          "rows": 15
+        },
+        "pocket:reference-objects:multi-6fvv-3hyw": {
+          "sha256": "f4db174578b6e367005d163ab151c661dd7bc6d3c0531d67e421091273babdbf",
+          "rows": 46
+        },
+        "pocket:all-objects:multi-6fvv-3hyw": {
+          "sha256": "5cc4612c5b1c07b312a9ed81b8eea8a50579cb235c2b97233256384c49e51a77",
+          "rows": 46
+        }
+      },
+      "intraChecks": [
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:11fb",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:11fb",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:6fvv",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:6fvv",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:multi-6fvv-3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:multi-6fvv-3hyw",
+          "match": true
+        }
+      ],
+      "meta": {
+        "11fb": {
+          "atoms": 1573,
+          "bonds": 1405,
+          "ligandResn": "GDP",
+          "ligandResidueKey": "A|202",
+          "ligandAtomCount": 28,
+          "ligandHeavyAtomCount": 28
+        },
+        "3hyw": {
+          "atoms": 22002,
+          "bonds": 21443,
+          "ligandResn": "FAD",
+          "ligandResidueKey": "A|441",
+          "ligandAtomCount": 53,
+          "ligandHeavyAtomCount": 53
+        },
+        "6fvv": {
+          "atoms": 110420,
+          "bonds": 112345,
+          "ligandResn": "ATP",
+          "ligandResidueKey": "I|501",
+          "ligandAtomCount": 31,
+          "ligandHeavyAtomCount": 31
+        },
+        "pocket:reference-objects:11fb": {
+          "rows": 19,
+          "pocketAtoms": 140,
+          "warnings": 0,
+          "referenceCount": 28
+        },
+        "pocket:all-objects:11fb": {
+          "rows": 19,
+          "pocketAtoms": 140,
+          "warnings": 0,
+          "referenceCount": 28
+        },
+        "pocket:reference-objects:3hyw": {
+          "rows": 31,
+          "pocketAtoms": 209,
+          "warnings": 0,
+          "referenceCount": 53
+        },
+        "pocket:all-objects:3hyw": {
+          "rows": 31,
+          "pocketAtoms": 209,
+          "warnings": 0,
+          "referenceCount": 53
+        },
+        "pocket:reference-objects:6fvv": {
+          "rows": 15,
+          "pocketAtoms": 114,
+          "warnings": 0,
+          "referenceCount": 31
+        },
+        "pocket:all-objects:6fvv": {
+          "rows": 15,
+          "pocketAtoms": 114,
+          "warnings": 0,
+          "referenceCount": 31
+        },
+        "pocket:reference-objects:multi-6fvv-3hyw": {
+          "rows": 46,
+          "pocketAtoms": 323,
+          "warnings": 0,
+          "referenceCount": 84
+        },
+        "pocket:all-objects:multi-6fvv-3hyw": {
+          "rows": 46,
+          "pocketAtoms": 323,
+          "warnings": 1,
+          "referenceCount": 84
+        }
+      },
+      "responsiveness": {
+        "sasaSync6FVV": {
+          "wallMs": 1330.97,
+          "minWallMs": 1328.01,
+          "maxWallMs": 1337.82,
+          "maxHeartbeatGapMs": 1331.24,
+          "minHeartbeatGapMs": 1328.23,
+          "maxHeartbeatGapMsObserved": 1338.72,
+          "ticks": 1,
+          "samples": 3
+        },
+        "pocketSync6FVV": {
+          "wallMs": 35.36,
+          "minWallMs": 31.02,
+          "maxWallMs": 37.76,
+          "maxHeartbeatGapMs": 35.57,
+          "minHeartbeatGapMs": 31.3,
+          "maxHeartbeatGapMsObserved": 38.07,
+          "ticks": 1,
+          "samples": 3
+        }
+      },
+      "currentOnly": {}
+    },
+    "current": {
+      "hasStage3Apis": true,
+      "metrics": {
+        "sasa.full.1.4.cold:11fb": {
+          "medianMs": 24.767,
+          "p90Ms": 33.922,
+          "minMs": 24.514,
+          "maxMs": 33.922,
+          "meanMs": 28.595,
+          "runs": [
+            24.514,
+            33.754,
+            24.731,
+            33.724,
+            24.767,
+            33.922,
+            24.752
+          ]
+        },
+        "sasa.full.0.cold:11fb": {
+          "medianMs": 3.894,
+          "p90Ms": 29.689,
+          "minMs": 3.86,
+          "maxMs": 29.689,
+          "meanMs": 9.666,
+          "runs": [
+            18.529,
+            29.689,
+            3.885,
+            3.894,
+            3.926,
+            3.86,
+            3.878
+          ]
+        },
+        "sasa.subset.1.4.cold:11fb": {
+          "medianMs": 0.507,
+          "p90Ms": 0.575,
+          "minMs": 0.453,
+          "maxMs": 0.575,
+          "meanMs": 0.502,
+          "runs": [
+            0.453,
+            0.507,
+            0.546,
+            0.456,
+            0.507,
+            0.473,
+            0.575
+          ]
+        },
+        "sasa.subset.1.4.warm:11fb": {
+          "medianMs": 0.398,
+          "p90Ms": 0.453,
+          "minMs": 0.369,
+          "maxMs": 0.453,
+          "meanMs": 0.413,
+          "runs": [
+            0.446,
+            0.393,
+            0.369,
+            0.382,
+            0.446,
+            0.453,
+            0.398
+          ]
+        },
+        "sasa.subset.0.warm:11fb": {
+          "medianMs": 0.252,
+          "p90Ms": 0.315,
+          "minMs": 0.234,
+          "maxMs": 0.315,
+          "meanMs": 0.258,
+          "runs": [
+            0.246,
+            0.242,
+            0.26,
+            0.315,
+            0.252,
+            0.254,
+            0.234
+          ]
+        },
+        "sasa.full.1.4.cold:3hyw": {
+          "medianMs": 154.862,
+          "p90Ms": 179.704,
+          "minMs": 154.264,
+          "maxMs": 179.704,
+          "meanMs": 161.034,
+          "runs": [
+            168.592,
+            179.704,
+            160.655,
+            154.541,
+            154.862,
+            154.621,
+            154.264
+          ]
+        },
+        "sasa.full.0.cold:3hyw": {
+          "medianMs": 56.237,
+          "p90Ms": 57.094,
+          "minMs": 55.941,
+          "maxMs": 57.094,
+          "meanMs": 56.352,
+          "runs": [
+            56.549,
+            55.941,
+            56.356,
+            56.154,
+            57.094,
+            56.237,
+            56.135
+          ]
+        },
+        "sasa.subset.1.4.cold:3hyw": {
+          "medianMs": 2.891,
+          "p90Ms": 2.97,
+          "minMs": 2.802,
+          "maxMs": 2.97,
+          "meanMs": 2.894,
+          "runs": [
+            2.97,
+            2.872,
+            2.891,
+            2.96,
+            2.865,
+            2.895,
+            2.802
+          ]
+        },
+        "sasa.subset.1.4.warm:3hyw": {
+          "medianMs": 2.068,
+          "p90Ms": 2.095,
+          "minMs": 2.009,
+          "maxMs": 2.095,
+          "meanMs": 2.061,
+          "runs": [
+            2.009,
+            2.088,
+            2.063,
+            2.083,
+            2.017,
+            2.095,
+            2.068
+          ]
+        },
+        "sasa.subset.0.warm:3hyw": {
+          "medianMs": 1.8,
+          "p90Ms": 2.466,
+          "minMs": 1.778,
+          "maxMs": 2.466,
+          "meanMs": 1.898,
+          "runs": [
+            2.466,
+            1.8,
+            1.778,
+            1.799,
+            1.836,
+            1.82,
+            1.785
+          ]
+        },
+        "sasa.full.1.4.cold:6fvv": {
+          "medianMs": 725.614,
+          "p90Ms": 734.17,
+          "minMs": 720.405,
+          "maxMs": 734.17,
+          "meanMs": 726.212,
+          "runs": [
+            734.17,
+            720.405,
+            725.614,
+            726.035,
+            724.837
+          ]
+        },
+        "sasa.full.0.cold:6fvv": {
+          "medianMs": 280.063,
+          "p90Ms": 280.786,
+          "minMs": 276.681,
+          "maxMs": 280.786,
+          "meanMs": 279.351,
+          "runs": [
+            278.823,
+            280.786,
+            276.681,
+            280.063,
+            280.4
+          ]
+        },
+        "sasa.subset.1.4.cold:6fvv": {
+          "medianMs": 12.005,
+          "p90Ms": 14.398,
+          "minMs": 11.575,
+          "maxMs": 14.398,
+          "meanMs": 12.253,
+          "runs": [
+            12.005,
+            12.167,
+            11.63,
+            12.017,
+            14.398,
+            11.977,
+            11.575
+          ]
+        },
+        "sasa.subset.1.4.warm:6fvv": {
+          "medianMs": 7.968,
+          "p90Ms": 8.115,
+          "minMs": 7.835,
+          "maxMs": 8.115,
+          "meanMs": 7.969,
+          "runs": [
+            8.115,
+            8.05,
+            7.835,
+            7.878,
+            8.085,
+            7.855,
+            7.968
+          ]
+        },
+        "sasa.subset.0.warm:6fvv": {
+          "medianMs": 7.888,
+          "p90Ms": 8.061,
+          "minMs": 7.742,
+          "maxMs": 8.061,
+          "meanMs": 7.905,
+          "runs": [
+            8.014,
+            7.971,
+            7.836,
+            7.742,
+            8.061,
+            7.888,
+            7.824
+          ]
+        },
+        "pocket.refObj:11fb": {
+          "medianMs": 0.736,
+          "p90Ms": 0.869,
+          "minMs": 0.604,
+          "maxMs": 0.869,
+          "meanMs": 0.722,
+          "runs": [
+            0.736,
+            0.737,
+            0.778,
+            0.869,
+            0.604,
+            0.655,
+            0.678
+          ]
+        },
+        "pocket.allObj:11fb": {
+          "medianMs": 0.641,
+          "p90Ms": 0.689,
+          "minMs": 0.581,
+          "maxMs": 0.689,
+          "meanMs": 0.637,
+          "runs": [
+            0.641,
+            0.643,
+            0.673,
+            0.593,
+            0.641,
+            0.689,
+            0.581
+          ]
+        },
+        "pocket.refObj:3hyw": {
+          "medianMs": 5.789,
+          "p90Ms": 6.179,
+          "minMs": 2.42,
+          "maxMs": 6.179,
+          "meanMs": 4.525,
+          "runs": [
+            6.179,
+            2.42,
+            6.176,
+            5.789,
+            6.148,
+            2.491,
+            2.472
+          ]
+        },
+        "pocket.allObj:3hyw": {
+          "medianMs": 2.466,
+          "p90Ms": 6.153,
+          "minMs": 2.443,
+          "maxMs": 6.153,
+          "meanMs": 3.079,
+          "runs": [
+            6.153,
+            3.054,
+            2.443,
+            2.447,
+            2.522,
+            2.466,
+            2.466
+          ]
+        },
+        "pocket.refObj:6fvv": {
+          "medianMs": 12.033,
+          "p90Ms": 13.849,
+          "minMs": 11.965,
+          "maxMs": 13.849,
+          "meanMs": 12.305,
+          "runs": [
+            12.162,
+            11.965,
+            12.013,
+            12.128,
+            11.986,
+            12.033,
+            13.849
+          ]
+        },
+        "pocket.allObj:6fvv": {
+          "medianMs": 12.161,
+          "p90Ms": 12.332,
+          "minMs": 11.756,
+          "maxMs": 12.332,
+          "meanMs": 12.078,
+          "runs": [
+            11.756,
+            12.161,
+            11.819,
+            12.332,
+            12.189,
+            12.079,
+            12.206
+          ]
+        },
+        "pocket.refObj:multi-6fvv-3hyw": {
+          "medianMs": 17.157,
+          "p90Ms": 21.041,
+          "minMs": 16.637,
+          "maxMs": 21.041,
+          "meanMs": 18.009,
+          "runs": [
+            21.041,
+            16.637,
+            17.333,
+            17.144,
+            19.92,
+            17.157,
+            16.833
+          ]
+        },
+        "pocket.allObj:multi-6fvv-3hyw": {
+          "medianMs": 23.777,
+          "p90Ms": 37.422,
+          "minMs": 16.571,
+          "maxMs": 37.422,
+          "meanMs": 26.556,
+          "runs": [
+            23.777,
+            30.745,
+            37.085,
+            23.398,
+            37.422,
+            16.89,
+            16.571
+          ]
+        }
+      },
+      "digests": {
+        "sasa:full:1.4:11fb": {
+          "sha256": "1d01fe657dd399c63f33d36547d5f84357e4c4ca5885f6c1b4a2e15c7ff9c36e",
+          "count": 1573,
+          "sum": 8794.070986
+        },
+        "sasa:full:0:11fb": {
+          "sha256": "1b4b536b20aac08e19c4e6ad46db8b8df8cb5293972a98da59531daf5eeaf119",
+          "count": 1573,
+          "sum": 22724.444421
+        },
+        "sasa:subset:1.4:11fb": {
+          "sha256": "16f38054cd937f876a8aa6ff3d17803acc6657c3e2ce2d5698a0942b1c1d835a",
+          "count": 28,
+          "sum": 1.164629
+        },
+        "sasa:subset:0:11fb": {
+          "sha256": "3dc0f0689b8bf64d78fcdddfef7369b877461b217868b3d1123a18bf025d0d07",
+          "count": 28,
+          "sum": 322.483885
+        },
+        "sasa:full:1.4:3hyw": {
+          "sha256": "d4872f77f9529553fb16a4de2b3b0ec21a80cacc3378449ad7bfbeeb23727bd3",
+          "count": 22002,
+          "sum": 85108.123554
+        },
+        "sasa:full:0:3hyw": {
+          "sha256": "4f5ab01b36df6439f29b81bd170033decf5ea2ba128f4d7a92f9d6580b16c8a5",
+          "count": 22002,
+          "sum": 299792.549359
+        },
+        "sasa:subset:1.4:3hyw": {
+          "sha256": "e141ad35c62edc719e4e4b3c2fc30f74246543dae5315d3ef4b9167a4aaeabfb",
+          "count": 53,
+          "sum": 3.789908
+        },
+        "sasa:subset:0:3hyw": {
+          "sha256": "7ad4c90b0acbddfacf4bbea4d764b31ee4f5b8939b933fe5996937c64ce3e042",
+          "count": 53,
+          "sum": 593.5847
+        },
+        "sasa:full:1.4:6fvv": {
+          "sha256": "071393fed25e5f0e9f524a8e7e89b83475fa7c496df9d18a0c3cc1efe05b0afa",
+          "count": 110420,
+          "sum": 523739.113679
+        },
+        "sasa:full:0:6fvv": {
+          "sha256": "25bf331ac9d16da56e49084a8222e732d33e94bfc0094e06ace7279f4a7fed37",
+          "count": 110420,
+          "sum": 1463079.568989
+        },
+        "sasa:subset:1.4:6fvv": {
+          "sha256": "f68d528bf9ee8e883c39899414fe44bff4cab737f91f83c55632916934e11564",
+          "count": 31,
+          "sum": 85.869972
+        },
+        "sasa:subset:0:6fvv": {
+          "sha256": "52fc804e240c2ccf207c4842818c662a3fbf1c92ad54b7b0e62a53f4fdcb8c61",
+          "count": 31,
+          "sum": 374.237157
+        },
+        "pocket:reference-objects:11fb": {
+          "sha256": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+          "rows": 19
+        },
+        "pocket:all-objects:11fb": {
+          "sha256": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+          "rows": 19
+        },
+        "pocket:reference-objects:3hyw": {
+          "sha256": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+          "rows": 31
+        },
+        "pocket:all-objects:3hyw": {
+          "sha256": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+          "rows": 31
+        },
+        "pocket:reference-objects:6fvv": {
+          "sha256": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+          "rows": 15
+        },
+        "pocket:all-objects:6fvv": {
+          "sha256": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+          "rows": 15
+        },
+        "pocket:reference-objects:multi-6fvv-3hyw": {
+          "sha256": "f4db174578b6e367005d163ab151c661dd7bc6d3c0531d67e421091273babdbf",
+          "rows": 46
+        },
+        "pocket:all-objects:multi-6fvv-3hyw": {
+          "sha256": "5cc4612c5b1c07b312a9ed81b8eea8a50579cb235c2b97233256384c49e51a77",
+          "rows": 46
+        }
+      },
+      "intraChecks": [
+        {
+          "id": "sasaAsyncBitIdentical:1.4:11fb",
+          "match": true
+        },
+        {
+          "id": "sasaAsyncBitIdentical:1.4:3hyw",
+          "match": true
+        },
+        {
+          "id": "sasaAsyncBitIdentical:1.4:6fvv",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:11fb",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:reference-objects:11fb",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:11fb",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:all-objects:11fb",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:reference-objects:3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:all-objects:3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:6fvv",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:reference-objects:6fvv",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:6fvv",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:all-objects:6fvv",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:reference-objects:multi-6fvv-3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:reference-objects:multi-6fvv-3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketColdWarmIdentical:all-objects:multi-6fvv-3hyw",
+          "match": true
+        },
+        {
+          "id": "pocketAsyncIdentical:all-objects:multi-6fvv-3hyw",
+          "match": true
+        },
+        {
+          "id": "cooperativeHeartbeatDigestParity:6fvv",
+          "match": true
+        }
+      ],
+      "meta": {
+        "11fb": {
+          "atoms": 1573,
+          "bonds": 1405,
+          "ligandResn": "GDP",
+          "ligandResidueKey": "A|202",
+          "ligandAtomCount": 28,
+          "ligandHeavyAtomCount": 28
+        },
+        "3hyw": {
+          "atoms": 22002,
+          "bonds": 21443,
+          "ligandResn": "FAD",
+          "ligandResidueKey": "A|441",
+          "ligandAtomCount": 53,
+          "ligandHeavyAtomCount": 53
+        },
+        "6fvv": {
+          "atoms": 110420,
+          "bonds": 112345,
+          "ligandResn": "ATP",
+          "ligandResidueKey": "I|501",
+          "ligandAtomCount": 31,
+          "ligandHeavyAtomCount": 31
+        },
+        "pocket:reference-objects:11fb": {
+          "rows": 19,
+          "pocketAtoms": 140,
+          "warnings": 0,
+          "referenceCount": 28
+        },
+        "pocket:all-objects:11fb": {
+          "rows": 19,
+          "pocketAtoms": 140,
+          "warnings": 0,
+          "referenceCount": 28
+        },
+        "pocket:reference-objects:3hyw": {
+          "rows": 31,
+          "pocketAtoms": 209,
+          "warnings": 0,
+          "referenceCount": 53
+        },
+        "pocket:all-objects:3hyw": {
+          "rows": 31,
+          "pocketAtoms": 209,
+          "warnings": 0,
+          "referenceCount": 53
+        },
+        "pocket:reference-objects:6fvv": {
+          "rows": 15,
+          "pocketAtoms": 114,
+          "warnings": 0,
+          "referenceCount": 31
+        },
+        "pocket:all-objects:6fvv": {
+          "rows": 15,
+          "pocketAtoms": 114,
+          "warnings": 0,
+          "referenceCount": 31
+        },
+        "pocket:reference-objects:multi-6fvv-3hyw": {
+          "rows": 46,
+          "pocketAtoms": 323,
+          "warnings": 0,
+          "referenceCount": 84
+        },
+        "pocket:all-objects:multi-6fvv-3hyw": {
+          "rows": 46,
+          "pocketAtoms": 323,
+          "warnings": 1,
+          "referenceCount": 84
+        }
+      },
+      "responsiveness": {
+        "sasaSync6FVV": {
+          "wallMs": 717.78,
+          "minWallMs": 717.18,
+          "maxWallMs": 724.18,
+          "maxHeartbeatGapMs": 717.94,
+          "minHeartbeatGapMs": 717.34,
+          "maxHeartbeatGapMsObserved": 724.47,
+          "ticks": 1,
+          "samples": 3
+        },
+        "pocketSync6FVV": {
+          "wallMs": 11.68,
+          "minWallMs": 11.53,
+          "maxWallMs": 11.77,
+          "maxHeartbeatGapMs": 12.61,
+          "minHeartbeatGapMs": 12.47,
+          "maxHeartbeatGapMsObserved": 12.74,
+          "ticks": 1,
+          "samples": 3
+        },
+        "sasaAsyncDefault6FVV": {
+          "wallMs": 1194.03,
+          "minWallMs": 1192.18,
+          "maxWallMs": 1194.81,
+          "maxHeartbeatGapMs": 7.78,
+          "minHeartbeatGapMs": 7.19,
+          "maxHeartbeatGapMsObserved": 10.35,
+          "ticks": 217,
+          "samples": 3
+        },
+        "sasaAsyncYield1024_6FVV": {
+          "wallMs": 853.22,
+          "minWallMs": 839.24,
+          "maxWallMs": 860.53,
+          "maxHeartbeatGapMs": 24.41,
+          "minHeartbeatGapMs": 11.18,
+          "maxHeartbeatGapMsObserved": 33.63,
+          "ticks": 108,
+          "samples": 3
+        },
+        "pocketAsyncDefault6FVV": {
+          "wallMs": 248.42,
+          "minWallMs": 245.65,
+          "maxWallMs": 251.27,
+          "maxHeartbeatGapMs": 9.29,
+          "minHeartbeatGapMs": 8.16,
+          "maxHeartbeatGapMsObserved": 10.02,
+          "ticks": 48,
+          "samples": 3
+        },
+        "pocketAsyncYield2048_6FVV": {
+          "wallMs": 74.06,
+          "minWallMs": 73,
+          "maxWallMs": 76.06,
+          "maxHeartbeatGapMs": 7.22,
+          "minHeartbeatGapMs": 7.11,
+          "maxHeartbeatGapMsObserved": 10.42,
+          "ticks": 14,
+          "samples": 3
+        }
+      },
+      "currentOnly": {
+        "gridCache": {
+          "3hyw": {
+            "freshBuildMedianMs": 1.076,
+            "cachedHitPerCallUs": 0.259,
+            "cachedHitPer1000MedianMs": 0.259,
+            "speedupColdVsWarm": 4154.4,
+            "stats": {
+              "entries": 1,
+              "bytes": 2881792,
+              "hits": 9001,
+              "misses": 1,
+              "evictions": 0
+            },
+            "queryCountParity": true,
+            "queryExactOrderParity": true
+          },
+          "6fvv": {
+            "freshBuildMedianMs": 5.272,
+            "cachedHitPerCallUs": 0.133,
+            "cachedHitPer1000MedianMs": 0.133,
+            "speedupColdVsWarm": 39639.1,
+            "stats": {
+              "entries": 1,
+              "bytes": 14199296,
+              "hits": 9001,
+              "misses": 1,
+              "evictions": 0
+            },
+            "queryCountParity": true,
+            "queryExactOrderParity": true
+          }
+        },
+        "runnerDedupe": {
+          "concurrentCount": 16,
+          "targetAtomCount": 4000,
+          "seqWallMs": 1504.49,
+          "seqComputeCalls": 16,
+          "seqAllMatchExpected": true,
+          "dedupeWallMs": 93.92,
+          "dedupeComputeCalls": 1,
+          "dedupeResponsesReceived": 16,
+          "dedupeAllMatchExpected": true,
+          "seqByDedupeWallRatio": 16.02
+        },
+        "runnerPriority": {
+          "maxConcurrency": 1,
+          "completionOrder": [
+            "blocker-high",
+            "interactive-high-enqueued-last",
+            "normal-0",
+            "normal-1",
+            "low-0",
+            "low-1",
+            "low-2",
+            "low-3",
+            "low-4",
+            "low-5"
+          ],
+          "expectedOrder": [
+            "blocker-high",
+            "interactive-high-enqueued-last",
+            "normal-0",
+            "normal-1",
+            "low-0",
+            "low-1",
+            "low-2",
+            "low-3",
+            "low-4",
+            "low-5"
+          ],
+          "orderMatchesExpected": true,
+          "interactiveEnqueuedLastPosition": 1,
+          "allResponsesOk": true
+        }
+      }
+    }
+  },
+  "crossSideCount": 20,
+  "intraCount": 32,
+  "goldenChecks": [
+    {
+      "id": "sasa:full:1.4:11fb",
+      "kind": "baseline vs current",
+      "description": "Full-object SASA (probe 1.4 Å) over every atom — exact IEEE-754 value strings + key set + insertion-order-independent canonical order SHA-256",
+      "match": true,
+      "baselineDigest": "1d01fe657dd399c63f33d36547d5f84357e4c4ca5885f6c1b4a2e15c7ff9c36e",
+      "currentDigest": "1d01fe657dd399c63f33d36547d5f84357e4c4ca5885f6c1b4a2e15c7ff9c36e",
+      "detail": "1573 keys"
+    },
+    {
+      "id": "sasa:full:0:11fb",
+      "kind": "baseline vs current",
+      "description": "Full-object SASA (probe 0 Å) over every atom — exact IEEE-754 value strings + key set + insertion-order-independent canonical order SHA-256",
+      "match": true,
+      "baselineDigest": "1b4b536b20aac08e19c4e6ad46db8b8df8cb5293972a98da59531daf5eeaf119",
+      "currentDigest": "1b4b536b20aac08e19c4e6ad46db8b8df8cb5293972a98da59531daf5eeaf119",
+      "detail": "1573 keys"
+    },
+    {
+      "id": "sasa:subset:1.4:11fb",
+      "kind": "baseline vs current",
+      "description": "Ligand-subset SASA (probe 1.4 Å, all atoms occluding) — per-target exact area strings for every target key SHA-256",
+      "match": true,
+      "baselineDigest": "16f38054cd937f876a8aa6ff3d17803acc6657c3e2ce2d5698a0942b1c1d835a",
+      "currentDigest": "16f38054cd937f876a8aa6ff3d17803acc6657c3e2ce2d5698a0942b1c1d835a",
+      "detail": "28 keys"
+    },
+    {
+      "id": "sasa:subset:0:11fb",
+      "kind": "baseline vs current",
+      "description": "Ligand-subset SASA (probe 0 Å, all atoms occluding) — per-target exact area strings for every target key SHA-256",
+      "match": true,
+      "baselineDigest": "3dc0f0689b8bf64d78fcdddfef7369b877461b217868b3d1123a18bf025d0d07",
+      "currentDigest": "3dc0f0689b8bf64d78fcdddfef7369b877461b217868b3d1123a18bf025d0d07",
+      "detail": "28 keys"
+    },
+    {
+      "id": "sasa:full:1.4:3hyw",
+      "kind": "baseline vs current",
+      "description": "Full-object SASA (probe 1.4 Å) over every atom — exact IEEE-754 value strings + key set + insertion-order-independent canonical order SHA-256",
+      "match": true,
+      "baselineDigest": "d4872f77f9529553fb16a4de2b3b0ec21a80cacc3378449ad7bfbeeb23727bd3",
+      "currentDigest": "d4872f77f9529553fb16a4de2b3b0ec21a80cacc3378449ad7bfbeeb23727bd3",
+      "detail": "22002 keys"
+    },
+    {
+      "id": "sasa:full:0:3hyw",
+      "kind": "baseline vs current",
+      "description": "Full-object SASA (probe 0 Å) over every atom — exact IEEE-754 value strings + key set + insertion-order-independent canonical order SHA-256",
+      "match": true,
+      "baselineDigest": "4f5ab01b36df6439f29b81bd170033decf5ea2ba128f4d7a92f9d6580b16c8a5",
+      "currentDigest": "4f5ab01b36df6439f29b81bd170033decf5ea2ba128f4d7a92f9d6580b16c8a5",
+      "detail": "22002 keys"
+    },
+    {
+      "id": "sasa:subset:1.4:3hyw",
+      "kind": "baseline vs current",
+      "description": "Ligand-subset SASA (probe 1.4 Å, all atoms occluding) — per-target exact area strings for every target key SHA-256",
+      "match": true,
+      "baselineDigest": "e141ad35c62edc719e4e4b3c2fc30f74246543dae5315d3ef4b9167a4aaeabfb",
+      "currentDigest": "e141ad35c62edc719e4e4b3c2fc30f74246543dae5315d3ef4b9167a4aaeabfb",
+      "detail": "53 keys"
+    },
+    {
+      "id": "sasa:subset:0:3hyw",
+      "kind": "baseline vs current",
+      "description": "Ligand-subset SASA (probe 0 Å, all atoms occluding) — per-target exact area strings for every target key SHA-256",
+      "match": true,
+      "baselineDigest": "7ad4c90b0acbddfacf4bbea4d764b31ee4f5b8939b933fe5996937c64ce3e042",
+      "currentDigest": "7ad4c90b0acbddfacf4bbea4d764b31ee4f5b8939b933fe5996937c64ce3e042",
+      "detail": "53 keys"
+    },
+    {
+      "id": "sasa:full:1.4:6fvv",
+      "kind": "baseline vs current",
+      "description": "Full-object SASA (probe 1.4 Å) over every atom — exact IEEE-754 value strings + key set + insertion-order-independent canonical order SHA-256",
+      "match": true,
+      "baselineDigest": "071393fed25e5f0e9f524a8e7e89b83475fa7c496df9d18a0c3cc1efe05b0afa",
+      "currentDigest": "071393fed25e5f0e9f524a8e7e89b83475fa7c496df9d18a0c3cc1efe05b0afa",
+      "detail": "110420 keys"
+    },
+    {
+      "id": "sasa:full:0:6fvv",
+      "kind": "baseline vs current",
+      "description": "Full-object SASA (probe 0 Å) over every atom — exact IEEE-754 value strings + key set + insertion-order-independent canonical order SHA-256",
+      "match": true,
+      "baselineDigest": "25bf331ac9d16da56e49084a8222e732d33e94bfc0094e06ace7279f4a7fed37",
+      "currentDigest": "25bf331ac9d16da56e49084a8222e732d33e94bfc0094e06ace7279f4a7fed37",
+      "detail": "110420 keys"
+    },
+    {
+      "id": "sasa:subset:1.4:6fvv",
+      "kind": "baseline vs current",
+      "description": "Ligand-subset SASA (probe 1.4 Å, all atoms occluding) — per-target exact area strings for every target key SHA-256",
+      "match": true,
+      "baselineDigest": "f68d528bf9ee8e883c39899414fe44bff4cab737f91f83c55632916934e11564",
+      "currentDigest": "f68d528bf9ee8e883c39899414fe44bff4cab737f91f83c55632916934e11564",
+      "detail": "31 keys"
+    },
+    {
+      "id": "sasa:subset:0:6fvv",
+      "kind": "baseline vs current",
+      "description": "Ligand-subset SASA (probe 0 Å, all atoms occluding) — per-target exact area strings for every target key SHA-256",
+      "match": true,
+      "baselineDigest": "52fc804e240c2ccf207c4842818c662a3fbf1c92ad54b7b0e62a53f4fdcb8c61",
+      "currentDigest": "52fc804e240c2ccf207c4842818c662a3fbf1c92ad54b7b0e62a53f4fdcb8c61",
+      "detail": "31 keys"
+    },
+    {
+      "id": "pocket:reference-objects:11fb",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+      "currentDigest": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+      "detail": "19 rows"
+    },
+    {
+      "id": "pocket:all-objects:11fb",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+      "currentDigest": "b639946de781640d76858f7f31c44b7d98bd8d96ba160388845a4f98808813f8",
+      "detail": "19 rows"
+    },
+    {
+      "id": "pocket:reference-objects:3hyw",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+      "currentDigest": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+      "detail": "31 rows"
+    },
+    {
+      "id": "pocket:all-objects:3hyw",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+      "currentDigest": "d94a9a800e6a9be4d8e96956461f507eefc4c9f75355d51749585c793bfdb7c7",
+      "detail": "31 rows"
+    },
+    {
+      "id": "pocket:reference-objects:6fvv",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+      "currentDigest": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+      "detail": "15 rows"
+    },
+    {
+      "id": "pocket:all-objects:6fvv",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+      "currentDigest": "5f3b80b76d5ef7da7068ea003196ef3b38273e8751d3b4ec8b066996e4cefb7f",
+      "detail": "15 rows"
+    },
+    {
+      "id": "pocket:reference-objects:multi-6fvv-3hyw",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "f4db174578b6e367005d163ab151c661dd7bc6d3c0531d67e421091273babdbf",
+      "currentDigest": "f4db174578b6e367005d163ab151c661dd7bc6d3c0531d67e421091273babdbf",
+      "detail": "46 rows"
+    },
+    {
+      "id": "pocket:all-objects:multi-6fvv-3hyw",
+      "kind": "baseline vs current",
+      "description": "PocketAnalysis canonical JSON (all row fields in exact order incl. members & minDistance, pocket Map/Set entries, warnings, referenceCount, searchedObjectIds) SHA-256",
+      "match": true,
+      "baselineDigest": "5cc4612c5b1c07b312a9ed81b8eea8a50579cb235c2b97233256384c49e51a77",
+      "currentDigest": "5cc4612c5b1c07b312a9ed81b8eea8a50579cb235c2b97233256384c49e51a77",
+      "detail": "46 rows"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:reference-objects:11fb",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:all-objects:11fb",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:reference-objects:3hyw",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:all-objects:3hyw",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:reference-objects:6fvv",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:all-objects:6fvv",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:reference-objects:multi-6fvv-3hyw",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "baseline:pocketColdWarmIdentical:all-objects:multi-6fvv-3hyw",
+      "kind": "baseline internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:sasaAsyncBitIdentical:1.4:11fb",
+      "kind": "current internal",
+      "description": "shrakeRupleyAreasAsync (full and targetKeys) === sync shrakeRupleyAreas exact values",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:sasaAsyncBitIdentical:1.4:3hyw",
+      "kind": "current internal",
+      "description": "shrakeRupleyAreasAsync (full and targetKeys) === sync shrakeRupleyAreas exact values",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:sasaAsyncBitIdentical:1.4:6fvv",
+      "kind": "current internal",
+      "description": "shrakeRupleyAreasAsync (full and targetKeys) === sync shrakeRupleyAreas exact values",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:reference-objects:11fb",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:reference-objects:11fb",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:all-objects:11fb",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:all-objects:11fb",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:reference-objects:3hyw",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:reference-objects:3hyw",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:all-objects:3hyw",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:all-objects:3hyw",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:reference-objects:6fvv",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:reference-objects:6fvv",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:all-objects:6fvv",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:all-objects:6fvv",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:reference-objects:multi-6fvv-3hyw",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:reference-objects:multi-6fvv-3hyw",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketColdWarmIdentical:all-objects:multi-6fvv-3hyw",
+      "kind": "current internal",
+      "description": "analyzePocket repeat runs produce identical full canonical output",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:pocketAsyncIdentical:all-objects:multi-6fvv-3hyw",
+      "kind": "current internal",
+      "description": "analyzePocketAsync === sync analyzePocket (full canonical output)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:cooperativeHeartbeatDigestParity:6fvv",
+      "kind": "current internal",
+      "description": "Heartbeat-instrumented async/sync outputs match non-instrumented sync outputs",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "identical"
+    },
+    {
+      "id": "current:runnerDedupeAllRepliesMatch",
+      "kind": "current internal",
+      "description": "16 deduplicated concurrent SASA replies each equal sync expected areas",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "1 compute call(s) for 16 concurrent requests"
+    },
+    {
+      "id": "current:runnerPriorityOrder",
+      "kind": "current internal",
+      "description": "Priority queue completion order matches high < normal < low (FIFO within priority)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "blocker-high > interactive-high-enqueued-last > normal-0 > normal-1 > low-0 > low-1 > low-2 > low-3 > low-4 > low-5"
+    },
+    {
+      "id": "current:gridQueryParity:3hyw",
+      "kind": "current internal",
+      "description": "Cached spatial grid find() returns identical candidates to fresh grid (3HYW)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "200 sampled queries"
+    },
+    {
+      "id": "current:gridQueryParity:6fvv",
+      "kind": "current internal",
+      "description": "Cached spatial grid find() returns identical candidates to fresh grid (6FVV)",
+      "match": true,
+      "baselineDigest": "",
+      "detail": "200 sampled queries"
+    }
+  ],
+  "comparableMetrics": [
+    {
+      "id": "sasa.full.1.4.cold:11fb",
+      "label": "Full SASA, probe 1.4 Å (solvent), all atoms, cold grid",
+      "sceneId": "11fb",
+      "sceneLabel": "11FB (1,573 atoms)",
+      "baseline": {
+        "medianMs": 32.765,
+        "p90Ms": 42.622,
+        "minMs": 31.181,
+        "maxMs": 42.622,
+        "meanMs": 35.941,
+        "runs": [
+          31.289,
+          41.062,
+          31.181,
+          42.622,
+          32.645,
+          40.026,
+          32.765
+        ]
+      },
+      "current": {
+        "medianMs": 24.767,
+        "p90Ms": 33.922,
+        "minMs": 24.514,
+        "maxMs": 33.922,
+        "meanMs": 28.595,
+        "runs": [
+          24.514,
+          33.754,
+          24.731,
+          33.724,
+          24.767,
+          33.922,
+          24.752
+        ]
+      },
+      "speedup": 1.3229297048491946
+    },
+    {
+      "id": "sasa.full.0.cold:11fb",
+      "label": "Full SASA, probe 0 Å (molecular/vdW), all atoms, cold grid",
+      "sceneId": "11fb",
+      "sceneLabel": "11FB (1,573 atoms)",
+      "baseline": {
+        "medianMs": 14.34,
+        "p90Ms": 32.679,
+        "minMs": 11.458,
+        "maxMs": 32.679,
+        "meanMs": 17.478,
+        "runs": [
+          22.787,
+          32.679,
+          11.826,
+          14.34,
+          17.726,
+          11.528,
+          11.458
+        ]
+      },
+      "current": {
+        "medianMs": 3.894,
+        "p90Ms": 29.689,
+        "minMs": 3.86,
+        "maxMs": 29.689,
+        "meanMs": 9.666,
+        "runs": [
+          18.529,
+          29.689,
+          3.885,
+          3.894,
+          3.926,
+          3.86,
+          3.878
+        ]
+      },
+      "speedup": 3.6825885978428348
+    },
+    {
+      "id": "sasa.subset.1.4.cold:11fb",
+      "label": "Ligand subset SASA, probe 1.4 Å, cold grid",
+      "sceneId": "11fb",
+      "sceneLabel": "11FB (1,573 atoms)",
+      "baseline": {
+        "medianMs": 23.475,
+        "p90Ms": 26.671,
+        "minMs": 22.395,
+        "maxMs": 26.671,
+        "meanMs": 24.351,
+        "runs": [
+          26.301,
+          22.763,
+          22.897,
+          26.671,
+          22.395,
+          25.959,
+          23.475
+        ]
+      },
+      "current": {
+        "medianMs": 0.507,
+        "p90Ms": 0.575,
+        "minMs": 0.453,
+        "maxMs": 0.575,
+        "meanMs": 0.502,
+        "runs": [
+          0.453,
+          0.507,
+          0.546,
+          0.456,
+          0.507,
+          0.473,
+          0.575
+        ]
+      },
+      "speedup": 46.301775147929
+    },
+    {
+      "id": "sasa.subset.1.4.warm:11fb",
+      "label": "Ligand subset SASA, probe 1.4 Å, warm grid",
+      "sceneId": "11fb",
+      "sceneLabel": "11FB (1,573 atoms)",
+      "baseline": {
+        "medianMs": 22.124,
+        "p90Ms": 22.799,
+        "minMs": 21.983,
+        "maxMs": 22.799,
+        "meanMs": 22.233,
+        "runs": [
+          22.113,
+          22.274,
+          22.124,
+          22.307,
+          21.983,
+          22.799,
+          22.032
+        ]
+      },
+      "current": {
+        "medianMs": 0.398,
+        "p90Ms": 0.453,
+        "minMs": 0.369,
+        "maxMs": 0.453,
+        "meanMs": 0.413,
+        "runs": [
+          0.446,
+          0.393,
+          0.369,
+          0.382,
+          0.446,
+          0.453,
+          0.398
+        ]
+      },
+      "speedup": 55.587939698492455
+    },
+    {
+      "id": "sasa.subset.0.warm:11fb",
+      "label": "Ligand subset SASA, probe 0 Å, warm grid",
+      "sceneId": "11fb",
+      "sceneLabel": "11FB (1,573 atoms)",
+      "baseline": {
+        "medianMs": 10.945,
+        "p90Ms": 14.273,
+        "minMs": 10.658,
+        "maxMs": 14.273,
+        "meanMs": 11.529,
+        "runs": [
+          10.871,
+          10.658,
+          10.893,
+          14.273,
+          10.945,
+          11.008,
+          12.055
+        ]
+      },
+      "current": {
+        "medianMs": 0.252,
+        "p90Ms": 0.315,
+        "minMs": 0.234,
+        "maxMs": 0.315,
+        "meanMs": 0.258,
+        "runs": [
+          0.246,
+          0.242,
+          0.26,
+          0.315,
+          0.252,
+          0.254,
+          0.234
+        ]
+      },
+      "speedup": 43.432539682539684
+    },
+    {
+      "id": "sasa.full.1.4.cold:3hyw",
+      "label": "Full SASA, probe 1.4 Å (solvent), all atoms, cold grid",
+      "sceneId": "3hyw",
+      "sceneLabel": "3HYW (22,002 atoms)",
+      "baseline": {
+        "medianMs": 291.575,
+        "p90Ms": 293.688,
+        "minMs": 269.181,
+        "maxMs": 293.688,
+        "meanMs": 287.473,
+        "runs": [
+          269.181,
+          293.305,
+          293.688,
+          282.835,
+          293.616,
+          291.575,
+          288.109
+        ]
+      },
+      "current": {
+        "medianMs": 154.862,
+        "p90Ms": 179.704,
+        "minMs": 154.264,
+        "maxMs": 179.704,
+        "meanMs": 161.034,
+        "runs": [
+          168.592,
+          179.704,
+          160.655,
+          154.541,
+          154.862,
+          154.621,
+          154.264
+        ]
+      },
+      "speedup": 1.8828053363639885
+    },
+    {
+      "id": "sasa.full.0.cold:3hyw",
+      "label": "Full SASA, probe 0 Å (molecular/vdW), all atoms, cold grid",
+      "sceneId": "3hyw",
+      "sceneLabel": "3HYW (22,002 atoms)",
+      "baseline": {
+        "medianMs": 139.209,
+        "p90Ms": 145.197,
+        "minMs": 132.674,
+        "maxMs": 145.197,
+        "meanMs": 138.779,
+        "runs": [
+          144.891,
+          145.197,
+          141.991,
+          134.424,
+          133.066,
+          139.209,
+          132.674
+        ]
+      },
+      "current": {
+        "medianMs": 56.237,
+        "p90Ms": 57.094,
+        "minMs": 55.941,
+        "maxMs": 57.094,
+        "meanMs": 56.352,
+        "runs": [
+          56.549,
+          55.941,
+          56.356,
+          56.154,
+          57.094,
+          56.237,
+          56.135
+        ]
+      },
+      "speedup": 2.4753987588242614
+    },
+    {
+      "id": "sasa.subset.1.4.cold:3hyw",
+      "label": "Ligand subset SASA, probe 1.4 Å, cold grid",
+      "sceneId": "3hyw",
+      "sceneLabel": "3HYW (22,002 atoms)",
+      "baseline": {
+        "medianMs": 289.853,
+        "p90Ms": 291.07,
+        "minMs": 281.884,
+        "maxMs": 291.07,
+        "meanMs": 287.297,
+        "runs": [
+          290.504,
+          289.853,
+          290.045,
+          281.884,
+          284.576,
+          291.07,
+          283.145
+        ]
+      },
+      "current": {
+        "medianMs": 2.891,
+        "p90Ms": 2.97,
+        "minMs": 2.802,
+        "maxMs": 2.97,
+        "meanMs": 2.894,
+        "runs": [
+          2.97,
+          2.872,
+          2.891,
+          2.96,
+          2.865,
+          2.895,
+          2.802
+        ]
+      },
+      "speedup": 100.26046350743688
+    },
+    {
+      "id": "sasa.subset.1.4.warm:3hyw",
+      "label": "Ligand subset SASA, probe 1.4 Å, warm grid",
+      "sceneId": "3hyw",
+      "sceneLabel": "3HYW (22,002 atoms)",
+      "baseline": {
+        "medianMs": 289.551,
+        "p90Ms": 296.906,
+        "minMs": 280.541,
+        "maxMs": 296.906,
+        "meanMs": 288.824,
+        "runs": [
+          281.203,
+          280.541,
+          289.476,
+          289.551,
+          294.357,
+          296.906,
+          289.735
+        ]
+      },
+      "current": {
+        "medianMs": 2.068,
+        "p90Ms": 2.095,
+        "minMs": 2.009,
+        "maxMs": 2.095,
+        "meanMs": 2.061,
+        "runs": [
+          2.009,
+          2.088,
+          2.063,
+          2.083,
+          2.017,
+          2.095,
+          2.068
+        ]
+      },
+      "speedup": 140.01499032882012
+    },
+    {
+      "id": "sasa.subset.0.warm:3hyw",
+      "label": "Ligand subset SASA, probe 0 Å, warm grid",
+      "sceneId": "3hyw",
+      "sceneLabel": "3HYW (22,002 atoms)",
+      "baseline": {
+        "medianMs": 141.901,
+        "p90Ms": 142.812,
+        "minMs": 138.759,
+        "maxMs": 142.812,
+        "meanMs": 141.523,
+        "runs": [
+          141.184,
+          142.812,
+          138.759,
+          141.901,
+          140.805,
+          142.662,
+          142.54
+        ]
+      },
+      "current": {
+        "medianMs": 1.8,
+        "p90Ms": 2.466,
+        "minMs": 1.778,
+        "maxMs": 2.466,
+        "meanMs": 1.898,
+        "runs": [
+          2.466,
+          1.8,
+          1.778,
+          1.799,
+          1.836,
+          1.82,
+          1.785
+        ]
+      },
+      "speedup": 78.8338888888889
+    },
+    {
+      "id": "sasa.full.1.4.cold:6fvv",
+      "label": "Full SASA, probe 1.4 Å (solvent), all atoms, cold grid",
+      "sceneId": "6fvv",
+      "sceneLabel": "6FVV (110,420 atoms)",
+      "baseline": {
+        "medianMs": 1351.886,
+        "p90Ms": 1438.942,
+        "minMs": 1337.366,
+        "maxMs": 1438.942,
+        "meanMs": 1377.092,
+        "runs": [
+          1415.929,
+          1341.339,
+          1337.366,
+          1438.942,
+          1351.886
+        ]
+      },
+      "current": {
+        "medianMs": 725.614,
+        "p90Ms": 734.17,
+        "minMs": 720.405,
+        "maxMs": 734.17,
+        "meanMs": 726.212,
+        "runs": [
+          734.17,
+          720.405,
+          725.614,
+          726.035,
+          724.837
+        ]
+      },
+      "speedup": 1.8630924982153043
+    },
+    {
+      "id": "sasa.full.0.cold:6fvv",
+      "label": "Full SASA, probe 0 Å (molecular/vdW), all atoms, cold grid",
+      "sceneId": "6fvv",
+      "sceneLabel": "6FVV (110,420 atoms)",
+      "baseline": {
+        "medianMs": 707.843,
+        "p90Ms": 713.362,
+        "minMs": 669.834,
+        "maxMs": 713.362,
+        "meanMs": 699.11,
+        "runs": [
+          669.834,
+          713.362,
+          707.843,
+          695.32,
+          709.192
+        ]
+      },
+      "current": {
+        "medianMs": 280.063,
+        "p90Ms": 280.786,
+        "minMs": 276.681,
+        "maxMs": 280.786,
+        "meanMs": 279.351,
+        "runs": [
+          278.823,
+          280.786,
+          276.681,
+          280.063,
+          280.4
+        ]
+      },
+      "speedup": 2.527442039826753
+    },
+    {
+      "id": "sasa.subset.1.4.cold:6fvv",
+      "label": "Ligand subset SASA, probe 1.4 Å, cold grid",
+      "sceneId": "6fvv",
+      "sceneLabel": "6FVV (110,420 atoms)",
+      "baseline": {
+        "medianMs": 1388.075,
+        "p90Ms": 1411.274,
+        "minMs": 1335.551,
+        "maxMs": 1411.274,
+        "meanMs": 1379.499,
+        "runs": [
+          1411.274,
+          1335.642,
+          1388.075,
+          1376.197,
+          1335.551,
+          1406.19,
+          1403.566
+        ]
+      },
+      "current": {
+        "medianMs": 12.005,
+        "p90Ms": 14.398,
+        "minMs": 11.575,
+        "maxMs": 14.398,
+        "meanMs": 12.253,
+        "runs": [
+          12.005,
+          12.167,
+          11.63,
+          12.017,
+          14.398,
+          11.977,
+          11.575
+        ]
+      },
+      "speedup": 115.62473969179509
+    },
+    {
+      "id": "sasa.subset.1.4.warm:6fvv",
+      "label": "Ligand subset SASA, probe 1.4 Å, warm grid",
+      "sceneId": "6fvv",
+      "sceneLabel": "6FVV (110,420 atoms)",
+      "baseline": {
+        "medianMs": 1371.559,
+        "p90Ms": 1423.552,
+        "minMs": 1326.886,
+        "maxMs": 1423.552,
+        "meanMs": 1365.523,
+        "runs": [
+          1336.194,
+          1386.25,
+          1334.287,
+          1423.552,
+          1326.886,
+          1379.933,
+          1371.559
+        ]
+      },
+      "current": {
+        "medianMs": 7.968,
+        "p90Ms": 8.115,
+        "minMs": 7.835,
+        "maxMs": 8.115,
+        "meanMs": 7.969,
+        "runs": [
+          8.115,
+          8.05,
+          7.835,
+          7.878,
+          8.085,
+          7.855,
+          7.968
+        ]
+      },
+      "speedup": 172.13340863453814
+    },
+    {
+      "id": "sasa.subset.0.warm:6fvv",
+      "label": "Ligand subset SASA, probe 0 Å, warm grid",
+      "sceneId": "6fvv",
+      "sceneLabel": "6FVV (110,420 atoms)",
+      "baseline": {
+        "medianMs": 674.431,
+        "p90Ms": 708.929,
+        "minMs": 659.862,
+        "maxMs": 708.929,
+        "meanMs": 679.272,
+        "runs": [
+          661.748,
+          659.862,
+          662.608,
+          685.376,
+          674.431,
+          708.929,
+          701.953
+        ]
+      },
+      "current": {
+        "medianMs": 7.888,
+        "p90Ms": 8.061,
+        "minMs": 7.742,
+        "maxMs": 8.061,
+        "meanMs": 7.905,
+        "runs": [
+          8.014,
+          7.971,
+          7.836,
+          7.742,
+          8.061,
+          7.888,
+          7.824
+        ]
+      },
+      "speedup": 85.5008874239351
+    },
+    {
+      "id": "pocket.refObj:11fb",
+      "label": "Pocket (scope=reference-objects, default)",
+      "sceneId": "11fb",
+      "sceneLabel": "11FB (1,573 atoms)",
+      "baseline": {
+        "medianMs": 1.355,
+        "p90Ms": 1.495,
+        "minMs": 0.623,
+        "maxMs": 1.495,
+        "meanMs": 1.177,
+        "runs": [
+          1.495,
+          0.623,
+          1.254,
+          1.355,
+          1.424,
+          1.458,
+          0.63
+        ]
+      },
+      "current": {
+        "medianMs": 0.736,
+        "p90Ms": 0.869,
+        "minMs": 0.604,
+        "maxMs": 0.869,
+        "meanMs": 0.722,
+        "runs": [
+          0.736,
+          0.737,
+          0.778,
+          0.869,
+          0.604,
+          0.655,
+          0.678
+        ]
+      },
+      "speedup": 1.841032608695652
+    },
+    {
+      "id": "pocket.allObj:11fb",
+      "label": "Pocket (scope=all-objects)",
+      "sceneId": "11fb",
+      "sceneLabel": "11FB (1,573 atoms)",
+      "baseline": {
+        "medianMs": 0.486,
+        "p90Ms": 1.259,
+        "minMs": 0.455,
+        "maxMs": 1.259,
+        "meanMs": 0.592,
+        "runs": [
+          1.259,
+          0.455,
+          0.486,
+          0.484,
+          0.489,
+          0.477,
+          0.49
+        ]
+      },
+      "current": {
+        "medianMs": 0.641,
+        "p90Ms": 0.689,
+        "minMs": 0.581,
+        "maxMs": 0.689,
+        "meanMs": 0.637,
+        "runs": [
+          0.641,
+          0.643,
+          0.673,
+          0.593,
+          0.641,
+          0.689,
+          0.581
+        ]
+      },
+      "speedup": 0.7581903276131045
+    },
+    {
+      "id": "pocket.refObj:3hyw",
+      "label": "Pocket (scope=reference-objects, default)",
+      "sceneId": "3hyw",
+      "sceneLabel": "3HYW (22,002 atoms)",
+      "baseline": {
+        "medianMs": 11.425,
+        "p90Ms": 31.476,
+        "minMs": 11.134,
+        "maxMs": 31.476,
+        "meanMs": 14.732,
+        "runs": [
+          31.476,
+          11.798,
+          11.425,
+          11.293,
+          11.147,
+          14.853,
+          11.134
+        ]
+      },
+      "current": {
+        "medianMs": 5.789,
+        "p90Ms": 6.179,
+        "minMs": 2.42,
+        "maxMs": 6.179,
+        "meanMs": 4.525,
+        "runs": [
+          6.179,
+          2.42,
+          6.176,
+          5.789,
+          6.148,
+          2.491,
+          2.472
+        ]
+      },
+      "speedup": 1.9735705648643982
+    },
+    {
+      "id": "pocket.allObj:3hyw",
+      "label": "Pocket (scope=all-objects)",
+      "sceneId": "3hyw",
+      "sceneLabel": "3HYW (22,002 atoms)",
+      "baseline": {
+        "medianMs": 11.283,
+        "p90Ms": 14.805,
+        "minMs": 11.145,
+        "maxMs": 14.805,
+        "meanMs": 11.922,
+        "runs": [
+          14.805,
+          11.257,
+          11.145,
+          11.283,
+          11.773,
+          11.176,
+          12.013
+        ]
+      },
+      "current": {
+        "medianMs": 2.466,
+        "p90Ms": 6.153,
+        "minMs": 2.443,
+        "maxMs": 6.153,
+        "meanMs": 3.079,
+        "runs": [
+          6.153,
+          3.054,
+          2.443,
+          2.447,
+          2.522,
+          2.466,
+          2.466
+        ]
+      },
+      "speedup": 4.575425790754258
+    },
+    {
+      "id": "pocket.refObj:6fvv",
+      "label": "Pocket (scope=reference-objects, default)",
+      "sceneId": "6fvv",
+      "sceneLabel": "6FVV (110,420 atoms)",
+      "baseline": {
+        "medianMs": 30.316,
+        "p90Ms": 34.137,
+        "minMs": 29.964,
+        "maxMs": 34.137,
+        "meanMs": 31.782,
+        "runs": [
+          34.137,
+          29.968,
+          30.316,
+          29.964,
+          33.861,
+          30.133,
+          34.098
+        ]
+      },
+      "current": {
+        "medianMs": 12.033,
+        "p90Ms": 13.849,
+        "minMs": 11.965,
+        "maxMs": 13.849,
+        "meanMs": 12.305,
+        "runs": [
+          12.162,
+          11.965,
+          12.013,
+          12.128,
+          11.986,
+          12.033,
+          13.849
+        ]
+      },
+      "speedup": 2.5194049696667498
+    },
+    {
+      "id": "pocket.allObj:6fvv",
+      "label": "Pocket (scope=all-objects)",
+      "sceneId": "6fvv",
+      "sceneLabel": "6FVV (110,420 atoms)",
+      "baseline": {
+        "medianMs": 30.153,
+        "p90Ms": 32.928,
+        "minMs": 29.926,
+        "maxMs": 32.928,
+        "meanMs": 30.541,
+        "runs": [
+          29.926,
+          30.183,
+          30.011,
+          32.928,
+          30.621,
+          29.965,
+          30.153
+        ]
+      },
+      "current": {
+        "medianMs": 12.161,
+        "p90Ms": 12.332,
+        "minMs": 11.756,
+        "maxMs": 12.332,
+        "meanMs": 12.078,
+        "runs": [
+          11.756,
+          12.161,
+          11.819,
+          12.332,
+          12.189,
+          12.079,
+          12.206
+        ]
+      },
+      "speedup": 2.479483595099087
+    },
+    {
+      "id": "pocket.refObj:multi-6fvv-3hyw",
+      "label": "Pocket (scope=reference-objects, default)",
+      "sceneId": "multi-6fvv-3hyw",
+      "sceneLabel": "2-object scene (6FVV + 3HYW)",
+      "baseline": {
+        "medianMs": 48.608,
+        "p90Ms": 50.574,
+        "minMs": 41.648,
+        "maxMs": 50.574,
+        "meanMs": 46.577,
+        "runs": [
+          41.648,
+          48.608,
+          50.574,
+          42.334,
+          50.158,
+          49.96,
+          42.756
+        ]
+      },
+      "current": {
+        "medianMs": 17.157,
+        "p90Ms": 21.041,
+        "minMs": 16.637,
+        "maxMs": 21.041,
+        "meanMs": 18.009,
+        "runs": [
+          21.041,
+          16.637,
+          17.333,
+          17.144,
+          19.92,
+          17.157,
+          16.833
+        ]
+      },
+      "speedup": 2.83312933496532
+    },
+    {
+      "id": "pocket.allObj:multi-6fvv-3hyw",
+      "label": "Pocket (scope=all-objects)",
+      "sceneId": "multi-6fvv-3hyw",
+      "sceneLabel": "2-object scene (6FVV + 3HYW)",
+      "baseline": {
+        "medianMs": 48.325,
+        "p90Ms": 74.521,
+        "minMs": 43.388,
+        "maxMs": 74.521,
+        "meanMs": 50.598,
+        "runs": [
+          47.028,
+          74.521,
+          48.728,
+          48.325,
+          48.661,
+          43.388,
+          43.537
+        ]
+      },
+      "current": {
+        "medianMs": 23.777,
+        "p90Ms": 37.422,
+        "minMs": 16.571,
+        "maxMs": 37.422,
+        "meanMs": 26.556,
+        "runs": [
+          23.777,
+          30.745,
+          37.085,
+          23.398,
+          37.422,
+          16.89,
+          16.571
+        ]
+      },
+      "speedup": 2.0324262943180385
+    }
+  ]
+}

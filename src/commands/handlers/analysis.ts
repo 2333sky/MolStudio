@@ -625,7 +625,7 @@ function currentSelectionOrError(ctx: CommandContext, command: string, hint: str
   return pruned;
 }
 
-export const pocketHandler: CommandHandler = (ctx, args) => {
+export const pocketHandler: CommandHandler = async (ctx, args) => {
   const state = ctx.state;
   const usage = 'pocket [selection[, cutoff]] [scope=reference-objects|all-objects]';
   const parsed = resolvePocketArgs(args, 'pocket', usage);
@@ -643,12 +643,15 @@ export const pocketHandler: CommandHandler = (ctx, args) => {
   }
   const cutoff = parsed.cutoff;
   const scope: PocketScope = parsed.scope ?? 'reference-objects';
-  const analysis = analyzePocket(state.objects, reference, {
+  const pocketOptions = {
     cutoff,
     heavyOnly: true,
     byres: true,
     scope,
-  });
+  };
+  const analysis =
+    (ctx.computePocket ? await ctx.computePocket(reference, pocketOptions) : null) ??
+    analyzePocket(state.objects, reference, pocketOptions);
   const warnings = [...analysis.warnings];
   const objectsWithAtoms = state.objects.filter((obj) => obj.atoms.length > 0).length;
   if (parsed.scope === undefined && objectsWithAtoms > analysis.searchedObjectIds.length) {
