@@ -56,7 +56,9 @@ jobs:
   browser:
     name: Browser E2E (Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # Suite + 5x navigation repeat + prod smoke reached 34m31s and 35m00s (timeout)
+    # on recent main-push runners; keep full steps with headroom like tmol-cpu (45).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
