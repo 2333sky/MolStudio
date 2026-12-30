@@ -2,19 +2,22 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PluginContext } from 'molstar/lib/mol-plugin/context.js';
 import { DefaultPluginSpec } from 'molstar/lib/mol-plugin/spec.js';
-import { Bond, Structure, StructureElement, Unit } from 'molstar/lib/mol-model/structure.js';
+import { Bond, Structure, StructureElement, StructureSymmetry, Unit } from 'molstar/lib/mol-model/structure.js';
 import { BondType } from 'molstar/lib/mol-model/structure/model/types.js';
 import * as LinkUtil from 'molstar/lib/mol-repr/structure/visual/util/link.js';
 import { isEmptyLoci, type Loci } from 'molstar/lib/mol-model/loci.js';
-import { Interval, OrderedSet } from 'molstar/lib/mol-data/int.js';
+import { Interval, OrderedSet, SortedArray } from 'molstar/lib/mol-data/int.js';
 import { Vec3 } from 'molstar/lib/mol-math/linear-algebra.js';
 import { Mat4 } from 'molstar/lib/mol-math/linear-algebra.js';
 import { SymmetryOperator } from 'molstar/lib/mol-math/geometry.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
 import { Theme } from 'molstar/lib/mol-theme/theme.js';
+import { PhysicalSizeTheme } from 'molstar/lib/mol-theme/size/physical.js';
 import { Overpaint } from 'molstar/lib/mol-theme/overpaint.js';
 import { Transparency } from 'molstar/lib/mol-theme/transparency.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
+import { unpackRGBToInt } from 'molstar/lib/mol-util/number-packing.js';
+import { VdwRadius } from 'molstar/lib/mol-model/structure/model/properties/atomic.js';
 import { MarkerAction } from 'molstar/lib/mol-util/marker-action.js';
 import { PickingId } from 'molstar/lib/mol-geo/geometry/picking.js';
 import { BallAndStickRepresentationProvider } from 'molstar/lib/mol-repr/structure/representation/ball-and-stick.js';
@@ -22,12 +25,17 @@ import { SpacefillRepresentationProvider } from 'molstar/lib/mol-repr/structure/
 import { StructureRepresentationRegistry } from 'molstar/lib/mol-repr/structure/registry.js';
 
 import {
+  STICK_BALL_SUB_VISUAL,
   STICK_JUNCTION_REP_TYPE,
+  STICK_JUNCTION_SUB_VISUAL,
+  StickBallVisual,
   StickJunctionParams,
   StickJunctionRepresentationProvider,
   StickJunctionVisual,
+  computeUnitStickBalls,
   computeUnitStickJunctions,
   ensureStickJunctionRepresentation,
+  getModelStickFlags,
   getStickJunctionParams,
 } from '@/engine/stickJunction';
 import { DEFAULT_STICK_RADIUS } from '@/domain/constants';
@@ -268,6 +276,7 @@ describe('stick-junction pure Stick representation (issue #88)', () => {
       'intra-bond',
       'inter-bond',
       'stick-junction',
+      'stick-ball',
     ]);
     expect(StickJunctionRepresentationProvider.defaultSizeTheme).toEqual({
       name: 'uniform',
@@ -355,7 +364,12 @@ describe('stick-junction pure Stick representation (issue #88)', () => {
     // Full multi-representation: Mol* bond visuals retained, no element-sphere, junction mesh spheres match table.
     const h = createStickRepr(structure, { stickRadius: 0.25 });
     await applyRepr(h);
-    expect(h.repr.props.visuals).toEqual(['intra-bond', 'inter-bond', 'stick-junction']);
+    expect(h.repr.props.visuals).toEqual([
+      'intra-bond',
+      'inter-bond',
+      'stick-junction',
+      'stick-ball',
+    ]);
     const parts = partitionRenderObjects(h.repr);
     expect(parts.bond.length).toBeGreaterThan(0); // intra-bond cylinders present
     expect(parts.junction.length).toBe(1); // one symmetry group
@@ -1290,4 +1304,577 @@ describe('stick-junction pure Stick representation (issue #88)', () => {
       ignoreHydrogensVariant: 'all' as const,
     };
   }
+});
+
+// ---------------------------------------------------------------------------
+// Solvent / metal / inorganic vdW balls inside Stick contexts (PyMOL parity)
+// ---------------------------------------------------------------------------
+
+describe('stick-ball: water/metal/inorganic draw as vdW balls, never stick junctions', () => {
+  const BALL_COMPS = new Set(['HOH', 'ZN', 'SO4']);
+
+  function atomRow(
+    record: 'ATOM  ' | 'HETATM',
+    serial: number,
+    name: string,
+    resn: string,
+    chain: string,
+    resi: number,
+    x: number,
+    y: number,
+    z: number,
+    elem: string,
+  ): string {
+    const line = Array.from({ length: 80 }, () => ' ');
+    const put = (start: number, value: string) => {
+      for (let i = 0; i < value.length; i++) line[start + i] = value[i];
+    };
+    put(0, record);
+    put(6, String(serial).padStart(5));
+    put(12, name.padEnd(4));
+    put(17, resn.padStart(3));
+    put(21, chain);
+    put(22, String(resi).padStart(4));
+    put(30, x.toFixed(3).padStart(8));
+    put(38, y.toFixed(3).padStart(8));
+    put(46, z.toFixed(3).padStart(8));
+    put(54, '  1.00');
+    put(60, ' 20.00');
+    put(76, elem.padStart(2));
+    return line.join('');
+  }
+
+  const BALLS_PDB = [
+    atomRow('ATOM  ', 1, 'N', 'ALA', 'A', 1, 0.0, 0.0, 0.0, 'N'),
+    atomRow('ATOM  ', 2, 'CA', 'ALA', 'A', 1, 1.45, 0.0, 0.0, 'C'),
+    atomRow('ATOM  ', 3, 'C', 'ALA', 'A', 1, 2.2, 1.2, 0.0, 'C'),
+    atomRow('ATOM  ', 4, 'O', 'ALA', 'A', 1, 1.7, 2.3, 0.0, 'O'),
+    atomRow('ATOM  ', 5, 'CB', 'ALA', 'A', 1, 1.9, -0.8, 1.2, 'C'),
+    atomRow('HETATM', 6, 'C1', 'LIG', 'B', 100, 10.0, 0.0, 0.0, 'C'),
+    atomRow('HETATM', 7, 'O1', 'LIG', 'B', 100, 11.2, 0.0, 0.0, 'O'),
+    atomRow('HETATM', 8, 'O', 'HOH', 'B', 201, 13.0, 0.0, 0.0, 'O'),
+    atomRow('HETATM', 9, 'O', 'HOH', 'B', 202, 20.0, 0.0, 0.0, 'O'),
+    atomRow('HETATM', 10, 'ZN', 'ZN', 'B', 203, 26.0, 0.0, 0.0, 'ZN'),
+    atomRow('HETATM', 11, 'S', 'SO4', 'B', 204, 35.0, 0.0, 0.0, 'S'),
+    atomRow('HETATM', 12, 'O1', 'SO4', 'B', 204, 36.4, 0.0, 0.0, 'O'),
+    atomRow('HETATM', 13, 'O2', 'SO4', 'B', 204, 33.6, 0.0, 0.0, 'O'),
+    'CONECT    1    2',
+    'CONECT    2    1    3    5',
+    'CONECT    3    2    4',
+    'CONECT    4    3',
+    'CONECT    5    2',
+    'CONECT    6    7    8',
+    'CONECT    7    6',
+    'CONECT    8    6',
+    'CONECT   11   12   13',
+    'CONECT   12   11',
+    'CONECT   13   11',
+    'END',
+  ].join('\n');
+
+  function isBallModelElem(model: any, e: number): boolean {
+    const comp = String(model.atomicHierarchy.atoms.label_comp_id.value(e) ?? '').trim().toUpperCase();
+    return BALL_COMPS.has(comp);
+  }
+
+  function getModel(structure: Structure): any {
+    const model = (structure as any).model ?? (structure as any).models?.[0];
+    if (model) return model;
+    const firstUnit = structure.units[0]!;
+    return (firstUnit as any).model;
+  }
+
+  function ballRadiusOf(model: any, modelElem: number): number {
+    const typeSymbol = String(model.atomicHierarchy.atoms.type_symbol.value(modelElem));
+    return VdwRadius(typeSymbol as any);
+  }
+
+  function groupSizeAt(ro: any, g: number): number {
+    const arr = ro.values.tSize.ref.value.array as ArrayLike<number>;
+    return unpackRGBToInt(arr[g * 3]!, arr[g * 3 + 1]!, arr[g * 3 + 2]!) / 100;
+  }
+
+  const junctionProps = {
+    sizeFactor: 1,
+    sizeAspectRatio: 1,
+    unitKinds: ['atomic'],
+    includeTypes: Object.keys(BondType.Names),
+    excludeTypes: [] as string[],
+    ignoreHydrogens: false,
+    ignoreHydrogensVariant: 'all' as const,
+  };
+
+  it('classifies ALA+LIG as stick and HOH+ZN+SO4 as ball (cached, matching model flags), and keeps balls out of junctions', async () => {
+    const structure = await loadStructureText(BALLS_PDB, 'pdb', 'balls-flags');
+    const model = getModel(structure);
+    const n = model.atomicHierarchy.atoms.type_symbol.rowCount as number;
+    expect(n).toBe(13);
+
+    const flags = getModelStickFlags(model);
+    expect(flags.length).toBe(n);
+    expect(getModelStickFlags(model)).toBe(flags);
+
+    const stickModelElems = new Set<number>();
+    const ballModelElems = new Set<number>();
+    for (let e = 0; e < n; e++) {
+      if (isBallModelElem(model, e)) {
+        expect(flags[e]).toBe(0);
+        ballModelElems.add(e);
+      } else {
+        expect(flags[e]).toBe(1);
+        stickModelElems.add(e);
+      }
+    }
+    expect(stickModelElems.size).toBe(7); // 5 ALA + 2 LIG
+    expect(ballModelElems.size).toBe(6); // 2 HOH O + 1 ZN + 3 SO4
+
+    let unitAtomSum = 0;
+    const ballUnion = new Set<number>();
+    for (const unit of structure.units) {
+      unitAtomSum += unit.elements.length;
+      const jt = computeUnitStickJunctions(unit, structure, { size: { size: () => 0.25 } } as unknown as Theme, junctionProps);
+      for (const v of jt.localIndices) {
+        const me = unit.elements[v]!;
+        expect(modelFlagsIsStick(flags, me)).toBe(true);
+        expect(ballModelElems.has(me)).toBe(false);
+      }
+
+      const bt = computeUnitStickBalls(unit, structure, { unitKinds: ['atomic'] });
+      expect(bt.localIndices.length).toBe(bt.groupCount);
+      expect(bt.localToGroup.length).toBe(unit.elements.length);
+      const inTable = new Set<number>();
+      for (let g = 0; g < bt.groupCount; g++) {
+        const v = bt.localIndices[g]!;
+        if (g > 0) expect(v).toBeGreaterThan(bt.localIndices[g - 1]!);
+        expect(bt.localToGroup[v]).toBe(g);
+        const me = unit.elements[v]!;
+        expect(flags[me]).toBe(0);
+        inTable.add(v);
+      }
+      for (let v = 0; v < unit.elements.length; v++) {
+        if (inTable.has(v)) continue;
+        expect(bt.localToGroup[v]).toBe(-1);
+        expect(flags[unit.elements[v]!]).toBe(1);
+      }
+
+      // Non-atomic unit kinds are never selected by this atomic ball table.
+      expect(computeUnitStickBalls(unit, structure, { unitKinds: ['spheres'] }).groupCount).toBe(0);
+      expect(computeUnitStickBalls(unit, structure, { unitKinds: [] }).groupCount).toBe(0);
+    }
+    expect(unitAtomSum).toBe(13);
+
+    // Aggregate ball model elements across all units: exact 6 ball atoms (even isolated ZN / water with no bond).
+    for (const unit of structure.units) {
+      const bt = computeUnitStickBalls(unit, structure);
+      for (const v of bt.localIndices) ballUnion.add(unit.elements[v]!);
+    }
+    expect(ballUnion).toEqual(ballModelElems);
+  });
+
+  function modelFlagsIsStick(flags: Uint8Array, me: number): boolean {
+    return flags[me] === 1;
+  }
+
+  it('respects structure.child membership so hidden/masked-out ball atoms are not drawn by stick-ball', async () => {
+    const structure = await loadStructureText(BALLS_PDB, 'pdb', 'balls-child');
+    const model = getModel(structure);
+    let znE = -1;
+    let alaE = -1;
+    for (let e = 0; e < model.atomicHierarchy.atoms.type_symbol.rowCount; e++) {
+      const comp = String(model.atomicHierarchy.atoms.label_comp_id.value(e));
+      if (comp === 'ZN') znE = e;
+      if (comp === 'ALA' && alaE === -1) alaE = e;
+    }
+    expect(znE).toBeGreaterThanOrEqual(0);
+    expect(alaE).toBeGreaterThanOrEqual(0);
+
+    const elements: Array<{ unit: Unit; indices: ReturnType<typeof OrderedSet.ofSingleton> }> = [];
+    for (const unit of structure.units) {
+      for (let v = 0; v < unit.elements.length; v++) {
+        const me = unit.elements[v]!;
+        if (me === znE || me === alaE) {
+          elements.push({ unit, indices: OrderedSet.ofSingleton(v) });
+        }
+      }
+    }
+    const loci = StructureElement.Loci(structure, elements as any);
+    const bundle = StructureElement.Bundle.fromLoci(loci);
+    const sub = StructureElement.Bundle.toStructure(bundle, structure);
+    const proxy = sub.asParent();
+    expect(proxy.child).toBeDefined();
+
+    const collected = new Set<number>();
+    for (const unit of proxy.units) {
+      const bt = computeUnitStickBalls(unit, proxy, { unitKinds: ['atomic'] });
+      const childUnit = proxy.child!.unitMap.get(unit.id);
+      for (let g = 0; g < bt.groupCount; g++) {
+        const me = unit.elements[bt.localIndices[g]!]!;
+        expect(childUnit && SortedArray.has(childUnit.elements, me)).toBeTruthy();
+        collected.add(me);
+      }
+    }
+    expect([...collected]).toEqual([znE]);
+    expect(collected.has(alaE)).toBe(false);
+
+    // StickBallVisual on a unit group whose parent unit is not in child produces no renderObject.
+    const otherUnit = proxy.units.find((u) => !proxy.child!.unitMap.get(u.id));
+    if (otherUnit) {
+      const repParams: any = createStructureRepresentationParams(plugin, proxy, {
+        type: STICK_JUNCTION_REP_TYPE,
+        size: 'uniform',
+        sizeParams: { value: 0.42 },
+      } as any);
+      const theme = Theme.create(plugin.representation.structure.themes, { structure: proxy }, repParams);
+      const visual = StickBallVisual(987650, proxy, repParams.type.params, undefined);
+      await visual.createOrUpdate(
+        { webgl: undefined, ...plugin.representation.structure.themes },
+        theme,
+        repParams.type.params,
+        { group: Unit.SymmetryGroup([otherUnit]), structure: proxy },
+      );
+      expect(visual.renderObject).toBeUndefined();
+      visual.destroy();
+    }
+  });
+
+  it('StickBallVisual draws impostor spheres at vdW radii ignoring stick radius/sizeFactor/aspectRatio/includeParent, with aligned picking, marker and overpaint', async () => {
+    const structure = await loadStructureText(BALLS_PDB, 'pdb', 'balls-visual');
+    const model = getModel(structure);
+    const flags = getModelStickFlags(model);
+
+    // Pick a unit containing at least 2 ball atoms and also a stick atom if possible,
+    // plus create a symmetry mate to verify per-instance slot indexing.
+    let baseUnit: Unit | undefined;
+    for (const u of structure.units) {
+      const t = computeUnitStickBalls(u, structure);
+      if (t.groupCount >= 1) { baseUnit = u; break; }
+    }
+    expect(baseUnit).toBeDefined();
+    const u0 = baseUnit!;
+    const table = computeUnitStickBalls(u0, structure, { unitKinds: ['atomic'] });
+    expect(table.groupCount).toBeGreaterThanOrEqual(1);
+
+    const mat = Mat4.identity();
+    Mat4.setTranslation(mat, Vec3.create(50, 0, 0));
+    const op = SymmetryOperator.create('sym-balls', mat);
+    const u1 = u0.applyOperator(999777, op, true);
+    const group = Unit.SymmetryGroup([u0, u1]);
+
+    const repParams: any = createStructureRepresentationParams(plugin, structure, {
+      type: STICK_JUNCTION_REP_TYPE,
+      size: 'uniform',
+      sizeParams: { value: 0.42 },
+      typeParams: { sizeFactor: 0.2, sizeAspectRatio: 2.5 },
+    } as any);
+    const theme = Theme.create(plugin.representation.structure.themes, { structure }, repParams);
+
+    const visual = StickBallVisual(987654, structure, repParams.type.params, undefined);
+    await visual.createOrUpdate(
+      { webgl: undefined, ...plugin.representation.structure.themes },
+      theme,
+      {
+        ...repParams.type.params,
+        sizeFactor: 0.2,
+        sizeAspectRatio: 2.5,
+        includeParent: true,
+        instanceGranularity: true,
+      },
+      { group, structure },
+    );
+
+    const ro = visual.renderObject;
+    expect(ro).toBeDefined();
+    expect(ro.type).toBe('spheres');
+    expect(ro.values.dGeometryType.ref.value).toBe('spheres');
+    expect(ro.values.uSizeFactor.ref.value).toBe(1);
+    expect(ro.values.dSizeType.ref.value).toBe('group');
+    expect(ro.values.instanceGranularity.ref.value).toBe(false);
+    expect(ro.values.uGroupCount.ref.value).toBe(table.groupCount);
+    expect(ro.values.instanceCount.ref.value).toBe(2);
+    expect(visual.groupCount).toBe(table.groupCount * 2);
+
+    // tSize per group is physical vdW radius (not 0.42 * 0.2), identical across instances.
+    for (let g = 0; g < table.groupCount; g++) {
+      const me = u0.elements[table.localIndices[g]!]!;
+      expect(flags[me]).toBe(0);
+      const expectedR = ballRadiusOf(model, me);
+      expect(groupSizeAt(ro, g)).toBeCloseTo(expectedR, 2);
+      expect(groupSizeAt(ro, g)).toBeGreaterThan(1.0); // vdW scale, never tiny stick junction radius
+    }
+    // tSize uses group granularity (indexed linearly by g*3, with texture size padding from calculateTextureInfo).
+    expect(ro.values.tSize.ref.value.array.length).toBeGreaterThanOrEqual(table.groupCount * 3);
+
+    // tPositionGroup packs (x, y, z, group) at g*4; group field must be compact g and position match atom position.
+    const pg = ro.values.tPositionGroup.ref.value.array as Float32Array;
+    expect(pg.length).toBeGreaterThanOrEqual(table.groupCount * 4);
+    const tmpPos = Vec3();
+    const atomicU0 = asAtomic(u0);
+    for (let g = 0; g < table.groupCount; g++) {
+      expect(pg[g * 4 + 3]).toBe(g);
+      atomicU0.conformation.invariantPosition(atomicU0.elements[table.localIndices[g]!]!, tmpPos);
+      expect(pg[g * 4]).toBeCloseTo(tmpPos[0], 3);
+      expect(pg[g * 4 + 1]).toBeCloseTo(tmpPos[1], 3);
+      expect(pg[g * 4 + 2]).toBeCloseTo(tmpPos[2], 3);
+    }
+
+    // Picking resolves compact groupId g to unit-local table.localIndices[g], including instanceId 1.
+    for (const instanceId of [0, 1]) {
+      for (let g = 0; g < table.groupCount; g++) {
+        const loci = visual.getLoci({ objectId: ro.id, instanceId, groupId: g });
+        expect(StructureElement.Loci.is(loci)).toBe(true);
+        expect(lociLocalIndices(loci)).toEqual([table.localIndices[g]]);
+      }
+    }
+    expect(isEmptyLoci(visual.getLoci({ objectId: ro.id + 12345, instanceId: 0, groupId: 0 }))).toBe(true);
+    expect(isEmptyLoci(visual.getLoci({ objectId: ro.id, instanceId: 0, groupId: table.groupCount }))).toBe(true);
+
+    const allLoci = visual.getLoci({ objectId: ro.id, instanceId: 0, groupId: PickingId.Null });
+    expect(StructureElement.Loci.is(allLoci)).toBe(true);
+    expect(lociLocalIndices(allLoci)).toEqual(Array.from(table.localIndices).sort((a, b) => a - b));
+
+    // Marker: mark ball g=0 ONLY on instance 1 -> slot 1*groupCount + 0 set, slot 0 and others untouched.
+    const marker = () => ro.values.tMarker.ref.value.array as Uint8Array;
+    const lociInst1Ball0 = visual.getLoci({ objectId: ro.id, instanceId: 1, groupId: 0 });
+    expect(visual.mark(lociInst1Ball0, MarkerAction.Select)).toBe(true);
+    for (let s = 0; s < 2 * table.groupCount; s++) {
+      if (s === table.groupCount) expect(Boolean(marker()[s])).toBe(true);
+      else expect(Boolean(marker()[s])).toBe(false);
+    }
+
+    // Marking a stick atom (not in ball table) is ignored by stick-ball and returns false.
+    let stickUnit: Unit = u1;
+    let stickLocalV = -1;
+    for (const cand of [...group.units, ...structure.units]) {
+      for (let v = 0; v < cand.elements.length; v++) {
+        if (flags[cand.elements[v]!] === 1) { stickUnit = cand; stickLocalV = v; break; }
+      }
+      if (stickLocalV >= 0) break;
+    }
+    expect(stickLocalV).toBeGreaterThanOrEqual(0);
+    const stickLoci = StructureElement.Loci(structure, [
+      { unit: stickUnit, indices: OrderedSet.ofSingleton(stickLocalV) } as any,
+    ]);
+    expect(visual.mark(stickLoci, MarkerAction.Select)).toBe(false);
+    expect(visual.mark(lociInst1Ball0, MarkerAction.Clear)).toBe(true);
+    expect(Array.from(marker()).every((x) => x === 0)).toBe(true);
+
+    // Overpaint: painting ball g targets groupInstance slot (instanceIndex * groupCount + g) at g*4 RGBA.
+    const targetG = table.groupCount - 1;
+    const ballLoci0 = visual.getLoci({ objectId: ro.id, instanceId: 0, groupId: targetG });
+    const overpaint = Overpaint('element-loci' as any, [
+      { loci: ballLoci0, color: Color(0xff8800), clear: false },
+    ] as any);
+    visual.setOverpaint(overpaint);
+    expect(ro.values.dOverpaint.ref.value).toBe(true);
+    expect(ro.values.dOverpaintType.ref.value).toBe('groupInstance');
+    const tOver = ro.values.tOverpaint.ref.value.array as Uint8Array;
+    for (let s = 0; s < 2 * table.groupCount; s++) {
+      const off = s * 4;
+      if (s === targetG) {
+        expect([tOver[off], tOver[off + 1], tOver[off + 2], tOver[off + 3]]).toEqual([0xff, 0x88, 0x00, 255]);
+      } else {
+        expect(tOver[off + 3]).toBe(0);
+      }
+    }
+    visual.setOverpaint(Overpaint.Empty);
+    expect(ro.values.dOverpaint.ref.value).toBe(false);
+
+    // Transparency: setting alpha on ball g only affects its groupInstance slot.
+    visual.setTransparency(
+      (await import('molstar/lib/mol-theme/transparency.js')).Transparency('element-loci' as any, [
+        { loci: ballLoci0, value: 0.5 },
+      ] as any),
+    );
+    const tTrans = ro.values.tTransparency.ref.value.array as Uint8Array;
+    expect(Math.abs(tTrans[targetG]! - 127)).toBeLessThanOrEqual(1);
+    expect(tTrans[table.groupCount + targetG]).toBe(0);
+
+    visual.destroy();
+    expect(visual.renderObject).toBeUndefined();
+  });
+
+  it('StickBallVisual produces no renderObject on pure organic molecules, and produces balls without junctions on pure water/ion structures', async () => {
+    const organic = await loadStructureText(makeMolfile(buildMotifSpec()), 'sdf', 'pure-organic-no-balls');
+    const orgModel = getModel(organic);
+    const orgFlags = getModelStickFlags(orgModel);
+    for (const u of organic.units) {
+      expect(computeUnitStickBalls(u, organic).groupCount).toBe(0);
+    }
+    expect(orgFlags.every((f) => f === 1)).toBe(true);
+
+    const orgReprParams: any = createStructureRepresentationParams(plugin, organic, {
+      type: STICK_JUNCTION_REP_TYPE,
+      size: 'uniform',
+      sizeParams: { value: 0.3 },
+    } as any);
+    const orgTheme = Theme.create(plugin.representation.structure.themes, { structure: organic }, orgReprParams);
+    const orgVisual = StickBallVisual(987655, organic, orgReprParams.type.params, undefined);
+    await orgVisual.createOrUpdate(
+      { webgl: undefined, ...plugin.representation.structure.themes },
+      orgTheme,
+      orgReprParams.type.params,
+      { group: Unit.SymmetryGroup([organic.units[0]!]), structure: organic },
+    );
+    expect(orgVisual.renderObject).toBeUndefined();
+    orgVisual.destroy();
+
+    const waterZnPdb = [
+      atomRow('HETATM', 1, 'O', 'HOH', 'C', 1, 0.0, 0.0, 0.0, 'O'),
+      atomRow('HETATM', 2, 'O', 'HOH', 'C', 2, 3.0, 0.0, 0.0, 'O'),
+      atomRow('HETATM', 3, 'ZN', 'ZN', 'C', 3, 6.0, 0.0, 0.0, 'ZN'),
+      'END',
+    ].join('\n');
+    const pureBalls = await loadStructureText(waterZnPdb, 'pdb', 'pure-balls');
+    const h = createStickRepr(pureBalls, { stickRadius: 0.42 });
+    await applyRepr(h);
+    const sphereRos = h.repr.renderObjects.filter((ro: any) => ro.type === 'spheres');
+    expect(sphereRos.length).toBeGreaterThan(0);
+    // No stick junction mesh (all atoms are ball atoms -> junction locationIt count 0).
+    const junctionMeshes = h.repr.renderObjects.filter((ro: any) => {
+      if (ro.type !== 'mesh') return false;
+      return StructureElement.Loci.is(h.repr.getLoci({ objectId: ro.id, instanceId: 0, groupId: 0 }));
+    });
+    expect(junctionMeshes).toEqual([]);
+
+    // All 3 atoms are drawn once as vdW balls.
+    const drawnBallModelElems = new Set<number>();
+    for (const ro of sphereRos) {
+      expect(ro.values.uSizeFactor.ref.value).toBe(1);
+      const instCount = ro.values.instanceCount.ref.value as number;
+      const gc = ro.values.uGroupCount.ref.value as number;
+      for (let inst = 0; inst < instCount; inst++) {
+        for (let g = 0; g < gc; g++) {
+          const l = h.repr.getLoci({ objectId: ro.id, instanceId: inst, groupId: g });
+          expect(StructureElement.Loci.is(l)).toBe(true);
+          const idx = lociLocalIndices(l);
+          expect(idx).toHaveLength(1);
+          expect(l.elements.length).toBe(1);
+          const unit = l.elements[0]!.unit;
+          drawnBallModelElems.add(unit.elements[idx[0]!]!);
+        }
+      }
+    }
+    expect(drawnBallModelElems.size).toBe(3);
+    h.repr.destroy();
+  });
+
+  it('multi-representation default visuals draw water/metal only as vdW stick-ball impostors and junctions only on stick atoms (aligned with repr getLoci/mark/overpaint)', async () => {
+    const structure = await loadStructureText(BALLS_PDB, 'pdb', 'balls-multirep');
+    const model = getModel(structure);
+    const flags = getModelStickFlags(model);
+
+    const h = createStickRepr(structure, { stickRadius: 0.42 });
+    await applyRepr(h, { typeParams: { sizeFactor: 0.2 } });
+    expect(h.repr.props.visuals).toEqual([
+      'intra-bond',
+      'inter-bond',
+      'stick-junction',
+      'stick-ball',
+    ]);
+
+    const ballRos = h.repr.renderObjects.filter((ro: any) => ro.type === 'spheres');
+    expect(ballRos.length).toBeGreaterThan(0);
+    for (const ro of ballRos) {
+      expect(ro.values.uSizeFactor.ref.value).toBe(1);
+      expect(ro.values.dSizeType.ref.value).toBe('group');
+      expect(ro.values.dGeometryType.ref.value).toBe('spheres');
+    }
+
+    // Every ball locus resolved via repr.getLoci is a ball model element; total unique ball model elements = 6.
+    const seenBallModelElems = new Set<number>();
+    let ballLocusCount = 0;
+    for (const ro of ballRos) {
+      const instCount = ro.values.instanceCount.ref.value as number;
+      const gc = ro.values.uGroupCount.ref.value as number;
+      for (let inst = 0; inst < instCount; inst++) {
+        for (let g = 0; g < gc; g++) {
+          const l = h.repr.getLoci({ objectId: ro.id, instanceId: inst, groupId: g });
+          expect(StructureElement.Loci.is(l)).toBe(true);
+          const localIdx = lociLocalIndices(l);
+          expect(localIdx).toHaveLength(1);
+          expect(l.elements.length).toBe(1);
+          const me = l.elements[0]!.unit.elements[localIdx[0]!]!;
+          expect(flags[me]).toBe(0);
+          expect(groupSizeAt(ro, g)).toBeCloseTo(ballRadiusOf(model, me), 2);
+          if (inst === 0) {
+            seenBallModelElems.add(me);
+            ballLocusCount++;
+          }
+        }
+      }
+    }
+    expect(seenBallModelElems.size).toBe(6);
+    // 6 model ball atoms in 6 distinct group slots on instance 0 (assuming single symmetry group or partitioned):
+    // count distinct (ro.id, g) slots that hold them on instance 0 = ballLocusCount; across instances they may repeat only for true symmetry mates.
+    expect(ballLocusCount).toBeGreaterThanOrEqual(6);
+
+    // Junction mesh renderObjects contain ONLY stick model elements (never water O, ZN, SO4).
+    const junctionMeshes = h.repr.renderObjects.filter((ro: any) => {
+      if (ro.type !== 'mesh') return false;
+      return StructureElement.Loci.is(h.repr.getLoci({ objectId: ro.id, instanceId: 0, groupId: 0 }));
+    });
+    expect(junctionMeshes.length).toBeGreaterThan(0);
+    let junctionSphereCount = 0;
+    for (const ro of junctionMeshes) {
+      const gc = ro.values.uGroupCount.ref.value as number;
+      for (let g = 0; g < gc; g++) {
+        const l = h.repr.getLoci({ objectId: ro.id, instanceId: 0, groupId: g });
+        if (!StructureElement.Loci.is(l)) continue;
+        for (const e of l.elements) {
+          OrderedSet.forEach(e.indices, (v: number) => {
+            const me = e.unit.elements[v]!;
+            expect(flags[me]).toBe(1);
+            expect(isBallModelElem(model, me)).toBe(false);
+            junctionSphereCount++;
+          });
+        }
+      }
+    }
+    expect(junctionSphereCount).toBeGreaterThan(0);
+
+    // Multi-representation mark + overpaint broadcast reaches ball impostor slots at groupInstance positions.
+    const firstBallRo = ballRos[0]!;
+    const oneBallLoci = h.repr.getLoci({ objectId: firstBallRo.id, instanceId: 0, groupId: 0 });
+    expect(h.repr.mark(oneBallLoci, MarkerAction.Select)).toBe(true);
+    let markedSlots = 0;
+    for (const ro of ballRos) {
+      const arr = ro.values.tMarker.ref.value.array as Uint8Array;
+      for (let i = 0; i < arr.length; i++) if (arr[i]) markedSlots++;
+    }
+    expect(markedSlots).toBe(1);
+    h.repr.mark(oneBallLoci, MarkerAction.Clear);
+
+    const paint = Overpaint('element-loci' as any, [{ loci: oneBallLoci, color: Color(0x22cc44), clear: false }] as any);
+    h.repr.setState({ overpaint: paint });
+    const firstOver = firstBallRo.values.tOverpaint.ref.value.array as Uint8Array;
+    expect([firstOver[0], firstOver[1], firstOver[2], firstOver[3]]).toEqual([0x22, 0xcc, 0x44, 255]);
+    h.repr.setState({ overpaint: Overpaint.Empty });
+
+    // STICK_BALL_SUB_VISUAL constant is wired into the visual map.
+    expect(STICK_BALL_SUB_VISUAL).toBe('stick-ball');
+    h.repr.destroy();
+  });
+
+  it('domain-style stick representation restricted to junction+ball sub-visuals renders cylinders-free junctions and vdW balls consistently across updates', async () => {
+    const structure = await loadStructureText(BALLS_PDB, 'pdb', 'balls-two-subvisuals');
+    const h = createStickRepr(structure, { stickRadius: 0.3 });
+    await applyRepr(h, { typeParams: { visuals: [STICK_JUNCTION_SUB_VISUAL, STICK_BALL_SUB_VISUAL] } });
+    const ballRos = h.repr.renderObjects.filter((ro: any) => ro.type === 'spheres');
+    expect(ballRos.length).toBeGreaterThan(0);
+    // Only junction mesh + ball spheres impostors (no cylinder bond meshes -> getLoci would be Bond.Loci anyway, here intra/inter disabled so all renderObjects are junction or ball).
+    for (const ro of h.repr.renderObjects) {
+      if (ro.type === 'spheres') continue;
+      expect(ro.type).toBe('mesh');
+      expect(StructureElement.Loci.is(h.repr.getLoci({ objectId: ro.id, instanceId: 0, groupId: 0 }))).toBe(true);
+    }
+
+    // Prop-only update (e.g. color/size change without structure change) keeps ball sizes at vdW (PhysicalSizeTheme singleton stays equal).
+    await applyRepr(h, { typeParams: { sizeFactor: 0.5 } });
+    const ballRosAfter = h.repr.renderObjects.filter((ro: any) => ro.type === 'spheres');
+    expect(ballRosAfter.length).toBe(ballRos.length);
+    for (const ro of ballRosAfter) {
+      expect(ro.values.uSizeFactor.ref.value).toBe(1);
+    }
+    h.repr.destroy();
+  });
 });

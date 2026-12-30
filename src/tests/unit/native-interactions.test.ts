@@ -174,7 +174,12 @@ describe('MolstarAdapter native interactions', () => {
     expect(sticks!.transformer).toBe(StateTransforms.Representation.StructureRepresentation3D);
     expect(sticks!.params.type.name).toBe('stick-junction');
     expect(sticks!.params.type.params.sizeFactor).toBe(0.2);
-    expect(sticks!.params.type.params.visuals).toEqual(['intra-bond', 'inter-bond', 'stick-junction']);
+    expect(sticks!.params.type.params.visuals).toEqual([
+      'intra-bond',
+      'inter-bond',
+      'stick-junction',
+      'stick-ball',
+    ]);
     expect(sticks!.params.type.params.visuals).not.toContain('element-sphere');
     expect(sticks!.params.type.params.multipleBonds).toBe('off');
     expect(sticks!.params.type.params.aromaticBonds).toBe(false);

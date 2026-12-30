@@ -139,7 +139,7 @@ import {
   formatAtomRef,
   validateSelectionName,
 } from '../commands/helpers';
-import { applyDefaultCartoon, detectFormat } from '../commands/handlers/system';
+import { applyDefaultRepresentations, detectFormat } from '../commands/handlers/system';
 import type {
   CommandContext,
   CommandRunResult,
@@ -2727,10 +2727,11 @@ export class StudioSession implements StudioApi {
       });
       work.objects.push(parsed.object);
       work.objectVisible.set(parsed.object.id, true);
-      // Default representation (`show cartoon, polymer`) is committed inside the
-      // load's own transaction, so a single undo removes the object and its
-      // cartoon together. Only this new object is touched.
-      applyDefaultCartoon(work, parsed.object);
+      // Default representations (PyMOL classified: polymer cartoon, organic sticks,
+      // solvent/inorganic spheres) are committed inside the load's own transaction,
+      // so a single undo removes the object and its default masks together. Only
+      // this new object is touched.
+      applyDefaultRepresentations(work, parsed.object);
       this.redoStack = [];
       this.pushUndoEntry({ domain: before, activeResultId: this.activeResultId });
       this.commitDomain(work);

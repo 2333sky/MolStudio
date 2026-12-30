@@ -17,7 +17,6 @@ import { buildSpatialGrid } from '../../domain/spatialGrid';
 import {
   addInterObjectCovalentLink,
   addResult,
-  ensureMask,
   findObject,
   makeObjectId,
   makeOverlay,
@@ -46,7 +45,7 @@ import { shrakeRupleyAreas, vdwRadiusOf } from '../../tools/colorThemes';
 import { createSelectionEvalContext, evaluateSelectionText } from '../../selection/evaluate';
 import type { CommandHandler, CommandRunResult } from '../context';
 import { argText } from '../helpers';
-import { applyDefaultCartoon } from './system';
+import { applyDefaultRepresentations } from './system';
 
 const CHAIN_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz';
 
@@ -831,11 +830,7 @@ async function createObjectFromSelection(
   // Atomic commit phase: all parses succeeded; mutate state synchronously.
   ctx.state.objects.push(newObject);
   ctx.state.objectVisible.set(newObject.id, true);
-  const addedCartoon = applyDefaultCartoon(ctx.state, newObject);
-  if (addedCartoon === 0) {
-    const mask = ensureMask(ctx.state, newObject.id);
-    for (const atom of newObject.atoms) mask.sticks.add(atom.key);
-  }
+  applyDefaultRepresentations(ctx.state, newObject);
   if (extractFromSource && removalPlan.length > 0) {
     commitAtomRemovals(ctx.state, removalPlan);
   }

@@ -73,6 +73,9 @@ describe('display command mask and color semantics (T07/T08/T09)', () => {
   it('T08: show/hide on overlapping selections computes exact union and difference', async () => {
     const session = new StudioSession();
     await session.openPdbText(PDB, '1hsg');
+    // Reset PyMOL classified defaults (small <50 atom objects start with cartoon+sticks)
+    // so this test exercises show/hide union/difference from an empty mask baseline.
+    await session.executeCommand('hide everything');
 
     await session.executeCommand('show sticks, chain A');
     await session.executeCommand('show spheres, resi 1');

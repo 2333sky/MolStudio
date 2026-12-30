@@ -115,6 +115,9 @@ describe('copy', () => {
   it('creates an identical object with its own display state', async () => {
     const session = new StudioSession();
     await session.openPdbText(PDB, '1hsg');
+    // Clear default sticks (small <50 atom objects include polymer sticks by default)
+    // before explicitly showing sticks on MK1 only.
+    await session.executeCommand('hide sticks');
     await session.executeCommand('show sticks, resn MK1');
     await session.executeCommand('color yellow, resn MK1');
     await session.executeCommand('set cartoon_color, red, resn MK1');

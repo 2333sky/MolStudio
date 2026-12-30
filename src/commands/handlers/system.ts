@@ -70,34 +70,60 @@ function sourceNameFromUrl(url: string): string {
 }
 
 /**
- * Default representation for a structure that was just ingested: the equivalent
- * of PyMOL's `show cartoon, polymer` — cartoon on the polymer atoms and nothing
- * else (no sticks, spheres or surfaces).
+ * Default representations for a structure that was just ingested, matching
+ * PyMOL's `auto_show_classified` / `preset.classified` (`SelectorClassifyAtoms`):
+ * - polymer atoms get `cartoon`;
+ * - organic small molecules (`isOrganic`) get `sticks`;
+ * - water/solvent (`isSolvent`) and inorganic/metal ions get `spheres` (vdW balls);
+ * - PyMOL `Selector.cpp` `obj->NAtom < 50` rule: when the whole object has fewer
+ *   than 50 atoms, polymer atoms also get `sticks` so single-residue peptides or
+ *   tiny fragments do not disappear into a barely visible cartoon.
  *
  * Every ingest path that adds a *new* object calls this while the object is
  * still inside the transaction that adds it, so:
- * - the cartoon belongs to the load's own undo step (one undo removes both the
- *   object and its cartoon);
- * - nothing re-applies it later, so `hide everything` and any explicit
- *   `show`/`hide` keep behaving exactly as before;
+ * - the default masks belong to the load's own undo step (one undo removes both
+ *   the object and its default representations);
+ * - nothing re-applies them later, so `hide everything` and any explicit
+ *   `show`/`hide` keep behaving exactly as before, and reopening a saved project
+ *   never re-appends default masks;
  * - only the new object's mask record is touched, so other objects are never
  *   modified.
  *
- * It never throws: an object without polymer atoms gets no mask record at all
- * (a true no-op), and keys that already carry a cartoon are left alone.
- * Returns the number of atoms that gained the cartoon representation.
+ * It never throws and is a true no-op when none of the object's atoms match.
+ * Returns the number of newly assigned representation memberships.
  */
-export function applyDefaultCartoon(state: DomainState, object: DomainObject): number {
-  const keys: string[] = [];
+export function applyDefaultRepresentations(state: DomainState, object: DomainObject): number {
+  const cartoonKeys: string[] = [];
+  const stickKeys: string[] = [];
+  const sphereKeys: string[] = [];
+  const smallObject = object.atoms.length < 50;
   for (const atom of object.atoms) {
-    if (atom.isPolymer && object.byKey.has(atom.key)) keys.push(atom.key);
+    if (!object.byKey.has(atom.key)) continue;
+    if (atom.isPolymer) {
+      cartoonKeys.push(atom.key);
+      if (smallObject) stickKeys.push(atom.key);
+    } else if (atom.isOrganic) {
+      stickKeys.push(atom.key);
+    } else {
+      sphereKeys.push(atom.key);
+    }
   }
-  if (keys.length === 0) return 0;
+  if (cartoonKeys.length === 0 && stickKeys.length === 0 && sphereKeys.length === 0) return 0;
   const record = ensureMask(state, object.id);
   let added = 0;
-  for (const key of keys) {
+  for (const key of cartoonKeys) {
     if (record.cartoon.has(key)) continue;
     record.cartoon.add(key);
+    added += 1;
+  }
+  for (const key of stickKeys) {
+    if (record.sticks.has(key)) continue;
+    record.sticks.add(key);
+    added += 1;
+  }
+  for (const key of sphereKeys) {
+    if (record.spheres.has(key)) continue;
+    record.spheres.add(key);
     added += 1;
   }
   return added;
@@ -174,7 +200,7 @@ export const fetchHandler: CommandHandler = async (ctx, args) => {
   state.objects.push(parsed.object);
   state.objectVisible.set(parsed.object.id, true);
   // Part of the same transaction as the fetch: one undo step covers both.
-  applyDefaultCartoon(state, parsed.object);
+  applyDefaultRepresentations(state, parsed.object);
   ctx.markChanged();
   return {
     status: 'ok',
@@ -216,7 +242,7 @@ export const loadHandler: CommandHandler = async (ctx, args) => {
   state.objects.push(parsed.object);
   state.objectVisible.set(parsed.object.id, true);
   // Part of the same transaction as the load: one undo step covers both.
-  applyDefaultCartoon(state, parsed.object);
+  applyDefaultRepresentations(state, parsed.object);
   ctx.markChanged();
   return {
     status: 'ok',
