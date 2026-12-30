@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   Camera,
   ChevronDown,
+  CircleAlert,
   FolderOpen,
   Redo2,
   Save,
@@ -13,7 +14,9 @@ import { studioApi, useStudio } from '@/stores/studioStore';
 import { useUiStore } from '@/app/uiStore';
 import { reportOutcome, safeCall } from '@/app/actions';
 import { classNames } from '@/app/format';
+import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
+import { Kbd } from '@astryxdesign/core/Kbd';
 import { BrandMark } from '@/components/common/BrandMark';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Modal } from '@/components/common/Modal';
@@ -110,7 +113,7 @@ export function Header() {
     <header className="ms-header" data-testid="header">
       <div className="ms-header__brand">
         <span className="ms-header__mark">
-          <BrandMark size={18} />
+          <BrandMark size={20} />
         </span>
         <span className="ms-header__name">MolStudio</span>
         <span className="ms-header__version">v{APP_VERSION}</span>
@@ -118,7 +121,7 @@ export function Header() {
 
       <span className="ms-header__divider" aria-hidden="true" />
 
-      <div className="ms-header__project" title={project.dirty ? 'Unsaved changes' : undefined}>
+      <div className="ms-header__project" title={project.dirty ? `${project.name} — Unsaved changes` : project.name}>
         <span className="ms-header__project-name">{project.name}</span>
         {project.dirty ? <span className="ms-header__dirty" aria-label="Unsaved changes" /> : null}
       </div>
@@ -133,14 +136,19 @@ export function Header() {
           aria-haspopup="dialog"
           aria-expanded={Boolean(openAnchor)}
           onClick={() => setOpenAnchor((current) => (current ? null : openButtonRef.current))}
-          title="Open a structure or a project"
+          title="Open a structure, project, or package"
         >
-          <FolderOpen size={16} />
+          <FolderOpen size={16} strokeWidth={1.75} />
           <span className="ms-header__action-label">Open</span>
-          <ChevronDown size={16} className="ms-header__chevron" />
+          <ChevronDown size={14} strokeWidth={1.75} className="ms-header__chevron" />
         </button>
-        <button type="button" className="ms-header__btn" onClick={handleSave} title="Save project">
-          <Save size={16} />
+        <button
+          type="button"
+          className="ms-header__btn"
+          onClick={handleSave}
+          title="Save project (Ctrl/⌘+S)"
+        >
+          <Save size={16} strokeWidth={1.75} />
           <span className="ms-header__action-label">Save</span>
         </button>
         <button
@@ -148,10 +156,10 @@ export function Header() {
           className="ms-header__btn"
           onClick={handleUndo}
           disabled={!canUndo}
-          title="Undo"
+          title="Undo (Ctrl/⌘+Z)"
           aria-label="Undo"
         >
-          <Undo2 size={16} />
+          <Undo2 size={16} strokeWidth={1.75} />
           <span className="ms-header__action-label">Undo</span>
         </button>
         <button
@@ -159,10 +167,10 @@ export function Header() {
           className="ms-header__btn"
           onClick={handleRedo}
           disabled={!canRedo}
-          title="Redo"
+          title="Redo (Ctrl/⌘+Shift+Z)"
           aria-label="Redo"
         >
-          <Redo2 size={16} />
+          <Redo2 size={16} strokeWidth={1.75} />
           <span className="ms-header__action-label">Redo</span>
         </button>
       </div>
@@ -176,18 +184,18 @@ export function Header() {
         aria-label="Search structures, tools and commands"
         title="Search (Ctrl/⌘ K)"
       >
-        <Search size={16} />
+        <Search size={15} strokeWidth={1.75} aria-hidden="true" />
         <span className="ms-header__search-label">Search</span>
-        <kbd className="ms-kbd">⌘K</kbd>
+        <Kbd keys="mod+k" className="ms-header__kbd" />
       </button>
 
       <button
         type="button"
         className="ms-header__btn"
         onClick={() => setCaptureOpen(true)}
-        title="Capture PNG"
+        title="Capture viewport as PNG"
       >
-        <Camera size={16} />
+        <Camera size={16} strokeWidth={1.75} />
         <span className="ms-header__action-label">Capture</span>
       </button>
 
@@ -238,29 +246,12 @@ export function Header() {
       {packageMissing ? (
         <Modal
           title="Export project package"
-          subtitle="Some referenced field resources are missing from memory and browser cache"
+          subtitle={`${packageMissing.length} field resource${packageMissing.length === 1 ? '' : 's'} missing from memory and cache`}
           onClose={() => setPackageMissing(null)}
           width={520}
-        >
-          <div data-testid="package-export-preflight">
-            <p>
-              The following field resources could not be found. Recompute them (local MLP recompute is supported
-              for the active surface; electrostatics recompute requires a running APBS solver) or explicitly export
-              a package marked <code>incomplete</code>:
-            </p>
-            <ul>
-              {packageMissing.map((item) => (
-                <li key={item.fieldKey} data-testid="package-missing-item">
-                  <code>{item.fieldKey}</code> ({item.kind}) — {item.usedBy.join(', ')}
-                </li>
-              ))}
-            </ul>
-            {packageExportError ? (
-              <p className="ms-error-text" role="alert" data-testid="package-export-error">
-                {packageExportError}
-              </p>
-            ) : null}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
+          className="ms-preflight-modal"
+          footer={
+            <>
               <Button
                 label="Cancel"
                 variant="secondary"
@@ -282,7 +273,43 @@ export function Header() {
                 data-testid="package-export-incomplete"
                 onClick={() => void finishPackageExport({ allowIncomplete: true })}
               />
+            </>
+          }
+        >
+          <div className="ms-preflight" data-testid="package-export-preflight">
+            <div className="ms-preflight__summary">
+              <Badge variant="warning" label={`${packageMissing.length} missing`} />
+              <span className="ms-preflight__summary-text">
+                Recompute fields or export marked <code>incomplete</code>.
+              </span>
             </div>
+            <details className="ms-preflight__help">
+              <summary>Recompute and export options</summary>
+              <p>
+                MLP fields recompute locally for the active surface. Electrostatics fields require a running
+                APBS solver. Exporting incomplete keeps the package marked <code>incomplete</code> so missing
+                fields stay explicit on reopen.
+              </p>
+            </details>
+            <ul className="ms-preflight__list">
+              {packageMissing.map((item) => (
+                <li
+                  key={item.fieldKey}
+                  className="ms-preflight__item"
+                  data-testid="package-missing-item"
+                  title={item.usedBy.length ? `Used by ${item.usedBy.join(', ')}` : item.kind}
+                >
+                  <code className="ms-preflight__key">{item.fieldKey}</code>
+                  <span className="ms-preflight__kind">{item.kind}</span>
+                </li>
+              ))}
+            </ul>
+            {packageExportError ? (
+              <p className="ms-error-text ms-preflight__error" role="alert" data-testid="package-export-error">
+                <CircleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{packageExportError}</span>
+              </p>
+            ) : null}
           </div>
         </Modal>
       ) : null}

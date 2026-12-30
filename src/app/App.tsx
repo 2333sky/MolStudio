@@ -11,6 +11,7 @@ import { CommandPalette } from '@/components/palette/CommandPalette';
 import { CaptureDialog } from '@/components/capture/CaptureDialog';
 import { Toasts } from '@/components/toasts/Toasts';
 import { Modal } from '@/components/common/Modal';
+import { ShortcutsDialog } from '@/components/common/ShortcutsDialog';
 import { useUiStore } from '@/app/uiStore';
 import { session, studioApi, useStudio } from '@/stores/studioStore';
 import {
@@ -33,17 +34,6 @@ function isTypingTarget(target: EventTarget | null): boolean {
     target.getAttribute('role') === 'combobox'
   );
 }
-
-const SHORTCUTS: ReadonlyArray<{ keys: string; description: string }> = [
-  { keys: 'Cmd/Ctrl + K', description: 'Open command palette' },
-  { keys: 'Cmd/Ctrl + Z', description: 'Undo last action' },
-  { keys: 'Cmd/Ctrl + Shift + Z / Y', description: 'Redo action' },
-  { keys: 'Cmd/Ctrl + S', description: 'Export / save project JSON' },
-  { keys: 'S', description: 'Toggle Pick selection tool' },
-  { keys: '/', description: 'Focus PyMOL> command bar' },
-  { keys: '?', description: 'Show / hide keyboard shortcuts' },
-  { keys: 'Escape', description: 'Close active menu, modal, or tool' },
-];
 
 const AUTOSAVE_DEBOUNCE_MS = 2000;
 
@@ -278,41 +268,7 @@ export function App() {
           </div>
         </Modal>
       )}
-      {shortcutsOpen && (
-        <Modal
-          onClose={() => setShortcutsOpen(false)}
-          title="Keyboard shortcuts"
-        >
-          <table className="ms-shortcuts-table" data-testid="shortcuts-modal">
-            <tbody>
-              {SHORTCUTS.map((item) => (
-                <tr key={item.keys}>
-                  <td className="ms-shortcuts-table__keys">
-                    <span className="ms-shortcuts-keys">
-                      {item.keys.split(' + ').map((part, groupIndex) => (
-                        <span key={part} className="ms-shortcuts-keys__part">
-                          {groupIndex > 0 ? (
-                            <span className="ms-shortcuts-keys__sep" aria-hidden="true">+</span>
-                          ) : null}
-                          {part.split(' / ').map((alt, altIndex) => (
-                            <span key={alt} className="ms-shortcuts-keys__part">
-                              {altIndex > 0 ? (
-                                <span className="ms-shortcuts-keys__sep" aria-hidden="true">/</span>
-                              ) : null}
-                              <kbd className="ms-kbd">{alt}</kbd>
-                            </span>
-                          ))}
-                        </span>
-                      ))}
-                    </span>
-                  </td>
-                  <td className="ms-shortcuts-table__desc">{item.description}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Modal>
-      )}
+      {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}
     </div>
   );
 }

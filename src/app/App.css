@@ -56,42 +56,189 @@
   margin-top: var(--ms-space-3);
 }
 
-.ms-shortcuts-table {
-  width: 100%;
-  border-collapse: collapse;
+/* Grouped keyboard shortcut cards + verified mouse gesture diagrams.
+ * Visual keycaps are decorative (aria-hidden); exact key strings stay in sr-only. */
+.ms-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-3);
+}
+
+.ms-shortcuts__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ms-space-3);
+}
+
+.ms-shortcuts__card {
+  min-width: 0;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-bg-1);
+  overflow: hidden;
+}
+
+.ms-shortcuts__heading {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ms-border-1);
+  background: var(--ms-surface-float);
+  color: var(--ms-text-2);
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: var(--ms-lh-snug);
+}
+
+.ms-shortcuts__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: var(--ms-space-1);
+  list-style: none;
+}
+
+.ms-shortcuts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-2);
+  min-height: 32px;
+  padding: 4px var(--ms-space-2);
+  border-radius: var(--ms-radius-sm);
+  transition: background var(--ms-dur-fast) var(--ms-ease);
+}
+
+.ms-shortcuts__row:hover {
+  background: var(--ms-bg-hover);
+}
+
+.ms-shortcuts__label {
+  color: var(--ms-text-1);
   font-size: var(--ms-fs-sm);
-}
-
-.ms-shortcuts-table tr + tr {
-  border-top: 1px solid var(--ms-border-1);
-}
-
-.ms-shortcuts-table__keys {
-  width: 216px;
-  padding: 7px 12px 7px 0;
-  vertical-align: middle;
   white-space: nowrap;
 }
 
-.ms-shortcuts-keys,
-.ms-shortcuts-keys__part {
+.ms-shortcuts__keys {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex: none;
 }
 
-.ms-shortcuts-keys {
-  flex-wrap: wrap;
-  row-gap: 4px;
+.ms-shortcuts__caps {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
-.ms-shortcuts-keys__sep {
+.ms-shortcuts__sep {
+  margin: 0 2px;
   color: var(--ms-text-4);
-  font-size: var(--ms-fs-xs);
+  font-size: var(--ms-fs-2xs);
 }
 
-.ms-shortcuts-table__desc {
-  padding: 7px 0;
+/* Unlayered overrides for Astryx Kbd <kbd> keycaps (astryx.css sits in @layer). */
+.ms-shortcuts .ms-shortcuts__kbd {
+  gap: 3px;
+}
+
+.ms-shortcuts .ms-shortcuts__kbd kbd {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--ms-border-2);
+  border-radius: var(--ms-radius-xs);
+  background: var(--ms-bg-1);
+  box-shadow: 0 1px 0 var(--ms-border-1);
   color: var(--ms-text-2);
-  vertical-align: middle;
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+  line-height: 18px;
+}
+
+.ms-shortcuts__mouse-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-2);
+  padding-right: 12px;
+  border-bottom: 1px solid var(--ms-border-1);
+  background: var(--ms-surface-float);
+}
+
+.ms-shortcuts__mouse-head .ms-shortcuts__heading {
+  flex: 1;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.ms-shortcuts__preset {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-xs);
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-medium);
+}
+
+.ms-shortcuts__gestures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ms-space-2);
+  margin: 0;
+  padding: var(--ms-space-3);
+  list-style: none;
+}
+
+.ms-shortcuts-mouse {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--ms-space-3);
+  min-height: 48px;
+  padding: var(--ms-space-2) var(--ms-space-3);
+  border: 1px solid var(--ms-border-1);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg-1);
+}
+
+.ms-shortcuts-mouse__diagram {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--ms-text-2);
+}
+
+.ms-shortcuts-mouse__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ms-shortcuts-mouse__label {
+  color: var(--ms-text-1);
+  font-size: var(--ms-fs-xs);
+  font-weight: var(--ms-fw-medium);
+  white-space: nowrap;
+}
+
+.ms-shortcuts-mouse__binding {
+  overflow: hidden;
+  color: var(--ms-text-3);
+  font-size: var(--ms-fs-2xs);
+  line-height: var(--ms-lh-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .ms-shortcuts__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ms-shortcuts__gestures {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

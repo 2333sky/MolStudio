@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
 import { Modal } from './Modal';
+import { classNames } from '@/app/format';
 
 interface ConfirmDialogProps {
   title: string;
@@ -56,6 +58,7 @@ export function ConfirmDialog({
           <Button
             label={confirmLabel}
             variant={danger ? 'destructive' : 'primary'}
+            className={classNames('ms-confirm-dialog__confirm', danger && 'ms-confirm-dialog__confirm--danger')}
             isDisabled={busy}
             isLoading={busy}
             onClick={() => void handleConfirm()}
@@ -65,8 +68,15 @@ export function ConfirmDialog({
       }
     >
       <div className='ms-confirm-dialog'>
-        <p className='ms-confirm-dialog__message'>{message}</p>
-        {error ? <p className='ms-error-text' role='alert'>{error}</p> : null}
+        <div className='ms-confirm-dialog__main'>
+          {danger ? (
+            <span className='ms-confirm-dialog__icon' aria-hidden='true'>
+              <Trash2 size={16} strokeWidth={1.75} />
+            </span>
+          ) : null}
+          <p className='ms-confirm-dialog__message'>{message}</p>
+        </div>
+        {error ? <p className='ms-error-text ms-confirm-dialog__error' role='alert'>{error}</p> : null}
       </div>
     </Modal>
   );
