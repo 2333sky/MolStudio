@@ -1,12 +1,17 @@
 import { useState, type ReactNode } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronDown,
   ChevronRight,
   Crosshair,
   Download,
   Eye,
   EyeOff,
+  Info,
   Plus,
+  Search,
   Tag,
   Trash2,
   TriangleAlert,
@@ -29,6 +34,8 @@ const RESULT_STATUS: Record<
   error: { label: 'Error', tone: 'danger' },
   cancelled: { label: 'Cancelled', tone: 'muted' },
 };
+
+type SortState = { key: string; dir: 'asc' | 'desc' } | null;
 
 function statusBadgeClass(status: AnalysisResultView['status']): string {
   const tone = RESULT_STATUS[status].tone;
@@ -63,6 +70,16 @@ function resultCell(tool: string, columnKey: string, value: string | number | un
   return String(value ?? '—');
 }
 
+function compareValues(a: string | number | undefined, b: string | number | undefined): number {
+  if (typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b)) {
+    return a - b;
+  }
+  return String(a ?? '').localeCompare(String(b ?? ''), undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
+
 /**
  * Analysis results live in the right panel: a compact result switcher, the
  * active table with per-row focus / selection actions, and the overlay
@@ -73,9 +90,44 @@ export function ResultsSection() {
   const activeResultId = useStudio((s) => s.activeResultId);
   const overlays = useStudio((s) => s.overlays);
   const [open, setOpen] = useState(true);
+  const [sort, setSort] = useState<SortState>(null);
+  const [filter, setFilter] = useState('');
 
   const active = results.find((r) => r.id === activeResultId) ?? results[0];
   const overlay = active ? overlays.find((o) => o.resultId === active.id) : undefined;
+
+  // Reset view-local sort/filter synchronously when switching result tabs.
+  const [lastResultId, setLastResultId] = useState<string | undefined>(active?.id);
+  if (active?.id !== lastResultId) {
+    setLastResultId(active?.id);
+    setSort(null);
+    setFilter('');
+  }
+
+  const toggleSort = (key: string) => {
+    setSort((current) =>
+      current?.key === key
+        ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: 'asc' },
+    );
+  };
+
+  const tokens = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filteredRows =
+    active && tokens.length > 0
+      ? active.rows.filter((row) => {
+          const haystack = active.columns
+            .map((col) => String(row.values[col.key] ?? ''))
+            .join(' ')
+            .toLowerCase();
+          return tokens.every((token) => haystack.includes(token));
+        })
+      : (active?.rows ?? []);
+  const visibleRows = sort
+    ? [...filteredRows].sort(
+        (a, b) => compareValues(a.values[sort.key], b.values[sort.key]) * (sort.dir === 'asc' ? 1 : -1),
+      )
+    : filteredRows;
 
   return (
     <section className="ms-right__section ms-results-section" aria-label="Analysis results">
@@ -88,15 +140,18 @@ export function ResultsSection() {
           aria-controls="ms-results-body"
           onClick={() => setOpen((value) => !value)}
         >
-          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />}
           <span className="ms-section-toggle__title">Results</span>
           <span className="ms-section-toggle__count">{results.length}</span>
         </button>
       </h3>
       <div id="ms-results-body" hidden={!open}>
         {!active ? (
-          <p className="ms-outliner__empty">
-            No results yet — run Measure, Interactions or another analysis and its table appears here.
+          <p
+            className="ms-outliner__empty"
+            title="Run Measure, Interactions or another analysis to populate results."
+          >
+            No results yet
           </p>
         ) : (
           <div className="ms-results" data-testid="results-panel">
@@ -144,7 +199,7 @@ export function ResultsSection() {
                     data-testid="result-overlay-eye"
                     onClick={() => studioApi.toggleOverlay(overlay.id)}
                   >
-                    {overlay.visible ? <Eye size={15} /> : <EyeOff size={15} />}
+                    {overlay.visible ? <Eye size={15} strokeWidth={1.5} aria-hidden="true" /> : <EyeOff size={15} strokeWidth={1.5} aria-hidden="true" />}
                   </button>
                   {overlay.kind === 'interactions' ? (
                     <button
@@ -156,7 +211,7 @@ export function ResultsSection() {
                       data-testid="result-overlay-labels"
                       onClick={() => studioApi.toggleOverlayLabels(overlay.id)}
                     >
-                      <Tag size={15} />
+                      <Tag size={15} strokeWidth={1.5} aria-hidden="true" />
                     </button>
                   ) : null}
                   <button
@@ -166,7 +221,7 @@ export function ResultsSection() {
                     title="Remove the 3D annotation (keeps this table)"
                     onClick={() => void safeCall(() => studioApi.deleteOverlay(overlay.id))}
                   >
-                    <X size={15} />
+                    <X size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>
                 </div>
               ) : null}
@@ -178,7 +233,7 @@ export function ResultsSection() {
                   title={active.canExportCsv ? 'Download CSV of this table' : 'CSV export is unavailable for this result'}
                   onClick={() => studioApi.exportResultCsv(active.id)}
                 >
-                  <Download size={13} />
+                  <Download size={13} strokeWidth={1.5} aria-hidden="true" />
                   CSV
                 </button>
                 <button
@@ -193,7 +248,7 @@ export function ResultsSection() {
                   data-testid="result-export-audit"
                   onClick={() => studioApi.exportResultAudit(active.id)}
                 >
-                  <Download size={13} />
+                  <Download size={13} strokeWidth={1.5} aria-hidden="true" />
                   Audit CSV
                 </button>
                 <button
@@ -230,103 +285,166 @@ export function ResultsSection() {
                 title="Delete this result"
                 onClick={() => void safeCall(() => studioApi.deleteResult(active.id))}
               >
-                <Trash2 size={16} />
+                <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </div>
 
             {active.status === 'stale' && (
-              <p className="ms-results__banner">
-                <TriangleAlert size={14} />
-                Structure or selection changed — re-run the tool to refresh.
-              </p>
+              <div className="ms-results__banner" title="Structure or selection changed — re-run the tool to refresh.">
+                <TriangleAlert size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span className="ms-results__banner-text">Re-run to refresh</span>
+                <span className="ms-sr-only">Structure or selection changed — re-run the tool to refresh.</span>
+              </div>
             )}
             {active.warnings.length > 0 && (
-              <ul className="ms-results__warnings">
-                {active.warnings.map((warning, index) => (
-                  <li key={index}>{warning}</li>
-                ))}
-              </ul>
+              <details className="ms-results__notes">
+                <summary className="ms-results__notes-summary" title="Analysis notes and caveats">
+                  <Info size={13} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Notes</span>
+                  <span className="ms-results__notes-count">{active.warnings.length}</span>
+                </summary>
+                <ul className="ms-results__warnings">
+                  {active.warnings.map((warning, index) => (
+                    <li key={index}>{warning}</li>
+                  ))}
+                </ul>
+              </details>
             )}
 
             {active.rows.length === 0 ? (
               <p className="ms-results__empty">No rows matched the analysis thresholds.</p>
             ) : (
-              <div className="ms-results__table-wrap">
-                <table className="ms-results__table">
-                  <thead>
-                    <tr>
-                      {active.columns.map((col) => (
-                        <th key={col.key} className={col.align === 'right' ? 'is-right' : undefined}>
-                          {col.label}
-                        </th>
-                      ))}
-                      <th className="is-actions"><span className="ms-sr-only">Actions</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {active.rows.map((row) => (
-                      <tr
-                        key={row.id}
-                        tabIndex={0}
-                        className="ms-results__row"
-                        onMouseEnter={() => studioApi.highlightResultRow(active.id, row.id)}
-                        onMouseLeave={() => studioApi.highlightResultRow(active.id, null)}
-                        onFocus={() => studioApi.highlightResultRow(active.id, row.id)}
-                        onBlur={() => studioApi.highlightResultRow(active.id, null)}
-                        onClick={() => void safeCall(() => studioApi.focusResultRow(active.id, row.id))}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            void safeCall(() => studioApi.focusResultRow(active.id, row.id));
-                          }
-                        }}
-                        aria-label={`Focus row ${row.values[active.columns[0]?.key] ?? row.id}`}
-                      >
-                        {active.columns.map((col) => {
-                          const raw = row.values[col.key];
-                          return (
-                            <td
-                              key={col.key}
-                              className={col.align === 'right' ? 'is-right' : undefined}
-                              title={typeof raw === 'string' || typeof raw === 'number' ? String(raw) : undefined}
-                            >
-                              {resultCell(active.tool, col.key, raw)}
-                            </td>
-                          );
-                        })}
-                        <td className="is-actions">
-                          <div className="ms-results__row-actions">
-                            <button
-                              type="button"
-                              className="ms-icon-btn ms-icon-btn--sm"
-                              aria-label="Focus this row in 3D"
-                              title="Focus this row in 3D"
-                              onClick={(e) => {
-                                e.stopPropagation();
+              <>
+                <div className="ms-results__toolbar">
+                  <div className="ms-results__filter">
+                    <Search size={13} strokeWidth={1.5} aria-hidden="true" />
+                    <input
+                      type="search"
+                      className="ms-results__filter-input"
+                      value={filter}
+                      onChange={(event) => setFilter(event.target.value)}
+                      placeholder="Filter rows"
+                      aria-label="Filter result rows"
+                      spellCheck={false}
+                    />
+                  </div>
+                  <span
+                    className="ms-results__filter-count"
+                    title={`Showing ${visibleRows.length} of ${active.rows.length} rows`}
+                  >
+                    {visibleRows.length}/{active.rows.length}
+                  </span>
+                </div>
+                {visibleRows.length === 0 ? (
+                  <p className="ms-results__empty" title="Change or clear the row filter">
+                    No rows match the filter
+                  </p>
+                ) : (
+                  <div className="ms-results__table-wrap">
+                    <table className="ms-results__table">
+                      <thead>
+                        <tr>
+                          {active.columns.map((col) => {
+                            const sortDir = sort?.key === col.key ? sort.dir : null;
+                            return (
+                              <th
+                                key={col.key}
+                                scope="col"
+                                aria-sort={sortDir ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
+                                className={classNames(
+                                  col.align === 'right' && 'is-right',
+                                  sortDir && 'is-sorted',
+                                )}
+                              >
+                                <button
+                                  type="button"
+                                  className="ms-results__sort"
+                                  title={`Sort by ${col.label}`}
+                                  onClick={() => toggleSort(col.key)}
+                                >
+                                  <span>{col.label}</span>
+                                  {sortDir ? (
+                                    sortDir === 'asc' ? (
+                                      <ArrowUp size={13} strokeWidth={1.5} aria-hidden="true" />
+                                    ) : (
+                                      <ArrowDown size={13} strokeWidth={1.5} aria-hidden="true" />
+                                    )
+                                  ) : (
+                                    <ArrowUpDown size={13} strokeWidth={1.5} className="ms-results__sort-idle" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </th>
+                            );
+                          })}
+                          <th className="is-actions"><span className="ms-sr-only">Actions</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleRows.map((row) => (
+                          <tr
+                            key={row.id}
+                            tabIndex={0}
+                            className="ms-results__row"
+                            onMouseEnter={() => studioApi.highlightResultRow(active.id, row.id)}
+                            onMouseLeave={() => studioApi.highlightResultRow(active.id, null)}
+                            onFocus={() => studioApi.highlightResultRow(active.id, row.id)}
+                            onBlur={() => studioApi.highlightResultRow(active.id, null)}
+                            onClick={() => void safeCall(() => studioApi.focusResultRow(active.id, row.id))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
                                 void safeCall(() => studioApi.focusResultRow(active.id, row.id));
-                              }}
-                            >
-                              <Crosshair size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="ms-icon-btn ms-icon-btn--sm"
-                              aria-label="Add this row to the current selection"
-                              title="Add this row to the current selection"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void safeCall(() => studioApi.addResultRowToSelection(active.id, row.id));
-                              }}
-                            >
-                              <Plus size={14} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                              }
+                            }}
+                            aria-label={`Focus row ${row.values[active.columns[0]?.key] ?? row.id}`}
+                          >
+                            {active.columns.map((col) => {
+                              const raw = row.values[col.key];
+                              return (
+                                <td
+                                  key={col.key}
+                                  className={col.align === 'right' ? 'is-right' : undefined}
+                                  title={typeof raw === 'string' || typeof raw === 'number' ? String(raw) : undefined}
+                                >
+                                  {resultCell(active.tool, col.key, raw)}
+                                </td>
+                              );
+                            })}
+                            <td className="is-actions">
+                              <div className="ms-results__row-actions">
+                                <button
+                                  type="button"
+                                  className="ms-icon-btn ms-icon-btn--sm"
+                                  aria-label="Focus this row in 3D"
+                                  title="Focus this row in 3D"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void safeCall(() => studioApi.focusResultRow(active.id, row.id));
+                                  }}
+                                >
+                                  <Crosshair size={14} strokeWidth={1.5} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ms-icon-btn ms-icon-btn--sm"
+                                  aria-label="Add this row to the current selection"
+                                  title="Add this row to the current selection"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void safeCall(() => studioApi.addResultRowToSelection(active.id, row.id));
+                                  }}
+                                >
+                                  <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

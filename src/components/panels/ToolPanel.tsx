@@ -88,7 +88,7 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note, onClose, 
     >
       <header className="ms-tool-panel__header">
         <span className="ms-tool-panel__icon" aria-hidden="true">
-          <Icon size={16} strokeWidth={1.5} />
+          <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
         </span>
         <h2 className="ms-tool-panel__title">{title}</h2>
         <button
@@ -98,7 +98,7 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note, onClose, 
           title="Close panel"
           onClick={handleClose}
         >
-          <X size={16} />
+          <X size={16} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </header>
       <div className="ms-tool-panel__scroll">
@@ -114,7 +114,11 @@ export function ToolPanel({ toolId, title, icon: Icon, children, note, onClose, 
           aria-hidden="true"
         />
       </div>
-      {note ? <div className="ms-tool-panel__note">{note}</div> : null}
+      {note ? (
+        <div className="ms-tool-panel__note" title={typeof note === 'string' ? note : undefined}>
+          {note}
+        </div>
+      ) : null}
     </section>
   );
 }

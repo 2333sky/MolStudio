@@ -85,9 +85,11 @@
   white-space: nowrap;
 }
 
-/* Chain chip: one surface step, no ring. */
+/* Chain chip: one surface step, plus a bottom selection-ratio meter. */
 .ms-seq__chain {
+  position: relative;
   display: inline-flex;
+  overflow: hidden;
   align-items: center;
   justify-content: center;
   min-width: var(--ms-space-5);
@@ -115,6 +117,20 @@
 .ms-seq__chain.is-active {
   background: var(--ms-bg-accent-soft);
   color: var(--ms-accent-strong);
+}
+
+.ms-seq__chain::after {
+  content: '';
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  left: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ms-accent);
+  transform: scaleX(var(--ms-chain-sel, 0));
+  transform-origin: left center;
+  pointer-events: none;
 }
 
 .ms-seq__spacer {
@@ -217,6 +233,18 @@
   font-weight: var(--ms-fw-medium);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ms-seq__row-chain:hover {
+    background: var(--ms-bg-4);
+    color: var(--ms-text-1);
+  }
+}
+
+.ms-seq__row-chain.is-active {
+  background: var(--ms-bg-accent-soft);
+  color: var(--ms-accent-strong);
+}
+
 .ms-seq__residues {
   display: flex;
   align-items: flex-end;
@@ -234,10 +262,25 @@
  * Every column is exactly one letter wide, so the tick is laid out in a
  * zero-width box centred on the column and can never widen it. */
 .ms-seq__cell {
+  position: relative;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   flex: none;
+  padding-bottom: 3px;
+}
+
+/* Selection range bar: contiguous selected cells form one continuous bar
+ * along the bottom of the track without changing the 12px column pitch. */
+.ms-seq__sel-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ms-accent);
+  pointer-events: none;
 }
 
 .ms-seq__resnum {
@@ -279,8 +322,9 @@
 }
 
 .ms-seq__residue.is-ligand {
-  padding: 0 var(--ms-space-1);
+  padding: 0;
   color: var(--ms-warning-strong);
+  box-shadow: inset 0 -2px 0 var(--ms-warning);
 }
 
 .ms-seq__residue.is-selected {
@@ -308,5 +352,29 @@
 
   .ms-seq__object-name {
     max-width: 44px;
+  }
+}
+
+.ms-seq__selection,
+.ms-seq__resnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-seq__chain:focus-visible,
+.ms-seq__row-chain:focus-visible,
+.ms-seq__selection:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 1px;
+}
+
+.ms-seq__residue:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: -2px;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .ms-seq__selection {
+    height: auto;
+    min-height: 40px;
   }
 }
