@@ -1,18 +1,10 @@
 {
   "main": {
     "head": "6e270def70904f1a1d8e200281446effe00ee424",
-    "requested_head": "6e270def70904f1a1d8e200281446effe00ee424",
-    "requested_sha": "6e270def70904f1a1d8e200281446effe00ee424",
+    "requested_head": "67c7d71caf222ba48292a8661db0769e248ca658",
+    "requested_sha": "67c7d71caf222ba48292a8661db0769e248ca658",
     "run_id": 52746636528,
     "sha": "6e270def70904f1a1d8e200281446effe00ee424",
-    "status": "current"
-  },
-  "pr92": {
-    "head": null,
-    "requested_head": "e499a49e87ffa61740c8130a92d635939a203588",
-    "requested_sha": "54fcfc49bda4a20fe5e3b62bc77b61bc98683335",
-    "run_id": null,
-    "sha": null,
-    "status": "pending"
+    "status": "last-good"
   }
 }
