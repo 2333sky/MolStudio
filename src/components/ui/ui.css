@@ -4,8 +4,8 @@
  * Design direction: flat lab notebook — white/graphite surfaces, hairline borders,
  * one accent (--ms-accent), token radii and token font sizes, 4px spacing grid.
  * No glass/backdrop blur, no decorative chrome gradients, no heavy shadows or
- * glows. The only box-shadow used in this file is none; the sole overlay shadow
- * on the tooltip bubble is --ms-shadow-pop.
+ * glows. The only non-none box-shadow in this file is the true tooltip bubble
+ * overlay shadow (--ms-shadow-pop on .ms-ui-infotip).
  *
  * Scope discipline: every selector is scoped to .ms-ui-* primitives or the
  * opt-in .ms-select / .ms-native-input classes. Nothing here targets canvas,
@@ -1538,7 +1538,10 @@ section[data-tool-panel='hydrophobicity-surface'] .ms-select,
 section[data-tool-panel='hydrophobicity-surface'] .ms-native-input,
 [data-hydrophob-panel='1'] .ms-ui-number-field .ms-ui-number-wrap input.ms-ui-number-input,
 [data-hydrophob-panel='1'] .ms-ui-selector-wrap button[role='combobox'],
-[data-hydrophob-panel='1'] .ms-ui-text-wrap input {
+[data-hydrophob-panel='1'] .ms-ui-text-wrap input,
+[data-hydrophob-panel='1'] .ms-ui-color-swatch__hex,
+[data-hydrophob-panel='1'] .ms-select,
+[data-hydrophob-panel='1'] .ms-native-input {
   min-height: 40px !important;
   min-width: 40px !important;
 }
