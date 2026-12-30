@@ -9,6 +9,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CircleAlert, X } from 'lucide-react';
+import { Badge } from '@astryxdesign/core/Badge';
 import { session, useStudio } from '@/stores/studioStore';
 import { compareResults, type TmolComparison } from '@/tmol/analysis';
 import {
@@ -143,7 +144,7 @@ export function CompareViewport() {
       title="Close comparison viewport"
       onClick={() => setCompare(null)}
     >
-      <X size={14} />
+      <X size={14} aria-hidden="true" />
     </button>
   );
 
@@ -163,6 +164,10 @@ export function CompareViewport() {
   }
 
   const title = `v${state.revision} vs v${state.baseRevision} · ${state.comparison.method.scoreFunction} · Δ scale ±${state.comparison.range.toFixed(2)}`;
+  const modeTitle =
+    state.comparison.mode === 'controlled'
+      ? 'Controlled comparison: same method, parameters and numbering.'
+      : 'Free comparison: method differences are listed in the comparison notes.';
   return (
     <section className="ms-compare" data-testid="tmol-compare-viewport" aria-label="Comparison viewport">
       <div className="ms-compare__bar">
@@ -174,13 +179,20 @@ export function CompareViewport() {
               {state.comparison.range.toFixed(2)}
             </span>
           </span>
-          <span className="ms-compare__mode" data-mode={state.comparison.mode}>
-            {state.comparison.mode}
+          <span className="ms-compare__ramp" aria-hidden="true" title="Shared Δ colour scale" />
+          <span className="ms-compare__mode-tip" title={modeTitle}>
+            <Badge
+              variant="neutral"
+              className="ms-compare__mode"
+              data-mode={state.comparison.mode}
+              label={state.comparison.mode}
+            />
           </span>
         </div>
         <button
           type="button"
           className="ms-btn ms-btn--sm ms-compare__camera"
+          title="Align comparison camera with the main viewport"
           onClick={() => controllerRef.current?.matchCamera(session.cameraSnapshot())}
         >
           <Camera size={14} aria-hidden="true" />

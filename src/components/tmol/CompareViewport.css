@@ -29,11 +29,12 @@
   display: flex;
   flex: none;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--ms-space-2);
-  padding: 4px var(--ms-space-2);
+  min-height: 36px;
+  padding: 2px var(--ms-space-2);
   border-bottom: 1px solid var(--ms-border-1);
-  background: var(--ms-surface-float);
+  background: var(--ms-bg-1);
   font-size: var(--ms-fs-xs);
   color: var(--ms-text-2);
 }
@@ -42,19 +43,24 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .ms-compare__title {
+  display: block;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   color: var(--ms-text-1);
   font-family: var(--ms-font-mono);
   font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ms-compare__meta {
@@ -62,18 +68,42 @@
   font-weight: var(--ms-fw-regular);
 }
 
+.ms-compare__ramp {
+  flex: none;
+  width: 40px;
+  height: 8px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #2563eb 0%, #d4d4d8 50%, #dc2626 100%);
+  box-shadow: inset 0 0 0 1px var(--ms-border-1);
+}
+
+.ms-compare__mode-tip {
+  display: inline-flex;
+  flex: none;
+}
+
 .ms-compare__mode {
   display: inline-flex;
   align-items: center;
-  min-height: 20px;
+  height: 18px;
+  min-height: 18px;
   padding: 0 6px;
   border: 1px solid var(--ms-border-1);
   border-radius: var(--ms-radius-xs);
   background: var(--ms-bg-3);
   color: var(--ms-text-2);
   font-family: var(--ms-font-mono);
-  font-size: 11px;
+  font-size: var(--ms-fs-2xs);
+  font-weight: var(--ms-fw-regular);
   line-height: 1;
+}
+
+.ms-compare__mode > span {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  color: inherit;
 }
 
 .ms-compare__mode[data-mode='controlled'] {
@@ -84,16 +114,42 @@
 
 .ms-compare__bar .ms-btn {
   flex: none;
-  height: 40px;
-  min-height: 40px;
+  height: 32px;
+  min-height: 32px;
+}
+
+.ms-compare__bar .ms-btn:focus-visible,
+.ms-compare__bar .ms-icon-btn:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 .ms-compare__bar .ms-icon-btn {
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border: 1px solid var(--ms-border-1);
+  background: var(--ms-bg-1);
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .ms-compare__bar {
+    flex-wrap: wrap;
+  }
+
+  .ms-compare__bar .ms-btn {
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .ms-compare__bar .ms-icon-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 
 .ms-compare > .ms-compare__alert {

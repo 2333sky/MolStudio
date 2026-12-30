@@ -8,8 +8,10 @@
   inset: 0;
   z-index: var(--ms-z-overlay);
   display: grid;
-  place-items: center;
+  align-items: end;
+  justify-items: center;
   padding: var(--ms-space-4);
+  padding-bottom: 56px;
   pointer-events: none;
 }
 
@@ -17,11 +19,10 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   max-width: 100%;
-  padding: 8px 8px 8px 14px;
-  border: 1px solid var(--ms-border-1);
-  border-radius: var(--ms-radius-pill);
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--ms-radius-md);
   background: var(--ms-surface-float);
   box-shadow: var(--ms-shadow-float);
   pointer-events: none;
@@ -45,7 +46,7 @@
 .ms-noreps__title {
   margin: 0;
   color: var(--ms-text-1);
-  font-size: var(--ms-fs-sm);
+  font-size: var(--ms-fs-xs);
   font-weight: var(--ms-fw-medium);
   line-height: var(--ms-lh-tight);
   white-space: nowrap;
@@ -53,9 +54,26 @@
 
 .ms-noreps__action {
   flex: none;
+  height: 32px;
+  min-height: 32px;
   margin-top: 0;
-  border-radius: var(--ms-radius-pill);
+  border-radius: var(--ms-radius-sm);
+  font-size: var(--ms-fs-xs);
   pointer-events: auto;
+}
+
+.ms-noreps__action:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .ms-noreps__action {
+    height: 40px;
+    min-height: 40px;
+    font-size: var(--ms-fs-sm);
+  }
 }
 
 /* Keep the prompt clear of an open tool panel instead of behind it. */

@@ -70,6 +70,51 @@ function backgroundStyle(background: string): string {
   return HEX_COLOR_RE.test(normalized) ? normalized : 'var(--ms-bg-viewport)';
 }
 
+const MEASURE_GEOMETRY: Record<
+  MeasurementKind,
+  { bond: string; arc?: string; atoms: ReadonlyArray<readonly [number, number]> }
+> = {
+  distance: { bond: 'M5 10 L41 10', atoms: [[7, 10], [39, 10]] },
+  angle: {
+    bond: 'M6 15 L23 4 L40 15',
+    arc: 'M14.6 9.43 Q23 15.5 31.4 9.43',
+    atoms: [[6, 15], [23, 4], [40, 15]],
+  },
+  dihedral: {
+    bond: 'M5 14 L17 5 L29 15 L41 6',
+    arc: 'M12 9 Q22 2 33 11',
+    atoms: [[5, 14], [17, 5], [29, 15], [41, 6]],
+  },
+};
+
+function MeasureGlyph({ kind, picked }: { kind: MeasurementKind; picked: number }) {
+  const geometry = MEASURE_GEOMETRY[kind] ?? MEASURE_GEOMETRY.distance;
+  return (
+    <svg
+      className="ms-measure-glyph"
+      data-kind={kind}
+      viewBox="0 0 46 20"
+      width={46}
+      height={20}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path className="ms-measure-glyph__bond" d={geometry.bond} />
+      {geometry.arc ? <path className="ms-measure-glyph__arc" d={geometry.arc} /> : null}
+      {geometry.atoms.map(([cx, cy], index) => (
+        <circle
+          key={`${cx}-${cy}`}
+          className="ms-measure-glyph__atom"
+          cx={cx}
+          cy={cy}
+          r={2.6}
+          data-filled={index < picked ? 'true' : undefined}
+        />
+      ))}
+    </svg>
+  );
+}
+
 export function Viewport() {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLElement>(null);
@@ -174,7 +219,13 @@ export function Viewport() {
         {activeTool === 'pick' ? (
           <div className="ms-pick-strip" data-testid="pick-strip">
             <span className="ms-mode-strip__dot" aria-hidden="true" />
-            <span role="status" className="ms-mode-strip__title">Pick · {PICK_GRANULARITY_LABEL[pickGranularity]} · selection only</span>
+            <span
+              role="status"
+              className="ms-mode-strip__title"
+              title={`Pick mode: ${PICK_GRANULARITY_LABEL[pickGranularity]} granularity · selection only (Esc to exit)`}
+            >
+              Pick · {PICK_GRANULARITY_LABEL[pickGranularity]}
+            </span>
             <button
               type="button"
               className="ms-hud__btn ms-hud__btn--close"
@@ -183,7 +234,7 @@ export function Viewport() {
               data-testid="pick-close"
               onClick={exitPickMode}
             >
-              <X size={16} />
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         ) : null}
@@ -197,6 +248,7 @@ export function Viewport() {
                   <label
                     key={kind}
                     className={classNames('ms-measure-kind__seg', measureKind === kind && 'is-active')}
+                    title={`${MEASURE_LABEL[kind]} · ${MEASURE_HINT[kind]}`}
                   >
                     <input
                       type="radio"
@@ -209,15 +261,25 @@ export function Viewport() {
                   </label>
                 ))}
               </div>
-              <span className="ms-measure-strip__hint">{MEASURE_HINT[measureKind] ?? 'Pick atoms'}</span>
-              <span className="ms-measure-strip__count">
-                {measurePicks.length} / {requiredPicks}
+              <span
+                className="ms-measure-strip__gesture"
+                title={`${MEASURE_LABEL[measureKind]} · ${MEASURE_HINT[measureKind]}`}
+              >
+                <MeasureGlyph kind={measureKind} picked={measurePicks.length} />
+                <span className="ms-sr-only">{MEASURE_HINT[measureKind]}</span>
+              </span>
+              <span
+                className="ms-measure-strip__count"
+                data-complete={measurePicks.length >= requiredPicks ? 'true' : undefined}
+                title={`${measurePicks.length} of ${requiredPicks} atoms picked`}
+              >
+                {measurePicks.length}/{requiredPicks}
               </span>
               <button
                 type="button"
                 className="ms-hud__btn ms-hud__btn--close"
                 aria-label="Exit measure mode"
-                title="Exit measure mode"
+                title="Exit measure mode (Esc)"
                 data-testid="measure-close"
                 onClick={() => {
                   studioApi.cancelMeasure();
@@ -225,7 +287,7 @@ export function Viewport() {
                   if (toolPanel === 'measure') studioApi.openToolPanel(null);
                 }}
               >
-                <X size={16} />
+                <X size={14} aria-hidden="true" />
               </button>
             </div>
             {measurePicks.length > 0 ? (
@@ -243,7 +305,7 @@ export function Viewport() {
 
         {busy ? (
           <div className="ms-busy" role="status" aria-live="polite">
-            <LoaderCircle size={16} className="ms-spin-icon" />
+            <LoaderCircle size={16} className="ms-spin-icon" aria-hidden="true" />
             <span className="ms-busy__label">{busy.label}</span>
             {formatPercent(busy.progress) ? (
               <span className="ms-busy__percent">{formatPercent(busy.progress)}</span>
@@ -260,7 +322,7 @@ export function Viewport() {
           aria-live="polite"
           data-testid="snap-label"
         >
-          <Magnet size={16} />
+          <Magnet size={13} aria-hidden="true" />
           <span>{snapText(snap.label)}</span>
         </div>
       ) : null}
@@ -270,7 +332,7 @@ export function Viewport() {
           className="ms-peek-chip"
           title="Sidechains within 5 Å (or Shift) are previewed as temporary sticks while picking"
         >
-          <Eye size={16} />
+          <Eye size={13} aria-hidden="true" />
           X-Ray peek
         </div>
       ) : null}
@@ -279,7 +341,7 @@ export function Viewport() {
         <div className="ms-viewport__state" role="alert">
           <div className="ms-state">
             <span className="ms-state__icon ms-state__icon--error">
-              <X size={16} />
+              <X size={16} aria-hidden="true" />
             </span>
             <p className="ms-state__title">3D viewer failed to mount</p>
             <p className="ms-state__text">{mountError}</p>
@@ -287,16 +349,16 @@ export function Viewport() {
         </div>
       ) : showWaiting ? (
         <div className="ms-viewport__state" role="status" aria-live="polite">
-          <div className="ms-state">
-            <LoaderCircle size={16} className="ms-spin-icon ms-state__spinner" />
+          <div className="ms-state" title="Waiting for the Mol* engine to attach to #molstudio-viewport.">
+            <LoaderCircle size={18} className="ms-spin-icon ms-state__spinner" aria-hidden="true" />
             <p className="ms-state__title">Preparing 3D viewer</p>
-            <p className="ms-state__text">
-              Waiting for the Mol* engine to attach to <code>#molstudio-viewport</code>.
-            </p>
+            <p className="ms-state__text">Loading Mol* engine</p>
             {objects.length > 0 ? (
-              <p className="ms-state__hint">
-                {objects.length} structure{objects.length === 1 ? '' : 's'} in the scene — panels and overlays stay
-                interactive.
+              <p
+                className="ms-state__hint"
+                title="Panels and overlays stay interactive while the 3D scene loads."
+              >
+                {objects.length} structure{objects.length === 1 ? '' : 's'} loaded
               </p>
             ) : null}
           </div>
@@ -305,12 +367,18 @@ export function Viewport() {
         <div className="ms-viewport__state">
           <div className="ms-state ms-state--empty">
             <span className="ms-state__icon">
-              <Box size={16} />
+              <Box size={16} aria-hidden="true" />
             </span>
             <p className="ms-state__title">No structure loaded</p>
-            <p className="ms-state__text">
-              Fetch a structure from RCSB or open a local PDB / mmCIF file from <strong>Open</strong>.
+            <p
+              className="ms-state__text"
+              title="Fetch a structure from RCSB or open a local PDB / mmCIF file from Open."
+            >
+              RCSB fetch or local PDB / mmCIF
             </p>
+            <span className="ms-sr-only">
+              Fetch a structure from RCSB or open a local PDB / mmCIF file from Open.
+            </span>
             <div className="ms-state__actions">
               <button
                 type="button"
@@ -318,7 +386,9 @@ export function Viewport() {
                 onClick={() => void handleFetchOneHsg()}
                 disabled={fetchPending}
               >
-                {fetchPending ? <LoaderCircle size={16} className="ms-spin-icon" /> : null}
+                {fetchPending ? (
+                  <LoaderCircle size={14} className="ms-spin-icon" aria-hidden="true" />
+                ) : null}
                 {fetchPending ? 'Fetching 1HSG…' : 'Fetch 1HSG'}
               </button>
             </div>
