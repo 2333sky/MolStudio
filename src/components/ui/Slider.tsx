@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 
 export interface SliderProps {
   label: string;
@@ -13,10 +20,17 @@ export interface SliderProps {
   disabled?: boolean;
   isLabelHidden?: boolean;
   formatValue?: (value: number) => string;
-  valueDisplay?: 'tooltip' | 'text' | 'none';
+  valueDisplay?: 'tooltip' | 'text' | 'none' | 'pill';
   id?: string;
   error?: string;
   'data-testid'?: string;
+  units?: string;
+  /** Double-click on the range input resets and commits this value once. */
+  defaultValue?: number;
+  /** Opt-in evenly spaced tick count (aria-hidden, non-interactive). */
+  ticks?: number;
+  /** Opt-in explicit tick positions in value units (aria-hidden, non-interactive). */
+  marks?: ReadonlyArray<number>;
 }
 
 function clampRound(v: number, min: number, max: number): number {
@@ -32,6 +46,7 @@ function clampRound(v: number, min: number, max: number): number {
  *   and `onCommit` once on release (or blur if uncommitted). Without preview/commit
  *   callbacks, `onChange` fires directly on input (legacy behavior).
  * - Arrow/Home/End keys step deterministically and commit once per key press.
+ * - `--ms-slider-pct` inline custom property paints a flat accent fill on track.
  */
 export function Slider({
   label,
@@ -50,6 +65,10 @@ export function Slider({
   id,
   error,
   'data-testid': testId,
+  units,
+  defaultValue,
+  ticks,
+  marks,
 }: SliderProps) {
   const autoId = useId();
   const inputId = id ?? `ms-slider-${autoId}`;
@@ -73,6 +92,7 @@ export function Slider({
   const shown = localValue ?? value;
   const formatted = formatValue ? formatValue(shown) : String(shown);
   const hasSplit = Boolean(onPreview || onCommit);
+  const pct = max > min ? ((clampRound(shown, min, max) - min) / (max - min)) * 100 : 0;
 
   const emitCommit = (next: number) => {
     if (onCommit) onCommit(next);
@@ -106,6 +126,15 @@ export function Slider({
     }
   };
 
+  const tickPositions: number[] | null =
+    marks && marks.length > 0
+      ? marks
+          .filter((m) => Number.isFinite(m))
+          .map((m) => (max > min ? ((Math.min(max, Math.max(min, m)) - min) / (max - min)) * 100 : 0))
+      : ticks && Number.isFinite(ticks) && ticks >= 2
+        ? Array.from({ length: Math.floor(ticks) }, (_, i) => (i / (Math.floor(ticks) - 1)) * 100)
+        : null;
+
   return (
     <div className={`ms-ui-slider-field${off ? ' is-disabled' : ''}`}>
       <div className="ms-ui-slider-head">
@@ -116,7 +145,10 @@ export function Slider({
           {label}
         </label>
         {valueDisplay === 'text' ? (
-          <span className="ms-ui-slider-value">{formatted}</span>
+          <span className="ms-ui-slider-value">
+            {formatted}
+            {units ? <span className="ms-ui-slider-units">{units}</span> : null}
+          </span>
         ) : null}
       </div>
       <div className="ms-ui-slider-wrap">
@@ -131,6 +163,8 @@ export function Slider({
           max={max}
           step={step}
           disabled={off}
+          style={{ '--ms-slider-pct': `${pct}%` } as CSSProperties}
+          title={valueDisplay === 'tooltip' ? `${formatted}${units ? ` ${units}` : ''}` : undefined}
           aria-label={isLabelHidden ? label : undefined}
           aria-valuemin={min}
           aria-valuemax={max}
@@ -157,6 +191,20 @@ export function Slider({
               onChange?.(next);
             }
           }}
+          onDoubleClick={(e) => {
+            if (off || defaultValue === undefined) return;
+            e.preventDefault();
+            const next = clampRound(defaultValue, min, max);
+            draggingRef.current = false;
+            dirtyRef.current = false;
+            setLocalValue(next);
+            if (hasSplit) {
+              onPreview?.(next);
+              emitCommit(next);
+            } else {
+              onChange?.(next);
+            }
+          }}
           onKeyDown={handleKeyDown}
           onPointerUp={() => {
             if (off || !draggingRef.current) return;
@@ -178,7 +226,20 @@ export function Slider({
             dirtyRef.current = false;
           }}
         />
+        {valueDisplay === 'pill' ? (
+          <span className="ms-ui-slider-pill" aria-hidden="true">
+            {formatted}
+            {units ? <span className="ms-ui-slider-pill__unit">{units}</span> : null}
+          </span>
+        ) : null}
       </div>
+      {tickPositions ? (
+        <div className="ms-ui-slider-ticks" aria-hidden="true">
+          {tickPositions.map((left, i) => (
+            <span key={i} className="ms-ui-slider-tick" style={{ left: `${left}%` }} />
+          ))}
+        </div>
+      ) : null}
       {error ? (
         <div id={errorId} className="ms-ui-field-error" role="alert">
           {error}

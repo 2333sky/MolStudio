@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { Button as AstryxButton, type ButtonVariant } from '@astryxdesign/core/Button';
 
 export interface ButtonProps {
@@ -15,9 +15,15 @@ export interface ButtonProps {
   title?: string;
   id?: string;
   role?: string;
+  style?: CSSProperties;
+  isLoading?: boolean;
+  endContent?: ReactNode;
+  tooltip?: string;
+  name?: string;
   'aria-label'?: string;
   'aria-checked'?: boolean | 'mixed';
   'aria-pressed'?: boolean;
+  'aria-describedby'?: string;
   'data-testid'?: string;
   'data-active'?: string | boolean;
   'data-chimerax-preset'?: string;
@@ -25,10 +31,15 @@ export interface ButtonProps {
   'data-lighting-preset'?: string;
   'data-lighting-bg'?: string;
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
+  onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void;
   width?: string | number;
 }
 
-/** Astryx Button with native `disabled` mirroring and >=40x40 CSS box. */
+/**
+ * Astryx Button with native `disabled` mirroring (`button.disabled === true`) and
+ * size-scoped compact density (`sm` 28px, `md` 32px, `lg` 36px). Touch-critical
+ * contexts (preset radios, hydrophobicity panel controls) are kept >=40x40 in ui.css.
+ */
 export function Button({
   label,
   children,
@@ -43,7 +54,13 @@ export function Button({
   title,
   id,
   role,
+  style,
+  isLoading,
+  endContent,
+  tooltip,
+  name,
   onClick,
+  onKeyDown,
   width,
   ...rest
 }: ButtonProps) {
@@ -52,7 +69,15 @@ export function Button({
   const extraProps = {
     ...rest,
     ...(role ? { role } : {}),
+    ...(onKeyDown ? { onKeyDown } : {}),
+    ...(name ? { name } : {}),
   } as Record<string, unknown>;
+  const cls = [
+    'ms-ui-btn',
+    `ms-ui-btn--${size}`,
+    isIconOnly ? 'ms-ui-btn--icon' : '',
+    className ?? '',
+  ].filter(Boolean).join(' ');
   return (
     <AstryxButton
       label={text}
@@ -62,7 +87,11 @@ export function Button({
       isDisabled={off}
       isIconOnly={isIconOnly}
       icon={icon}
-      className={className ? `ms-ui-btn ${className}` : 'ms-ui-btn'}
+      isLoading={isLoading}
+      endContent={endContent}
+      tooltip={tooltip}
+      className={cls}
+      style={style}
       title={title}
       id={id}
       width={width}

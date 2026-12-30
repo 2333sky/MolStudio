@@ -10,6 +10,10 @@ export interface SegmentedControlProps {
   onChange: (value: string) => void;
   isDisabled?: boolean;
   disabled?: boolean;
+  size?: 'sm' | 'md' | 'lg';
+  layout?: 'hug' | 'fill';
+  disabledMessage?: string;
+  className?: string;
   children: ReactNode;
   'data-testid'?: string;
 }
@@ -20,12 +24,21 @@ export function SegmentedControl({
   onChange,
   isDisabled,
   disabled,
+  size,
+  layout,
+  disabledMessage,
+  className,
   children,
   'data-testid': testId,
 }: SegmentedControlProps) {
   const off = Boolean(isDisabled || disabled);
+  const wrapCls = [
+    'ms-ui-segmented-wrap',
+    size === 'sm' ? 'ms-ui-segmented-wrap--sm' : '',
+    className ?? '',
+  ].filter(Boolean).join(' ');
   return (
-    <div className="ms-ui-segmented-wrap">
+    <div className={wrapCls}>
       <AstryxSegmentedControl
         data-testid={testId}
         label={label}
@@ -34,6 +47,9 @@ export function SegmentedControl({
           if (!off) onChange(next);
         }}
         isDisabled={off}
+        size={size}
+        layout={layout}
+        disabledMessage={disabledMessage}
       >
         {children}
       </AstryxSegmentedControl>
@@ -45,17 +61,26 @@ export interface SegmentedControlItemProps {
   value: string;
   label: string;
   isDisabled?: boolean;
+  disabled?: boolean;
   isLabelHidden?: boolean;
   'data-testid'?: string;
 }
 
-export function SegmentedControlItem({ value, label, isDisabled, isLabelHidden, 'data-testid': testId }: SegmentedControlItemProps) {
+export function SegmentedControlItem({
+  value,
+  label,
+  isDisabled,
+  disabled,
+  isLabelHidden,
+  'data-testid': testId,
+}: SegmentedControlItemProps) {
+  const off = Boolean(isDisabled || disabled);
   const ref = useCallback(
     (el: HTMLButtonElement | null) => {
       if (!el) return;
-      el.disabled = Boolean(isDisabled);
+      el.disabled = off;
     },
-    [isDisabled],
+    [off],
   );
   return (
     <AstryxSegmentedControlItem
@@ -63,7 +88,7 @@ export function SegmentedControlItem({ value, label, isDisabled, isLabelHidden, 
       value={value}
       label={label}
       isLabelHidden={isLabelHidden}
-      isDisabled={isDisabled}
+      isDisabled={off}
       data-testid={testId}
     />
   );
