@@ -4,6 +4,8 @@ import { DEFAULT_STICK_RADIUS } from '@/domain/constants';
 import { StudioSession } from '@/stores/session';
 import { parseProjectJson } from '@/persistence/project';
 import { MolstarAdapter } from '@/engine/molstarAdapter';
+import { BallAndStickRepresentationProvider } from 'molstar/lib/mol-repr/structure/representation/ball-and-stick.js';
+import { STICK_JUNCTION_REP_TYPE } from '@/engine/stickJunction';
 import type { ViewerProjectionObject } from '@/engine/types';
 import { addRecord, atom, makeAdapterFixture } from './adapter-harness';
 
@@ -104,14 +106,21 @@ describe('PyMOL stick_radius alignment (SettingInfo.h:105, :365)', () => {
       (plugin.state.data.cells as Map<string, any>).clear();
       await (adapter as any).rebuildKind(obj, record, 'sticks');
       const cells = [...(plugin.state.data.cells as Map<string, any>).values()];
-      const repCell = cells.find((c) => c.transform?.params?.type?.name === 'ball-and-stick');
+      const repCell = cells.find((c) => c.transform?.params?.type?.name === STICK_JUNCTION_REP_TYPE);
       expect(repCell).toBeDefined();
       return repCell.transform.params;
     };
 
     const defaultParams = await buildSticksParams();
-    // PyMOL sticks (stick_ball=false default): cylinders only, never Mol* element-sphere.
-    expect(defaultParams.type.params.visuals).toEqual(['intra-bond', 'inter-bond']);
+    // Pure stick junction provider: Mol* bond cylinders + junction spheres, never element-sphere.
+    expect(defaultParams.type.params.visuals).toEqual(['intra-bond', 'inter-bond', 'stick-junction']);
+    // Built-in Mol* ball-and-stick (used by native focus / interactions / spacefill users) is untouched.
+    expect(BallAndStickRepresentationProvider.name).toBe('ball-and-stick');
+    expect(BallAndStickRepresentationProvider.defaultValues.visuals).toEqual([
+      'element-sphere',
+      'intra-bond',
+      'inter-bond',
+    ]);
     expect(defaultParams.type.params.visuals).not.toContain('element-sphere');
     expect(defaultParams.type.params.sizeFactor).toBe(1);
     expect(defaultParams.type.params.sizeAspectRatio).toBe(1);
