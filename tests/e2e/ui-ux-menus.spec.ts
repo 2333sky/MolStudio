@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { fixturePath, getState, loadStructure, openApp } from './helpers';
+import { fixturePath, getState, loadStructure, openApp, runCommand } from './helpers';
 
 test('sequence visibility toggle and S/H/L menu contents follow current shown state', async ({ page }) => {
   test.setTimeout(120_000);
@@ -18,6 +18,7 @@ test('sequence visibility toggle and S/H/L menu contents follow current shown st
   await expect(sequenceBar).toBeVisible();
 
   // S: representation rows are checkboxes reflecting shown reps; Everything is an action.
+  // Classified defaults show cartoon on polymer and sticks on the organic ligand.
   await page.locator('button[aria-label="Show representation for 1hsg"]').click();
   const sMenu = page.getByRole('menu', { name: 'Show representation for 1hsg' });
   await expect(sMenu).toBeVisible();
@@ -27,19 +28,47 @@ test('sequence visibility toggle and S/H/L menu contents follow current shown st
   );
   await expect(sMenu.getByRole('menuitemcheckbox', { name: /^Sticks/ })).toHaveAttribute(
     'aria-checked',
-    'false',
+    'true',
   );
   await expect(sMenu.getByRole('menuitem', { name: 'Everything', exact: true })).toBeVisible();
   await expect(sMenu.getByRole('menuitemcheckbox', { name: 'Everything' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(sMenu).toHaveCount(0);
 
-  // H: only currently shown representations are listed, plus bulk/label actions.
+  // H lists currently shown representations, so both Cartoon and Sticks appear here.
   await page.locator('button[aria-label="Hide for 1hsg"]').click();
   const hMenu = page.getByRole('menu', { name: 'Hide for 1hsg' });
   await expect(hMenu).toBeVisible();
   await expect(hMenu.getByRole('menuitem', { name: 'Hide everything', exact: true })).toBeVisible();
   await expect(hMenu.getByRole('menuitem', { name: 'Clear labels', exact: true })).toBeVisible();
+  await expect(hMenu.getByRole('menuitem', { name: /^Cartoon/ })).toBeVisible();
+  await expect(hMenu.getByRole('menuitem', { name: /^Sticks/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(hMenu).toHaveCount(0);
+
+  // After hiding sticks, both menus follow the new shown state.
+  await runCommand(page, 'hide sticks');
+  await expect
+    .poll(
+      async () =>
+        (await getState(page)).outliner.find((row) => row.id === 'obj:1hsg')?.activeReps ?? [],
+    )
+    .not.toContain('sticks');
+  await page.locator('button[aria-label="Show representation for 1hsg"]').click();
+  await expect(sMenu).toBeVisible();
+  await expect(sMenu.getByRole('menuitemcheckbox', { name: /^Cartoon/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await expect(sMenu.getByRole('menuitemcheckbox', { name: /^Sticks/ })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
+  await page.keyboard.press('Escape');
+  await expect(sMenu).toHaveCount(0);
+
+  await page.locator('button[aria-label="Hide for 1hsg"]').click();
+  await expect(hMenu).toBeVisible();
   await expect(hMenu.getByRole('menuitem', { name: /^Cartoon/ })).toBeVisible();
   await expect(hMenu.getByRole('menuitem', { name: /^Sticks/ })).toHaveCount(0);
   await page.keyboard.press('Escape');

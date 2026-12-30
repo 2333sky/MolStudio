@@ -3,14 +3,18 @@ import { StudioSession } from '@/stores/session';
 import { deriveProjection } from '@/stores/derive';
 import { REP_KINDS, type DomainState } from '@/domain/state';
 import { serializeProject } from '@/persistence/project';
+import { applyDefaultRepresentations } from '@/commands/handlers/system';
 
 /**
- * Regression tests for the automatic default representation: every ingest path
- * that adds a NEW structure object must show cartoon on its polymer atoms
- * (`show cartoon, polymer`, cartoon only) without an extra click.
+ * Regression tests for PyMOL-style classified default representations on ingest
+ * (`SelectorClassifyAtoms` + `preset.classified` + `Selector.cpp` `NAtom < 50`):
+ * - polymer atoms get `cartoon`;
+ * - organic small molecules get `sticks`;
+ * - water/solvent and metal/inorganic atoms get `spheres` (vdW balls), never default `sticks`;
+ * - objects with `< 50` total atoms also add `sticks` on their polymer atoms.
  *
- * Removing the auto-show from `applyDefaultCartoon` (or from any ingest path)
- * makes these tests fail.
+ * Removing `applyDefaultRepresentations` from any ingest path (openPdbText, loadFile,
+ * `load`/`fetch`, `create`/`extract`) makes these tests fail.
  */
 
 /** Builds an 80-column PDB atom row that the pure parser understands. */
@@ -43,7 +47,7 @@ function atomLine(
   return line.join('');
 }
 
-/** 5 polymer atoms (chain A) + 3 ligand atoms (chain B, HETATM). */
+/** 5 polymer atoms (chain A) + 3 ligand atoms (chain B, HETATM) = 8 atoms (< 50). */
 const PDB = [
   'HEADER    AUTO CARTOON FIXTURE',
   atomLine('ATOM  ', 1, 'N', 'ALA', 'A', 1, 0.0, 'N'),
@@ -74,6 +78,77 @@ const NO_POLYMER_PDB = [
   'END',
 ].join('\n');
 
+/** Small mixed object (< 50 atoms): polymer + organic ligand + water + Zn ion. */
+const SMALL_MIXED_PDB = [
+  'HEADER    SMALL MIXED FIXTURE',
+  atomLine('ATOM  ', 1, 'N', 'ALA', 'A', 1, 0.0, 'N'),
+  atomLine('ATOM  ', 2, 'CA', 'ALA', 'A', 1, 1.5, 'C'),
+  atomLine('ATOM  ', 3, 'C', 'ALA', 'A', 1, 2.5, 'C'),
+  atomLine('ATOM  ', 4, 'O', 'ALA', 'A', 1, 3.5, 'O'),
+  atomLine('ATOM  ', 5, 'CB', 'ALA', 'A', 1, 4.5, 'C'),
+  atomLine('HETATM', 6, 'C1', 'LIG', 'B', 100, 8.0, 'C'),
+  atomLine('HETATM', 7, 'O1', 'LIG', 'B', 100, 9.2, 'O'),
+  atomLine('HETATM', 8, 'O', 'HOH', 'B', 201, 15.0, 'O'),
+  atomLine('HETATM', 9, 'ZN', 'ZN', 'B', 202, 18.0, 'ZN'),
+  'END',
+].join('\n');
+
+const SMALL_MIXED_LIG_KEYS = ['B:100:LIG:C1', 'B:100:LIG:O1'];
+const SMALL_MIXED_BALL_KEYS = ['B:201:HOH:O', 'B:202:ZN:ZN'];
+
+/**
+ * Large mixed object (>= 50 atoms): 60 ALA atoms + 3 ligand atoms + 2 water O +
+ * 1 Zn ion + 5 sulfate atoms (inorganic, no carbon).
+ */
+function makeBigMixedFixture(): {
+  text: string;
+  polymerKeys: string[];
+  ligKeys: string[];
+  ballKeys: string[];
+} {
+  const lines = ['HEADER    BIG MIXED FIXTURE'];
+  const polymerKeys: string[] = [];
+  let serial = 1;
+  for (let resi = 1; resi <= 15; resi++) {
+    const names: Array<[string, string]> = [
+      ['N', 'N'],
+      ['CA', 'C'],
+      ['C', 'C'],
+      ['O', 'O'],
+    ];
+    for (const [name, elem] of names) {
+      lines.push(atomLine('ATOM  ', serial++, name, 'ALA', 'A', resi, (serial % 10) * 1.4, elem));
+      polymerKeys.push(`A:${resi}:ALA:${name}`);
+    }
+  }
+  const ligKeys = ['B:100:LIG:C1', 'B:100:LIG:O1', 'B:100:LIG:N1'];
+  lines.push(atomLine('HETATM', serial++, 'C1', 'LIG', 'B', 100, 40.0, 'C'));
+  lines.push(atomLine('HETATM', serial++, 'O1', 'LIG', 'B', 100, 41.2, 'O'));
+  lines.push(atomLine('HETATM', serial++, 'N1', 'LIG', 'B', 100, 42.4, 'N'));
+  const ballKeys = [
+    'B:201:HOH:O',
+    'B:202:HOH:O',
+    'B:203:ZN:ZN',
+    'B:204:SO4:S',
+    'B:204:SO4:O1',
+    'B:204:SO4:O2',
+    'B:204:SO4:O3',
+    'B:204:SO4:O4',
+  ];
+  lines.push(atomLine('HETATM', serial++, 'O', 'HOH', 'B', 201, 50.0, 'O'));
+  lines.push(atomLine('HETATM', serial++, 'O', 'HOH', 'B', 202, 53.0, 'O'));
+  lines.push(atomLine('HETATM', serial++, 'ZN', 'ZN', 'B', 203, 56.0, 'ZN'));
+  lines.push(atomLine('HETATM', serial++, 'S', 'SO4', 'B', 204, 60.0, 'S'));
+  lines.push(atomLine('HETATM', serial++, 'O1', 'SO4', 'B', 204, 61.5, 'O'));
+  lines.push(atomLine('HETATM', serial++, 'O2', 'SO4', 'B', 204, 58.5, 'O'));
+  lines.push(atomLine('HETATM', serial++, 'O3', 'SO4', 'B', 204, 60.0, 'O'));
+  lines.push(atomLine('HETATM', serial++, 'O4', 'SO4', 'B', 204, 60.0, 'O'));
+  lines.push('END');
+  return { text: lines.join('\n'), polymerKeys, ligKeys, ballKeys };
+}
+
+const BIG = makeBigMixedFixture();
+
 function domainOf(session: StudioSession): DomainState {
   return (session as unknown as { domain: DomainState }).domain;
 }
@@ -96,24 +171,67 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('default cartoon on ingest', () => {
-  it('openPdbText shows cartoon on the polymer atoms and nothing else', async () => {
+describe('classified default representations on ingest', () => {
+  it('openPdbText shows cartoon on polymer and sticks on polymer+organic for small (<50 atom) objects', async () => {
     const session = new StudioSession();
     const outcome = await session.openPdbText(PDB, '1hsg');
     expect(outcome.status).toBe('ok');
 
     expect(maskOf(session, '1hsg', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
-    // Cartoon only: no sticks/spheres/surface/lines/... anywhere.
+    expect(maskOf(session, '1hsg', 'sticks')).toEqual(
+      [...POLYMER_KEYS, ...LIGAND_KEYS].sort(),
+    );
     for (const kind of REP_KINDS) {
-      if (kind === 'cartoon') continue;
+      if (kind === 'cartoon' || kind === 'sticks') continue;
       expect(maskOf(session, '1hsg', kind)).toEqual([]);
     }
-    expect(activeReps(session, '1hsg')).toEqual(['cartoon']);
+    expect(activeReps(session, '1hsg')).toEqual(['cartoon', 'sticks']);
 
-    // The projection the viewer consumes carries exactly the same mask.
     const projected = deriveProjection(domainOf(session)).objects[0]!;
     expect([...projected.masks.cartoon].sort()).toEqual([...POLYMER_KEYS].sort());
+    expect([...projected.masks.sticks].sort()).toEqual(
+      [...POLYMER_KEYS, ...LIGAND_KEYS].sort(),
+    );
     for (const key of LIGAND_KEYS) expect(projected.masks.cartoon.has(key)).toBe(false);
+  });
+
+  it('small mixed object puts water/metal in spheres, organic ligand in sticks, polymer in cartoon+sticks', async () => {
+    const session = new StudioSession();
+    const outcome = await session.openPdbText(SMALL_MIXED_PDB, 'smallmix');
+    expect(outcome.status).toBe('ok');
+
+    expect(maskOf(session, 'smallmix', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
+    expect(maskOf(session, 'smallmix', 'sticks')).toEqual(
+      [...POLYMER_KEYS, ...SMALL_MIXED_LIG_KEYS].sort(),
+    );
+    expect(maskOf(session, 'smallmix', 'spheres')).toEqual(
+      [...SMALL_MIXED_BALL_KEYS].sort(),
+    );
+    // Ball atoms never appear in default sticks; ligand atoms never appear in spheres.
+    for (const k of SMALL_MIXED_BALL_KEYS) {
+      expect(maskOf(session, 'smallmix', 'sticks')).not.toContain(k);
+      expect(maskOf(session, 'smallmix', 'cartoon')).not.toContain(k);
+    }
+    expect(activeReps(session, 'smallmix')).toEqual(['cartoon', 'sticks', 'spheres']);
+  });
+
+  it('large mixed object (>=50 atoms) applies PyMOL classified cartoon/sticks/spheres without polymer sticks', async () => {
+    const session = new StudioSession();
+    const outcome = await session.openPdbText(BIG.text, 'bigmix');
+    expect(outcome.status).toBe('ok');
+    expect(BIG.polymerKeys.length).toBe(60);
+
+    expect(maskOf(session, 'bigmix', 'cartoon')).toEqual([...BIG.polymerKeys].sort());
+    expect(maskOf(session, 'bigmix', 'sticks')).toEqual([...BIG.ligKeys].sort());
+    expect(maskOf(session, 'bigmix', 'spheres')).toEqual([...BIG.ballKeys].sort());
+    for (const k of BIG.ballKeys) {
+      expect(maskOf(session, 'bigmix', 'sticks')).not.toContain(k);
+    }
+    expect(activeReps(session, 'bigmix')).toEqual(['cartoon', 'sticks', 'spheres']);
+
+    const projected = deriveProjection(domainOf(session)).objects[0]!;
+    expect([...projected.masks.sticks].sort()).toEqual([...BIG.ligKeys].sort());
+    expect([...projected.masks.spheres].sort()).toEqual([...BIG.ballKeys].sort());
   });
 
   it('loadFile applies the same default as openPdbText', async () => {
@@ -121,28 +239,79 @@ describe('default cartoon on ingest', () => {
     const outcome = await session.loadFile(fileOf('1hsg.pdb', PDB));
     expect(outcome.status).toBe('ok');
     expect(maskOf(session, '1hsg', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
-    expect(activeReps(session, '1hsg')).toEqual(['cartoon']);
+    expect(maskOf(session, '1hsg', 'sticks')).toEqual(
+      [...POLYMER_KEYS, ...LIGAND_KEYS].sort(),
+    );
+    expect(activeReps(session, '1hsg')).toEqual(['cartoon', 'sticks']);
   });
 
   it('the `load <url>` command applies the default', async () => {
-    vi.stubGlobal('fetch', async () => new Response(PDB, { status: 200, headers: { 'content-type': 'chemical/x-pdb' } }));
+    vi.stubGlobal('fetch', async () => new Response(BIG.text, { status: 200, headers: { 'content-type': 'chemical/x-pdb' } }));
     const session = new StudioSession();
-    const outcome = await session.executeCommand('load https://example.org/files/1hsg.pdb');
+    const outcome = await session.executeCommand('load https://example.org/files/bigmix.pdb');
     expect(outcome.status).toBe('ok');
-    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
+    const id = session.getView().objects[0]!.id;
+    expect(maskOf(session, id, 'cartoon')).toEqual([...BIG.polymerKeys].sort());
+    expect(maskOf(session, id, 'sticks')).toEqual([...BIG.ligKeys].sort());
+    expect(maskOf(session, id, 'spheres')).toEqual([...BIG.ballKeys].sort());
   });
 
   it('the `fetch <pdbId>` command applies the default', async () => {
-    vi.stubGlobal('fetch', async () => new Response(PDB, { status: 200, headers: { 'content-type': 'chemical/x-pdb' } }));
+    vi.stubGlobal('fetch', async () => new Response(BIG.text, { status: 200, headers: { 'content-type': 'chemical/x-pdb' } }));
     const session = new StudioSession();
     const outcome = await session.executeCommand('fetch 1hsg');
     expect(outcome.status).toBe('ok');
-    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
+    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([...BIG.polymerKeys].sort());
+    expect(maskOf(session, '1hsg', 'sticks')).toEqual([...BIG.ligKeys].sort());
+    expect(maskOf(session, '1hsg', 'spheres')).toEqual([...BIG.ballKeys].sort());
   });
 
-  it('the default cartoon belongs to the load transaction: one undo removes object and cartoon', async () => {
+  it('`create` and `extract` apply classified defaults (water/metal extracts become spheres, never sticks)', async () => {
     const session = new StudioSession();
-    await session.openPdbText(PDB, '1hsg');
+    await session.openPdbText(BIG.text, 'bigmix');
+
+    expect((await session.executeCommand('create mixcopy, all')).status).toBe('ok');
+    const copyId = session.getView().objects.find((o) => o.name === 'mixcopy')!.id;
+    expect(maskOf(session, copyId, 'cartoon')).toEqual([...BIG.polymerKeys].sort());
+    expect(maskOf(session, copyId, 'sticks')).toEqual([...BIG.ligKeys].sort());
+    expect(maskOf(session, copyId, 'spheres')).toEqual([...BIG.ballKeys].sort());
+
+    expect((await session.executeCommand('extract solvmet, resn HOH or resn ZN')).status).toBe('ok');
+    const solvId = session.getView().objects.find((o) => o.name === 'solvmet')!.id;
+    // `extract` selects from all enabled objects (`bigmix` and `mixcopy`), so assert
+    // on the extracted object's own atoms rather than a single chain's key list.
+    const solvObj = domainOf(session).objects.find((o) => o.id === solvId)!;
+    expect(solvObj.atoms.length).toBe(6);
+    expect(solvObj.atoms.every((a) => (!a.isPolymer && !a.isOrganic && a.isSolvent) || a.resn === 'ZN')).toBe(true);
+    const solvKeys = solvObj.atoms.map((a) => a.key).sort();
+    expect(maskOf(session, solvId, 'cartoon')).toEqual([]);
+    expect(maskOf(session, solvId, 'sticks')).toEqual([]);
+    expect(maskOf(session, solvId, 'spheres')).toEqual(solvKeys);
+    expect(activeReps(session, solvId)).toEqual(['spheres']);
+
+    // One undo removes the extracted object and its default masks together.
+    await session.undo();
+    expect(domainOf(session).masks.has(solvId)).toBe(false);
+  });
+
+  it('applyDefaultRepresentations is a true no-op when nothing matches and never creates masks', () => {
+    const state = { masks: new Map() } as unknown as DomainState;
+    const fakeObject = { id: 'empty', atoms: [], byKey: new Map() } as any;
+    expect(applyDefaultRepresentations(state, fakeObject)).toBe(0);
+    expect(state.masks.size).toBe(0);
+
+    const notInByKey = {
+      id: 'missing',
+      atoms: [{ key: 'A:1:HOH:O', isPolymer: false, isOrganic: false }],
+      byKey: new Map(),
+    } as any;
+    expect(applyDefaultRepresentations(state, notInByKey)).toBe(0);
+    expect(state.masks.size).toBe(0);
+  });
+
+  it('the default belongs to the load transaction: one undo removes object and all defaults', async () => {
+    const session = new StudioSession();
+    await session.openPdbText(SMALL_MIXED_PDB, 'smallmix');
     expect(session.getView().canUndo).toBe(true);
 
     await session.undo();
@@ -152,7 +321,13 @@ describe('default cartoon on ingest', () => {
 
     await session.redo();
     expect(session.getView().objects).toHaveLength(1);
-    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
+    expect(maskOf(session, 'smallmix', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
+    expect(maskOf(session, 'smallmix', 'sticks')).toEqual(
+      [...POLYMER_KEYS, ...SMALL_MIXED_LIG_KEYS].sort(),
+    );
+    expect(maskOf(session, 'smallmix', 'spheres')).toEqual(
+      [...SMALL_MIXED_BALL_KEYS].sort(),
+    );
   });
 
   it('the `load` command default is one undo step as well', async () => {
@@ -160,6 +335,9 @@ describe('default cartoon on ingest', () => {
     const session = new StudioSession();
     await session.executeCommand('load https://example.org/files/1hsg.pdb');
     expect(domainOf(session).masks.get('1hsg')?.cartoon.size).toBe(POLYMER_KEYS.length);
+    expect(domainOf(session).masks.get('1hsg')?.sticks.size).toBe(
+      POLYMER_KEYS.length + LIGAND_KEYS.length,
+    );
 
     await session.undo();
     expect(session.getView().objects).toHaveLength(0);
@@ -168,46 +346,69 @@ describe('default cartoon on ingest', () => {
 
   it('does not fight later commands: `hide everything` stays hidden', async () => {
     const session = new StudioSession();
-    await session.openPdbText(PDB, '1hsg');
+    await session.openPdbText(SMALL_MIXED_PDB, 'smallmix');
 
     const hidden = await session.executeCommand('hide everything');
     expect(hidden.status).toBe('ok');
-    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([]);
-    expect(activeReps(session, '1hsg')).toEqual([]);
+    for (const kind of REP_KINDS) expect(maskOf(session, 'smallmix', kind)).toEqual([]);
+    expect(activeReps(session, 'smallmix')).toEqual([]);
 
     // A later load in the same session must not resurrect the hidden object.
     await session.openPdbText(PDB, 'other');
-    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([]);
+    expect(maskOf(session, 'smallmix', 'cartoon')).toEqual([]);
+    expect(maskOf(session, 'smallmix', 'sticks')).toEqual([]);
+    expect(maskOf(session, 'smallmix', 'spheres')).toEqual([]);
     expect(maskOf(session, 'other', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
   });
 
-  it('show/hide on the loaded object still behave as before', async () => {
+  it('show/hide on the loaded object still behave as before and remain reversible', async () => {
     const session = new StudioSession();
-    await session.openPdbText(PDB, '1hsg');
+    await session.openPdbText(SMALL_MIXED_PDB, 'smallmix');
 
-    // Already shown by the default → an explicit `show` is a no-op, not an error.
     const again = await session.executeCommand('show cartoon, polymer');
     expect(again.status).toBe('noop');
+    const stickAgain = await session.executeCommand('show sticks, resn LIG');
+    expect(stickAgain.status).toBe('noop');
 
-    const sticks = await session.executeCommand('show sticks, resn MK1');
-    expect(sticks.status).toBe('ok');
-    expect(maskOf(session, '1hsg', 'sticks')).toEqual([...LIGAND_KEYS].sort());
+    const hideLigSticks = await session.executeCommand('hide sticks, resn LIG');
+    expect(hideLigSticks.status).toBe('ok');
+    expect(maskOf(session, 'smallmix', 'sticks')).toEqual([...POLYMER_KEYS].sort());
+
+    const showLigSticks = await session.executeCommand('show sticks, resn LIG');
+    expect(showLigSticks.status).toBe('ok');
+    expect(maskOf(session, 'smallmix', 'sticks')).toEqual(
+      [...POLYMER_KEYS, ...SMALL_MIXED_LIG_KEYS].sort(),
+    );
+
+    // Explicit `show sticks` on water adds it to the sticks mask (set semantics)
+    // without removing its spheres mask membership.
+    const showWaterSticks = await session.executeCommand('show sticks, resn HOH');
+    expect(showWaterSticks.status).toBe('ok');
+    expect(maskOf(session, 'smallmix', 'sticks')).toContain('B:201:HOH:O');
+    expect(maskOf(session, 'smallmix', 'spheres')).toEqual(
+      [...SMALL_MIXED_BALL_KEYS].sort(),
+    );
 
     const hidden = await session.executeCommand('hide cartoon, polymer');
     expect(hidden.status).toBe('ok');
-    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([]);
-    expect(maskOf(session, '1hsg', 'sticks')).toEqual([...LIGAND_KEYS].sort());
+    expect(maskOf(session, 'smallmix', 'cartoon')).toEqual([]);
+    expect(maskOf(session, 'smallmix', 'spheres')).toEqual(
+      [...SMALL_MIXED_BALL_KEYS].sort(),
+    );
 
     const shown = await session.executeCommand('show cartoon, chain A');
     expect(shown.status).toBe('ok');
-    expect(maskOf(session, '1hsg', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
+    expect(maskOf(session, 'smallmix', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
+
+    await session.undo();
+    expect(maskOf(session, 'smallmix', 'cartoon')).toEqual([]);
   });
 
   it('loading into a session that already has objects leaves them untouched', async () => {
     const session = new StudioSession();
     await session.openPdbText(PDB, 'first');
     await session.executeCommand('color red, chain A');
-    await session.executeCommand('show sticks, resn MK1');
+    await session.executeCommand('show spheres, resn MK1');
     const before = {
       masks: REP_KINDS.map((kind) => maskOf(session, 'first', kind)),
       colors: [...(domainOf(session).colors.get('first') ?? new Map())].sort(),
@@ -218,22 +419,25 @@ describe('default cartoon on ingest', () => {
     expect(REP_KINDS.map((kind) => maskOf(session, 'first', kind))).toEqual(before.masks);
     expect([...(domainOf(session).colors.get('first') ?? new Map())].sort()).toEqual(before.colors);
     expect(maskOf(session, 'second', 'cartoon')).toEqual([...POLYMER_KEYS].sort());
-    expect(activeReps(session, 'first')).toEqual(['cartoon', 'sticks']);
-    expect(activeReps(session, 'second')).toEqual(['cartoon']);
+    expect(activeReps(session, 'first')).toEqual(['cartoon', 'sticks', 'spheres']);
+    expect(activeReps(session, 'second')).toEqual(['cartoon', 'sticks']);
   });
 
-  it('an object without polymer atoms is a no-op and never throws', async () => {
+  it('an object without polymer atoms defaults to organic sticks (ligand-only) and never throws', async () => {
     const session = new StudioSession();
     const outcome = await session.openPdbText(NO_POLYMER_PDB, 'ligand-only');
     expect(outcome.status).toBe('ok');
     expect(session.getView().objects).toHaveLength(1);
-    expect(domainOf(session).masks.has('ligandonly')).toBe(false);
-    expect(activeReps(session, 'ligandonly')).toEqual([]);
+    const id = session.getView().objects[0]!.id;
+    expect(maskOf(session, id, 'cartoon')).toEqual([]);
+    expect(maskOf(session, id, 'sticks')).toEqual(['B:1:MK1:C1', 'B:1:MK1:O1']);
+    expect(maskOf(session, id, 'spheres')).toEqual([]);
+    expect(activeReps(session, id)).toEqual(['sticks']);
   });
 
   it('opening a project restores the saved representations exactly (no default added)', async () => {
     const source = new StudioSession();
-    await source.openPdbText(PDB, '1hsg');
+    await source.openPdbText(SMALL_MIXED_PDB, 'smallmix');
     await source.executeCommand('hide everything');
     const hiddenProject = JSON.stringify(
       serializeProject(domainOf(source), { profile: source.getView().profile }),
@@ -242,20 +446,25 @@ describe('default cartoon on ingest', () => {
     const reopened = new StudioSession();
     await reopened.openProjectFile(fileOf('hidden.molstudio.json', hiddenProject));
     expect(reopened.getView().objects).toHaveLength(1);
-    expect(maskOf(reopened, '1hsg', 'cartoon')).toEqual([]);
-    expect(activeReps(reopened, '1hsg')).toEqual([]);
+    for (const kind of REP_KINDS) expect(maskOf(reopened, 'smallmix', kind)).toEqual([]);
+    expect(activeReps(reopened, 'smallmix')).toEqual([]);
 
-    // A project that does save a cartoon restores exactly the saved atoms.
-    const withCartoon = new StudioSession();
-    await withCartoon.openPdbText(PDB, '1hsg');
-    await withCartoon.executeCommand('hide cartoon, chain A and name N');
+    // A project that saves partial masks restores exactly those, without re-appending defaults.
+    const withPartial = new StudioSession();
+    await withPartial.openPdbText(SMALL_MIXED_PDB, 'smallmix');
+    await withPartial.executeCommand('hide sticks, all');
+    await withPartial.executeCommand('hide cartoon, chain A and name N');
     const saved = JSON.stringify(
-      serializeProject(domainOf(withCartoon), { profile: withCartoon.getView().profile }),
+      serializeProject(domainOf(withPartial), { profile: withPartial.getView().profile }),
     );
     const restored = new StudioSession();
-    await restored.openProjectFile(fileOf('cartoon.molstudio.json', saved));
-    expect(maskOf(restored, '1hsg', 'cartoon')).toEqual(
+    await restored.openProjectFile(fileOf('partial.molstudio.json', saved));
+    expect(maskOf(restored, 'smallmix', 'sticks')).toEqual([]);
+    expect(maskOf(restored, 'smallmix', 'cartoon')).toEqual(
       POLYMER_KEYS.filter((key) => key !== 'A:1:ALA:N').sort(),
+    );
+    expect(maskOf(restored, 'smallmix', 'spheres')).toEqual(
+      [...SMALL_MIXED_BALL_KEYS].sort(),
     );
   });
 });

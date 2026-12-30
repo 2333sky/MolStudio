@@ -113,7 +113,12 @@ describe('PyMOL stick_radius alignment (SettingInfo.h:105, :365)', () => {
 
     const defaultParams = await buildSticksParams();
     // Pure stick junction provider: Mol* bond cylinders + junction spheres, never element-sphere.
-    expect(defaultParams.type.params.visuals).toEqual(['intra-bond', 'inter-bond', 'stick-junction']);
+    expect(defaultParams.type.params.visuals).toEqual([
+      'intra-bond',
+      'inter-bond',
+      'stick-junction',
+      'stick-ball',
+    ]);
     expect(defaultParams.type.params.visuals).not.toContain('element-sphere');
     expect(defaultParams.type.params.multipleBonds).toBe('off');
     expect(defaultParams.type.params.aromaticBonds).toBe(false);
@@ -145,5 +150,117 @@ describe('PyMOL stick_radius alignment (SettingInfo.h:105, :365)', () => {
     expect(resized.sizeTheme.params.value).toBe(0.5);
     expect(resized.type.params.sizeFactor).toBe(1);
     expect(resized.type.params.sizeAspectRatio).toBe(1);
+  });
+});
+
+describe('domain sticks vs spheres overlap handling (no double-drawn vdW balls, no vanishing balls)', () => {
+  const ALA = 'A:1:ALA:CA';
+  const LIG = 'B:1:LIG:C1';
+  const HOH = 'B:2:HOH:O';
+  const ZN = 'B:3:ZN:ZN';
+
+  function setup() {
+    const fixture = makeAdapterFixture();
+    const { adapter, plugin } = fixture;
+    const atoms = [
+      { ...atom(ALA, '1', 0, 0, 0), chain: 'A', resn: 'ALA', name: 'CA', isPolymer: true, isOrganic: false, isSolvent: false },
+      { ...atom(LIG, '1', 3, 0, 0), chain: 'B', resn: 'LIG', name: 'C1', isPolymer: false, isOrganic: true, isSolvent: false },
+      { ...atom(HOH, '2', 6, 0, 0), chain: 'B', resn: 'HOH', name: 'O', isPolymer: false, isOrganic: false, isSolvent: true },
+      { ...atom(ZN, '3', 9, 0, 0), chain: 'B', resn: 'ZN', name: 'ZN', isPolymer: false, isOrganic: false, isSolvent: false },
+    ];
+    addRecord(adapter, 'obj', atoms, { rootRef: 'ms/root/obj' });
+    const record = (adapter as any).records.get('obj');
+
+    const bundleCalls: string[][] = [];
+    (adapter as any).bundleForStructure = (_s: unknown, keys: Set<string>) => {
+      bundleCalls.push([...keys].sort());
+      return { elements: [{ unit: {}, indices: {} }] };
+    };
+    const colorCalls: Array<{ kind: string; restrict: string[] | null }> = [];
+    (adapter as any).colorLayers = (
+      _s: unknown,
+      _c: unknown,
+      restrict: Set<string> | null,
+      kind: string,
+    ) => {
+      colorCalls.push({ kind, restrict: restrict ? [...restrict].sort() : null });
+      return [];
+    };
+
+    const makeObj = (sticks: string[], spheres: string[]) =>
+      ({
+        objectId: 'obj',
+        name: 'obj',
+        visible: true,
+        masks: { sticks: new Set(sticks), spheres: new Set(spheres) },
+        colors: new Map(),
+        labels: new Map(),
+        repColors: new Map(),
+      }) as unknown as ViewerProjectionObject;
+
+    return { adapter, plugin, record, bundleCalls, colorCalls, makeObj };
+  }
+
+  it('excludes ball atoms shared with spheres from sticks bundle while preserving sticks mask set semantics', () => {
+    const { adapter, record, makeObj } = setup();
+
+    // After `show sticks, all`, masks.sticks contains water and Zn (set semantics),
+    // but overlap with masks.spheres removes those balls from the sticks bundle so
+    // they are drawn once (by spacefill), never twice.
+    const obj = makeObj([ALA, LIG, HOH, ZN], [HOH, ZN]);
+    expect(obj.masks.sticks.size).toBe(4);
+    expect([...(adapter as any).sticksSpheresOverlap(obj, record)].sort()).toEqual([HOH, ZN].sort());
+    expect([...(adapter as any).sticksBundleKeys(obj, record)].sort()).toEqual([ALA, LIG].sort());
+
+    // Polymer and organic stick atoms are NEVER excluded even when also in spheres.
+    const bothStick = makeObj([ALA, LIG, HOH], [ALA, LIG, HOH]);
+    expect([...(adapter as any).sticksSpheresOverlap(bothStick, record)]).toEqual([HOH]);
+    expect([...(adapter as any).sticksBundleKeys(bothStick, record)].sort()).toEqual([ALA, LIG].sort());
+
+    // If water is NOT in spheres (e.g. hide spheres, solvent while sticks still show it),
+    // it stays in sticksBundleKeys so `stick-ball` keeps drawing it as a full vdW ball.
+    const waterOnlyInSticks = makeObj([ALA, LIG, HOH, ZN], [ZN]);
+    expect([...(adapter as any).sticksBundleKeys(waterOnlyInSticks, record)].sort()).toEqual(
+      [ALA, LIG, HOH].sort(),
+    );
+
+    // Overlap membership (not just masks.sticks) is part of maskSignature so changing
+    // `spheres` rebuilds the sticks component to hand balls between spacefill/stick-ball.
+    const sigA = (adapter as any).maskSignature(obj, 'sticks', record);
+    const sigB = (adapter as any).maskSignature(waterOnlyInSticks, 'sticks', record);
+    expect(sigA).not.toBe(sigB);
+    expect((adapter as any).maskSignature(obj, 'sticks')).not.toContain(':b');
+    expect((adapter as any).maskSignature(obj, 'spheres', record)).toBe(
+      (adapter as any).maskSignature(obj, 'spheres'),
+    );
+  });
+
+  it('rebuildKind builds sticks bundles and color layers from non-overlap keys, and skips empty bundles', async () => {
+    const { adapter, plugin, record, bundleCalls, colorCalls, makeObj } = setup();
+    const cells = plugin.state.data.cells as Map<string, any>;
+
+    await (adapter as any).rebuildKind(makeObj([ALA, LIG, HOH, ZN], [HOH, ZN]), record, 'sticks');
+    expect(bundleCalls).toEqual([[ALA, LIG].sort()]);
+    expect(colorCalls.length).toBeGreaterThan(0);
+    for (const c of colorCalls) expect(c.restrict).toEqual([ALA, LIG].sort());
+
+    const repCells = [...cells.values()].filter(
+      (c: any) => c.transform?.params?.type?.name === STICK_JUNCTION_REP_TYPE,
+    );
+    expect(repCells).toHaveLength(1);
+    expect(repCells[0]!.transform.params.type.params.visuals).toEqual([
+      'intra-bond',
+      'inter-bond',
+      'stick-junction',
+      'stick-ball',
+    ]);
+
+    // When every sticks key is already drawn by spheres, no sticks component/rep is built.
+    cells.clear();
+    bundleCalls.length = 0;
+    const refs = await (adapter as any).rebuildKind(makeObj([HOH, ZN], [HOH, ZN]), record, 'sticks');
+    expect(refs).toEqual([]);
+    expect(bundleCalls).toEqual([]);
+    expect(cells.size).toBe(0);
   });
 });

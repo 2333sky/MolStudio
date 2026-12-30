@@ -141,7 +141,7 @@ describe('StudioSession object actions', () => {
     const view = session.getView();
     expect(view.objects.map((o) => o.name)).toEqual(['1hsg', '1hsg_copy']);
     const copy = view.outliner.find((row) => row.label === '1hsg_copy');
-    expect(copy?.activeReps).toEqual(['cartoon', 'labels']);
+    expect(copy?.activeReps).toEqual(['cartoon', 'sticks', 'labels']);
     expect(copy?.color).toBe('#00ffff');
     expect(copy?.visible).toBe(true);
 

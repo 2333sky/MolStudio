@@ -274,6 +274,23 @@
             "A:3:ILE:CB",
             "A:3:ILE:N",
             "A:3:ILE:O"
+          ],
+          "sticks": [
+            "A:1:ILE:C",
+            "A:1:ILE:CA",
+            "A:1:ILE:CB",
+            "A:1:ILE:N",
+            "A:1:ILE:O",
+            "A:2:ILE:C",
+            "A:2:ILE:CA",
+            "A:2:ILE:CB",
+            "A:2:ILE:N",
+            "A:2:ILE:O",
+            "A:3:ILE:C",
+            "A:3:ILE:CA",
+            "A:3:ILE:CB",
+            "A:3:ILE:N",
+            "A:3:ILE:O"
           ]
         },
         "name": "alpha",
@@ -289,6 +306,23 @@
         "labels": {},
         "masks": {
           "cartoon": [
+            "A:1:TRP:C",
+            "A:1:TRP:CA",
+            "A:1:TRP:CB",
+            "A:1:TRP:N",
+            "A:1:TRP:O",
+            "A:2:TRP:C",
+            "A:2:TRP:CA",
+            "A:2:TRP:CB",
+            "A:2:TRP:N",
+            "A:2:TRP:O",
+            "A:3:TRP:C",
+            "A:3:TRP:CA",
+            "A:3:TRP:CB",
+            "A:3:TRP:N",
+            "A:3:TRP:O"
+          ],
+          "sticks": [
             "A:1:TRP:C",
             "A:1:TRP:CA",
             "A:1:TRP:CB",
@@ -701,6 +735,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -716,6 +767,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",
@@ -1056,6 +1124,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -1071,6 +1156,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",
@@ -1693,6 +1795,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -1708,6 +1827,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",
@@ -2163,6 +2299,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -2178,6 +2331,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",
@@ -2653,6 +2823,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -2668,6 +2855,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",
@@ -3292,6 +3496,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -3307,6 +3528,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",
@@ -3931,6 +4169,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -3946,6 +4201,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",
@@ -4568,6 +4840,23 @@
               "A:3:ILE:CB",
               "A:3:ILE:N",
               "A:3:ILE:O"
+            ],
+            "sticks": [
+              "A:1:ILE:C",
+              "A:1:ILE:CA",
+              "A:1:ILE:CB",
+              "A:1:ILE:N",
+              "A:1:ILE:O",
+              "A:2:ILE:C",
+              "A:2:ILE:CA",
+              "A:2:ILE:CB",
+              "A:2:ILE:N",
+              "A:2:ILE:O",
+              "A:3:ILE:C",
+              "A:3:ILE:CA",
+              "A:3:ILE:CB",
+              "A:3:ILE:N",
+              "A:3:ILE:O"
             ]
           },
           "name": "alpha",
@@ -4583,6 +4872,23 @@
           "labels": {},
           "masks": {
             "cartoon": [
+              "A:1:TRP:C",
+              "A:1:TRP:CA",
+              "A:1:TRP:CB",
+              "A:1:TRP:N",
+              "A:1:TRP:O",
+              "A:2:TRP:C",
+              "A:2:TRP:CA",
+              "A:2:TRP:CB",
+              "A:2:TRP:N",
+              "A:2:TRP:O",
+              "A:3:TRP:C",
+              "A:3:TRP:CA",
+              "A:3:TRP:CB",
+              "A:3:TRP:N",
+              "A:3:TRP:O"
+            ],
+            "sticks": [
               "A:1:TRP:C",
               "A:1:TRP:CA",
               "A:1:TRP:CB",

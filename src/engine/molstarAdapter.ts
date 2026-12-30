@@ -67,6 +67,7 @@ import {
 import { ClipBatchScheduler } from './clipBatchScheduler';
 import { SurfaceRenderer } from './surfaceRenderer';
 import {
+  STICK_BALL_SUB_VISUAL,
   STICK_JUNCTION_REP_TYPE,
   STICK_JUNCTION_SUB_VISUAL,
   ensureStickJunctionRepresentation,
@@ -226,10 +227,12 @@ const INTERACTION_OVERLAY_STICK_SIZE_ASPECT_RATIO = 2 / 3;
 
 /**
  * Shared pure Stick (`stick-junction`) params for every stick context (domain
- * `sticks`, native focus target/surroundings, X-ray peek): single full-radius
- * cylinders (`multipleBonds: 'off'`, `aromaticBonds: false`), junction spheres
- * equal to the stick radius, uniform `sizeParams.value = radius` and never
- * `element-sphere` / VdW balls. Callers keep their own color/overpaint layers.
+ * `sticks`, native focus target/surroundings, X-ray peek): polymer/organic atoms
+ * get single full-radius cylinders (`multipleBonds: 'off'`, `aromaticBonds: false`)
+ * joined by junction spheres equal to the stick radius (`sizeParams.value`), never
+ * `element-sphere` / vdW balls on stick atoms; water/solvent/metal/inorganic atoms
+ * get full vdW balls from the `stick-ball` sub-visual. Callers keep their own
+ * color/overpaint layers.
  */
 function createPureStickRepresentationParams(
   plugin: PluginUIContext,
@@ -242,7 +245,7 @@ function createPureStickRepresentationParams(
     size: 'uniform',
     sizeParams: { value: radius },
     typeParams: {
-      visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL],
+      visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL, STICK_BALL_SUB_VISUAL],
       sizeFactor: 1,
       sizeAspectRatio: 1,
       multipleBonds: 'off',
@@ -601,6 +604,8 @@ export class MolstarAdapter implements ViewerPort {
   private structureKeyIndex = new WeakMap<Structure, Map<string, { unit: Unit; element: number }[]>>();
   /** Per-structure set of base keys that are the trace (cartoon) atom of their residue. */
   private traceAnchorKeys = new WeakMap<Structure, Set<string>>();
+  /** Per-atom-array key/baseKey → isStickAtom (`isPolymer || isOrganic`) lookup. */
+  private stickAtomFlagsByAtoms = new WeakMap<AtomRecord[], Map<string, boolean>>();
   private latestProjection: ViewerProjection | null = null;
   private objectVisible = new Map<string, boolean>();
   private pendingProjection: ViewerProjection | null = null;
@@ -1982,13 +1987,59 @@ export class MolstarAdapter implements ViewerPort {
     this.syncing = false;
   }
 
-  private maskSignature(obj: ViewerProjectionObject, kind: RepKind): string {
-    // Order-independent hash + count (avoids sorting and serializing 1M keys
-    // on every projection emit). Only invalidates geometry cells, never colors.
+  private atomStickFlagMap(atoms: AtomRecord[]): Map<string, boolean> {
+    let map = this.stickAtomFlagsByAtoms.get(atoms);
+    if (map) return map;
+    map = new Map<string, boolean>();
+    for (const atom of atoms) {
+      const isStick = !!atom.isPolymer || !!atom.isOrganic;
+      const base = stripDuplicateSuffix(atom.key);
+      if (!map.has(base)) map.set(base, isStick);
+      map.set(atom.key, isStick);
+    }
+    this.stickAtomFlagsByAtoms.set(atoms, map);
+    return map;
+  }
+
+  /**
+   * Keys in `masks.sticks` that would draw a solvent/metal/inorganic ball already
+   * drawn by `masks.spheres` (`spacefill`). Stick atoms (`isPolymer || isOrganic`)
+   * are never excluded — they only draw sticks and stick-radius junction spheres,
+   * never vdW balls. Domain masks themselves keep exact set semantics; this only
+   * avoids double-drawing the same vdW sphere in two representations.
+   */
+  private sticksSpheresOverlap(obj: ViewerProjectionObject, record: AdapterRecord): Set<string> {
+    const overlap = new Set<string>();
+    const sticks = obj.masks.sticks;
+    const spheres = obj.masks.spheres;
+    if (!sticks || sticks.size === 0 || !spheres || spheres.size === 0) return overlap;
+    const sphereBase = new Set<string>();
+    for (const k of spheres) sphereBase.add(stripDuplicateSuffix(k));
+    const flags = this.atomStickFlagMap(record.atoms);
+    for (const key of sticks) {
+      const base = stripDuplicateSuffix(key);
+      if (!sphereBase.has(base)) continue;
+      if (flags.get(key) ?? flags.get(base)) continue;
+      overlap.add(key);
+    }
+    return overlap;
+  }
+
+  /** `masks.sticks` keys that belong in the `sticks` component/overpaint bundle. */
+  private sticksBundleKeys(obj: ViewerProjectionObject, record: AdapterRecord): Set<string> {
+    const sticks = obj.masks.sticks ?? new Set<string>();
+    const overlap = this.sticksSpheresOverlap(obj, record);
+    if (overlap.size === 0) return new Set(sticks);
+    const out = new Set<string>();
+    for (const key of sticks) if (!overlap.has(key)) out.add(key);
+    return out;
+  }
+
+  private hashKeySummary(keys: Iterable<string>): { count: number; sum1: number; sum2: number } {
     let sum1 = 0;
     let sum2 = 0;
     let count = 0;
-    for (const key of obj.masks[kind] ?? []) {
+    for (const key of keys) {
       count++;
       let h = 0x811c9dc5;
       for (let i = 0; i < key.length; i++) {
@@ -1997,8 +2048,21 @@ export class MolstarAdapter implements ViewerPort {
       sum1 = (sum1 + h) >>> 0;
       sum2 = (sum2 + Math.imul(h ^ (h >>> 16), 0x9e3779b1)) >>> 0;
     }
+    return { count, sum1, sum2 };
+  }
+
+  private maskSignature(obj: ViewerProjectionObject, kind: RepKind, record?: AdapterRecord): string {
+    // Order-independent hash + count (avoids sorting and serializing 1M keys
+    // on every projection emit). Only invalidates geometry cells, never colors.
+    const { count, sum1, sum2 } = this.hashKeySummary(obj.masks[kind] ?? []);
     const base = `m${count}:${sum1.toString(36)}:${sum2.toString(36)}`;
-    return kind === 'sticks' ? `${base}:r${this.stickRadius}` : base;
+    if (kind !== 'sticks') return base;
+    // For `sticks`, overlap with `masks.spheres` also shapes the component bundle
+    // (excluded vdW balls are rendered by `spheres` instead), so include its hash
+    // whenever the caller supplies `record` so show/hide spheres rebuilds sticks.
+    if (!record) return `${base}:r${this.stickRadius}`;
+    const overlap = this.hashKeySummary(this.sticksSpheresOverlap(obj, record));
+    return `${base}:r${this.stickRadius}:b${overlap.count}:${overlap.sum1.toString(36)}:${overlap.sum2.toString(36)}`;
   }
 
   private colorSignature(obj: ViewerProjectionObject, kind: RepKind): string {
@@ -2106,7 +2170,7 @@ export class MolstarAdapter implements ViewerPort {
       // place, so coloring can never delete the cartoon/geometry.
       for (const kind of REP_KINDS) {
         const maskKeys = obj.masks[kind];
-        const wantedMask = maskKeys && maskKeys.size > 0 ? this.maskSignature(obj, kind) : null;
+        const wantedMask = maskKeys && maskKeys.size > 0 ? this.maskSignature(obj, kind, record) : null;
         const existing = nodes.kinds[kind];
         if (wantedMask === null) {
           if (existing) {
@@ -2167,13 +2231,15 @@ export class MolstarAdapter implements ViewerPort {
     const repType = REP_TRANSFORM[kind];
     const typeParams: Record<string, unknown> = { ...(REP_TYPE_PARAMS[kind] ?? {}) };
     if (kind === 'sticks') {
-      // ChimeraX-style pure Stick (issue #88): Mol* half-bond cylinders joined by one
-      // junction sphere per bonded atom of matching radius, never element-sphere,
-      // and single full-radius cylinders for double/triple/aromatic bonds too.
-      // Cylinder radius and junction radius both equal stickRadius (uniform sizeTheme
-      // * sizeFactor * sizeAspectRatio). Ball-and-stick / spacefill stay untouched.
+      // Pure Stick: polymer/organic atoms get half-bond cylinders joined by
+      // equal-radius junction spheres (never element-sphere or vdW balls on stick
+      // atoms, and single full-radius cylinders for double/triple/aromatic bonds).
+      // Water/solvent/metal/inorganic atoms in the bundle get vdW impostor balls
+      // from `stick-ball`; keys already in `masks.spheres` are excluded from the
+      // bundle below so they are not drawn twice. Cylinder and junction radii
+      // both equal stickRadius. Ball-and-stick / spacefill stay untouched.
       ensureStickJunctionRepresentation(plugin.representation.structure.registry);
-      typeParams.visuals = ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL];
+      typeParams.visuals = ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL, STICK_BALL_SUB_VISUAL];
       typeParams.sizeFactor = 1;
       typeParams.sizeAspectRatio = 1;
       typeParams.multipleBonds = 'off';
@@ -2236,7 +2302,9 @@ export class MolstarAdapter implements ViewerPort {
       this.lastSubmittedClipSig.set(repRef, JSON.stringify(typeParams.clip));
       refs.push(repRef);
     } else {
-      const bundle = this.bundleForStructure(record.structure, maskKeys);
+      const bundleKeys = kind === 'sticks' ? this.sticksBundleKeys(obj, record) : maskKeys;
+      if (kind === 'sticks' && bundleKeys.size === 0) return refs;
+      const bundle = this.bundleForStructure(record.structure, bundleKeys);
       if (!bundle) return refs;
       const compRef = `ms/proj/${record.objectId}/${kind}/comp`;
       const repRef = this.repRefFor(record.objectId, kind);
@@ -2266,7 +2334,7 @@ export class MolstarAdapter implements ViewerPort {
       const layers = this.colorLayers(
         record.structure,
         obj.colors,
-        maskKeys,
+        bundleKeys,
         kind,
         obj.repColors?.get(kind),
         this.objectColorLayer(obj, record),
@@ -2302,14 +2370,19 @@ export class MolstarAdapter implements ViewerPort {
   ): Promise<void> {
     const plugin = this.requirePlugin();
     const maskKeys = obj.masks[kind];
-    const domainLayers = this.colorLayers(
-      record.structure,
-      obj.colors,
-      isSurfaceLike(kind) ? null : (maskKeys ?? new Set<string>()),
-      kind,
-      obj.repColors?.get(kind),
-      this.objectColorLayer(obj, record),
-    );
+    const restrictKeys =
+      kind === 'sticks' ? this.sticksBundleKeys(obj, record) : (maskKeys ?? new Set<string>());
+    const domainLayers =
+      kind === 'sticks' && restrictKeys.size === 0
+        ? []
+        : this.colorLayers(
+            record.structure,
+            obj.colors,
+            isSurfaceLike(kind) ? null : restrictKeys,
+            kind,
+            obj.repColors?.get(kind),
+            this.objectColorLayer(obj, record),
+          );
     const layers = domainLayers;
     const overRef = this.overpaintRefFor(obj.objectId, kind);
     const repRef = this.repRefFor(obj.objectId, kind);
@@ -4657,7 +4730,7 @@ export class MolstarAdapter implements ViewerPort {
           type: STICK_JUNCTION_REP_TYPE as any,
           size: 'physical',
           typeParams: {
-            visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL],
+            visuals: ['intra-bond', 'inter-bond', STICK_JUNCTION_SUB_VISUAL, STICK_BALL_SUB_VISUAL],
             sizeFactor: INTERACTION_OVERLAY_STICK_SIZE_FACTOR,
             sizeAspectRatio: INTERACTION_OVERLAY_STICK_SIZE_ASPECT_RATIO,
             multipleBonds: 'off',
